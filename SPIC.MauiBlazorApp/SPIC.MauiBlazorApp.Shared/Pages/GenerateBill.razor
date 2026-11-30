@@ -1164,7 +1164,18 @@
 
         _billItems.Add(room);
 
-        _billItems.Add(new BillItemRow { Category = BillItemCategory.Food, Description = "Food Bill", Quantity = 1, Rate = 0, IsEditable = true, IsSystemLine = true, IsGstEditable = false });
+        _billItems.Add(new BillItemRow
+        {
+            Category = BillItemCategory.Food,
+            Description = "Food Bill",
+            Quantity = 1,
+            Rate = 0,
+            CgstPercent = billingCgstPercent,
+            SgstPercent = billingSgstPercent,
+            IsEditable = true,
+            IsSystemLine = true,
+            IsGstEditable = false
+        });
 
         if (bedsRow != null)
         {
