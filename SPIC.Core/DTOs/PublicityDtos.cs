@@ -316,6 +316,12 @@ namespace SPIC.Core.DTOs
         // so correcting it now carries no behavioral regression.
         public int ShortageQty => Math.Max(0, DispatchedQty - ReceivedQty);
         public int ExcessQty => Math.Max(0, ReceivedQty - DispatchedQty);
+        // 2026-11-27 fix: usable-based figures (net of DamagedQty) for the Exception Summary's
+        // aggregate totals - a damaged unit was received but is not transferable, so it must not
+        // read as "Excess" nor mask a real "Shortage". ShortageQty/ExcessQty above are left untouched
+        // (preserved as the gross, per-row audit figures).
+        public int UsableShortageQty => Math.Max(0, DispatchedQty - (ReceivedQty - DamagedQty));
+        public int UsableExcessQty => Math.Max(0, (ReceivedQty - DamagedQty) - DispatchedQty);
         // A real settable property (not computed from DamagedQty) so the client's Good/Damaged radio
         // can @bind directly to it, same pattern as PubAckUpsertDto.IsDamaged - the server always
         // populates it as DamagedQty > 0 when building this DTO, so it never actually disagrees with
@@ -391,7 +397,12 @@ namespace SPIC.Core.DTOs
         public int Received { get; set; }
         public int Damaged { get; set; }
         public int Shortage { get; set; }
+        // 2026-11-27 fix: Excess is now always the USABLE excess (ReceivedQty - DamagedQty, net of
+        // damaged stock) - damaged items were never eligible for transfer and must not inflate what
+        // looks transferable. GrossExcess preserves the old pre-damage-adjustment figure (ReceivedQty
+        // alone) purely for audit/reporting - nothing reads it for stock/transfer/completion decisions.
         public int Excess { get; set; }
+        public int GrossExcess { get; set; }
         public int Usable { get; set; }
         public int Outstanding { get; set; }
         public int TransferredOut { get; set; }

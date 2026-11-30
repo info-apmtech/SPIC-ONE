@@ -439,8 +439,12 @@
                             Dispatched = dispatched,
                             Received = received,
                             Damaged = damaged,
-                            Shortage = Math.Max(0, totalRequested - received),
-                            Excess = Math.Max(0, received - totalRequested),
+                            // 2026-11-27 fix: Shortage/Excess must be usable-based (net of damaged
+                            // stock), same as Fulfilled/GrossOutstanding below - a damaged unit was
+                            // still received but is not transferable/fulfilling, so it must not read as
+                            // part of "Excess" nor mask a real "Shortage".
+                            Shortage = Math.Max(0, totalRequested - fulfilled),
+                            Excess = Math.Max(0, fulfilled - totalRequested),
                             Fulfilled = fulfilled,
                             GrossOutstanding = deficit,
                             ActiveTransfer = activeTransfer,

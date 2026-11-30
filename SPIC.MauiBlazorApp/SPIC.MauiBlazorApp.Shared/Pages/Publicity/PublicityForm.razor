@@ -109,86 +109,119 @@
             </section>
 
             <section class="pub-card">
-                <div class="pub-card__head">
-                    <div>
-                        <h2 class="pub-h2">Request Items (@_bulkRows.Count)</h2>
+                <SpicDataTable TItem="BulkRowVm"
+                               Items="_bulkRows"
+                               Title="@($"Request Items ({_bulkRows.Count})")"
+                               FileName="RequestItems"
+                               SearchText="@_itemsSearchText"
+                               ExportColumns="ItemsExportColumns"
+                               InitialPageSize="10"
+                               PageSizeOptions="new[] { 10, 25, 50 }"
+                               ShowEntriesText="true"
+                               EmptyTitle="No items yet"
+                               EmptyMessage="Upload an Excel file or add a row manually to get started.">
+                    <FilterControls>
                         <p class="pub-muted">Review the imported details, edit if needed, update design and then submit the request.</p>
-                    </div>
-                    <div class="pub-actions-right">
-                        <label class="pub-btn pub-btn--line" style="cursor:pointer">
-                            <i class="bi bi-upload"></i> Apply Design to Selected (@SelectedCount)
-                            <InputFile OnChange="ApplyDesignToSelected" style="display:none" disabled="@(SelectedCount == 0)" />
-                        </label>
-                        <button type="button" class="pub-btn pub-btn--line" @onclick="AddRow"><i class="bi bi-plus-circle"></i> Add New</button>
-                    </div>
-                </div>
-
-                @if (_bulkRows.Count == 0)
-                {
-                    <EmptyState Icon="bi-upload" Title="No items yet" Message="Upload an Excel file or add a row manually to get started." Compact="true" />
-                }
-                else
-                {
-                    @* The table's own thead (and the Select All checkbox inside it) is hidden on
-                       phone by the shared "tables become cards" rule (.pub-table thead), so this
-                       gives phone the same Select All affordance via .pub-show-sm instead of
-                       reintroducing the whole column-header row there. *@
-                    <label class="pub-show-sm pub-muted" style="margin-bottom:8px;">
-                        <input type="checkbox" checked="@AllRowsSelected" @onchange="ToggleSelectAll" aria-label="Select all rows" /> Select All
-                    </label>
-                    <div class="pub-table-wrap">
-                        <table class="pub-table">
-                            <thead><tr>
-                                <th><input type="checkbox" @ref="_selectAllCheckboxRef" checked="@AllRowsSelected" @onchange="ToggleSelectAll" aria-label="Select all rows" /></th><th>S.No</th><th>Product</th><th>Quantity</th><th>Design Document</th><th>Action</th>
-                            </tr></thead>
-                            <tbody>
-                                @for (var i = 0; i < _bulkRows.Count; i++)
-                                {
-                                    var row = _bulkRows[i];
-                                    var idx = i;
-                                    <tr>
-                                        <td><input type="checkbox" checked="@row.Selected" @onchange="e => row.Selected = e.Value is bool b && b" /></td>
-                                        <td data-label="S.No">@(idx + 1)</td>
-                                        <td data-label="Product">
-                                            <select class="pub-input" value="@row.ProductId" @onchange="e => OnRowProductChanged(row, e)">
-                                                <option value="0">Select Product</option>
-                                                @foreach (var p in _lookups.Products) { <option value="@p.Id" selected="@(row.ProductId == p.Id)">@p.Name</option> }
-                                            </select>
-                                            @if (row.Error is not null) { <small class="pub-text-red">@row.Error</small> }
-                                        </td>
-                                        <td data-label="Quantity"><input type="number" min="0" class="pub-input pub-input--sm" @bind="row.Quantity" @bind:event="oninput" /></td>
-                                        <td data-label="Design Document">
-                                            @if (row.File is not null)
-                                            {
-                                                <span class="pub-doc__meta">@row.File.Name <button type="button" class="pub-icon-btn" @onclick="() => row.File = null"><i class="bi bi-x-lg"></i></button></span>
-                                            }
-                                            else if (row.ExistingFileName is not null)
-                                            {
-                                                <span class="pub-doc__meta">
-                                                    @row.ExistingFileName
-                                                    <a class="pub-icon-btn" href="@Api.FileUrl(row.ExistingFilePath)" target="_blank" aria-label="View @row.ExistingFileName" title="View"><i class="bi bi-eye"></i></a>
-                                                    <a class="pub-icon-btn" href="@Api.FileUrl(row.ExistingFilePath, download: true)" aria-label="Download @row.ExistingFileName" title="Download"><i class="bi bi-download"></i></a>
-                                                </span>
-                                                <label class="pub-link-btn" style="cursor:pointer">
-                                                    Replace
-                                                    <InputFile OnChange="e => OnRowFilePicked(row, e)" style="display:none" />
-                                                </label>
-                                            }
-                                            else
-                                            {
-                                                <label class="pub-link-btn" style="cursor:pointer">
-                                                    <i class="bi bi-upload"></i> Upload Design
-                                                    <InputFile OnChange="e => OnRowFilePicked(row, e)" style="display:none" />
-                                                </label>
-                                            }
-                                        </td>
-                                        <td data-label="Action"><button type="button" class="pub-icon-btn" @onclick="() => RemoveRowAsync(row)" aria-label="Remove row"><i class="bi bi-trash pub-text-red"></i></button></td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                }
+                        <div class="pub-actions-right">
+                            <input class="pub-input pub-input--search" placeholder="Search Products..." @bind="_itemsSearchText" @bind:event="oninput" />
+                            <label class="pub-show-sm pub-muted" style="margin:0 8px 0 0;">
+                                <input type="checkbox" checked="@AllRowsSelected" @onchange="ToggleSelectAll" aria-label="Select all rows" /> Select All
+                            </label>
+                            <label class="pub-btn pub-btn--line" style="cursor:pointer">
+                                <i class="bi bi-upload"></i> Apply Design to Selected (@SelectedCount)
+                                <InputFile OnChange="ApplyDesignToSelected" style="display:none" disabled="@(SelectedCount == 0)" />
+                            </label>
+                            <button type="button" class="pub-btn pub-btn--line" @onclick="AddRow"><i class="bi bi-plus-circle"></i> Add New</button>
+                        </div>
+                    </FilterControls>
+                    <TableHeader>
+                        <th><input type="checkbox" @ref="_selectAllCheckboxRef" checked="@AllRowsSelected" @onchange="ToggleSelectAll" aria-label="Select all rows" /></th>
+                        <th>S.No</th><th>Product</th><th>Quantity</th><th>Design Document</th><th>Action</th>
+                    </TableHeader>
+                    <TableRow Context="row">
+                        <td><input type="checkbox" checked="@row.Selected" @onchange="e => row.Selected = e.Value is bool b && b" /></td>
+                        <td data-label="S.No">@(_bulkRows.IndexOf(row) + 1)</td>
+                        <td data-label="Product">
+                            <select class="pub-input" value="@row.ProductId" @onchange="e => OnRowProductChanged(row, e)">
+                                <option value="0">Select Product</option>
+                                @foreach (var p in _lookups.Products) { <option value="@p.Id" selected="@(row.ProductId == p.Id)">@p.Name</option> }
+                            </select>
+                            @if (row.Error is not null) { <small class="pub-text-red">@row.Error</small> }
+                        </td>
+                        <td data-label="Quantity"><input type="number" min="0" class="pub-input pub-input--sm" @bind="row.Quantity" @bind:event="oninput" /></td>
+                        <td data-label="Design Document">
+                            @if (row.File is not null)
+                            {
+                                <span class="pub-doc__meta">@row.File.Name <button type="button" class="pub-icon-btn" @onclick="() => row.File = null"><i class="bi bi-x-lg"></i></button></span>
+                            }
+                            else if (row.ExistingFileName is not null)
+                            {
+                                <span class="pub-doc__meta">
+                                    @row.ExistingFileName
+                                    <a class="pub-icon-btn" href="@Api.FileUrl(row.ExistingFilePath)" target="_blank" aria-label="View @row.ExistingFileName" title="View"><i class="bi bi-eye"></i></a>
+                                    <a class="pub-icon-btn" href="@Api.FileUrl(row.ExistingFilePath, download: true)" aria-label="Download @row.ExistingFileName" title="Download"><i class="bi bi-download"></i></a>
+                                </span>
+                                <label class="pub-link-btn" style="cursor:pointer">
+                                    Replace
+                                    <InputFile OnChange="e => OnRowFilePicked(row, e)" style="display:none" />
+                                </label>
+                            }
+                            else
+                            {
+                                <label class="pub-link-btn" style="cursor:pointer">
+                                    <i class="bi bi-upload"></i> Upload Design
+                                    <InputFile OnChange="e => OnRowFilePicked(row, e)" style="display:none" />
+                                </label>
+                            }
+                        </td>
+                        <td data-label="Action"><button type="button" class="pub-icon-btn" @onclick="() => RemoveRowAsync(row)" aria-label="Remove row"><i class="bi bi-trash pub-text-red"></i></button></td>
+                    </TableRow>
+                    <CardTemplate Context="row">
+                        <div class="pub-card pub-card--flush" style="margin-bottom:10px;">
+                            <div class="pub-card__body">
+                                <div class="pub-actions-right" style="justify-content:space-between;">
+                                    <label><input type="checkbox" checked="@row.Selected" @onchange="e => row.Selected = e.Value is bool b && b" /> Select</label>
+                                    <span class="pub-muted">#@(_bulkRows.IndexOf(row) + 1)</span>
+                                </div>
+                                <div class="pub-field">
+                                    <label class="pub-label">Product</label>
+                                    <select class="pub-input" value="@row.ProductId" @onchange="e => OnRowProductChanged(row, e)">
+                                        <option value="0">Select Product</option>
+                                        @foreach (var p in _lookups.Products) { <option value="@p.Id" selected="@(row.ProductId == p.Id)">@p.Name</option> }
+                                    </select>
+                                    @if (row.Error is not null) { <small class="pub-text-red">@row.Error</small> }
+                                </div>
+                                <div class="pub-field">
+                                    <label class="pub-label">Quantity</label>
+                                    <input type="number" min="0" class="pub-input pub-input--sm" @bind="row.Quantity" @bind:event="oninput" />
+                                </div>
+                                <div class="pub-field">
+                                    <label class="pub-label">Design Document</label>
+                                    @if (row.File is not null)
+                                    {
+                                        <span class="pub-doc__meta">@row.File.Name <button type="button" class="pub-icon-btn" @onclick="() => row.File = null"><i class="bi bi-x-lg"></i></button></span>
+                                    }
+                                    else if (row.ExistingFileName is not null)
+                                    {
+                                        <span class="pub-doc__meta">
+                                            @row.ExistingFileName
+                                            <a class="pub-icon-btn" href="@Api.FileUrl(row.ExistingFilePath)" target="_blank" aria-label="View @row.ExistingFileName" title="View"><i class="bi bi-eye"></i></a>
+                                            <a class="pub-icon-btn" href="@Api.FileUrl(row.ExistingFilePath, download: true)" aria-label="Download @row.ExistingFileName" title="Download"><i class="bi bi-download"></i></a>
+                                        </span>
+                                        <label class="pub-link-btn" style="cursor:pointer">Replace<InputFile OnChange="e => OnRowFilePicked(row, e)" style="display:none" /></label>
+                                    }
+                                    else
+                                    {
+                                        <label class="pub-link-btn" style="cursor:pointer"><i class="bi bi-upload"></i> Upload Design<InputFile OnChange="e => OnRowFilePicked(row, e)" style="display:none" /></label>
+                                    }
+                                </div>
+                                <div class="pub-actions-right">
+                                    <button type="button" class="pub-icon-btn" @onclick="() => RemoveRowAsync(row)" aria-label="Remove row"><i class="bi bi-trash pub-text-red"></i> Remove</button>
+                                </div>
+                            </div>
+                        </div>
+                    </CardTemplate>
+                </SpicDataTable>
 
                 <div class="pub-field">
                     <label class="pub-label" for="prb-rem">Remarks</label>
@@ -376,7 +409,17 @@
     private List<BulkRowVm> _bulkRows = new();
     private string? _excelFileName;
     private bool _importing;
+    private string _itemsSearchText = "";
     private int SelectedCount => _bulkRows.Count(r => r.Selected);
+
+    // Drives SpicDataTable's universal search (matches against Product name and Quantity) and,
+    // incidentally, its Copy/CSV/Excel/PDF/Print export buttons - exporting mid-edit is harmless
+    // since it only reads the current in-memory values, same ones about to be submitted.
+    private List<ExportColumn<BulkRowVm>> ItemsExportColumns => new()
+    {
+        new ExportColumn<BulkRowVm> { Header = "Product", ValueSelector = r => _lookups.Products.FirstOrDefault(p => p.Id == r.ProductId)?.Name ?? "" },
+        new ExportColumn<BulkRowVm> { Header = "Quantity", ValueSelector = r => r.Quantity.ToString() }
+    };
 
     // ---- Select All (Request Items table header checkbox) ---------------------------------
     // Dynamic by construction, not by any extra bookkeeping: AllRowsSelected/SelectedCount both
@@ -476,9 +519,29 @@
         {
             _dto.RequestedByUserId = _lookups.MyUserId;
             (_dto.StateId, _dto.RegionId, _dto.HeadquarterId) = (_lookups.MyStateId, _lookups.MyRegionId, _lookups.MyHqId);
+            // Narrow the just-loaded (caller-hierarchy-wide) People list down to the auto-selected
+            // Region, same as a manual Region change would (see RefreshPeopleForRegionAsync/
+            // RegionChanged) - the logged-in user's own Region always matches their own claim, so their
+            // auto-selection above survives this untouched (requirement: preserve default selection
+            // when their region matches).
+            await RefreshPeopleForRegionAsync();
         }
         if (_dto.StateId > 0) _regions = await Api.RegionsAsync(_dto.StateId) ?? new();
         if (_dto.RegionId > 0) _hqs = await Api.HqsAsync(_dto.RegionId) ?? new();
+    }
+
+    // Narrows _lookups.People to the current _dto.RegionId (see GetAuthorizedPeopleAsync(regionId) on
+    // the server - same caller-hierarchy rule, just intersected with this one Region). Preserves the
+    // current RequestedByUserId selection if still eligible; clears it otherwise, so the user is never
+    // left with a stale selection from a Region they just navigated away from.
+    private async Task RefreshPeopleForRegionAsync()
+    {
+        if (_lookups is null || _dto.RegionId <= 0) return;
+        var scoped = await Api.LookupsAsync(_dto.RegionId);
+        if (scoped is null) return;
+        _lookups.People = scoped.People;
+        if (_dto.RequestedByUserId is not null && _lookups.People.All(p => p.UserId != _dto.RequestedByUserId))
+            _dto.RequestedByUserId = null;
     }
 
     // Product and Requested By become searchable (Select2) the same way every other list/filter
@@ -563,6 +626,7 @@
         _dto.RegionId = int.TryParse(e.Value?.ToString(), out var v) ? v : 0;
         _dto.HeadquarterId = 0;
         _hqs = _dto.RegionId > 0 ? await Api.HqsAsync(_dto.RegionId) ?? new() : new();
+        await RefreshPeopleForRegionAsync();
     }
 
     private async Task RemoveExisting(PubFileDto f)

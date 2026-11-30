@@ -907,8 +907,12 @@
     private bool IsPartialTab => _d is not null && _d.Summary.Outstanding > 0 && _d.Dispatches.Any(x => x.Kind != PublicityDispatchKind.Original && x.Ack is { IsDraft: false });
     private bool IsResolvedTab => _d is not null && (_d.Summary.ExceptionStatus == "Resolved" || _d.Status is PublicityStatus.ExceptionResolved or PublicityStatus.Completed)
         && (_d.ExceptionRaisedAt != null || _d.Summary.ExcessVerified || _d.Dispatches.Any(x => x.Ack?.ExceptionType != "None"));
-    private int AckShortage => _ackTarget is null ? 0 : IsMultiItemAck ? _ackTarget.Items.Sum(i => i.ShortageQty) : Math.Max(0, _ackTarget.Quantity - _ack.ReceivedQty);
-    private int AckExcess => _ackTarget is null ? 0 : IsMultiItemAck ? _ackTarget.Items.Sum(i => i.ExcessQty) : Math.Max(0, _ack.ReceivedQty - _ackTarget.Quantity);
+    // 2026-11-27 fix: Exception Summary totals must be usable-based (net of damaged stock) - a damaged
+    // unit was received but is not transferable, so it must not inflate "Excess" nor mask a real
+    // "Shortage". Per-row ShortageQty/ExcessQty (gross) are preserved unchanged for the itemized/audit
+    // table displays elsewhere on this page.
+    private int AckShortage => _ackTarget is null ? 0 : IsMultiItemAck ? _ackTarget.Items.Sum(i => i.UsableShortageQty) : Math.Max(0, _ackTarget.Quantity - (_ack.ReceivedQty - _ack.DamagedQty));
+    private int AckExcess => _ackTarget is null ? 0 : IsMultiItemAck ? _ackTarget.Items.Sum(i => i.UsableExcessQty) : Math.Max(0, (_ack.ReceivedQty - _ack.DamagedQty) - _ackTarget.Quantity);
     private int AckDamaged => IsMultiItemAck ? _ackTarget!.Items.Sum(i => i.DamagedQty) : (_ack.IsDamaged ? _ack.DamagedQty : 0);
     private string AckType => string.Join(" + ", new[] { AckShortage > 0 ? "Shortage" : null, AckExcess > 0 ? "Excess" : null, AckDamaged > 0 ? "Damage" : null }.Where(x => x != null));
 

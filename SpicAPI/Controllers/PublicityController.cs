@@ -62,7 +62,8 @@ namespace SpicAPI.Controllers
         public async Task<IActionResult> Lookups([FromQuery] int? regionId)
         {
             List<PubPerson> people;
-            if (regionId.HasValue && regionId.Value > 0 && await IsDispatcherAsync())
+            var isDispatcherRegionBrowse = regionId.HasValue && regionId.Value > 0 && await IsDispatcherAsync();
+            if (isDispatcherRegionBrowse)
             {
                 var query = from u in _db.Users.AsNoTracking()
                             join e in _db.Employeelogins.AsNoTracking() on u.Id equals e.UserId
@@ -74,10 +75,17 @@ namespace SpicAPI.Controllers
             }
             else
             {
-                people = await GetAuthorizedPeopleAsync();
+                // Narrows the caller's own hierarchy to the requested Region too (see
+                // GetAuthorizedPeopleAsync's doc comment) - a plain requester's "Requested By" list now
+                // actually changes when the form's Region changes, not just when they are a dispatcher.
+                people = await GetAuthorizedPeopleAsync(regionId);
             }
             var me = await MyNameAsync();
-            if (people.All(p => p.UserId != Uid()))
+            // Only the dispatcher region-browse path force-includes the caller - that path has no
+            // concept of "the caller's own eligibility", it is just listing a region's staff for the
+            // dispatcher to review. The GetAuthorizedPeopleAsync() path above already decides for
+            // itself whether the caller belongs in the (possibly region-filtered) result.
+            if (isDispatcherRegionBrowse && people.All(p => p.UserId != Uid()))
                 people.Insert(0, new PubPerson { UserId = Uid(), Name = me, Role = RoleLabel(MyRole()) });
 
             var couriers = await _db.SasCouriers.AsNoTracking().Where(c => c.IsActive).Select(c => c.Name).ToListAsync();
@@ -203,18 +211,27 @@ namespace SpicAPI.Controllers
             return null;
         }
 
-        private async Task<List<PubPerson>> GetAuthorizedPeopleAsync()
+        // 2026-11-27 fix: regionId narrows the caller's own already-authorized hierarchy down to just
+        // that Region (e.g. an SMD's eligible RM/RMD/MDO/MO/JMDO span their whole state - this
+        // additionally requires e.RegionId == regionId so picking a different Region on the request
+        // form actually changes who can be "Requested By", per the form's own selected Region, not just
+        // the caller's fixed claims). Never widens eligibility beyond the existing role-based rule -
+        // purely an extra AND condition on top of it. The caller themselves is only ever auto-included
+        // when there's no region filter, or their own region claim matches it - so the self-row obeys
+        // the same "must belong to the selected Region" rule as everyone else.
+        private async Task<List<PubPerson>> GetAuthorizedPeopleAsync(int? regionId = null)
         {
             var myUserId = Uid();
             var myName = await MyNameAsync();
             var myRole = MyRole();
+            var callerRegionId = ClaimInt("spic:region_id");
 
-            var result = new List<PubPerson>
-            {
-                new PubPerson { UserId = myUserId, Name = myName, Role = RoleLabel(myRole) }
-            };
+            var result = new List<PubPerson>();
+            if (regionId is not > 0 || callerRegionId == regionId)
+                result.Add(new PubPerson { UserId = myUserId, Name = myName, Role = RoleLabel(myRole) });
 
             var subLogins = _db.Employeelogins.AsNoTracking().Where(e => e.IsActive && e.UserId != myUserId);
+            if (regionId is > 0) subLogins = subLogins.Where(e => e.RegionId == regionId.Value);
             bool hasSubordinates = false;
 
             if (IsSuper())
@@ -2654,7 +2671,8 @@ namespace SpicAPI.Controllers
                 ReplacementReceived = acks.Where(d => d.Kind != PublicityDispatchKind.Original).Sum(d => d.Acknowledgement!.ReceivedQty),
                 Received = acks.Sum(d => d.Acknowledgement!.ReceivedQty),
                 Damaged = acks.Sum(d => d.Acknowledgement!.DamagedQty),
-                Shortage = acks.Sum(d => Math.Max(0, d.Quantity - d.Acknowledgement!.ReceivedQty)),
+                // Shortage is always overwritten below (both branches set it to the usable-net
+                // Outstanding figure) - this raw per-ack value is never read as-is.
                 TransferredOut = await _db.PublicityDispatches.Where(d => d.SourceRequestId == r.Id).SumAsync(d => (int?)d.Quantity) ?? 0
             };
             var reqItems = r.Items.Count > 0 ? r.Items : await _db.PublicityRequestItems.AsNoTracking().Where(i => i.RequestId == r.Id).ToListAsync();
@@ -2682,8 +2700,17 @@ namespace SpicAPI.Controllers
 
                 if (itemRows.Count > 0)
                 {
-                    s.Shortage = itemRows.Sum(x => Math.Max(0, x.DispatchedQty - x.ReceivedQty));
-                    s.Excess = itemRows.Sum(x => Math.Max(0, x.ReceivedQty - x.DispatchedQty));
+                    // 2026-11-27 fix: Shortage/Excess here used to sum RAW ReceivedQty per dispatch-item
+                    // row, two bugs at once - (1) never subtracted DamagedQty, so damaged stock inflated
+                    // "Excess" as if it were transferable (100 dispatched/150 received/10 damaged showed
+                    // 50 Nos excess instead of the true 40 usable), and (2) summed per-ROW instead of
+                    // per-ITEM net, so a fully-covered original shortage plus its own covering
+                    // replacement round could still add up to a nonzero "Shortage" even though nothing
+                    // is actually still owed. Both are fixed by reusing the exact same per-item
+                    // net-usable grouping Outstanding already computes correctly below - Shortage is
+                    // mathematically identical to Outstanding (both are "requirement minus net usable,
+                    // floored at 0"), so it is assigned from the same totals rather than duplicated.
+                    s.GrossExcess = itemRows.Sum(x => Math.Max(0, x.ReceivedQty - x.DispatchedQty));
                     s.Damaged = itemRows.Sum(x => x.DamagedQty);
                 }
 
@@ -2691,19 +2718,25 @@ namespace SpicAPI.Controllers
                     .GroupBy(x => x.RequestItemId!.Value)
                     .ToDictionary(g => g.Key, g => (Received: g.Sum(x => x.ReceivedQty), Damaged: g.Sum(x => x.DamagedQty)));
 
-                int totalOutstanding = 0;
+                int totalOutstanding = 0, totalUsableExcess = 0;
                 foreach (var item in reqItems)
                 {
                     var (received, damaged) = byItem.GetValueOrDefault(item.Id);
-                    totalOutstanding += Math.Max(0, item.Quantity - (received - damaged));
+                    var usable = received - damaged;
+                    totalOutstanding += Math.Max(0, item.Quantity - usable);
+                    totalUsableExcess += Math.Max(0, usable - item.Quantity);
                 }
                 s.Outstanding = totalOutstanding;
+                s.Shortage = totalOutstanding;
+                s.Excess = totalUsableExcess;
                 s.Usable = s.Received - s.Damaged;
             }
             else
             {
                 s.Usable = s.Received - s.Damaged;
                 s.Outstanding = Math.Max(0, s.Requested - s.Usable);
+                s.Shortage = s.Outstanding;
+                s.GrossExcess = Math.Max(0, s.Received - s.Requested);
                 s.Excess = Math.Max(0, s.Usable - s.Requested);
             }
             // 2026-11-27 fix: ExceptionType used to be built from s.Shortage/s.Damaged - both lifetime
@@ -2758,10 +2791,16 @@ namespace SpicAPI.Controllers
                 var ackIds = await _db.PublicityDispatches.AsNoTracking()
                     .Where(d => d.RequestId == source.Id && d.Acknowledgement != null && !d.Acknowledgement.IsDraft)
                     .Select(d => d.Id).ToListAsync();
-                var received = await _db.PublicityDispatchItems.AsNoTracking()
+                var ackedRows = await _db.PublicityDispatchItems.AsNoTracking()
                     .Where(x => ackIds.Contains(x.DispatchId) && x.RequestItemId == item.Id)
-                    .SumAsync(x => (int?)x.ReceivedQty) ?? 0;
-                var excess = Math.Max(0, received - item.Quantity);
+                    .ToListAsync();
+                // 2026-11-27 fix: damaged stock was never subtracted here, so a damaged portion of the
+                // received excess could be offered and transferred as if it were sound, undamaged stock
+                // - excess must always be the USABLE (ReceivedQty - DamagedQty) surplus, same fix as
+                // SummaryAsync.
+                var received = ackedRows.Sum(x => x.ReceivedQty);
+                var damaged = ackedRows.Sum(x => x.DamagedQty);
+                var excess = Math.Max(0, (received - damaged) - item.Quantity);
 
                 var outgoing = await _db.PublicityDispatches.AsNoTracking()
                     .Where(d => d.SourceRequestId == source.Id).ToListAsync();
@@ -3295,7 +3334,8 @@ namespace SpicAPI.Controllers
                 var pids = dispatchItems.Select(x => x.ProductId).Distinct().ToList();
                 var pnames = await _db.Products.AsNoTracking().Where(p => pids.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Name);
 
-                if (dispatchItems.Count > 0)
+                
+                if (dispatchItems.Count > 0 && dest.Items.Count > 0)
                 {
                     dto.Items = dispatchItems.Select(x => new PubDispatchItemDto
                     {
@@ -3736,10 +3776,13 @@ namespace SpicAPI.Controllers
 
                 if (!isExistingMatch)
                 {
-                    var allowed = await GetAuthorizedPeopleAsync();
+                    // Region-scoped exactly like the dropdown that offered this value (Lookups(regionId))
+                    // - the same employee could be in the caller's hierarchy but a DIFFERENT region than
+                    // this request, which must be rejected here too, not just hidden client-side.
+                    var allowed = await GetAuthorizedPeopleAsync(dto.RegionId);
                     if (allowed.All(p => p.UserId != dto.RequestedByUserId))
                     {
-                        return "The selected requested-by employee is not authorized under your hierarchy.";
+                        return "The selected requested-by employee is not authorized for the selected region.";
                     }
                 }
             }
