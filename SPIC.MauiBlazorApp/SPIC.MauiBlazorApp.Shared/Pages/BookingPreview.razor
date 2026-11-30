@@ -299,8 +299,8 @@
                         </div>
                         <div class="summary-divider"></div>
                         <div class="kv-row mt-3">
-                            <span class="kv-label total-lbl">Total@(IsEmployeeFree ? " (Pay After Stay)" : "")</span>
-                            <span class="kv-value total-val">@_money(IsEmployeeFree ? 0m : BookingState.Total)</span>
+                            <span class="kv-label total-lbl">Total@(IsEmployeePayAfterStay ? " (Pay After Stay)" : "")</span>
+                            <span class="kv-value total-val">@_money(BookingState.Total)</span>
                         </div>
                     </div>
                 </div>
@@ -381,8 +381,8 @@
 
 @code {
 
-    // Display only: employees book free (the server decides and stores ₹0 at booking time).
-    private bool IsEmployeeFree => SPIC.Core.Entities.GuestHouseBookingPolicy.IsEmployeeFreeBooking(LoginState.UserRole);
+    // Display only: employees book Pay After Stay at the same rates as Dealer bookings.
+    private bool IsEmployeePayAfterStay => SPIC.Core.Entities.GuestHouseBookingPolicy.IsEmployeePayAfterStayBooking(LoginState.UserRole);
 
     private void GoToStart()
     {

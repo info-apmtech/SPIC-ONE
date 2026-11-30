@@ -392,14 +392,15 @@ internal static class GuestHouseSingleRoomBookingTests
 		Check.That("Pay After Stay: not marked paid, no payment date", pasRow.Payments.Single().PaymentDate == null);
 		Check.That("Pay After Stay: not flagged as a free booking", !pas.IsFreeBooking);
 
-		// Complimentary: decided from the role claim only, GBP 0, Confirmed + Paid.
-		var free = await Book(fx.Booking("u-b", AppRole.RM), Req(1, guest: "Employee Guest"));
-		Check.That("employee (RM) booking is flagged free", free.IsFreeBooking);
-		var freeRow = await fx.Db.GuestHouseBookings.Include(x => x.Payments).SingleAsync(x => x.Id == free.BookingId);
-		Check.That("Complimentary: Confirmed + Paid, total 0", freeRow.BookingStatus == GuestHouseBookingStatus.Confirmed && freeRow.PaymentStatus == GuestHousePaymentStatus.Paid && freeRow.TotalAmount == 0m);
-		Check.That("Complimentary: payment row is Complimentary / EMPLOYEE-FREE / 0",
-			freeRow.Payments.Single().PaymentMethod == GuestHousePaymentMethod.Complimentary && freeRow.Payments.Single().TransactionId == "EMPLOYEE-FREE" && freeRow.Payments.Single().Amount == 0m);
-		Check.Equal("Complimentary: still exactly one room", 1, freeRow.NumberOfRooms ?? 0);
+		// Employee: decided from the role claim only, normal rates, Confirmed + Pending.
+		var employee = await Book(fx.Booking("u-b", AppRole.RM), Req(1, guest: "Employee Guest"));
+		Check.That("employee (RM) booking is not flagged free", !employee.IsFreeBooking);
+		var employeeRow = await fx.Db.GuestHouseBookings.Include(x => x.Payments).SingleAsync(x => x.Id == employee.BookingId);
+		Check.That("Employee: Confirmed + Pending, total 2100",
+			employeeRow.BookingStatus == GuestHouseBookingStatus.Confirmed && employeeRow.PaymentStatus == GuestHousePaymentStatus.Pending && employeeRow.TotalAmount == 2100m);
+		Check.That("Employee: payment row is PayAfterStay with the full amount and no free marker",
+			employeeRow.Payments.Single().PaymentMethod == GuestHousePaymentMethod.PayAfterStay && employeeRow.Payments.Single().TransactionId == null && employeeRow.Payments.Single().Amount == 2100m);
+		Check.Equal("Employee: still exactly one room", 1, employeeRow.NumberOfRooms ?? 0);
 
 		// A paying role cannot ask for Complimentary.
 		var cheat = await fx.Booking("u-a", AppRole.Dealer).CreateBooking(Req(2, method: GuestHousePaymentMethod.Complimentary, guest: "Cheat"));
@@ -679,9 +680,9 @@ internal static class GuestHouseSingleRoomBookingTests
 		Check.That("edited dealer booking is still a paying booking", !edited.IsFreeBooking);
 		Check.That("another dealer's GSTIN is NOT put on the invoice", await Gst(edited.BookingId) == null);
 
-		// Employee edits the code to a dealer's code: still free (role-based), no dealer GSTIN.
+		// Employee edits the code to a dealer's code: still Employee Stay (role-based), no dealer GSTIN.
 		var empEdited = await Book(fx.Booking("u-emp", AppRole.RM), Req(1, guest: "Emp Edited", code: "D-5678"));
-		Check.That("employee with edited code is still an Employee Stay (role-based)", empEdited.IsFreeBooking);
+		Check.That("employee with edited code is still an Employee Stay (role-based)", !empEdited.IsFreeBooking && empEdited.PaymentMethod == GuestHousePaymentMethod.PayAfterStay);
 		Check.That("employee's edited dealer code does not pull a dealer GSTIN", await Gst(empEdited.BookingId) == null);
 
 		// Roles without a pre-filled code keep the previous behaviour (manual code -> dealer GSTIN lookup).
@@ -721,9 +722,9 @@ internal static class GuestHouseSingleRoomBookingTests
 				Prop<bool>(r, "Bound") == expectedBound && kind == (free ? "Employee" : role == AppRole.Dealer ? "Dealer" : "NotBound"), kind);
 		}
 
-		// Eligible employee: free booking AND their own code. Ineligible: pays, and is not given an employee code.
+		// Eligible employee: Pay After Stay AND their own code. Ineligible: pays online, and is not given an employee code.
 		var eligible = await Book(fx.Booking("u-emp", AppRole.RM), Req(1, guest: "Eligible"));
-		Check.That("eligible employee: booked free with their own Employee ID", eligible.IsFreeBooking && await SavedCode(fx, eligible.BookingId) == "EMP-0050");
+		Check.That("eligible employee: booked Pay After Stay with their own Employee ID", !eligible.IsFreeBooking && await SavedCode(fx, eligible.BookingId) == "EMP-0050");
 
 		var dealerBooking = await Book(fx.Booking("u-dealer", AppRole.Dealer), Req(2, guest: "Dealer"));
 		Check.That("dealer: not free (pays), saved with the Dealer Code", !dealerBooking.IsFreeBooking && await SavedCode(fx, dealerBooking.BookingId) == "D-1234");
@@ -798,11 +799,11 @@ internal static class GuestHouseSingleRoomBookingTests
 		Check.Equal("room capacity plus one extra bed is still allowed", 200, Status(await c.CreateBooking(Req(1, persons: 3, adults: 2, children: 1, extraBeds: 1, guest: "With Bed"))));
 	}
 
-	// ---- 14. "Complimentary" is now shown as "Employee Stay" (display only) -----------------------------------------
+	// ---- 14. Employee Stay is Pay After Stay at normal rates; historical Complimentary still displays as Employee Stay ----
 
 	private static async Task EmployeeStayWording()
 	{
-		// Internal identifiers are untouched: stored values, enum member names and the server marker.
+		// Internal identifiers are untouched: stored values, enum member names and the historical marker.
 		Check.Equal("enum member is still named Complimentary", "Complimentary", Enum.GetName(GuestHousePaymentMethod.Complimentary) ?? "");
 		Check.Equal("and still stores 5", 5, (int)GuestHousePaymentMethod.Complimentary);
 		Check.That("the other payment methods keep their stored values",
@@ -811,16 +812,18 @@ internal static class GuestHouseSingleRoomBookingTests
 
 		using var fx = new Fx();
 
-		// An eligible employee still books free; the record keeps the internal value, the screens say Employee Stay.
+		// An eligible employee books at the normal rate; the screens still call the option Employee Stay.
 		var emp = await Book(fx.Booking("u-emp", AppRole.RM), Req(1, guest: "Employee Stay Guest"));
 		var stored = await fx.Db.GuestHouseBookings.AsNoTracking().Include(b => b.Payments).SingleAsync(b => b.Id == emp.BookingId);
-		Check.That("eligible employee: booked with no payment (total 0, Confirmed, Paid)", emp.IsFreeBooking && stored.TotalAmount == 0m && stored.BookingStatus == GuestHouseBookingStatus.Confirmed && stored.PaymentStatus == GuestHousePaymentStatus.Paid);
-		Check.That("stored payment method is still the internal Complimentary value (5)", (int)stored.Payments.Single().PaymentMethod == 5 && stored.Payments.Single().TransactionId == "EMPLOYEE-FREE");
+		Check.That("eligible employee: booked Pay After Stay with the full total, Confirmed, Pending",
+			!emp.IsFreeBooking && stored.TotalAmount == 2100m && stored.BookingStatus == GuestHouseBookingStatus.Confirmed && stored.PaymentStatus == GuestHousePaymentStatus.Pending);
+		Check.That("stored payment method is PayAfterStay (4), no free marker",
+			(int)stored.Payments.Single().PaymentMethod == 4 && stored.Payments.Single().TransactionId == null && stored.Payments.Single().PaymentDate == null);
 
 		var owner = fx.Booking("u-emp", AppRole.RM);
 		var details = (BookingDetailsDto)((ObjectResult)await owner.GetBookingDetails(emp.BookingId)).Value!;
-		Check.Equal("Booking Details shows the payment method as Employee Stay", "Employee Stay", details.PaymentMethod);
-		Check.Equal("Booking Details amount is 0", 0m, details.TotalAmount ?? -1m);
+		Check.Equal("Booking Details shows the payment method as Pay After Stay", "Pay After Stay", details.PaymentMethod);
+		Check.Equal("Booking Details amount is 2100", 2100m, details.TotalAmount ?? -1m);
 
 		// A booking saved before the rename (old internal value) shows the new wording, with its bill and invoice intact.
 		fx.Db.GuestHouseBookings.Add(new GuestHouseBooking
@@ -883,9 +886,12 @@ internal static class GuestHouseSingleRoomBookingTests
 			Check.Equal($"{file}: no user-facing 'Complimentary' text", 0, shown.Count);
 		}
 		var payment = File.ReadAllText(Path.Combine(pages, "Payment.razor"));
+		var preview = File.ReadAllText(Path.Combine(pages, "BookingPreview.razor"));
 		Check.That("the Payment page shows the Employee Stay label, summary pill and confirmation", payment.Contains(">Employee Stay</div>") && payment.Contains(">Employee Stay</h3>") && payment.Contains(">Employee Stay</span>") && payment.Contains("Employee Stay booking - payment can be made after your stay."));
+		Check.That("both employee booking screens show the actual total", preview.Contains("@_money(BookingState.Total)") && payment.Contains("@_money(BookingState.Total)"));
+		Check.That("the Payment page submits PayAfterStay for employees", payment.Contains("IsEmployeeStay || IsPayAfterStay ? 4 : 0"));
 		Check.That("no 'free' / 'no payment required' wording on the employee booking screens",
-			!System.Text.RegularExpressions.Regex.IsMatch(payment + File.ReadAllText(Path.Combine(pages, "BookingPreview.razor")),
+			!System.Text.RegularExpressions.Regex.IsMatch(payment + preview,
 				"(?i)(free of charge|no payment (is )?required|Free booking for|\\(Employee Stay\\))"));
 	}
 

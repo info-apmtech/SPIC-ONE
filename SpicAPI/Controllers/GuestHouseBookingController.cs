@@ -574,11 +574,11 @@ namespace SpicAPI.Controllers
             if (string.IsNullOrWhiteSpace(request.PhoneNumber))
                 return BadRequest(new { Success = false, Message = "Phone Number is required." });
 
-            // Employee ID / Dealer Code: for a Dealer and for the Complimentary employee roles the signed-in
+            // Employee ID / Dealer Code: for a Dealer and for the employee roles the signed-in
             // user's OWN code must still exist in the masters (otherwise the booking is refused, as before).
             // The Guest Details page pre-fills that code and lets the booker edit it for THIS booking's guest
             // only, so the guest row stores the submitted value (falling back to the own code when blank).
-            // It is a guest detail only: identity, ownership (CreatedBy), free-booking eligibility and
+            // It is a guest detail only: identity, ownership (CreatedBy), employee eligibility and
             // authorization all come from the authenticated user, never from this value, and the invoice
             // never resolves a Dealer-master GSTIN from an edited code (GuestHouseBillPdfHelper).
             var booker = await GuestHouseBookerIdentity.ResolveAsync(_db, User);
@@ -596,38 +596,30 @@ namespace SpicAPI.Controllers
             var tax = Math.Round(subtotal * 0.05m, 2, MidpointRounding.AwayFromZero);
             var total = subtotal + tax;
 
-            // Employee free booking: decided ONLY from the authenticated user's AppRole claim
-            // (signed JWT) - never from anything the client sends. Anonymous / no-role users
-            // and the paid roles (Admin, Dealer, SuperAdmin, Farmer) fall through unchanged.
-            // A free booking is stored as a ₹0 Confirmed + Paid booking so check-in, check-out,
-            // billing, invoice and cancellation keep working without special cases.
-            var isFreeBooking = User.Identity?.IsAuthenticated == true
+            // Employee bookings are decided ONLY from the authenticated user's AppRole claim
+            // (signed JWT) - never from anything the client sends. Employees are priced exactly
+            // like Dealers and book as Pay After Stay; anonymous / no-role users and the paid
+            // roles (Admin, Dealer, SuperAdmin, Farmer) keep the requested method.
+            var isEmployeePayAfterStay = User.Identity?.IsAuthenticated == true
                 && Enum.TryParse<AppRole>(User.FindFirstValue(ClaimTypes.Role), out var actorRole)
-                && GuestHouseBookingPolicy.IsEmployeeFreeBooking(actorRole);
-            if (isFreeBooking)
+                && GuestHouseBookingPolicy.IsEmployeePayAfterStayBooking(actorRole);
+
+            if (request.PaymentMethod == GuestHousePaymentMethod.Complimentary)
             {
-                roomPrice = 0m;
-                extraCotPrice = 0m;
-                subtotal = 0m;
-                tax = 0m;
-                total = 0m;
-            }
-            else if (request.PaymentMethod == GuestHousePaymentMethod.Complimentary)
-            {
-                // Complimentary is only ever assigned server-side - a client cannot request it.
+                // Complimentary is only ever assigned to historical bookings - a client cannot request it.
                 return BadRequest(new { Success = false, Message = "Invalid payment method." });
             }
 
             // Payment method & status.
-            var paymentMethod = isFreeBooking ? GuestHousePaymentMethod.Complimentary : request.PaymentMethod;
+            var paymentMethod = isEmployeePayAfterStay ? GuestHousePaymentMethod.PayAfterStay : request.PaymentMethod;
             var isPayAfterStay = paymentMethod == GuestHousePaymentMethod.PayAfterStay;
             // PayAfterStay is confirmed immediately (settled later at the Front Office).
             // Every online method is PendingPayment until Razorpay verification succeeds
             // (see POST bookings/{id}/payment/verify) - the room itself is already held
             // from this point on, since GetCommittedRoomsByRoomAsync counts every status
             // except Cancelled/Completed, so this does not change availability at all.
-            var bookingStatus = isFreeBooking || isPayAfterStay ? GuestHouseBookingStatus.Confirmed : GuestHouseBookingStatus.PendingPayment;
-            var paymentStatus = isFreeBooking ? GuestHousePaymentStatus.Paid : GuestHousePaymentStatus.Pending;
+            var bookingStatus = isPayAfterStay ? GuestHouseBookingStatus.Confirmed : GuestHouseBookingStatus.PendingPayment;
+            var paymentStatus = GuestHousePaymentStatus.Pending;
 
             // Duplicate-submit guard (double click / network retry): an identical booking by the same
             // user - same room, dates, guest, payment method - created moments ago is returned as-is
@@ -668,7 +660,7 @@ namespace SpicAPI.Controllers
                     PaymentMethod = paymentMethod,
                     PaymentStatus = recentDuplicate.PaymentStatus,
                     BookingStatus = recentDuplicate.BookingStatus,
-                    IsFreeBooking = isFreeBooking
+                    IsFreeBooking = false
                 });
             }
 
@@ -791,10 +783,9 @@ namespace SpicAPI.Controllers
                         // No payment has happened yet for ANY method at this point (PayAfterStay
                         // is settled later at the Front Office; online payment is settled by
                         // POST bookings/{id}/payment/verify). PaymentDate is only ever set when
-                        // a payment actually completes. A free employee booking is settled
-                        // (₹0) right here, so it gets a PaymentDate and a clear marker.
-                        PaymentDate = isFreeBooking ? DateTime.Now : null,
-                        TransactionId = isFreeBooking ? "EMPLOYEE-FREE" : null,
+                        // a payment actually completes.
+                        PaymentDate = null,
+                        TransactionId = null,
                         CreatedAt = DateTime.Now,
                         UpdatedAt = DateTime.Now
                     }
@@ -850,7 +841,7 @@ namespace SpicAPI.Controllers
                 PaymentMethod = paymentMethod,
                 PaymentStatus = paymentStatus,
                 BookingStatus = bookingStatus,
-                IsFreeBooking = isFreeBooking,
+                IsFreeBooking = false,
                 DocumentWarning = documentWarning
             });
         }
