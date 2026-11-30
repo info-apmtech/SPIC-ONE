@@ -1,4 +1,4 @@
-﻿using SPIC.Core.Entities;
+using SPIC.Core.Entities;
 
 namespace SPIC.MauiBlazorApp.Shared.Services;
 
@@ -432,6 +432,7 @@ public static class ShellNavigation
         new("GpsSettings", "GPS Settings", "bi-sliders", "/GpsSettings", nameof(PagePermission.GpsSettings)) { Group = GroupSettings, MoreOnly = true },
         new("ExpenseInformation", "ExpenseInfo Master", "bi-cash-coin", "/ExpenseInformation", nameof(PagePermission.ExpenseInformation)) { Group = GroupSettings, MoreOnly = true },
         new("CSRExceedingDaySetting", "CSR ExceedingDay Setting", "bi-calendar2-range", "/CSRExceedingDaySetting", nameof(PagePermission.CSRExceedingDaySetting)) { Group = GroupSettings, MoreOnly = true },
+        new("UnavailabilityReasonMaster", "Unavailability Reason Master", "bi-calendar-x", "/UnavailabilityReasonMaster", nameof(PagePermission.UnavailabilityReasonMaster)) { Group = GroupSettings, MoreOnly = true },
         // ---- Contact ----
         new("ContactUs", "Contact Us", "bi-headset", "/ContactUs", nameof(PagePermission.ContactUs)),
 

@@ -91,6 +91,18 @@
                         <div class="ta-status-icon"><i class="bi bi-check-circle"></i></div>
                         <div class="ta-status-title">Allocation Approved</div>
                         <div class="ta-status-summary">@planningSummary</div>
+                        @if (planningAllocation?.UnavailableDays is { Count: > 0 } approvedUnavail)
+                        {
+                            <div class="ta-unavail-summary-list">
+                                @foreach (var u in approvedUnavail)
+                                {
+                                    <div class="ta-unavail-summary-item">
+                                        <i class="bi bi-check-square-fill"></i>
+                                        <span><b>@DayLabel(u.Day)</b> — Not Available &middot; Reason: @u.ReasonName</span>
+                                    </div>
+                                }
+                            </div>
+                        }
                         @if (_weekOffset == 0)
                         {
                             <button type="button" class="ta-btn ta-btn-next mt-3" @onclick="() => currentTab = TaTab.Today">
@@ -105,6 +117,18 @@
                         <div class="ta-status-icon"><i class="bi bi-clock-history"></i></div>
                         <div class="ta-status-title">Allocation submitted &mdash; awaiting MDO approval</div>
                         <div class="ta-status-summary">@planningSummary</div>
+                        @if (planningAllocation?.UnavailableDays is { Count: > 0 } pendingUnavail)
+                        {
+                            <div class="ta-unavail-summary-list">
+                                @foreach (var u in pendingUnavail)
+                                {
+                                    <div class="ta-unavail-summary-item">
+                                        <i class="bi bi-check-square-fill"></i>
+                                        <span><b>@DayLabel(u.Day)</b> — Not Available &middot; Reason: @u.ReasonName</span>
+                                    </div>
+                                }
+                            </div>
+                        }
                     </div>
                 }
             }
@@ -135,24 +159,65 @@
                             <div class="ta-step-panel">
                                 <p class="ta-step-instruction">Step 1 of 5 &mdash; plan which dealers you'll visit on each day of the week.</p>
 
-                                <div class="ta-day-tabs" role="tablist" data-help="ff-days">
-                                    @foreach (var day in WeekDays)
-                                    {
-                                        var count = selectionsByDay[day].Count;
-                                        <button type="button"
-                                                class="ta-day-tab @(selectedDay == day ? "active" : "")"
-                                                role="tab"
-                                                aria-selected="@(selectedDay == day ? "true" : "false")"
-                                                @onclick="() => selectedDay = day">
-                                            @DayLabel(day)
-                                            @if (count > 0)
-                                            {
-                                                <span class="ta-day-tab-count">@count</span>
-                                            }
-                                        </button>
-                                    }
+                                <div class="ta-day-bar">
+                                    <div class="ta-day-tabs" role="tablist" data-help="ff-days">
+                                        @foreach (var day in WeekDays)
+                                        {
+                                            var count = selectionsByDay[day].Count;
+                                            var isDayUnavail = unavailableByDay[day];
+                                            <button type="button"
+                                                    class="ta-day-tab @(selectedDay == day ? "active" : "") @(isDayUnavail ? "is-unavailable" : "")"
+                                                    role="tab"
+                                                    aria-selected="@(selectedDay == day ? "true" : "false")"
+                                                    @onclick="() => selectedDay = day">
+                                                @DayLabel(day)
+                                                @if (isDayUnavail)
+                                                {
+                                                    <span class="ta-day-tab-unavail" title="Not Available">N/A</span>
+                                                }
+                                                else if (count > 0)
+                                                {
+                                                    <span class="ta-day-tab-count">@count</span>
+                                                }
+                                            </button>
+                                        }
+                                    </div>
+
+                                    <label class="ta-unavail-check" for="ta-day-not-avail">
+                                        <input id="ta-day-not-avail"
+                                               type="checkbox"
+                                               checked="@unavailableByDay[selectedDay]"
+                                               @onchange="OnNotAvailableChangedAsync" />
+                                        <span>Not Available</span>
+                                    </label>
                                 </div>
 
+                                @if (unavailableByDay[selectedDay])
+                                {
+                                    <div class="ta-unavail-panel">
+                                        <div class="ta-unavail-field">
+                                            <label class="ta-target-label" for="ta-unavail-reason">
+                                                Reason for Unavailability <span class="text-danger">*</span>
+                                            </label>
+                                            <select id="ta-unavail-reason"
+                                                    class="ta-unavail-select"
+                                                    value="@(unavailableReasonByDay[selectedDay]?.ToString() ?? "")"
+                                                    @onchange="OnUnavailableReasonChanged">
+                                                <option value="">Select Reason for Unavailability</option>
+                                                @foreach (var r in _unavailabilityReasons)
+                                                {
+                                                    <option value="@r.Id">@r.ReasonName</option>
+                                                }
+                                            </select>
+                                        </div>
+                                        <div class="ta-unavail-note">
+                                            <i class="bi bi-info-circle"></i>
+                                            <span>Dealer allocation is not required for this date.</span>
+                                        </div>
+                                    </div>
+                                }
+                                else
+                                {
                                 <div class="ta-step-toolbar" data-help="ff-filters">
                                     <div class="ta-search-box">
                                         <i class="bi bi-search"></i>
@@ -242,23 +307,32 @@
                                             </div>
                                         }
 
-                                        @if (!FilteredDealers.Any())
+                                            @if (!FilteredDealers.Any())
                                         {
                                             <EmptyState Icon="bi-search" Title="No dealers match your search" Compact="true" />
                                         }
                                     }
                                 </div>
+                                }
 
                                 <div class="ta-step-footer">
                                     <div class="ta-selected-summary">
-                                        @{ var selectedForDay = SelectedDealersFor(selectedDay).ToList(); }
-                                        @if (selectedForDay.Any())
+                                        @if (unavailableByDay[selectedDay])
                                         {
-                                            @($"{DayLabel(selectedDay)}: ") @string.Join("  ·  ", selectedForDay.Select(d => $"{d.Name} - dealer Code : {d.DealerCode}"))
+                                            var rName = SelectedReasonName(selectedDay);
+                                            <span>@($"{DayLabel(selectedDay)}: Not Available") @(string.IsNullOrWhiteSpace(rName) ? "(select a reason)" : $"— Reason: {rName}")</span>
                                         }
                                         else
                                         {
-                                            <span>Select at least one dealer for @DayLabel(selectedDay), or switch tabs to plan another day.</span>
+                                            var selectedForDay = SelectedDealersFor(selectedDay).ToList();
+                                            @if (selectedForDay.Any())
+                                            {
+                                                @($"{DayLabel(selectedDay)}: ") @string.Join("  ·  ", selectedForDay.Select(d => $"{d.Name} - dealer Code : {d.DealerCode}"))
+                                            }
+                                            else
+                                            {
+                                                <span>Select at least one dealer for @DayLabel(selectedDay), or switch tabs to plan another day.</span>
+                                            }
                                         }
                                     </div>
                                     <button type="button" class="ta-btn ta-btn-next" data-help="ff-next" @onclick="() => GoToStep(2)">
@@ -1641,6 +1715,7 @@
         await Task.WhenAll(
             LoadDealersAsync(),
             LoadProgramsAsync(),
+            LoadUnavailabilityReasonsAsync(),
             LookupCache.EnsureLoadedAsync(),
             CheckExistingAllocationAsync(),
             CheckPlanningAllocationAsync(),
@@ -2618,6 +2693,11 @@
         currentStep = 1;
         selectedDay = SelectedWeekStart.DayOfWeek;
         foreach (var set in selectionsByDay.Values) set.Clear();
+        foreach (var day in WeekDays)
+        {
+            unavailableByDay[day] = false;
+            unavailableReasonByDay[day] = null;
+        }
         spcmTarget = "";
         soilTarget = "";
         ureaTarget = "";
@@ -2649,6 +2729,21 @@
             planningAllocation = existing;
             planningSummary = BuildSubmittedSummary(existing);
             isPlanningSubmitted = true;
+
+            foreach (var day in WeekDays)
+            {
+                unavailableByDay[day] = false;
+                unavailableReasonByDay[day] = null;
+            }
+            foreach (var u in existing.UnavailableDays)
+            {
+                unavailableByDay[u.Day] = true;
+                unavailableReasonByDay[u.Day] = u.ReasonId;
+                if (!string.IsNullOrWhiteSpace(u.ReasonName) && _unavailabilityReasons.All(r => r.Id != u.ReasonId))
+                {
+                    _unavailabilityReasons.Add(new UnavailabilityReasonOption { Id = u.ReasonId, ReasonName = u.ReasonName });
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -2854,6 +2949,7 @@
     private void GoToStep(int step)
     {
         if (step < 1 || step > Steps.Count) return;
+        if (currentStep == 1 && step > 1 && !ValidateUnavailableDays()) return;
         currentStep = step;
     }
 
@@ -2867,6 +2963,7 @@
     private async Task SubmitAllocationAsync()
     {
         if (isSubmittingAllocation) return;
+        if (!ValidateUnavailableDays()) return;
         isSubmittingAllocation = true;
 
         try
@@ -2874,7 +2971,18 @@
             var dto = new JmdoTaskAllocationCreateDto
             {
                 DealerAssignments = selectionsByDay
+                    .Where(kvp => !unavailableByDay[kvp.Key])
                     .SelectMany(kvp => kvp.Value.Select(dealerId => new JmdoDealerDayAssignmentDto { DealerId = dealerId, Day = kvp.Key }))
+                    .ToList(),
+                UnavailableDays = unavailableByDay
+                    .Where(kvp => kvp.Value && unavailableReasonByDay[kvp.Key].HasValue)
+                    .Select(kvp => new JmdoUnavailableDayDto
+                    {
+                        Day = kvp.Key,
+                        ReasonId = unavailableReasonByDay[kvp.Key]!.Value,
+                        ReasonName = SelectedReasonName(kvp.Key),
+                        Date = GetDateForDay(kvp.Key)
+                    })
                     .ToList(),
                 SpcmTarget = ParseTargetOrNull(spcmTarget),
                 SoilSampleTarget = ParseTargetOrNull(soilTarget),
@@ -3010,6 +3118,88 @@
     // more than one day, and switching tabs must not lose another day's picks.
     private readonly Dictionary<DayOfWeek, HashSet<int>> selectionsByDay =
         WeekDays.ToDictionary(d => d, _ => new HashSet<int>());
+
+    private readonly Dictionary<DayOfWeek, bool> unavailableByDay =
+        WeekDays.ToDictionary(d => d, _ => false);
+
+    private readonly Dictionary<DayOfWeek, int?> unavailableReasonByDay =
+        WeekDays.ToDictionary(d => d, _ => (int?)null);
+
+    private sealed class UnavailabilityReasonOption
+    {
+        public int Id { get; set; }
+        public string ReasonName { get; set; } = "";
+    }
+
+    private List<UnavailabilityReasonOption> _unavailabilityReasons = new();
+
+    private async Task LoadUnavailabilityReasonsAsync()
+    {
+        try
+        {
+            _unavailabilityReasons = await Http.GetFromJsonAsync<List<UnavailabilityReasonOption>>("api/UnavailabilityReason/active") ?? new();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Unavailability reasons load failed: {ex.Message}");
+        }
+    }
+
+    private string? SelectedReasonName(DayOfWeek day)
+    {
+        if (!unavailableReasonByDay.TryGetValue(day, out var id) || !id.HasValue) return null;
+        return _unavailabilityReasons.FirstOrDefault(r => r.Id == id.Value)?.ReasonName
+            ?? planningAllocation?.UnavailableDays.FirstOrDefault(u => u.Day == day)?.ReasonName;
+    }
+
+    private bool ValidateUnavailableDays()
+    {
+        foreach (var day in WeekDays)
+        {
+            if (unavailableByDay[day] && (!unavailableReasonByDay[day].HasValue || unavailableReasonByDay[day]!.Value <= 0))
+            {
+                selectedDay = day;
+                currentStep = 1;
+                Toast.Error($"Select a Reason for Unavailability for {DayLabel(day)}.");
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private async Task OnNotAvailableChangedAsync(ChangeEventArgs e)
+    {
+        var isChecked = e.Value is bool b && b;
+        if (isChecked)
+        {
+            var existingCount = selectionsByDay[selectedDay].Count;
+            if (existingCount > 0)
+            {
+                var confirmed = await Toast.ConfirmAsync(
+                    "Mark Day as Not Available",
+                    $"You have already selected {existingCount} dealer(s) for {DayLabel(selectedDay)}. Marking this date as Not Available will remove those dealer selections. Continue?",
+                    "Mark Not Available");
+                if (!confirmed)
+                {
+                    unavailableByDay[selectedDay] = false;
+                    StateHasChanged();
+                    return;
+                }
+                selectionsByDay[selectedDay].Clear();
+            }
+            unavailableByDay[selectedDay] = true;
+        }
+        else
+        {
+            unavailableByDay[selectedDay] = false;
+            unavailableReasonByDay[selectedDay] = null;
+        }
+    }
+
+    private void OnUnavailableReasonChanged(ChangeEventArgs e)
+    {
+        unavailableReasonByDay[selectedDay] = int.TryParse(e.Value?.ToString(), out var id) && id > 0 ? id : null;
+    }
 
     private string dealerSearch = "";
     private bool isLoadingDealers = true;

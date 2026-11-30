@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
@@ -148,7 +148,8 @@ namespace SPIC.Core.Entities
         ProductRateApprovals, FarmProductMaster, SalesTracking, InventorySummary, IncomeSummary, ExpenseSummary,
         // Help Desk (2026-11-16): native speakers who check machine-translated guides at /Help/Review.
         // Appended at the END.
-        HelpTranslationReview
+        HelpTranslationReview,
+        UnavailabilityReasonMaster
     }
 }
                                                                                                                                                                                                                                                                                                                                                                                                                             

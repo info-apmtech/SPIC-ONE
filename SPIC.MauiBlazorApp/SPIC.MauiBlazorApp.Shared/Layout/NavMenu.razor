@@ -1,4 +1,4 @@
-﻿@inject NavigationManager NavManager
+@inject NavigationManager NavManager
 @inject IJSRuntime JSRuntime
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState loginState
 @inject SPIC.MauiBlazorApp.Shared.Services.AppSearchState SearchState
@@ -982,6 +982,15 @@
                             </NavLink>
                         </li>
                     }
+                    @if (loginState.CanSeeMenu(PagePermission.UnavailabilityReasonMaster))
+                    {
+                        <li class="submenu-item">
+                            <NavLink href="/UnavailabilityReasonMaster" class="@SubmenuLinkClass("Unavailability Reason Master")" Match="NavLinkMatch.All">
+                                <i class="bi bi-calendar-x SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                                Unavailability Reason Master
+                            </NavLink>
+                        </li>
+                    }
                 </ul>
             }
         </div>
@@ -1566,7 +1575,8 @@
         || loginState.CanSeeMenu(PagePermission.PlantDealerNatureMaster)
         || loginState.CanSeeMenu(PagePermission.ExpenseInformation)
         || loginState.CanSeeMenu(PagePermission.CSRExceedingDaySetting)
-        || loginState.CanSeeMenu(PagePermission.GpsSettings);
+        || loginState.CanSeeMenu(PagePermission.GpsSettings)
+        || loginState.CanSeeMenu(PagePermission.UnavailabilityReasonMaster);
 
 
     private bool AnySettingsItemMatches =>

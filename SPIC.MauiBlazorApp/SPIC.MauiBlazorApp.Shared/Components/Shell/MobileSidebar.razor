@@ -1074,6 +1074,7 @@
                                         || LoginState.CanSeeMenu(PagePermission.ExpenseInformation)
                                         || LoginState.CanSeeMenu(PagePermission.CSRExceedingDaySetting)
                                         || LoginState.CanSeeMenu(PagePermission.GpsSettings)
+                                        || LoginState.CanSeeMenu(PagePermission.UnavailabilityReasonMaster)
 
                                     )
             {
@@ -1279,6 +1280,22 @@
 
                                         <i class="bi bi-calendar2-range SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
                                         CSR ExceedingDay Setting
+
+                                    </NavLink>
+
+                                </li>
+                            }
+
+                            @if (LoginState.CanSeeMenu(PagePermission.UnavailabilityReasonMaster))
+                            {
+                                <li class="submenu-item">
+
+                                    <NavLink href="/UnavailabilityReasonMaster"
+                                             class="submenu-link"
+                                             Match="NavLinkMatch.All">
+
+                                        <i class="bi bi-calendar-x SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                                        Unavailability Reason Master
 
                                     </NavLink>
 
@@ -2335,6 +2352,7 @@
             || uri == "plantdealernaturemaster"
             || uri == "expenseinformation"
             || uri == "csrexceedingdaysetting"
+            || uri == "unavailabilityreasonmaster"
             || uri == "gpssettings"
             || uri.StartsWith("gpssettings?");
     }
