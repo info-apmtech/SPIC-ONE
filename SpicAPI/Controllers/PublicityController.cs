@@ -1249,6 +1249,11 @@ namespace SpicAPI.Controllers
         public async Task<IActionResult> CreateDispatch(int id, [FromBody] PubDispatchCreateDto dto)
         {
             if (!await IsDispatcherAsync()) return Forbid();
+            await using var ownTx = _db.Database.CurrentTransaction is null
+                ? await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable)
+                : null;
+            try
+            {
             var r = await LoadAsync(id, tracking: true);
             if (r is null) return NotFound(new { Success = false, Message = "Request not found." });
             var name = await MyNameAsync();
@@ -1264,121 +1269,181 @@ namespace SpicAPI.Controllers
 
             if (dto.Kind == PublicityDispatchKind.Transfer)
             {
-                if (dto.Quantity <= 0) return BadRequest(new { Success = false, Message = "Enter the dispatch quantity." });
-                // ExceptionResolved = this request's own shortage/damage is already fully resolved but
-                // it still has unresolved excess stock to give away (see RecomputeAsync) - a transfer OUT
-                // of that excess must still be creatable, even though the request itself now reads as
-                // effectively complete everywhere else.
-                if (r.Status is not (PublicityStatus.ExceptionRaised or PublicityStatus.ExceptionResolved))
+                if (dto.Quantity <= 0 && (dto.Items == null || dto.Items.Count == 0))
+                    return BadRequest(new { Success = false, Message = "Enter the dispatch quantity." });
+                // Allow transfers while exception is raised, resolved (excess-only), or while parallel
+                // transfer/re-initiation dispatches are already in progress.
+                if (r.Status is not (PublicityStatus.ExceptionRaised or PublicityStatus.ExceptionResolved
+                    or PublicityStatus.TransferInProgress or PublicityStatus.ReInitiationInProgress
+                    or PublicityStatus.AcknowledgementPending))
                     return BadRequest(new { Success = false, Message = "A stock transfer resolves a raised exception only." });
                 var source = dto.SourceRequestId is > 0 ? await LoadAsync(dto.SourceRequestId.Value, tracking: true) : null;
-                if (source is null || source.Id == r.Id) return BadRequest(new { Success = false, Message = "Select the source request that holds excess stock." });
+                if (source is null || source.Id == r.Id)
+                    return BadRequest(new { Success = false, Message = "Select the source request that holds excess stock." });
 
-                // Specific Product, multi-item request: a transfer must resolve exactly one of the
-                // destination's own products - never a mix - so it validates against that product's
-                // own outstanding requirement, and against the source's own excess for that same
-                // product (never a different one), per ProductExcessAsync above.
-                PublicityRequestItem? destItem = null;
-                if (r.Items.Count > 1)
+                // Anti-duplicate protection: check if identical transfer request was already created within last 20 seconds
+                var recentTransfer = await _db.PublicityDispatches.AsNoTracking()
+                    .Where(x => x.RequestId == r.Id && x.Kind == PublicityDispatchKind.Transfer
+                                && x.SourceRequestId == source.Id && x.CreatedByUserId == Uid()
+                                && x.CreatedAt >= DateTime.UtcNow.AddSeconds(-20))
+                    .OrderByDescending(x => x.Id)
+                    .FirstOrDefaultAsync();
+                if (recentTransfer != null && (dto.Quantity == 0 || dto.Quantity == recentTransfer.Quantity))
                 {
-                    if (dto.RequestItemId is not > 0) return BadRequest(new { Success = false, Message = "Select the product this transfer is for." });
-                    destItem = r.Items.FirstOrDefault(i => i.Id == dto.RequestItemId);
-                    if (destItem is null) return BadRequest(new { Success = false, Message = "Invalid product for this request." });
-
-                    var ackIds = await _db.PublicityDispatches.AsNoTracking()
-                        .Where(x => x.RequestId == r.Id && x.Acknowledgement != null && !x.Acknowledgement.IsDraft)
-                        .Select(x => x.Id).ToListAsync();
-                    var itemRows = await _db.PublicityDispatchItems.AsNoTracking()
-                        .Where(x => ackIds.Contains(x.DispatchId) && x.RequestItemId == destItem.Id)
-                        .ToListAsync();
-                    var received = itemRows.Sum(x => x.ReceivedQty);
-                    var damaged = itemRows.Sum(x => x.DamagedQty);
-                    var deficit = Math.Max(0, destItem.Quantity - (received - damaged));
-
-                    var activeReplacementIds = await _db.PublicityDispatches.AsNoTracking()
-                        .Where(x => x.RequestId == r.Id && x.Kind != PublicityDispatchKind.Original && (x.Acknowledgement == null || x.Acknowledgement.IsDraft))
-                        .Select(x => x.Id).ToListAsync();
-                    var activeCovered = await _db.PublicityDispatchItems.AsNoTracking()
-                        .Where(x => activeReplacementIds.Contains(x.DispatchId) && x.RequestItemId == destItem.Id)
-                        .SumAsync(x => (int?)x.DispatchedQty) ?? 0;
-                    var itemOutstanding = Math.Max(0, deficit - activeCovered);
-                    if (dto.Quantity > itemOutstanding)
-                        return BadRequest(new { Success = false, Message = $"Transfer quantity cannot exceed the remaining requirement for this product ({itemOutstanding} Nos)." });
+                    return Ok(new { recentTransfer.Id, recentTransfer.DispatchNo });
                 }
 
-                int remaining;
-                if (destItem != null)
+                var itemsToCreate = new List<(PublicityRequestItem? DestItem, int ProductId, int Qty)>();
+                if (dto.Items is { Count: > 0 })
                 {
-                    (_, remaining) = await ProductExcessAsync(source, destItem.ProductId);
+                    foreach (var it in dto.Items)
+                    {
+                        if (it.DispatchQty <= 0)
+                            return BadRequest(new { Success = false, Message = "Transfer quantity must be greater than zero." });
+
+                        PublicityRequestItem? destItem = null;
+                        int pid;
+                        if (r.Items.Count > 0)
+                        {
+                            destItem = r.Items.FirstOrDefault(i => (it.RequestItemId > 0 && i.Id == it.RequestItemId) || i.ProductId == it.ProductId);
+                            if (destItem is null)
+                                return BadRequest(new { Success = false, Message = $"Invalid product for this request (ProductId {it.ProductId})." });
+                            pid = destItem.ProductId;
+                        }
+                        else
+                        {
+                            pid = it.ProductId > 0 ? it.ProductId : r.ProductId;
+                        }
+
+                        // Revalidate destination remaining requirement
+                        if (destItem != null)
+                        {
+                            var ackIds = await _db.PublicityDispatches.AsNoTracking()
+                                .Where(x => x.RequestId == r.Id && x.Acknowledgement != null && !x.Acknowledgement.IsDraft)
+                                .Select(x => x.Id).ToListAsync();
+                            var itemRows = await _db.PublicityDispatchItems.AsNoTracking()
+                                .Where(x => ackIds.Contains(x.DispatchId) && x.RequestItemId == destItem.Id)
+                                .ToListAsync();
+                            var received = itemRows.Sum(x => x.ReceivedQty);
+                            var damaged = itemRows.Sum(x => x.DamagedQty);
+                            var deficit = Math.Max(0, destItem.Quantity - (received - damaged));
+
+                            var activeReplacementIds = await _db.PublicityDispatches.AsNoTracking()
+                                .Where(x => x.RequestId == r.Id && x.Kind != PublicityDispatchKind.Original && (x.Acknowledgement == null || x.Acknowledgement.IsDraft))
+                                .Select(x => x.Id).ToListAsync();
+                            var activeCovered = await _db.PublicityDispatchItems.AsNoTracking()
+                                .Where(x => activeReplacementIds.Contains(x.DispatchId) && x.RequestItemId == destItem.Id)
+                                .SumAsync(x => (int?)x.DispatchedQty) ?? 0;
+                            var itemOutstanding = Math.Max(0, deficit - activeCovered);
+                            if (it.DispatchQty > itemOutstanding)
+                                return BadRequest(new { Success = false, Message = $"Transfer quantity for Product #{pid} ({it.DispatchQty} Nos) cannot exceed the remaining requirement ({itemOutstanding} Nos)." });
+                        }
+
+                        // Revalidate source available excess
+                        var (_, remaining) = await ProductExcessAsync(source, pid);
+                        if (it.DispatchQty > remaining)
+                            return BadRequest(new { Success = false, Message = $"Only {remaining} Nos of excess remain for Product #{pid} at source HQ." });
+
+                        itemsToCreate.Add((destItem, pid, it.DispatchQty));
+                    }
                 }
                 else
                 {
-                    var ss = await SummaryAsync(source);
-                    remaining = ss.Excess - ss.TransferredOut;
+                    // Existing single-item fallback
+                    PublicityRequestItem? destItem = null;
+                    if (r.Items.Count > 1)
+                    {
+                        if (dto.RequestItemId is not > 0) return BadRequest(new { Success = false, Message = "Select the product this transfer is for." });
+                        destItem = r.Items.FirstOrDefault(i => i.Id == dto.RequestItemId);
+                        if (destItem is null) return BadRequest(new { Success = false, Message = "Invalid product for this request." });
+
+                        var ackIds = await _db.PublicityDispatches.AsNoTracking()
+                            .Where(x => x.RequestId == r.Id && x.Acknowledgement != null && !x.Acknowledgement.IsDraft)
+                            .Select(x => x.Id).ToListAsync();
+                        var itemRows = await _db.PublicityDispatchItems.AsNoTracking()
+                            .Where(x => ackIds.Contains(x.DispatchId) && x.RequestItemId == destItem.Id)
+                            .ToListAsync();
+                        var received = itemRows.Sum(x => x.ReceivedQty);
+                        var damaged = itemRows.Sum(x => x.DamagedQty);
+                        var deficit = Math.Max(0, destItem.Quantity - (received - damaged));
+
+                        var activeReplacementIds = await _db.PublicityDispatches.AsNoTracking()
+                            .Where(x => x.RequestId == r.Id && x.Kind != PublicityDispatchKind.Original && (x.Acknowledgement == null || x.Acknowledgement.IsDraft))
+                            .Select(x => x.Id).ToListAsync();
+                        var activeCovered = await _db.PublicityDispatchItems.AsNoTracking()
+                            .Where(x => activeReplacementIds.Contains(x.DispatchId) && x.RequestItemId == destItem.Id)
+                            .SumAsync(x => (int?)x.DispatchedQty) ?? 0;
+                        var itemOutstanding = Math.Max(0, deficit - activeCovered);
+                        if (dto.Quantity > itemOutstanding)
+                            return BadRequest(new { Success = false, Message = $"Transfer quantity cannot exceed the remaining requirement for this product ({itemOutstanding} Nos)." });
+                    }
+
+                    int remaining;
+                    if (destItem != null)
+                    {
+                        (_, remaining) = await ProductExcessAsync(source, destItem.ProductId);
+                    }
+                    else
+                    {
+                        var destSummary = await SummaryAsync(r);
+                        var destActiveReplacement = await _db.PublicityDispatches.AsNoTracking()
+                            .Where(x => x.RequestId == r.Id && x.Kind != PublicityDispatchKind.Original && (x.Acknowledgement == null || x.Acknowledgement.IsDraft))
+                            .SumAsync(x => (int?)x.Quantity) ?? 0;
+                        var destUnallocated = Math.Max(0, destSummary.Outstanding - destActiveReplacement);
+                        if (dto.Quantity > destUnallocated)
+                            return BadRequest(new { Success = false, Message = $"Transfer quantity ({dto.Quantity} Nos) cannot exceed the remaining requirement ({destUnallocated} Nos)." });
+
+                        var ss = await SummaryAsync(source);
+                        remaining = ss.Excess - ss.TransferredOut;
+                    }
+                    if (dto.Quantity > remaining) return BadRequest(new { Success = false, Message = $"Only {remaining} Nos of excess remain at the source HQ." });
+
+                    itemsToCreate.Add((destItem, destItem?.ProductId ?? r.ProductId, dto.Quantity));
                 }
-                if (dto.Quantity > remaining) return BadRequest(new { Success = false, Message = $"Only {remaining} Nos of excess remain at the source HQ." });
-                d.Quantity = dto.Quantity;
+
+                d.Quantity = itemsToCreate.Sum(x => x.Qty);
                 d.DispatchNo = await NextNoAsync("TRF");
                 d.Status = PublicityDispatchStatus.TransferRequested;
                 d.SourceHqId = source.HeadquarterId;
                 d.SourceRequestId = source.Id;
                 _db.PublicityDispatches.Add(d);
                 await _db.SaveChangesAsync();
-                if (destItem != null)
+
+                foreach (var (destItem, pid, qty) in itemsToCreate)
                 {
                     _db.PublicityDispatchItems.Add(new PublicityDispatchItem
                     {
-                        DispatchId = d.Id, RequestItemId = destItem.Id, ProductId = destItem.ProductId,
-                        DispatchedQty = dto.Quantity, ReceivedQty = 0, DamagedQty = 0
+                        DispatchId = d.Id,
+                        RequestItemId = destItem?.Id,
+                        ProductId = pid,
+                        DispatchedQty = qty,
+                        ReceivedQty = 0,
+                        DamagedQty = 0
                     });
-                    await _db.SaveChangesAsync();
                 }
-                else if (r.Items.Count == 1)
-                {
-                    _db.PublicityDispatchItems.Add(new PublicityDispatchItem
-                    {
-                        DispatchId = d.Id, RequestItemId = r.Items[0].Id, ProductId = r.Items[0].ProductId,
-                        DispatchedQty = dto.Quantity, ReceivedQty = 0, DamagedQty = 0
-                    });
-                    await _db.SaveChangesAsync();
-                }
-                else if (r.ProductId > 0)
-                {
-                    _db.PublicityDispatchItems.Add(new PublicityDispatchItem
-                    {
-                        DispatchId = d.Id, RequestItemId = null, ProductId = r.ProductId,
-                        DispatchedQty = dto.Quantity, ReceivedQty = 0, DamagedQty = 0
-                    });
-                    await _db.SaveChangesAsync();
-                }
+                await _db.SaveChangesAsync();
+
                 await AddEvent(r, PublicityStage.InterHqTransfer, "Transfer Requested", name, dto.Remarks, d.Id);
                 await AddEvent(source, PublicityStage.TransferCreation, "Transfer Order Received", name, $"{d.Quantity} Nos to {r.IndentNo}", d.Id);
                 var hqs = await NamesAsync(Array.Empty<int>(), Array.Empty<int>(), new[] { source.HeadquarterId, r.HeadquarterId });
                 var sourceHqName = hqs.Hqs.GetValueOrDefault(source.HeadquarterId, "Source HQ");
                 var destHqName = hqs.Hqs.GetValueOrDefault(r.HeadquarterId, "Destination HQ");
-                string transferredProdName;
-                if (destItem != null)
-                {
-                    transferredProdName = await _db.Products.AsNoTracking().Where(p => p.Id == destItem.ProductId).Select(p => p.Name).FirstOrDefaultAsync() ?? "the product";
-                }
-                else if (r.Items.Count == 1)
-                {
-                    transferredProdName = await _db.Products.AsNoTracking().Where(p => p.Id == r.Items[0].ProductId).Select(p => p.Name).FirstOrDefaultAsync() ?? "the product";
-                }
-                else if (r.ProductId > 0)
-                {
-                    transferredProdName = await _db.Products.AsNoTracking().Where(p => p.Id == r.ProductId).Select(p => p.Name).FirstOrDefaultAsync() ?? "the product";
-                }
-                else
-                {
-                    transferredProdName = (await ProductMaterialPartsAsync(r)).Product;
-                }
+
+                var pids = itemsToCreate.Select(x => x.ProductId).Distinct().ToList();
+                var pdict = await _db.Products.AsNoTracking().Where(p => pids.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Name);
+                var prodDesc = pids.Count == 1
+                    ? $"{pdict.GetValueOrDefault(pids[0], "Product")}"
+                    : string.Join(", ", itemsToCreate.Select(x => $"{pdict.GetValueOrDefault(x.ProductId, "Product")} ({x.Qty} Nos)"));
 
                 await NotifyAsync(PublicityNotificationType.StockTransfer, source, d.Id, source.CreatedByUserId, AppRole.RMD, source.HeadquarterId,
                     "Stock Transfer Order Received",
-                    $"Admin has requested you to transfer {d.Quantity} Nos of {transferredProdName} from {sourceHqName} to {destHqName} to resolve a shortage.",
+                    $"Admin has requested you to transfer {d.Quantity} Nos of {prodDesc} from {sourceHqName} to {destHqName} to resolve a shortage.",
                     $"Transfer ID: {d.DispatchNo} (From Request {source.IndentNo} to {r.IndentNo})");
                 await RecomputeAsync(source);
+                await RecomputeAsync(r);
+                await _db.SaveChangesAsync();
+                if (ownTx is not null) await ownTx.CommitAsync();
+                return Ok(new { d.Id, d.DispatchNo });
             }
             else
             {
@@ -1400,7 +1465,9 @@ namespace SpicAPI.Controllers
                 }
                 else
                 {
-                    if (r.Status != PublicityStatus.ExceptionRaised) return BadRequest(new { Success = false, Message = "Re-initiation resolves a raised exception only." });
+                    if (r.Status is not (PublicityStatus.ExceptionRaised or PublicityStatus.TransferInProgress
+                        or PublicityStatus.ReInitiationInProgress or PublicityStatus.AcknowledgementPending))
+                        return BadRequest(new { Success = false, Message = "Re-initiation resolves a raised exception only." });
                 }
 
                 if (string.IsNullOrWhiteSpace(dto.VendorName) || string.IsNullOrWhiteSpace(dto.Transporter) || dto.DispatchDate is null)
@@ -1491,7 +1558,14 @@ namespace SpicAPI.Controllers
                     }
                     else
                     {
-                        d.Quantity = (await SummaryAsync(r)).Outstanding;
+                        var summary = await SummaryAsync(r);
+                        var activeReplacementQty = await _db.PublicityDispatches.AsNoTracking()
+                            .Where(x => x.RequestId == r.Id && x.Kind != PublicityDispatchKind.Original && (x.Acknowledgement == null || x.Acknowledgement.IsDraft))
+                            .SumAsync(x => (int?)x.Quantity) ?? 0;
+                        var unallocated = Math.Max(0, summary.Outstanding - activeReplacementQty);
+                        if (dto.Quantity > unallocated)
+                            return BadRequest(new { Success = false, Message = $"Re-dispatch quantity ({dto.Quantity} Nos) cannot exceed unallocated replacement requirement ({unallocated} Nos)." });
+                        d.Quantity = dto.Quantity > 0 ? dto.Quantity : unallocated;
                     }
                 }
 
@@ -1539,7 +1613,55 @@ namespace SpicAPI.Controllers
 
             await RecomputeAsync(r);
             await _db.SaveChangesAsync();
+            if (ownTx is not null) await ownTx.CommitAsync();
             return Ok(new { d.Id, d.DispatchNo });
+            }
+            catch
+            {
+                if (ownTx is not null) await ownTx.RollbackAsync();
+                throw;
+            }
+        }
+
+        [HttpPost("requests/{id:int}/transfers/batch")]
+        public async Task<IActionResult> CreateTransfersBatch(int id, [FromBody] List<PubDispatchCreateDto> dtos)
+        {
+            if (!await IsDispatcherAsync()) return Forbid();
+            if (dtos == null || dtos.Count == 0) return BadRequest(new { Success = false, Message = "No transfer orders provided." });
+
+            await using var tx = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            try
+            {
+                var created = new List<object>();
+                string? firstDispatchNo = null;
+                int firstId = 0;
+                foreach (var dto in dtos)
+                {
+                    dto.Kind = PublicityDispatchKind.Transfer;
+                    var res = await CreateDispatch(id, dto);
+                    if (res is not OkObjectResult ok || ok.Value is null)
+                    {
+                        await tx.RollbackAsync();
+                        return res;
+                    }
+                    var val = ok.Value;
+                    var dispProp = val.GetType().GetProperty("DispatchNo")?.GetValue(val)?.ToString();
+                    var idProp = (int)(val.GetType().GetProperty("Id")?.GetValue(val) ?? 0);
+                    if (firstDispatchNo == null)
+                    {
+                        firstDispatchNo = dispProp;
+                        firstId = idProp;
+                    }
+                    created.Add(val);
+                }
+                await tx.CommitAsync();
+                return Ok(new { Success = true, Id = firstId, DispatchNo = firstDispatchNo, Dispatches = created });
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return StatusCode(500, new { Success = false, Message = "Failed to create transfer orders: " + ex.Message });
+            }
         }
 
         // ================================================================ delivery addresses (admin)
@@ -1986,8 +2108,11 @@ namespace SpicAPI.Controllers
                 ack.SubmittedAt = DateTime.UtcNow;
                 d.Status = PublicityDispatchStatus.Acknowledged;
                 d.DeliveredAt ??= DateTime.UtcNow;
-                var shortage = Math.Max(0, d.Quantity - ack.ReceivedQty);
-                var excess = Math.Max(0, ack.ReceivedQty - d.Quantity);
+                var currentItems = _db.PublicityDispatchItems.Local.Where(x => x.DispatchId == d.Id).ToList();
+                if (currentItems.Count == 0)
+                    currentItems = await _db.PublicityDispatchItems.Where(x => x.DispatchId == d.Id).ToListAsync();
+                var shortage = hasItems && currentItems.Count > 0 ? currentItems.Sum(i => Math.Max(0, i.DispatchedQty - i.ReceivedQty)) : Math.Max(0, d.Quantity - ack.ReceivedQty);
+                var excess = hasItems && currentItems.Count > 0 ? currentItems.Sum(i => Math.Max(0, i.ReceivedQty - i.DispatchedQty)) : Math.Max(0, ack.ReceivedQty - d.Quantity);
                 var type = ExceptionType(shortage, excess, ack.DamagedQty);
                 var name = await MyNameAsync();
                 await AddEvent(r, PublicityStage.Acknowledgement, type == "None" ? "Acknowledged" : "Exception Raised", name,
@@ -2363,6 +2488,9 @@ namespace SpicAPI.Controllers
                     var dispatchItems = await _db.PublicityDispatchItems.AsNoTracking().Where(x => x.DispatchId == d.Id).ToListAsync();
                     if (dispatchItems.Count > 0)
                     {
+                        dto.ShortageQty = dispatchItems.Sum(x => Math.Max(0, x.DispatchedQty - x.ReceivedQty));
+                        dto.ExcessQty = dispatchItems.Sum(x => Math.Max(0, x.ReceivedQty - x.DispatchedQty));
+                        dto.DamagedQty = dispatchItems.Sum(x => x.DamagedQty);
                         var pids = dispatchItems.Select(x => x.ProductId).Distinct().ToList();
                         var pnames = await _db.Products.AsNoTracking().Where(p => pids.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Name);
                         dto.Items = dispatchItems.Select(x => new PubDispatchItemDto
@@ -2529,24 +2657,14 @@ namespace SpicAPI.Controllers
                 Shortage = acks.Sum(d => Math.Max(0, d.Quantity - d.Acknowledgement!.ReceivedQty)),
                 TransferredOut = await _db.PublicityDispatches.Where(d => d.SourceRequestId == r.Id).SumAsync(d => (int?)d.Quantity) ?? 0
             };
-            if (r.Items.Count > 1)
-            {
-                // Specific Product, multi-item request (2026-11-27 fix): the whole-request net below
-                // (Usable = Received - Damaged, Outstanding = Requested - Usable) silently lets one
-                // product's excess cancel a DIFFERENT product's shortage once summed across the whole
-                // request - e.g. a 27-Nos excess on one product was masking a real 7-Nos shortage on
-                // two others, showing "0 shortage, 20 excess" overall while the per-product table
-                // correctly showed 7 shortage / 3 damaged / 27 excess. Products are not interchangeable
-                // units, so every figure here is instead summed from each product's OWN independently-
-                // clamped shortage/excess/outstanding (mirrors PubDispatchItemDto's per-item Shortage/
-                // ExcessQty exactly, just totalled at the request level) - never netted against a
-                // different product. Only dispatches with a SUBMITTED (non-draft) acknowledgement count,
-                // same as every other figure in this method.
-                var ackDispatchIds = acks.Select(d => d.Id).ToHashSet();
-                var itemRows = await _db.PublicityDispatchItems.AsNoTracking()
-                    .Where(x => ackDispatchIds.Contains(x.DispatchId) && x.RequestItemId != null)
-                    .ToListAsync();
+            var reqItems = r.Items.Count > 0 ? r.Items : await _db.PublicityRequestItems.AsNoTracking().Where(i => i.RequestId == r.Id).ToListAsync();
+            var ackDispatchIds = acks.Select(d => d.Id).ToHashSet();
+            var itemRows = await _db.PublicityDispatchItems.AsNoTracking()
+                .Where(x => ackDispatchIds.Contains(x.DispatchId))
+                .ToListAsync();
 
+            if (reqItems.Count > 1 || itemRows.Count > 0)
+            {
                 // Defensively repair in-memory any single-item transfer/replacement dispatch row where ReceivedQty was left 0
                 var ackByDispatchId = acks.ToDictionary(d => d.Id, d => d.Acknowledgement!);
                 foreach (var group in itemRows.GroupBy(x => x.DispatchId))
@@ -2562,19 +2680,23 @@ namespace SpicAPI.Controllers
                     }
                 }
 
-                var byItem = itemRows.GroupBy(x => x.RequestItemId!.Value)
+                if (itemRows.Count > 0)
+                {
+                    s.Shortage = itemRows.Sum(x => Math.Max(0, x.DispatchedQty - x.ReceivedQty));
+                    s.Excess = itemRows.Sum(x => Math.Max(0, x.ReceivedQty - x.DispatchedQty));
+                    s.Damaged = itemRows.Sum(x => x.DamagedQty);
+                }
+
+                var byItem = itemRows.Where(x => x.RequestItemId != null)
+                    .GroupBy(x => x.RequestItemId!.Value)
                     .ToDictionary(g => g.Key, g => (Received: g.Sum(x => x.ReceivedQty), Damaged: g.Sum(x => x.DamagedQty)));
 
-                int totalShortage = 0, totalExcess = 0, totalOutstanding = 0;
-                foreach (var item in r.Items)
+                int totalOutstanding = 0;
+                foreach (var item in reqItems)
                 {
                     var (received, damaged) = byItem.GetValueOrDefault(item.Id);
-                    totalShortage += Math.Max(0, item.Quantity - received);
-                    totalExcess += Math.Max(0, received - item.Quantity);
                     totalOutstanding += Math.Max(0, item.Quantity - (received - damaged));
                 }
-                s.Shortage = totalShortage;
-                s.Excess = totalExcess;
                 s.Outstanding = totalOutstanding;
                 s.Usable = s.Received - s.Damaged;
             }
@@ -2753,8 +2875,6 @@ namespace SpicAPI.Controllers
             var s = await SummaryAsync(r);
             if (s.Excess <= 0)
                 return BadRequest(new { Success = false, Message = "This request has no reported excess stock." });
-            if (s.Outstanding > 0)
-                return BadRequest(new { Success = false, Message = "This request has an unresolved shortage or damage. Only excess-only exceptions can be verified directly." });
 
             var alreadyVerified = _db.PublicityEvents.Local.Any(e => e.RequestId == r.Id && e.Action == "Excess Verified")
                 || await _db.PublicityEvents.AsNoTracking().AnyAsync(e => e.RequestId == r.Id && e.Action == "Excess Verified");
@@ -2762,7 +2882,7 @@ namespace SpicAPI.Controllers
             {
                 var name = await MyNameAsync();
                 var hqName = (await _db.Headquarters.AsNoTracking().Where(h => h.Id == r.HeadquarterId).Select(h => h.HeadquarterName).FirstOrDefaultAsync()) ?? "HQ";
-                await AddEvent(r, PublicityStage.Completed, "Excess Verified", name,
+                await AddEvent(r, r.Stage, "Excess Verified", name,
                     $"Excess stock verified ({s.Excess} Nos at {hqName}) and retained for future stock transfers.");
                 await _db.SaveChangesAsync();
 
@@ -2831,6 +2951,12 @@ namespace SpicAPI.Controllers
                 .Where(a => requestIds.Contains(a.RequestId) && !a.IsDraft)
                 .ToListAsync();
             var acksByReq = ackRows.GroupBy(a => a.RequestId).ToDictionary(g => g.Key, g => g.ToList());
+            var openReplacementsByReq = (await _db.PublicityDispatches.AsNoTracking()
+                .Where(d => requestIds.Contains(d.RequestId) && d.Kind != PublicityDispatchKind.Original && (d.Acknowledgement == null || d.Acknowledgement.IsDraft))
+                .Select(d => new { d.RequestId, d.Kind, d.Status, d.Quantity })
+                .ToListAsync())
+                .GroupBy(d => d.RequestId)
+                .ToDictionary(g => g.Key, g => g.ToList());
             // 2026-11-27 fix: a request's exception label must reflect only what is STILL unresolved,
             // never a lifetime sum of every ack ever submitted - the previous per-ack-clamped sum above
             // (shortage/excess/damaged summed across the original AND every replacement ack) never
@@ -2864,9 +2990,10 @@ namespace SpicAPI.Controllers
                 var category = mat?.Category ?? PublicityMaterialCategory.General;
                 var reqAcks = acksByReq.GetValueOrDefault(r.Id) ?? new();
                 string? excType = null;
+                int outstanding = 0;
                 if (reqAcks.Count > 0)
                 {
-                    int outstanding, excess;
+                    int excess;
                     if (reqItems.Count > 1)
                     {
                         int totalOutstanding = 0, totalExcess = 0;
@@ -2892,6 +3019,24 @@ namespace SpicAPI.Controllers
                     var rawType = ExceptionType(outstanding, remainingExcess, outstanding > 0 ? lifetimeDamaged : 0);
                     if (rawType != "None") excType = rawType;
                 }
+                string? statusNote = r.Status == PublicityStatus.Returned ? $"Return by {StageLabel(r.Stage).Replace(" Review", "")}" : null;
+                if (r.Status is PublicityStatus.ExceptionRaised or PublicityStatus.TransferInProgress or PublicityStatus.ReInitiationInProgress or PublicityStatus.AcknowledgementPending)
+                {
+                    var openReps = openReplacementsByReq.GetValueOrDefault(r.Id);
+                    var hasActiveTransfer = openReps?.Any(x => x.Kind == PublicityDispatchKind.Transfer) == true;
+                    var hasActiveReInit = openReps?.Any(x => x.Kind == PublicityDispatchKind.ReInitiation) == true;
+                    var activeQty = openReps?.Sum(x => x.Quantity) ?? 0;
+                    var anyRepAcked = acksByReq.GetValueOrDefault(r.Id)?.Any(a => a.Dispatch?.Kind != PublicityDispatchKind.Original) == true;
+                    var unallocated = Math.Max(0, outstanding - activeQty);
+                    if (hasActiveTransfer && hasActiveReInit)
+                        statusNote = "Resolution In Progress";
+                    else if (openReps is { Count: > 0 } && unallocated == 0 && openReps.All(x => x.Status >= PublicityDispatchStatus.Dispatched))
+                        statusNote = "Awaiting Receipt";
+                    else if (outstanding > 0 && anyRepAcked && (openReps is null || openReps.Count == 0))
+                        statusNote = "Partially Resolved";
+                    else if (r.Status == PublicityStatus.ExceptionRaised && outstanding > 0)
+                        statusNote = "Action Required";
+                }
                 return new PubRowDto
                 {
                     Id = r.Id, IndentNo = r.IndentNo, Quantity = r.Quantity, OriginalQuantity = r.OriginalQuantity,
@@ -2900,7 +3045,7 @@ namespace SpicAPI.Controllers
                     Region = names.Regions.GetValueOrDefault(r.RegionId, ""),
                     Stage = r.Stage, Status = r.Status, CreatedAt = r.CreatedAt,
                     AwaitingMe = IsPendingAt(r.Status, r.Stage, mine),
-                    StatusNote = r.Status == PublicityStatus.Returned ? $"Return by {StageLabel(r.Stage).Replace(" Review", "")}" : null,
+                    StatusNote = statusNote,
                     CreatedByName = r.CreatedByName,
                     RmApprovedByName = rmApprovedByName.GetValueOrDefault(r.Id),
                     SmdReviewedAt = r.SmdReviewedAt,
@@ -3003,7 +3148,10 @@ namespace SpicAPI.Controllers
                 // verified for an excess-only request, CanResolve stays true for viewing historical
                 // verification state on the page.
                 CanResolve = isDispatcher && (r.Status is PublicityStatus.ExceptionRaised or PublicityStatus.ExceptionResolved
-                    or PublicityStatus.ExcessVerificationPending || (r.Status == PublicityStatus.Completed && summary.ExcessVerified)),
+                    or PublicityStatus.ExcessVerificationPending or PublicityStatus.TransferInProgress
+                    or PublicityStatus.ReInitiationInProgress
+                    || (r.Status == PublicityStatus.AcknowledgementPending && summary.Outstanding > 0)
+                    || (r.Status == PublicityStatus.Completed && summary.ExcessVerified)),
                 SmdReviewedAt = r.SmdReviewedAt,
                 SmdReviewedByName = r.SmdReviewedByName,
                 Files = files.Concat(transferFiles).DistinctBy(f => f.Id).Select(ToFile).ToList(),
@@ -3251,6 +3399,15 @@ namespace SpicAPI.Controllers
                     }).ToList();
                 }
             }
+
+            if (dto.Ack is not null && dto.Items.Count > 0)
+            {
+                dto.Ack.ShortageQty = dto.Items.Sum(i => i.ShortageQty);
+                dto.Ack.ExcessQty = dto.Items.Sum(i => i.ExcessQty);
+                dto.Ack.DamagedQty = dto.Items.Sum(i => i.DamagedQty);
+                dto.Ack.ExceptionType = ExceptionType(dto.Ack.ShortageQty, dto.Ack.ExcessQty, dto.Ack.DamagedQty);
+            }
+
             var acked = a is { IsDraft: false };
             var ackPill = !acked ? "Pending" : dto.Ack!.ExceptionType == "None" ? "Completed" : dto.Ack!.ExceptionType == "Excess" ? "Excess Reported" : "Exception Raised";
             var ackState = !acked ? 0 : dto.Ack!.ExceptionType == "None" ? 2 : 3;
@@ -3332,10 +3489,13 @@ namespace SpicAPI.Controllers
             var done = r.Status is PublicityStatus.Completed or PublicityStatus.ExceptionResolved;
             var isPartiallyResolved = r.Status == PublicityStatus.ExceptionRaised && incoming.Any(d => d.Kind != PublicityDispatchKind.Original && d.Acknowledgement is { IsDraft: false });
             var isExcessPending = r.Status == PublicityStatus.ExcessVerificationPending;
+            var openTransfers = incoming.Any(d => d.Kind == PublicityDispatchKind.Transfer && d.Status != PublicityDispatchStatus.Acknowledged);
+            var openReInits = incoming.Any(d => d.Kind == PublicityDispatchKind.ReInitiation && d.Status != PublicityDispatchStatus.Acknowledged);
             steps.Add(new PubStepDto
             {
                 Label = "Dispatch",
                 Pill = !dispatched ? (approved ? "Pending Dispatch" : "Pending")
+                    : (openTransfers && openReInits) ? "Resolution In Progress"
                     : incoming.All(d => d.Status >= PublicityDispatchStatus.Delivered) ? "Delivered"
                     : incoming.Any(d => d.Status >= PublicityDispatchStatus.InTransit) ? "In Transit" : "Dispatched",
                 At = incoming.FirstOrDefault()?.CreatedAt, State = dispatched ? 2 : approved ? 1 : 0
@@ -3343,9 +3503,15 @@ namespace SpicAPI.Controllers
             steps.Add(new PubStepDto
             {
                 Label = "Acknowledgement",
-                Pill = anyAck ? (isPartiallyResolved ? "Partially Resolved" : r.Status == PublicityStatus.ExceptionRaised ? "Exception Raised" : isExcessPending ? "Excess Reported" : "Completed") : dispatched ? "Pending" : "Pending",
+                Pill = anyAck
+                    ? ((openTransfers && openReInits) ? "Resolution In Progress"
+                        : (openTransfers || openReInits) ? "Awaiting Receipt"
+                        : isPartiallyResolved ? "Partially Resolved"
+                        : r.Status == PublicityStatus.ExceptionRaised ? "Exception Raised"
+                        : isExcessPending ? "Excess Reported" : "Completed")
+                    : dispatched ? "Pending" : "Pending",
                 At = Last(PublicityStage.Acknowledgement)?.At,
-                State = anyAck ? (r.Status is PublicityStatus.ExceptionRaised ? (isPartiallyResolved ? 1 : 3) : 2) : dispatched ? 1 : 0
+                State = anyAck ? (r.Status is PublicityStatus.ExceptionRaised ? ((isPartiallyResolved || openTransfers || openReInits) ? 1 : 3) : 2) : dispatched ? 1 : 0
             });
             steps.Add(new PubStepDto
             {

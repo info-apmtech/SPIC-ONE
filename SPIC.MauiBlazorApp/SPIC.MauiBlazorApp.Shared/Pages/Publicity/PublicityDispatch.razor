@@ -17,7 +17,8 @@
 *@
 
 <div class="pub-page">
-    <PageHeader Title="Create Dispatch" Subtitle="@(Proof ? "Upload the courier receipt; the details are read from the image automatically." : "Create dispatch for the approved request and provide transport details.")">
+    <PageHeader Title="@(Proof ? (_x is { CanSubmitProof: false } ? "Transfer Order Details" : "Create Dispatch") : "Create Dispatch")"
+                Subtitle="@(Proof ? (_x is { CanSubmitProof: false } ? "View transfer order status, courier details, and dispatch proof." : "Upload the courier receipt; the details are read from the image automatically.") : "Create dispatch for the approved request and provide transport details.")">
         <Actions><a class="pub-btn pub-btn--line" href="@Back"><i class="bi bi-arrow-left"></i> Back to My Request</a></Actions>
     </PageHeader>
 
@@ -27,29 +28,37 @@
     }
     else if (Proof && _x is null)
     {
-        <EmptyState Icon="bi-truck" Title="Transfer order not found" Message="This transfer order is no longer waiting for your dispatch proof." />
+        <EmptyState Icon="bi-truck" Title="Transfer order not found" Message="This transfer order could not be found or you do not have permission to view it." />
     }
     else if (Proof)
     {
         var x = _x!;
+        var isOutgoing = _d.OutgoingTransfers.Any(t => t.Id == x.Id);
+        var sourceHqLabel = isOutgoing ? _d.Hq : (!string.IsNullOrWhiteSpace(x.SourceName) ? x.SourceName : "-");
+        var sourceIndentLabel = isOutgoing ? _d.IndentNo : (x.SourceIndentNo ?? "-");
+        var statusTone = x.Status == PublicityDispatchStatus.Acknowledged ? "green"
+            : x.Status >= PublicityDispatchStatus.Dispatched ? "blue" : "amber";
         <section class="pub-card pub-strip">
-            <div class="pub-strip__cell"><div class="pub-strip__id">@x.DispatchNo <PubPill Text="Approved" Tone="green" /></div><span class="pub-muted">Created on @PubText.DateTime(x.CreatedAt)</span></div>
-            <div class="pub-strip__cell"><span class="pub-strip__cap">Current Stage</span><PubPill Text="@PubText.DispatchStatus(x.Status, x.Kind)" Tone="amber" CssClass="pub-pill--lg" /></div>
+            <div class="pub-strip__cell"><div class="pub-strip__id">@x.DispatchNo <PubPill Text="@PubText.DispatchStatus(x.Status, x.Kind)" Tone="@statusTone" /></div><span class="pub-muted">Created on @PubText.DateTime(x.CreatedAt)</span></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Current Stage</span><PubPill Text="@PubText.DispatchStatus(x.Status, x.Kind)" Tone="@statusTone" CssClass="pub-pill--lg" /></div>
             <div class="pub-strip__cell"><span class="pub-strip__cap">Requested By</span><b>@x.CreatedByName</b></div>
-            <div class="pub-strip__cell"><span class="pub-strip__cap">Source HQ</span><b>@_d.Hq</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Source HQ</span><b>@sourceHqLabel</b></div>
             <div class="pub-strip__cell"><span class="pub-strip__cap">Destination HQ</span><b>@x.DestinationHq</b></div>
         </section>
 
         <section class="pub-card">
             <h2 class="pub-h2">Read Information (Read Only)</h2>
             <div class="pub-grid pub-grid--3">
-                <PubInfo Label="Source Request ID" Value="@_d.IndentNo"><span>@_d.IndentNo <PubPill Text="Excess" Tone="blue" /></span></PubInfo>
-                <PubInfo Label="Source HQ" Tone="amber" Value="@_d.Hq" />
-                <PubInfo Label="Destination Request ID" Tone="violet"><span>@x.RequestIndentNo <PubPill Text="Shortage" Tone="red" /></span></PubInfo>
+                <PubInfo Label="Source Request ID" Value="@sourceIndentLabel"><span>@sourceIndentLabel <PubPill Text="Excess" Tone="blue" /></span></PubInfo>
+                <PubInfo Label="Source HQ" Tone="amber" Value="@sourceHqLabel" />
+                <PubInfo Label="Destination Request ID" Value="@x.RequestIndentNo" Tone="violet"><span>@x.RequestIndentNo <PubPill Text="Shortage" Tone="red" /></span></PubInfo>
                 <PubInfo Label="Destination HQ" Value="@x.DestinationHq" />
                 <PubInfo Label="Product / Material" Value="@(!string.IsNullOrWhiteSpace(x.Product) ? x.Product : (x.Items.Count == 1 ? x.Items[0].ProductName : _d.Product))" Sub="@(x.Material ?? _d.Material)" />
                 <PubInfo Label="Transfer Quantity" Value="@($"{x.Quantity} Nos")" />
-                <PubInfo Label="Verified Available Excess" Value="@($"{ (x.SourceProductAvailableExcess > 0 ? x.SourceProductAvailableExcess : Math.Max(0, _d.Summary.Excess - (_d.Summary.TransferredOut - x.Quantity))) } Nos")" />
+                @if (isOutgoing)
+                {
+                    <PubInfo Label="Verified Available Excess" Value="@($"{ (x.SourceProductAvailableExcess > 0 ? x.SourceProductAvailableExcess : Math.Max(0, _d.Summary.Excess - (_d.Summary.TransferredOut - x.Quantity))) } Nos")" />
+                }
                 <PubInfo Label="Requested By" Value="@x.CreatedByName" />
                 <PubInfo Label="Request Date" Value="@PubText.DateTime(x.CreatedAt)" />
             </div>
@@ -69,9 +78,9 @@
                             {
                                 var item = x.Items[i];
                                 <tr>
-                                    <td>@(i + 1)</td>
-                                    <td><b>@item.ProductName</b></td>
-                                    <td style="text-align:right"><PubPill Text="@($"{item.DispatchedQty} Nos")" Tone="pink" /></td>
+                                    <td data-label="S.No">@(i + 1)</td>
+                                    <td data-label="Product"><b>@item.ProductName</b></td>
+                                    <td data-label="Transfer Qty" style="text-align:right"><PubPill Text="@($"{item.DispatchedQty} Nos")" Tone="pink" /></td>
                                 </tr>
                             }
                         </tbody>
@@ -80,30 +89,75 @@
             }
         </section>
 
-        <section class="pub-card">
-            <h2 class="pub-h2">Upload Courier / Dispatch Proof <span style="color: #e5372b;">*</span></h2>
-            <p class="pub-muted">Upload the courier receipt / dispatch document. We read the details from the image automatically.</p>
-            <PubDocs Files="x.Files.Where(f => f.Kind == PublicityFileKind.CourierProof).ToList()" Empty="" OnDelete="RemoveFile" />
-            <PubDrop Files="_proofFiles" FilesChanged="ProofPicked" Multiple="false" Title="Drag &amp; drop file here" />
-            @if (_reading) { <p class="pub-muted"><span class="spinner-border spinner-border-sm"></span> Reading the receipt...</p> }
-        </section>
+        @if (x.CanSubmitProof)
+        {
+            <section class="pub-card">
+                <h2 class="pub-h2">Upload Courier / Dispatch Proof <span style="color: #e5372b;">*</span></h2>
+                <p class="pub-muted">Upload the courier receipt / dispatch document. We read the details from the image automatically.</p>
+                <PubDocs Files="x.Files.Where(f => f.Kind == PublicityFileKind.CourierProof).ToList()" Empty="" OnDelete="RemoveFile" />
+                <PubDrop Files="_proofFiles" FilesChanged="ProofPicked" Multiple="false" Title="Drag &amp; drop file here" />
+                @if (_reading) { <p class="pub-muted"><span class="spinner-border spinner-border-sm"></span> Reading the receipt...</p> }
+            </section>
 
-        <div class="pub-footer">
-            <a class="pub-btn pub-btn--grey" href="@Back"><i class="bi bi-chevron-double-left"></i> Back to List</a>
-            <span class="pub-footer__gap"></span>
-            <a class="pub-btn pub-btn--grey" href="@Back">Cancel</a>
-            <button type="button" class="pub-btn pub-btn--primary" disabled="@(_busy || _reading)" @onclick="SubmitProofAsync">
-                @if (_busy)
+            <div class="pub-footer">
+                <a class="pub-btn pub-btn--grey" href="@Back"><i class="bi bi-chevron-double-left"></i> Back to List</a>
+                <span class="pub-footer__gap"></span>
+                <a class="pub-btn pub-btn--grey" href="@Back">Cancel</a>
+                <button type="button" class="pub-btn pub-btn--primary" disabled="@(_busy || _reading)" @onclick="SubmitProofAsync">
+                    @if (_busy)
+                    {
+                        <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                        <span> Submitting...</span>
+                    }
+                    else
+                    {
+                        <span>Submit Proof to Admin <i class="bi bi-chevron-double-right"></i></span>
+                    }
+                </button>
+            </div>
+        }
+        else
+        {
+            <section class="pub-card">
+                <h2 class="pub-h2">Dispatch &amp; Courier Details (Read Only)</h2>
+                <div class="pub-grid pub-grid--3">
+                    <PubInfo Label="Transporter / Courier" Value="@(x.Transporter ?? "-")" />
+                    <PubInfo Label="Tracking No." Value="@(x.TrackingNo ?? "-")" />
+                    <PubInfo Label="Vehicle No." Value="@(x.VehicleNo ?? "-")" />
+                    <PubInfo Label="Dispatch Date" Value="@PubText.Date(x.DispatchDate)" />
+                    <PubInfo Label="Expected Delivery Date" Value="@PubText.Date(x.ExpectedDeliveryDate)" />
+                    <PubInfo Label="Delivered At" Value="@PubText.DateTime(x.DeliveredAt)" />
+                </div>
+                <div class="mt-3">
+                    <h3 class="pub-h3">Courier / Dispatch Proof</h3>
+                    <PubDocs Files="x.Files.Where(f => f.Kind == PublicityFileKind.CourierProof).ToList()" Empty="No courier proof uploaded." />
+                </div>
+            </section>
+
+            @if (x.Ack is { IsDraft: false } ack)
+            {
+                <section class="pub-card">
+                    <h2 class="pub-h2">Acknowledgement Details</h2>
+                    <div class="pub-grid pub-grid--4">
+                        <PubInfo Label="Received Quantity" Tone="green" Value="@($"{ack.ReceivedQty} Nos")" />
+                        <PubInfo Label="Damaged Quantity" Tone="pink" Value="@($"{ack.DamagedQty} Nos")" />
+                        <PubInfo Label="Shortage" Tone="amber" Value="@($"{ack.ShortageQty} Nos")" />
+                        <PubInfo Label="Submitted At" Value="@PubText.DateTime(ack.SubmittedAt)" Sub="@ack.AcknowledgedByName" />
+                    </div>
+                </section>
+            }
+
+            <div class="pub-footer">
+                <a class="pub-btn pub-btn--grey" href="@Back"><i class="bi bi-chevron-double-left"></i> Back to Request</a>
+                <span class="pub-footer__gap"></span>
+                @if (x.CanAcknowledge)
                 {
-                    <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-                    <span> Submitting...</span>
+                    <a class="pub-btn pub-btn--primary" href="@($"/PublicityRequest/{x.RequestId}?tab=ack")">
+                        Acknowledge Receipt <i class="bi bi-chevron-double-right"></i>
+                    </a>
                 }
-                else
-                {
-                    <span>Submit Proof to Admin <i class="bi bi-chevron-double-right"></i></span>
-                }
-            </button>
-        </div>
+            </div>
+        }
     }
     else
     {
@@ -112,7 +166,7 @@
 
         <section class="pub-card">
             <h2 class="pub-h2">@(Kind == PublicityDispatchKind.ReInitiation ? "Re-initiation Dispatch Data" : "Feed Logistics & Dispatch Data")</h2>
-            @if (Kind == PublicityDispatchKind.ReInitiation) { <p class="pub-muted">Replacement for the shortage / damage: @_d.Summary.Outstanding Nos outstanding.</p> }
+            @if (Kind == PublicityDispatchKind.ReInitiation) { <p class="pub-muted">Replacement for the shortage / damage: @UnallocatedOutstanding Nos unallocated (@_d.Summary.Outstanding Nos total outstanding).</p> }
             <div class="pub-form pub-form--3">
                 <div class="pub-field"><label class="pub-label pub-req" for="cd-dd">Dispatch Date</label><input id="cd-dd" type="date" class="pub-input" @bind="_dto.DispatchDate" /></div>
                 <div class="pub-field"><label class="pub-label pub-req" for="cd-qty">Dispatch Quantity</label><input id="cd-qty" type="number" class="pub-input" @bind="_dto.Quantity" readonly title="Locked to the final approved quantity" /></div>
@@ -509,7 +563,8 @@
         if (_d is null) return;
         if (Proof)
         {
-            _x = _d.OutgoingTransfers.FirstOrDefault(t => t.Id == DispatchId && t.CanSubmitProof);
+            _x = _d.OutgoingTransfers.FirstOrDefault(t => t.Id == DispatchId)
+                ?? _d.Dispatches.FirstOrDefault(t => t.Id == DispatchId && (t.Kind == PublicityDispatchKind.Transfer || t.SourceRequestId.HasValue));
             if (_x is not null) (_proof.Transporter, _proof.TrackingNo, _proof.DispatchDate, _proof.VehicleNo) = (_x.Transporter, _x.TrackingNo, _x.DispatchDate ?? PubText.Today, _x.VehicleNo);
             return;
         }
@@ -523,11 +578,15 @@
         PopulateItemRows();
     }
 
+    private int UnallocatedOutstanding => _d is null ? 0 : Math.Max(0, _d.Summary.Outstanding - _d.Dispatches
+        .Where(x => x.Kind != PublicityDispatchKind.Original && (x.Ack is null || x.Ack.IsDraft))
+        .Sum(x => x.Quantity));
+
     private void PopulateItemRows()
     {
         if (_d is null || !IsSpecificProductWithItems)
         {
-            _dto.Quantity = Kind == PublicityDispatchKind.ReInitiation ? _d?.Summary.Outstanding ?? 0 : _d?.Quantity ?? 0;
+            _dto.Quantity = Kind == PublicityDispatchKind.ReInitiation ? UnallocatedOutstanding : _d?.Quantity ?? 0;
             return;
         }
 

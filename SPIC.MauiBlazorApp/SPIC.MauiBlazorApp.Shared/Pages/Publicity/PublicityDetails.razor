@@ -217,10 +217,26 @@
                             ? "The material has been received and excess stock verified. It is now retained and available for future transfers."
                             : "The material has been successfully received and acknowledged. No shortage or damage was reported.";
                     }
-                    else if (isExcessPending)
+                    var openReplacements = d.Dispatches.Where(x => x.Kind != PublicityDispatchKind.Original && (x.Ack is null || x.Ack.IsDraft)).ToList();
+                    var hasActiveTransfer = openReplacements.Any(x => x.Kind == PublicityDispatchKind.Transfer);
+                    var hasActiveReInit = openReplacements.Any(x => x.Kind == PublicityDispatchKind.ReInitiation);
+                    var unallocatedQty = Math.Max(0, d.Summary.Outstanding - openReplacements.Sum(x => x.Quantity));
+                    if (isExcessPending)
                     {
                         (icon, heading, tone) = ("bi-shield-check", "Excess Verification Pending", "amber");
                         message = "Shortage and damaged material fulfilled. Reported excess stock is awaiting verification by ADMIN-MD-CS.";
+                    }
+                    else if (hasActiveTransfer && hasActiveReInit)
+                    {
+                        (icon, heading, tone) = ("bi-arrow-left-right", "Resolution In Progress", "blue");
+                        message = unallocatedQty > 0
+                            ? $"Inter-HQ transfer and vendor re-dispatch are in progress ({unallocatedQty} Nos still unallocated)."
+                            : "Inter-HQ transfer and vendor re-dispatch are both in progress and awaiting receipt.";
+                    }
+                    else if (d.Summary.Outstanding > 0 && unallocatedQty == 0 && openReplacements.Count > 0 && openReplacements.All(x => x.Status >= PublicityDispatchStatus.Dispatched))
+                    {
+                        (icon, heading, tone) = ("bi-hourglass-split", "Awaiting Receipt", "blue");
+                        message = "All required replacement quantities have been dispatched and are awaiting receipt acknowledgement.";
                     }
                     else if (isPartial)
                     {
@@ -266,7 +282,7 @@
                         {
                             <a class="pub-btn pub-btn--primary" href="@($"/PublicityReview/{d.Id}/resolve-exception")">Verify Excess Stock <i class="bi bi-arrow-right"></i></a>
                         }
-                        else if (isPartial && d.CanResolve)
+                        else if (unallocatedQty > 0 && d.CanResolve)
                         {
                             <a class="pub-btn pub-btn--primary" href="@($"/PublicityReview/{d.Id}/resolve-exception")">Resolve Outstanding Items <i class="bi bi-arrow-right"></i></a>
                         }

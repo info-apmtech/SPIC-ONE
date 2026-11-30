@@ -138,6 +138,7 @@ public sealed class PublicityApi : ApiClientBase, IDisposable
     public Task<bool> ConfirmZeroRegionAsync(int stateId, int regionId, string? remarks) =>
         SendAsync(HttpMethod.Post, $"regions/{stateId}/{regionId}/confirm-zero", new PubRegionActionDto { Remarks = remarks }, "confirm zero requirement");
     public Task<PubSaved?> CreateDispatchAsync(int id, PubDispatchCreateDto dto) => SendAsync<PubSaved>(HttpMethod.Post, $"requests/{id}/dispatches", dto, "create the dispatch");
+    public Task<PubSaved?> CreateTransfersBatchAsync(int id, List<PubDispatchCreateDto> dtos) => SendAsync<PubSaved>(HttpMethod.Post, $"requests/{id}/transfers/batch", dtos, "create the transfers");
     public Task<bool> VerifyExcessAsync(int id) => SendAsync(HttpMethod.Post, $"requests/{id}/verify-excess", null, "verify excess stock");
     public Task<List<PubBulkImportRowDto>?> ImportExcelAsync(IBrowserFile file) =>
         UploadAsync<List<PubBulkImportRowDto>>("requests/import-excel", "file", new[] { file }, MaxFileBytes, "import the Excel file");
