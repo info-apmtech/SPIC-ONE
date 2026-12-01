@@ -1097,7 +1097,14 @@
             Extension Requests
         </NavLink>
     }
-
+    @if (loginState.UserRole == AppRole.Admin ||
+      loginState.UserRole == AppRole.SuperAdmin)
+    {
+        <NavLink class="@NavLinkClass("PlantDetection")" href="/PlantDetection" Match="NavLinkMatch.Prefix">
+            <img src="_content/SPIC.MauiBlazorApp.Shared/Images/LayoutImages/PendingAcknowledgment.svg" class="SideBariconimg" />
+            AI Plant Detection
+        </NavLink>
+    }
 </nav>
 
 <style>

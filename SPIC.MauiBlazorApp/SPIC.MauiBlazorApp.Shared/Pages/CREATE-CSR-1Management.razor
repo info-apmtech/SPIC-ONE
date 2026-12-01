@@ -1,5 +1,6 @@
 @page "/CREATE-CSR-1Management"
 
+@using Microsoft.AspNetCore.Components.Forms
 @using System.Linq
 @using System.Globalization
 @using System.Net.Http.Json
@@ -399,6 +400,11 @@ else
                            ExportColumns="@GetBudgetPlanExportColumns()">
 
                 <FilterControls>
+                    @if (isCSR1CutoffLoaded && loginState.Can(PagePermission.CSR1Create, "Entry"))
+                    {
+                        <button type="button" class="csr-action-btn-solid" @onclick="OpenManualProgramAsync">+ Add Program</button>
+                        <button type="button" class="csr-action-btn-outline" @onclick="OpenHistoricalImport">Import CSV</button>
+                    }
                     <div class="search-box">
                         <i class="bi bi-search"></i>
                         <input type="text"
@@ -443,8 +449,8 @@ else
                     </td>
                     <td>
                         ₹@program.TotalBudget.ToString(
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    "N0",
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    CultureInfo.CreateSpecificCulture("en-IN"))
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            "N0",
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            CultureInfo.CreateSpecificCulture("en-IN"))
                     </td>
                     <td style="text-align:right;">
                         <button type="button"
@@ -975,57 +981,192 @@ else
             <div class="csr-form-actions-bottom">
                 @if (loginState.Can(PagePermission.CSR1Create, "Entry"))
                 {
-                <button class="csr-form-btn-secondary" @onclick="HandleSaveDraft">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
-                        <polyline points="17 21 17 13 7 13 7 21"></polyline>
-                        <polyline points="7 3 7 8 15 8"></polyline>
-                    </svg>
-                    Save Draft
-                </button>
-                <button type="button"
-                        class="csr-form-btn-primary"
-                        @onclick="HandleSubmitValidation"
-                        disabled="@isSubmitting">
-
-                    @if (isSubmitting)
-                    {
-                        <span class="spinner-border spinner-border-sm"
-                              role="status"
-                              aria-hidden="true">
-                        </span>
-
-                        <span>Submitting...</span>
-                    }
-                    else
-                    {
-                        <svg xmlns="http://www.w3.org/2000/svg"
-                             width="16"
-                             height="16"
-                             viewBox="0 0 24 24"
-                             fill="none"
-                             stroke="currentColor"
-                             stroke-width="2"
-                             stroke-linecap="round"
-                             stroke-linejoin="round">
-
-                            <line x1="22"
-                                  y1="2"
-                                  x2="11"
-                                  y2="13">
-                            </line>
-
-                            <polygon points="22 2 15 22 11 13 2 9 22 2">
-                            </polygon>
+                    <button class="csr-form-btn-secondary" @onclick="HandleSaveDraft">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+                            <polyline points="17 21 17 13 7 13 7 21"></polyline>
+                            <polyline points="7 3 7 8 15 8"></polyline>
                         </svg>
+                        Save Draft
+                    </button>
+                    <button type="button"
+                            class="csr-form-btn-primary"
+                            @onclick="HandleSubmitValidation"
+                            disabled="@isSubmitting">
 
-                        <span>Submit for Validation</span>
-                    }
-                </button>
+                        @if (isSubmitting)
+                        {
+                            <span class="spinner-border spinner-border-sm"
+                                  role="status"
+                                  aria-hidden="true">
+                            </span>
+
+                            <span>Submitting...</span>
+                        }
+                        else
+                        {
+                            <svg xmlns="http://www.w3.org/2000/svg"
+                                 width="16"
+                                 height="16"
+                                 viewBox="0 0 24 24"
+                                 fill="none"
+                                 stroke="currentColor"
+                                 stroke-width="2"
+                                 stroke-linecap="round"
+                                 stroke-linejoin="round">
+
+                                <line x1="22"
+                                      y1="2"
+                                      x2="11"
+                                      y2="13">
+                                </line>
+
+                                <polygon points="22 2 15 22 11 13 2 9 22 2">
+                                </polygon>
+                            </svg>
+
+                            <span>Submit for Validation</span>
+                        }
+                    </button>
                 }
             </div>
         }
 
+    </div>
+}
+
+@if (historicalImportOpen)
+{
+    <div class="csr-toast-overlay">
+        <div class="csr-import-dialog" role="dialog" aria-modal="true" aria-labelledby="csr-import-title">
+            <div class="csr-import-heading">
+                <h3 id="csr-import-title">Import Historical CSR-1</h3>
+                <button type="button" class="csr-import-close" aria-label="Close" disabled="@historicalImportBusy" @onclick="() => historicalImportOpen = false">&#215;</button>
+            </div>
+            <p class="csr-import-description">Upload the CSR-1 program file. Records are automatically filtered by your login role and assigned location.</p>
+            <div class="csr-import-info">
+                @if (historicalScopeLoading)
+                {
+                    <span>Loading assigned location...</span>
+                }
+                else if (historicalScope != null)
+                {
+                    <div><strong>Role:</strong> @historicalScope.Role | <strong>State:</strong> @(historicalScope.State ?? "-")</div>
+                    <div><strong>Region:</strong> @HistoricalRegionLabel | <strong>HQ:</strong> @HistoricalHqLabel</div>
+                }
+                else
+                {
+                    <span>Assigned location is verified by the server when you check the file.</span>
+                }
+                <div><strong>Financial year:</strong> Resolved from the source sanction financial year / actual program date</div>
+            </div>
+            <div class="csr-import-info"><strong>CSV columns:</strong> SlNo, Month, State, Region, HQ, ProgramType, ProgramName, BudgetPerProgram, crops, products, expenses and SanctionNo. Responsible Person and actual Program Date may be missing.</div>
+            <div class="csr-import-info">
+                <strong>Missing Program Date:</strong> Optional for bulk import. A month-start reference is stored automatically only if the database requires a date.
+                <small class="d-block">The stored date is not an actual event date. Existing date-based reports may display it; Remarks identifies the placeholder.</small>
+            </div>
+            <div class="csr-import-upload">
+                <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M9 12l6 6m0-6-6 6" /></svg>
+                <strong>Choose CSV file</strong>
+                <small>.csv, maximum 20 MB. Save Excel as CSV UTF-8 first.</small>
+                <InputFile OnChange="HistoricalFileChanged" accept=".csv" disabled="@historicalImportBusy" />
+            </div>
+            @if (historicalResult != null)
+            {
+                <div class="csr-import-info"><strong>@historicalResult.Message</strong><div class="csr-import-stats"><span>Total: <b>@historicalResult.Total</b></span><span>Matched: <b>@historicalResult.Matched</b></span><span>Outside scope: <b>@historicalResult.Outside</b></span><span>Duplicates: <b>@historicalResult.Duplicate</b></span><span>Invalid: <b>@historicalResult.Invalid</b></span><span>Eligible: <b>@historicalResult.Eligible</b></span><span>Saved: <b>@historicalResult.Imported</b></span></div></div>
+                @if (historicalResult.MatchedRows.Count > 0)
+                {
+                    <div class="csr-import-results">
+                        <div class="csr-import-results-title">Matched records (@historicalResult.MatchedRows.Count of @historicalResult.Matched)</div>
+                        <div class="csr-import-table">
+                            <table class="table table-sm mb-0">
+                                <thead><tr><th>SlNo</th><th>Month</th><th>Program</th><th>Budget</th><th>Sanction No</th></tr></thead>
+                                <tbody>
+                                    @foreach (var row in historicalResult.MatchedRows)
+                                    {
+                                        <tr><td>@row.SlNo</td><td>@row.Month</td><td>@row.Program</td><td>@row.Budget</td><td>@row.SanctionNo</td></tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                        <small>Showing up to 100 matched records, including duplicates and invalid rows.</small>
+                    </div>
+                }
+                @if (historicalResult.PermissionMissing)
+                {
+                    <div class="alert alert-warning mb-0">Historical import write permission is not registered or has not been granted to this login. Confirm Import is unavailable until authorized.</div>
+                }
+                @if (historicalResult.Warnings.Count > 0)
+                {
+                    <div class="alert alert-warning mb-0">@foreach (var warning in historicalResult.Warnings) {
+                        <div>@warning</div>
+                    }
+                </div>
+            }
+            @if (historicalResult.Errors.Count > 0)
+            {
+                <div class="csr-import-issues" role="alert">
+                    @foreach (var issue in historicalResult.Errors)
+                    {
+                        <div>@issue</div>
+                    }
+                </div>
+            }
+        }
+        @if (!string.IsNullOrEmpty(historicalError))
+        {
+            <div class="alert alert-danger mb-0" role="alert">@historicalError</div>
+        }
+        <div class="csr-import-footer">
+            <button type="button" class="csr-import-cancel" disabled="@historicalImportBusy" @onclick="() => historicalImportOpen = false">Cancel</button>
+            <button type="button" class="csr-import-check" disabled="@(historicalImportBusy || historicalFile == null)" @onclick="() => RunHistoricalImport(false)">@(historicalImportBusy ? "Processing..." : "Check Import")</button>
+            <button type="button" class="csr-import-confirm" disabled="@(historicalImportBusy || !historicalCanConfirm)" @onclick="() => RunHistoricalImport(true)">Confirm Import</button>
+        </div>
+    </div>
+</div>
+}
+
+@if (showManualProgram)
+{
+    <div class="csr-toast-overlay">
+        <div class="csr-toast-popup" style="width:min(640px,100%);text-align:left;max-height:90vh;overflow:auto" role="dialog" aria-modal="true" aria-label="Add Program">
+            <h3>Add Program</h3>
+            @if (!string.IsNullOrWhiteSpace(manualError))
+            {
+                <div class="alert alert-warning">@manualError</div>
+            }
+            <fieldset disabled="@manualBusy">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label>Program Type</label>
+                        <select class="form-select" @bind="manualTypeId" @bind:after="ManualTypeChanged">
+                            <option value="0">Select type</option>
+                            @foreach (var t in manualMasters.GroupBy(x => x.ProgramTypeId).OrderBy(x => x.First().ProgramType))
+                            {
+                                <option value="@t.Key">@t.First().ProgramType</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label>Program Name</label>
+                        <select class="form-select" @bind="manualProgramId" @bind:after="ManualProgramChanged">
+                            <option value="0">Select program</option>
+                            @foreach (var p in manualMasters.Where(x => x.ProgramTypeId == manualTypeId).OrderBy(x => x.ProgramName))
+                            {
+                                <option value="@p.ProgramId">@p.ProgramName</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-md-6"><label>Number of Programs</label><input class="form-control" type="number" min="1" step="1" @bind="manualCount" /></div>
+                    <div class="col-md-6"><label>Budget per Program (₹)</label><input class="form-control" type="number" min="0.01" step="0.01" @bind="manualBudget" readonly="@(ManualSelectedMaster?.IsChangeAmount != true)" /></div>
+                    <div class="col-12">Program Month: <strong>@manualMonth.ToString("MMMM yyyy")</strong><br />Total Allocation: <strong>₹@((manualBudget * manualCount).ToString("N2"))</strong></div>
+                </div>
+            </fieldset>
+            <div class="d-flex justify-content-end gap-2 mt-3">
+                <button type="button" class="csr-form-btn-secondary" disabled="@manualBusy" @onclick="() => showManualProgram = false">Cancel</button>
+                <button type="button" class="csr-form-btn-primary" disabled="@(manualBusy || manualProgramId <= 0)" @onclick="SaveManualProgramAsync">@(manualBusy ? "Please wait..." : "Save Program")</button>
+            </div>
+        </div>
     </div>
 }
 
@@ -1045,6 +1186,183 @@ else
 }
 
 <style>
+
+    .csr-import-dialog {
+        width: min(900px,100%);
+        max-height: 90vh;
+        overflow: auto;
+        background: #fff;
+        color: #172334;
+        border-radius: 12px;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        text-align: left;
+        box-shadow: 0 20px 60px #0003;
+        font-size: 13px;
+    }
+
+    .csr-import-heading {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+    }
+
+        .csr-import-heading h3 {
+            font-size: 17px;
+            font-weight: 700;
+            margin: 0;
+        }
+
+    .csr-import-close {
+        background: none;
+        border: 0;
+        color: #64748b;
+        font-size: 25px;
+        line-height: 1;
+        padding: 0 4px;
+    }
+
+    .csr-import-description {
+        color: #64748b;
+        margin: 0;
+        line-height: 1.55;
+    }
+
+    .csr-import-info {
+        background: #f7f8fa;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        padding: 11px;
+        line-height: 1.7;
+        overflow-wrap: anywhere;
+    }
+
+    .csr-import-upload {
+        border: 1px dashed #36b88b;
+        background: #f0f8f4;
+        border-radius: 7px;
+        padding: 26px 12px;
+        min-height: 160px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        gap: 9px;
+    }
+
+        .csr-import-upload svg {
+            color: #059669;
+        }
+
+        .csr-import-upload strong {
+            font-size: 14px;
+        }
+
+        .csr-import-upload input {
+            max-width: 100%;
+            font-size: 12px;
+        }
+
+    .csr-import-footer {
+        display: flex;
+        justify-content: flex-end;
+        gap: 9px;
+        flex-wrap: wrap;
+        padding-top: 6px;
+    }
+
+        .csr-import-footer button {
+            border-radius: 5px;
+            padding: 10px 13px;
+            font-size: 12px;
+            border: 1px solid transparent;
+        }
+
+    .csr-import-cancel {
+        background: #e5e7eb;
+        color: #172334;
+    }
+
+    .csr-import-check {
+        background: #fff;
+        color: #087f5b;
+        border-color: #36b88b !important;
+    }
+
+    .csr-import-confirm {
+        background: #087f5b;
+        color: white;
+        font-weight: 600;
+    }
+
+    .csr-import-footer button:disabled {
+        opacity: .5;
+        cursor: not-allowed;
+    }
+
+    .csr-import-stats {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 14px;
+    }
+
+    .csr-import-dialog > * {
+        flex-shrink: 0;
+        min-width: 0;
+    }
+
+    .csr-import-results {
+        display: block;
+    }
+
+    .csr-import-results-title {
+        font-size: 14px;
+        font-weight: 700;
+        margin-bottom: 8px;
+    }
+
+    .csr-import-table {
+        overflow: auto;
+        max-height: 280px;
+        border: 1px solid #e2e8f0;
+        border-radius: 5px;
+    }
+
+        .csr-import-table table {
+            width: 100%;
+            min-width: 560px;
+        }
+
+        .csr-import-table td, .csr-import-table th {
+            padding: 8px 10px;
+            vertical-align: top;
+        }
+
+            .csr-import-table td:nth-child(4), .csr-import-table td:nth-child(5) {
+                white-space: nowrap;
+            }
+
+        .csr-import-table th {
+            background: #f7f8fa;
+            position: sticky;
+            top: 0;
+            white-space: nowrap;
+        }
+
+    .csr-import-issues {
+        max-height: 150px;
+        overflow: auto;
+        color: #991b1b;
+        background: #fef2f2;
+        padding: 10px;
+        border-radius: 5px;
+        overflow-wrap: anywhere;
+    }
+
     /* Centered CSR-1 notification, same styling as BudgetingManagements. */
     .csr-toast-overlay {
         position: fixed;
@@ -1703,8 +2021,8 @@ else
             font-weight: 700;
         }
     /* =========================================================
-                                                                                                       BUDGET PLAN FILTER
-                                                                                                       ========================================================= */
+                                                                                                                   BUDGET PLAN FILTER
+                                                                                                                   ========================================================= */
 
     .csr-filter-card {
         background: #ffffff;
@@ -2041,7 +2359,7 @@ else
                 min-height: 44px;
             }
         /* minmax(0,…) so a long "₹ 50,00,000" cannot push the tile (and the
-                                                                                                           page) wider than the 392px viewport. */
+                                                                                                                       page) wider than the 392px viewport. */
         .csr-stats-grid-4 {
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 10px;
@@ -2080,7 +2398,7 @@ else
             display: none; /* decorative only */
         }
         /* Program table becomes one card per program so "Apply CSR 1" and the
-                                                                                                           budget columns are on screen instead of off the right edge. */
+                                                                                                                       budget columns are on screen instead of off the right edge. */
         .csr-table-container {
             overflow: visible;
             padding: 0 12px 4px;
@@ -2245,7 +2563,7 @@ else
         }
 
     /* Budget plan list (SpicDataTable) pagination on phones: one row, "Items Per Page"
-                                                                           left and the pager right, only prev / current / next — same as the other lists. */
+                                                                                       left and the pager right, only prev / current / next — same as the other lists. */
     @@media (max-width: 767.98px) {
         .csr1c-page .spic-dt .pagination-container {
             flex-direction: row;
@@ -2302,6 +2620,158 @@ else
 </style>
 
 @code {
+
+    private bool historicalImportOpen, historicalImportBusy, historicalCanConfirm;
+    private IBrowserFile? historicalFile;
+    private string historicalError = "";
+    private HistoricalImportResponse? historicalResult;
+    private sealed class HistoricalImportResponse
+    {
+        public string Message { get; set; } = "";
+        public int Total { get; set; }
+        public int Outside { get; set; }
+        public int Matched { get; set; }
+        public List<HistoricalMatchedRow> MatchedRows { get; set; } = new();
+        public int Duplicate { get; set; }
+        public int Invalid { get; set; }
+        public int Eligible { get; set; }
+        public int Imported { get; set; }
+        public bool CanConfirm { get; set; }
+        public List<string> Errors { get; set; } = new();
+        public List<string> Warnings { get; set; } = new();
+        public bool PermissionMissing { get; set; }
+    }
+    private sealed class HistoricalMatchedRow
+    {
+        public string SlNo { get; set; } = "";
+        public string Month { get; set; } = "";
+        public string Program { get; set; } = "";
+        public string Budget { get; set; } = "";
+        public string SanctionNo { get; set; } = "";
+    }
+    private HistoricalScopeDto? historicalScope;
+    private bool historicalScopeLoading;
+    private sealed class HistoricalScopeDto
+    {
+        public string Role { get; set; } = "";
+        public string? State { get; set; }
+        public string? Region { get; set; }
+        public string? Hq { get; set; }
+    }
+    private string HistoricalRegionLabel => historicalScope?.Role is "SMD" or "SMDO" or "SMM" ? "State office" : historicalScope?.Region ?? "-";
+    private string HistoricalHqLabel => historicalScope?.Role switch
+    {
+        "SMD" or "SMDO" or "SMM" => "State MDO",
+        "RMD" or "RMDO" or "RM" or "RMM" => "Region MDO",
+        _ => historicalScope?.Hq ?? "-"
+    };
+    private async Task OpenHistoricalImport()
+    {
+        if (loginState.IsAdmin || !loginState.Can(PagePermission.CSR1Create, "Entry")) return;
+        historicalFile = null; historicalResult = null; historicalError = ""; historicalCanConfirm = false; historicalImportOpen = true;
+        historicalScope = null; historicalScopeLoading = true;
+        try
+        {
+            historicalScope = await Http.GetFromJsonAsync<HistoricalScopeDto>("api/Budget/program-import-scope");
+        }
+        catch { /* Optional display only; import API remains authoritative. */ }
+        finally { historicalScopeLoading = false; }
+    }
+    private async Task HistoricalFileChanged(InputFileChangeEventArgs e)
+    {
+        historicalFile = null; historicalResult = null; historicalError = ""; historicalCanConfirm = false;
+        if (!string.Equals(System.IO.Path.GetExtension(e.File.Name), ".csv", StringComparison.OrdinalIgnoreCase) || e.File.Size <= 0 || e.File.Size > 20L * 1024 * 1024)
+        {
+            historicalError = "Choose a non-empty CSV file up to 20 MB.";
+            return;
+        }
+        historicalFile = e.File;
+        await RunHistoricalImport(false);
+    }
+    private async Task RunHistoricalImport(bool confirm)
+    {
+        if (historicalImportBusy || historicalFile == null || (confirm && !historicalCanConfirm) || !loginState.Can(PagePermission.CSR1Create, "Entry")) return;
+        historicalImportBusy = true; historicalCanConfirm = false; historicalError = ""; historicalResult = null;
+        try
+        {
+            using var content = new MultipartFormDataContent();
+            using var stream = historicalFile.OpenReadStream(20L * 1024 * 1024);
+            using var part = new StreamContent(stream);
+            content.Add(part, "file", historicalFile.Name);
+            using var response = await Http.PostAsync(confirm ? "api/CSR1/import-confirm" : "api/CSR1/import-preview", content);
+            if (!response.IsSuccessStatusCode) { historicalError = $"Import failed ({(int)response.StatusCode}). " + await response.Content.ReadAsStringAsync(); return; }
+            historicalResult = await response.Content.ReadFromJsonAsync<HistoricalImportResponse>();
+            historicalCanConfirm = !confirm && historicalResult != null && historicalResult.CanConfirm && historicalResult.Invalid == 0 && historicalResult.Eligible > 0;
+            if (confirm && historicalResult?.Imported > 0) await LoadBudgetPrograms();
+        }
+        catch (Exception ex) { historicalError = ex.Message; }
+        finally { historicalImportBusy = false; }
+    }
+
+    // Isolated state for manual allocation; existing CSR-1 state is not modified.
+    private bool showManualProgram, manualBusy;
+    private string manualError = "";
+    private int manualTypeId, manualProgramId, manualCount = 1;
+    private decimal manualBudget;
+    private DateTime manualMonth;
+    private List<ManualMasterDto> manualMasters = new();
+    private ManualMasterDto? ManualSelectedMaster => manualMasters.FirstOrDefault(x => x.ProgramId == manualProgramId);
+    private sealed class ManualMasterDto
+    {
+        public int ProgramId { get; set; }
+        public int ProgramTypeId { get; set; }
+        public string ProgramType { get; set; } = "";
+        public string ProgramName { get; set; } = "";
+        public decimal BudgetAmount { get; set; }
+        public bool IsChangeAmount { get; set; }
+    }
+    private async Task OpenManualProgramAsync()
+    {
+        if (manualBusy || !isCSR1CutoffLoaded || !loginState.Can(PagePermission.CSR1Create, "Entry")) return;
+        manualMonth = GetTargetProgramMonth();
+        manualTypeId = manualProgramId = 0;
+        manualCount = 1; manualBudget = 0; manualError = "";
+        manualMasters.Clear();
+        showManualProgram = true; manualBusy = true;
+        try
+        {
+            manualMasters = await Http.GetFromJsonAsync<List<ManualMasterDto>>("api/Budget/program-master-list") ?? new();
+            if (manualMasters.Count == 0) manualError = "No applicable program masters found.";
+        }
+        catch (Exception ex) { manualError = $"Unable to load manual program options: {ex.Message}"; }
+        finally { manualBusy = false; }
+    }
+    private void ManualTypeChanged() { manualProgramId = 0; manualBudget = 0; }
+    private void ManualProgramChanged() { manualBudget = ManualSelectedMaster?.BudgetAmount ?? 0; }
+    private async Task SaveManualProgramAsync()
+    {
+        if (manualBusy || !loginState.Can(PagePermission.CSR1Create, "Entry")) return;
+        manualError = "";
+        if (ManualSelectedMaster == null || manualCount <= 0 || manualBudget <= 0)
+        { manualError = "Select a program and enter a positive count and budget."; return; }
+        if (manualMonth != GetTargetProgramMonth()) { manualError = "Target month changed. Reopen Add Program."; return; }
+        manualBusy = true;
+        try
+        {
+            using var response = await Http.PostAsJsonAsync("api/Budget/manual-program", new
+            {
+                ProgramId = manualProgramId,
+                Count = manualCount,
+                ProgramBudget = manualBudget,
+                Month = manualMonth.Month,
+                Year = manualMonth.Year
+            });
+            if (!response.IsSuccessStatusCode)
+            { manualError = await response.Content.ReadAsStringAsync(); return; }
+            showManualProgram = false;
+            await LoadBudgetPrograms();
+            ClearFilters();
+            ShowCSRPopup(string.IsNullOrWhiteSpace(budgetLoadError) ? "Program saved successfully. Select Apply CSR 1 from the budget list." : "Program saved, but list refresh failed. Reload the page.", string.IsNullOrWhiteSpace(budgetLoadError));
+        }
+        catch (Exception) { manualError = "Save could not be confirmed. Reload the budget list before retrying."; }
+        finally { manualBusy = false; }
+    }
+
     private bool showCSRPopup;
     private bool csrPopupSuccess = true;
     private string csrPopupMessage = string.Empty;

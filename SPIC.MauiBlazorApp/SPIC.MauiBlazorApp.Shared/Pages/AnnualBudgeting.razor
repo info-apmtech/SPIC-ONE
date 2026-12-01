@@ -1,6 +1,10 @@
 @page "/AnnualBudgeting"
 @using System.Net.Http.Json
 @using System.Globalization
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.VisualBasic.FileIO
+@using ExcelDataReader
+@using System.IO
 @using DR = SPIC.Core.Entities
 @inject HttpClient Http
 @inject LoadingService Loading
@@ -116,7 +120,7 @@
     {
         try
         {
-            _budgets = await Http.GetFromJsonAsync<List<DR.AnnualBudgeting>>("api/AnnualBudgeting/all") ?? new();
+            _budgets = await Http.GetFromJsonAsync<List<DR.AnnualBudgeting>>("api/AnnualBudgeting/all-with-names") ?? new();
             ApplyFilter();
         }
         catch (Exception ex)
@@ -348,6 +352,113 @@
     }
 
     private static string FormatAmount(decimal amount) => amount.ToString("C0", _inr);
+
+
+    private const long ImportMaxBytes = 10 * 1024 * 1024;
+    private bool _showImport, _checkingImport;
+    private int _importFY;
+    private IBrowserFile? _importFile;
+    private string? _importError;
+    private List<(string State, decimal Amount, int Rows)> _importStates = new();
+    private decimal ImportTotal => _importStates.Sum(x => x.Amount);
+    private void OpenImport()
+    {
+        if (!CanAddBudget || _isSaving || _isEditMode) return;
+        _importFY = _model.FinancialYearId;
+        _importFile = null;
+        _importStates.Clear();
+        _importError = null;
+        _showImport = true;
+    }
+    private void CloseImport()
+    {
+        if (!_checkingImport && !_isSaving) _showImport = false;
+    }
+    private void ImportFileChanged(InputFileChangeEventArgs e)
+    {
+        _importFile = e.File;
+        _importStates.Clear();
+        _importError = null;
+    }
+    private void ImportYearChanged()
+    {
+        _importStates.Clear();
+        _importError = null;
+    }
+    private bool ImportYearValid => _financialYearsLoaded && _importFY > 0 &&
+        _financialYears.Any(y => y.Id == _importFY && y.IsActive && !string.IsNullOrWhiteSpace(y.Name)) &&
+        !_budgets.Any(b => b.FinancialYearId == _importFY);
+
+    private async Task CheckImport()
+    {
+        if (_checkingImport || _isSaving || !CanAddBudget) return;
+        _importStates.Clear();
+        _importError = null;
+        if (!ImportYearValid) { _importError = "Select an active Financial Year without an existing budget."; return; }
+        if (_importFile == null || _importFile.Size == 0 || _importFile.Size > ImportMaxBytes)
+        { _importError = "Choose a non-empty CSV or XLSX file, maximum 10 MB."; return; }
+        _checkingImport = true;
+        try
+        {
+            var groups = new Dictionary<string, (decimal Amount, int Rows)>(StringComparer.OrdinalIgnoreCase);
+            int stateIndex = -1, amountIndex = -1, rowNumber = 0;
+            void ReadRow(string[] cells)
+            {
+                rowNumber++;
+                if (cells.All(string.IsNullOrWhiteSpace)) return;
+                if (stateIndex < 0)
+                {
+                    stateIndex = Array.FindIndex(cells, c => c.Trim().TrimStart('\uFEFF').Equals("State", StringComparison.OrdinalIgnoreCase));
+                    amountIndex = Array.FindIndex(cells, c => c.Trim().TrimStart('\uFEFF').Equals("StateBudget", StringComparison.OrdinalIgnoreCase));
+                    if (stateIndex < 0 || amountIndex < 0) throw new InvalidDataException("Required columns: State, StateBudget.");
+                    return;
+                }
+                if (cells.Length <= Math.Max(stateIndex, amountIndex)) throw new InvalidDataException($"Missing columns at row {rowNumber}.");
+                string state = cells[stateIndex].Trim();
+                if (string.IsNullOrWhiteSpace(state) || state.Equals("NULL", StringComparison.OrdinalIgnoreCase) ||
+                    !decimal.TryParse(cells[amountIndex].Trim(), NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var amount) || amount < 0)
+                    throw new InvalidDataException($"Invalid State or StateBudget at row {rowNumber}.");
+                if (groups.TryGetValue(state, out var previous))
+                {
+                    if (previous.Amount != amount) throw new InvalidDataException($"Conflicting StateBudget values for {state} at row {rowNumber}.");
+                    groups[state] = (amount, previous.Rows + 1);
+                }
+                else groups.Add(state, (amount, 1));
+            }
+            using var stream = new MemoryStream();
+            using (var source = _importFile.OpenReadStream(ImportMaxBytes)) await source.CopyToAsync(stream);
+            stream.Position = 0;
+            var extension = Path.GetExtension(_importFile.Name).ToLowerInvariant();
+            if (extension == ".csv")
+            {
+                using var parser = new TextFieldParser(stream);
+                parser.SetDelimiters(",");
+                parser.HasFieldsEnclosedInQuotes = true;
+                while (!parser.EndOfData) ReadRow(parser.ReadFields() ?? Array.Empty<string>());
+            }
+            else if (extension == ".xlsx")
+            {
+                using var reader = ExcelReaderFactory.CreateOpenXmlReader(stream);
+                while (reader.Read())
+                {
+                    var cells = Enumerable.Range(0, reader.FieldCount).Select(i => Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture) ?? "").ToArray();
+                    ReadRow(cells);
+                }
+            }
+            else throw new InvalidDataException("Only CSV and XLSX files are supported.");
+            if (groups.Count == 0 || groups.Values.Sum(x => x.Amount) <= 0) throw new InvalidDataException("No positive annual budget found.");
+            _importStates = groups.Select(x => (x.Key, x.Value.Amount, x.Value.Rows)).OrderBy(x => x.Key).ToList();
+        }
+        catch (Exception ex) { _importStates.Clear(); _importError = ex.Message; }
+        finally { _checkingImport = false; }
+    }
+    private async Task ConfirmImport()
+    {
+        if (_checkingImport || _isSaving || !CanAddBudget || _isEditMode || !ImportYearValid || _importStates.Count == 0 || ImportTotal <= 0) return;
+        _model = new DR.AnnualBudgeting { FinancialYearId = _importFY, Amount = ImportTotal, IsActive = true };
+        _showImport = false;
+        await SaveBudget();
+    }
 
     private bool CanAddBudget => LoginState.Can("AnnualBudgeting", "Entry");
     private bool CanEditBudget => LoginState.Can("AnnualBudgeting", "Update");
@@ -868,6 +979,10 @@
         <div class="ab-form-card">
             <div class="ab-form-header">
                 <h3 class="ab-form-title">@(_isEditMode ? $"Edit Annual Budgeting — {GetFinancialYearName(_model)}" : "Add Annual Budgeting")</h3>
+                @if (CanAddBudget && !_isEditMode)
+                {
+                    <button type="button" class="ab-btn ab-import-btn" @onclick="OpenImport" disabled="@(_isLoading || _isSaving || !_financialYearsLoaded)"><i class="bi bi-file-earmark-excel"></i> Import Annual Budget</button>
+                }
             </div>
 
             <div class="ab-form-row">
@@ -973,9 +1088,9 @@
                                 <td>@GetFinancialYearName(b)</td>
                                 <td>@FormatAmount(b.Amount)</td>
                                 <td>@b.CreatedAt.ToString("yyyy-MM-dd")</td>
-                                <td>@(b.CreatedBy ?? "—")</td>
+                                <td>@(b.CreatedByName ?? b.CreatedBy ?? "—")</td>
                                 <td>@b.UpdatedAt.ToString("yyyy-MM-dd")</td>
-                                <td>@(b.UpdatedBy ?? "—")</td>
+                                <td>@(b.UpdatedByName ?? b.UpdatedBy ?? "—")</td>
                                 <td>
                                     <span class="ab-badge @(b.IsActive ? "ab-badge-active" : "ab-badge-inactive")">
                                         @(b.IsActive ? "Active" : "Inactive")
@@ -1039,3 +1154,138 @@
         </div>
     </div>
 }
+
+@if (_showImport && CanAddBudget)
+{
+    <div class="ab-modal-backdrop" @onclick="CloseImport">
+        <div class="ab-modal ab-import-modal" role="dialog" aria-modal="true" aria-label="Import Annual Budget" @onclick:stopPropagation="true">
+            <div class="ab-import-header"><h3>Import Annual Budget</h3><button type="button" class="btn-close" aria-label="Close" @onclick="CloseImport" disabled="@_checkingImport"></button></div>
+            <p>Import state budgets once per distinct state for the selected financial year.</p>
+            <div class="ab-field">
+                <label>Financial Year (FY)</label>
+                <select @bind="_importFY" @bind:after="ImportYearChanged" disabled="@_checkingImport">
+                    <option value="0">Select Financial Year</option>
+                    @foreach (var year in _financialYears.Where(y => y.IsActive))
+                    {
+                        <option value="@year.Id">@year.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="ab-import-format"><strong>Required columns</strong><a class="ab-btn ab-import-btn" download="AnnualBudgetSample.csv" href="data:text/csv;charset=utf-8,State%2CStateBudget%0AKerala%2C5000000%0AKerala%2C5000000%0ATamil%20Nadu%2C20000000">Download Sample Format</a><div>State, StateBudget</div></div>
+            <div class="ab-import-drop"><i class="bi bi-file-earmark-excel"></i><strong>Choose Excel or CSV file</strong><small>.xlsx or .csv, maximum 10 MB</small><InputFile OnChange="ImportFileChanged" accept=".xlsx,.csv" disabled="@_checkingImport" /></div>
+            @if (!string.IsNullOrEmpty(_importError))
+            {
+                <div class="alert alert-danger">@_importError</div>
+            }
+            @if (_importStates.Count > 0)
+            {
+                <div class="ab-import-summary">@_importStates.Sum(x => x.Rows) rows · @_importStates.Count states <strong>@FormatAmount(ImportTotal)</strong></div>
+                <div class="ab-import-preview">
+                    <table class="ab-table">
+                        <thead><tr><th>State</th><th>Rows</th><th>Budget</th></tr></thead>
+                        <tbody>
+                            @foreach (var item in _importStates)
+                            {
+                                <tr><td>@item.State</td><td>@item.Rows</td><td>@FormatAmount(item.Amount)</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <div class="ab-modal-actions ab-import-actions">
+                <button type="button" class="ab-btn ab-btn-cancel" @onclick="CloseImport" disabled="@_checkingImport">Cancel</button>
+                <button type="button" class="ab-btn ab-import-btn" @onclick="CheckImport" disabled="@(_checkingImport || _importFile == null)">@(_checkingImport ? "Checking..." : "Check Import")</button>
+                @if (_importStates.Count > 0)
+                {
+                    <button type="button" class="ab-btn ab-btn-save" @onclick="ConfirmImport" disabled="@(_checkingImport || _isSaving || !ImportYearValid)">Confirm Import</button>
+                }
+            </div>
+        </div>
+    </div>
+}
+<style>
+    .ab-import-btn {
+        border: 1px solid #059669;
+        color: #047857;
+        background: #fff;
+    }
+
+    .ab-import-modal {
+        max-width: 620px;
+        text-align: left;
+        max-height: 90vh;
+        overflow: auto;
+    }
+
+    .ab-import-header, .ab-import-summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+    }
+
+        .ab-import-header h3 {
+            font-size: 1.15rem;
+            margin: 0;
+        }
+
+    .ab-import-modal p {
+        color: #6b7280;
+        font-size: .85rem;
+        margin: 8px 0 16px;
+    }
+
+    .ab-import-format {
+        margin: 16px 0;
+        padding: 12px;
+        border: 1px solid #d1d5db;
+        border-radius: 8px;
+        background: #f9fafb;
+        font-size: .85rem;
+    }
+
+        .ab-import-format a {
+            float: right;
+            font-size: .75rem;
+            padding: 5px 8px;
+        }
+
+    .ab-import-drop {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        padding: 20px;
+        border: 1px dashed #6cb899;
+        border-radius: 10px;
+        background: #f2faf6;
+        margin-bottom: 16px;
+    }
+
+        .ab-import-drop i {
+            color: #059669;
+            font-size: 28px;
+        }
+
+        .ab-import-drop input {
+            max-width: 100%;
+        }
+
+    .ab-import-summary {
+        padding: 12px;
+        background: #f3f4f6;
+        border-radius: 8px;
+        font-size: .85rem;
+    }
+
+    .ab-import-preview {
+        max-height: 220px;
+        overflow: auto;
+    }
+
+    .ab-import-actions {
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        margin-top: 16px;
+    }
+</style>

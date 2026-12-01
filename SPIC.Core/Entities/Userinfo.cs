@@ -142,7 +142,7 @@ namespace SPIC.Core.Entities
         // exceptions (PublicityReview). Appended at the END.
         [PageModule("Publicity")] PublicityRequest,
         [PageModule("Publicity")] PublicityReview,
-        ProductRateApprovals, FarmProductMaster, SalesTracking, InventorySummary, IncomeSummary, ExpenseSummary
+        ProductRateApprovals, FarmProductMaster, SalesTracking, InventorySummary, IncomeSummary, ExpenseSummary, PlantDetection
     }
 }
                                                                                                                                                                                                                                                                                                                                                                                                                             
