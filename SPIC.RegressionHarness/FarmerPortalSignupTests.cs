@@ -18,6 +18,45 @@ internal static class FarmerPortalSignupTests
 		TrustedSasPhone();
 		Limits();
 		Lockout();
+		Limiter();
+		Dtos();
+	}
+
+	private static void Limiter()
+	{
+		var limits = new SignupLimits(5, 200);
+		var limiter = new SpicAPI.Services.FarmerSignupLimiter();
+		for (var i = 0; i < 5; i++)
+			Check.Equal($"limiter: sign-up {i + 1} from one IP allowed", SignupOutcome.Allowed, limiter.TryAcquire("10.0.0.1", Now.AddSeconds(i), limits).Outcome);
+		var sixth = limiter.TryAcquire("10.0.0.1", Now.AddSeconds(10), limits);
+		Check.Equal("limiter: 6th from one IP refused", SignupOutcome.IpHourLimit, sixth.Outcome);
+		Check.Equal("limiter: retry when the first leaves the hour", 3600 - 10, sixth.RetryAfterSeconds);
+		Check.Equal("limiter: another IP still allowed", SignupOutcome.Allowed, limiter.TryAcquire("10.0.0.2", Now.AddSeconds(11), limits).Outcome);
+		Check.Equal("limiter: allowed again after the hour", SignupOutcome.Allowed, limiter.TryAcquire("10.0.0.1", Now.AddMinutes(61), limits).Outcome);
+
+		var refusedDoesNotCount = new SpicAPI.Services.FarmerSignupLimiter();
+		var tight = new SignupLimits(1, 200);
+		refusedDoesNotCount.TryAcquire("10.0.0.9", Now, tight);
+		for (var i = 0; i < 3; i++) refusedDoesNotCount.TryAcquire("10.0.0.9", Now.AddMinutes(1), tight);
+		Check.Equal("limiter: refused attempts do not push the window", SignupOutcome.Allowed,
+			refusedDoesNotCount.TryAcquire("10.0.0.9", Now.AddMinutes(60).AddSeconds(1), tight).Outcome);
+
+		var global = new SpicAPI.Services.FarmerSignupLimiter();
+		var globalLimits = new SignupLimits(5, 3);
+		global.TryAcquire(null, Now, globalLimits);
+		global.TryAcquire("10.0.0.3", Now, globalLimits);
+		global.TryAcquire("10.0.0.4", Now, globalLimits);
+		Check.Equal("limiter: null IP still counts for all sign-ups", SignupOutcome.GlobalHourLimit, global.TryAcquire("10.0.0.5", Now, globalLimits).Outcome);
+		Check.Equal("limiter: null IP refused by the global cap", SignupOutcome.GlobalHourLimit, global.TryAcquire(null, Now, globalLimits).Outcome);
+	}
+
+	private static void Dtos()
+	{
+		Check.That("dto: FarmerAuthError names the field in error", typeof(SPIC.Core.DTOs.FarmerAuthError).GetProperty("Field") is not null);
+		Check.That("dto: FarmerSignupDto carries user name, password and phone",
+			new[] { "UserName", "Password", "Phone" }.All(p => typeof(SPIC.Core.DTOs.FarmerSignupDto).GetProperty(p) is not null));
+		Check.That("dto: FarmerAuthOptionsDto says whether the mobile code is available",
+			typeof(SPIC.Core.DTOs.FarmerAuthOptionsDto).GetProperty("MobileCodeAvailable")?.PropertyType == typeof(bool));
 	}
 
 	private static void UserNames()

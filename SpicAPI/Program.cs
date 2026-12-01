@@ -95,6 +95,8 @@ builder.Services.AddIdentity<UserInfo, IdentityRole>(options =>
 builder.Services.AddScoped<IUserService, UserService>();
 // JWT + refresh token issuing, shared by the username/password login and the farmer OTP login.
 builder.Services.AddScoped<ITokenIssuer, TokenIssuer>();
+// Farmer password sign-up: in-memory per-IP / all-sign-ups hourly caps (FarmerPortal:Signup*HourlyCap).
+builder.Services.AddSingleton<SpicAPI.Services.FarmerSignupLimiter>();
 // Farmer portal OTP SMS (docs/farmer-portal.md): Sms:Provider = Log (default) | Msg91.
 builder.Services.AddSpicSms(builder.Configuration);
 // Farmer portal Task 3 (docs/farmer-portal.md): Open-Meteo forecast (8 s timeout, cached 1 h per

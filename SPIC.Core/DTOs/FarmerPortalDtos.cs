@@ -53,6 +53,23 @@ public class FarmerAuthError
 {
     public string Message { get; set; } = string.Empty;
     public int? RetryAfterSeconds { get; set; }
+    /// <summary>Sign-up: the form field the message belongs to (userName | password | phone), else null.</summary>
+    public string? Field { get; set; }
+}
+
+/// <summary>POST api/FarmerAuth/signup: a farmer account with a user name and password.</summary>
+public class FarmerSignupDto
+{
+    public string? UserName { get; set; }
+    public string? Password { get; set; }
+    public string? Phone { get; set; }
+}
+
+/// <summary>GET api/FarmerAuth/options: which farmer sign-in ways the server offers right now.</summary>
+public class FarmerAuthOptionsDto
+{
+    /// <summary>False while production has no real SMS provider (the OTP request would answer 503).</summary>
+    public bool MobileCodeAvailable { get; set; }
 }
 
 public class FarmerProfileUpsertDto
