@@ -149,8 +149,9 @@ Design: `docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md`; pl
   "Back to sign in" returns. The staff form never waits for the options call; a farmer view waits up to 5 s. The
   web top-bar "Farmer sign in" opens the mobile code, or sign-up while SMS is off. `?mode=mobile|signup`
   opens a view directly; `?mode=mobile` without SMS shows the password form with "Farmers: sign in with your
-  username and password." `SessionPersistence.FarmerLoginPath` is `/login?mode=mobile`; `/farmer/login`
-  only redirects there. In the farmer views the staff greeting is hidden.
+  username and password." A farmer signs out (or an expired session / a signed-out farmer link goes) to the
+  normal form, `SessionPersistence.FarmerLoginPath` = `/login`; `/farmer/login` only redirects to
+  `/login?mode=mobile` (`FarmerMobileLoginPath`). In the farmer views the staff greeting is hidden.
 - **Password sign-up** (`Components/FarmerPortal/FarmerSignUp.razor`): user name, password + confirm,
   mobile, "Keep me signed in". Rules in `SPIC.Core/FarmerPortal/FarmerSignupRules.cs` (pinned): user name
   4-30 of `[A-Za-z0-9._]` with at least one letter (never a mobile number), `f` + 10 digits reserved for OTP

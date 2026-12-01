@@ -247,13 +247,13 @@ internal static class FarmerPortalRecheckTests
 		Check.That("U1: a farmer JWT with time left does not", !SessionPersistence.NeedsFarmerRefresh(AppRole.Farmer, now.AddMinutes(30), now));
 		Check.That("U1: staff are never refreshed on restore (owner decides)", !SessionPersistence.NeedsFarmerRefresh(AppRole.MDO, now.AddMinutes(-5), now));
 		Check.That("U1: the silent refresh runs before the 2-minute warning", SessionPersistence.FarmerRefreshAhead > TimeSpan.FromMinutes(2));
-		Check.Equal("U5: a farmer signs out to the farmer sign-in", "/login?mode=mobile", SessionPersistence.LoginPathFor(AppRole.Farmer));
+		Check.Equal("U5: a farmer signs out to the farmer sign-in", "/login", SessionPersistence.LoginPathFor(AppRole.Farmer));
 		Check.Equal("U5: staff sign out to /login (unchanged)", "/login", SessionPersistence.LoginPathFor(AppRole.MDO));
 		Check.Equal("U5: no role signs out to /login", "/login", SessionPersistence.LoginPathFor(null));
-		Check.Equal("U5: a signed-out /farmer/fertilizer link opens the farmer sign-in", "/login?mode=mobile", SessionPersistence.SignedOutLoginPath("farmer/fertilizer", false));
-		Check.Equal("U5: a signed-out /farmer link too", "/login?mode=mobile", SessionPersistence.SignedOutLoginPath("farmer", false));
+		Check.Equal("U5: a signed-out /farmer/fertilizer link opens the farmer sign-in", "/login", SessionPersistence.SignedOutLoginPath("farmer/fertilizer", false));
+		Check.Equal("U5: a signed-out /farmer link too", "/login", SessionPersistence.SignedOutLoginPath("farmer", false));
 		Check.Equal("U5: a staff link on a staff device keeps /login", "/login", SessionPersistence.SignedOutLoginPath("Sas/Collections", false));
-		Check.Equal("U5: any signed-out link on a device whose last sign-in was a farmer opens the farmer sign-in", "/login?mode=mobile", SessionPersistence.SignedOutLoginPath("", true));
+		Check.Equal("U5: any signed-out link on a device whose last sign-in was a farmer opens the farmer sign-in", "/login", SessionPersistence.SignedOutLoginPath("", true));
 		Check.That("U5: a look-alike staff route is not a farmer link", SessionPersistence.SignedOutLoginPath("farmer-requests", false) == "/login");
 		Check.That("U5: the 'last sign-in was a farmer' flag survives sign-out (not in SessionKeys.All)", !SessionKeys.All.Contains(SessionKeys.LastSignInFarmer));
 	}

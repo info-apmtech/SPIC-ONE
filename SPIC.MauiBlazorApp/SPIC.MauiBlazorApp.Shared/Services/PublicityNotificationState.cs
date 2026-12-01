@@ -112,6 +112,9 @@ public sealed class PublicityNotificationState : IDisposable
         // has expired" toast for someone who is, in fact, still logged in. HandleLoginChanged above
         // fires the real fetch the instant IsLoggedIn actually becomes true.
         if (!_login.IsLoggedIn) return;
+        // Farmers have no Publicity: the API's farmer filter refuses the call and every refusal showed a
+        // "This is not available in the farmer app." toast (three right after a farmer signed in).
+        if (_login.UserRole == SPIC.Core.Entities.AppRole.Farmer) return;
         var result = await _api.UnreadCountAsync();
         if (result is null) return;
         SetUnreadCount(result.Count);
