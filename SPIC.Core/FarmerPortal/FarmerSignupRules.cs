@@ -1,0 +1,84 @@
+namespace SPIC.Core.FarmerPortal;
+
+/// <summary>Per-IP and all-sign-ups hourly caps for the farmer password sign-up.</summary>
+public sealed record SignupLimits(int PerIpHourly, int GlobalHourly)
+{
+    public const int DefaultPerIpHourly = 5;
+    public const int DefaultGlobalHourly = 200;
+
+    /// <summary>FarmerPortal:SignupPerIpHourlyCap / SignupGlobalHourlyCap; missing, junk or non-positive → default.</summary>
+    public static SignupLimits From(string? perIp, string? global) =>
+        new(Positive(perIp, DefaultPerIpHourly), Positive(global, DefaultGlobalHourly));
+
+    private static int Positive(string? value, int fallback) =>
+        int.TryParse(value, out var n) && n > 0 ? n : fallback;
+}
+
+public enum SignupOutcome { Allowed, IpHourLimit, GlobalHourLimit }
+
+/// <summary>
+/// Farmer username/password sign-up (docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md).
+/// Pure rules, pinned by the regression harness; FarmerAuthController only applies them.
+/// </summary>
+public static class FarmerSignupRules
+{
+    /// <summary>UserInfo.CreatedBy of an account made by the password sign-up.</summary>
+    public const string CreatedBy = "FarmerSignup";
+
+    public const int MinUserNameLength = 4;
+    public const int MaxUserNameLength = 30;
+    public const int MinPasswordLength = 8;
+
+    /// <summary>Wrong passwords before a farmer account is locked, and for how long.</summary>
+    public const int MaxFailedPasswords = 5;
+    public static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
+
+    public static readonly TimeSpan LimitWindow = TimeSpan.FromHours(1);
+
+    public static string NormaliseUserName(string? userName) => (userName ?? string.Empty).Trim();
+
+    /// <summary>Null when the user name can be used, else the message to show.</summary>
+    public static string? UserNameError(string? userName)
+    {
+        var name = NormaliseUserName(userName);
+        if (name.Length == 0) return "Please choose a user name.";
+        if (name.Length < MinUserNameLength || name.Length > MaxUserNameLength) return "User name must be 4 to 30 characters.";
+        if (!name.All(c => char.IsAsciiLetterOrDigit(c) || c == '.' || c == '_'))
+            return "Use only letters, numbers, dot (.) and underscore (_).";
+        // Never a mobile number: SAS soil records are matched by user name as well as by phone.
+        if (!name.Any(char.IsAsciiLetter)) return "User name must contain at least one letter.";
+        // "f" + 10 digits is the user name of the OTP accounts (FarmerPhone.UserNameFor).
+        if (name.Length == 11 && (name[0] == 'f' || name[0] == 'F') && name.Skip(1).All(char.IsAsciiDigit))
+            return "This user name is not available.";
+        return null;
+    }
+
+    /// <summary>Null when the password can be used, else the message to show.</summary>
+    public static string? PasswordError(string? password) =>
+        (password ?? string.Empty).Length < MinPasswordLength ? "Password must be at least 8 characters." : null;
+
+    /// <summary>
+    /// The phone number that may be used to find the farmer's SAS records: a self-sign-up number counts only once
+    /// it is confirmed by OTP, so typing someone else's number shows nothing. OTP and staff-created accounts are unchanged.
+    /// </summary>
+    public static string TrustedSasPhone(string? phone, bool phoneConfirmed, string? createdBy) =>
+        createdBy == CreatedBy && !phoneConfirmed ? string.Empty : phone ?? string.Empty;
+
+    /// <summary>Whether one more sign-up may go ahead, given the attempts already made (UTC).</summary>
+    public static (SignupOutcome Outcome, int RetryAfterSeconds) DecideSignup(DateTime nowUtc,
+        IReadOnlyList<DateTime> ipAttemptsUtc, IReadOnlyList<DateTime> globalAttemptsUtc, SignupLimits limits)
+    {
+        var windowStart = nowUtc - LimitWindow;
+        var ip = ipAttemptsUtc.Where(t => t > windowStart).ToList();
+        if (ip.Count >= limits.PerIpHourly) return (SignupOutcome.IpHourLimit, RetryAfter(ip, nowUtc));
+        var global = globalAttemptsUtc.Where(t => t > windowStart).ToList();
+        if (global.Count >= limits.GlobalHourly) return (SignupOutcome.GlobalHourLimit, RetryAfter(global, nowUtc));
+        return (SignupOutcome.Allowed, 0);
+    }
+
+    private static int RetryAfter(List<DateTime> counted, DateTime nowUtc)
+    {
+        var leaves = counted.Min() + LimitWindow - nowUtc;
+        return Math.Max(1, (int)Math.Ceiling(leaves.TotalSeconds));
+    }
+}
