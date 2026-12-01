@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using SPIC.Core.DTOs;
 using SPIC.Core.Entities;
 using SPIC.Core.Interfaces;
@@ -110,9 +111,83 @@ namespace SpicAPI.Controllers
             "MDO", "JMDO", "MO"
         };
 
+        private static readonly HashSet<string> _rmApprovalRoles = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "RM", "RMD", "SMD", "SMM", "AVP", "Director", "Admin", "CorporateAdmin"
+        };
+        private static readonly HashSet<string> _smApprovalRoles = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "SMD", "SMM", "AVP", "Director", "Admin", "CorporateAdmin"
+        };
+        private static readonly HashSet<string> _avpApprovalRoles = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "AVP", "Director", "Admin", "CorporateAdmin"
+        };
+
         private bool IsWriteRole(string role) => _writeRoles.Contains(role);
         private bool IsAdminRole(string role) => _adminRoles.Contains(role);
         private bool IsHqCreatorRole(string role) => _hqCreatorRoles.Contains(role);
+        private static bool LoginCanApproveRm(string role) => !string.IsNullOrEmpty(role) && _rmApprovalRoles.Contains(role);
+        private static bool LoginCanApproveSm(string role) => !string.IsNullOrEmpty(role) && _smApprovalRoles.Contains(role);
+        private static bool LoginCanApproveAvp(string role) => !string.IsNullOrEmpty(role) && _avpApprovalRoles.Contains(role);
+
+        private async Task<bool> HasUserLocationAccessAsync(DealerRegistration dealer)
+        {
+            var role = User.FindFirst(ClaimTypes.Role)?.Value ?? string.Empty;
+            if (role.Equals("Admin", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("CorporateAdmin", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("Director", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (role.Equals("AVP", StringComparison.OrdinalIgnoreCase))
+            {
+                var zoneStateIds = await GetZoneStateIdsAsync();
+                return zoneStateIds.Contains(dealer.StateId);
+            }
+
+            if (SpecialAdminScope.IsSpecialAdmin(User))
+            {
+                var assignedStates = SpecialAdminScope.AssignedStateIds(User);
+                return assignedStates.Contains(dealer.StateId);
+            }
+
+            if (role.Equals("RM", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("RMD", StringComparison.OrdinalIgnoreCase))
+            {
+                var regionIds = ClaimIntList("spic:region_ids");
+                if (regionIds != null)
+                    return regionIds.Count > 0 && regionIds.Contains(dealer.Region);
+                var regionId = ClaimInt("spic:region_id");
+                return regionId > 0 && dealer.Region == regionId;
+            }
+
+            if (role.Equals("SMD", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("SMM", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("SM", StringComparison.OrdinalIgnoreCase))
+            {
+                var stateId = ClaimInt("spic:state_id");
+                return stateId > 0 && dealer.StateId == stateId;
+            }
+
+            if (role.Equals("MO", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("MDO", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("JMDO", StringComparison.OrdinalIgnoreCase))
+            {
+                var hqIds = ClaimIntList("spic:hq_ids");
+                if (hqIds != null)
+                    return hqIds.Count > 0 && hqIds.Contains(dealer.HQ);
+                var hqId = ClaimInt("spic:hq_id");
+                if (hqId > 0)
+                    return dealer.HQ == hqId;
+                var stateId = ClaimInt("spic:state_id");
+                return stateId > 0 && dealer.StateId == stateId;
+            }
+
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            return !string.IsNullOrEmpty(userId) && string.Equals(dealer.CreatedBy, userId, StringComparison.Ordinal);
+        }
 
         // Backward-compatible New Dealer identity recovery.
         // Some already-approved New Dealers may have had IsNewDealerRegistration
@@ -143,6 +218,28 @@ namespace SpicAPI.Controllers
                 !string.IsNullOrWhiteSpace(dealer.GflTradeDepositFilePath);
         }
 
+        private static bool IsRestrictedResubmission(DealerRegistration persisted, DealerRegistration incoming) =>
+            incoming.IsSubmittedForReview == true && (
+                persisted.Status == DealerStatus.Terminated ||
+                (persisted.Status == DealerStatus.InActive &&
+                    (persisted.InactiveProposal == FutureBusinessProposal.Terminated ||
+                     persisted.InactiveProposal == FutureBusinessProposal.NotTraceable)) ||
+                persisted.DealerType == RegistrationDealerType.Department);
+
+        private async Task<IDbContextTransaction?> BeginDealerWriteTransactionAsync(int dealerId)
+        {
+            if (!_db.Database.IsRelational())
+                return null;
+
+            var transaction = await _db.Database.BeginTransactionAsync();
+            if (_db.Database.IsNpgsql())
+            {
+                await _db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT 1 FROM \"DealerRegistrations\" WHERE \"Id\" = {dealerId} FOR UPDATE");
+            }
+            return transaction;
+        }
+
         private static void ClearTerminatedContactNumbers(DealerRegistration dealer)
         {
             if (dealer.Status != DealerStatus.Terminated)
@@ -167,15 +264,132 @@ namespace SpicAPI.Controllers
         [HttpPut("{id}")]
         public override async Task<IActionResult> Update(int id, [FromBody] DealerRegistration entity)
         {
-            var role = User.FindFirst(ClaimTypes.Role)?.Value;
+            var role = User.FindFirst(ClaimTypes.Role)?.Value ?? string.Empty;
             if (!IsWriteRole(role))
                 return Forbid();
+
+            if (id != entity.Id) return BadRequest("ID mismatch");
+
+            await using var transaction = await BeginDealerWriteTransactionAsync(id);
 
             var persisted = await _db.DealerRegistrations
                 .AsNoTracking()
                 .FirstOrDefaultAsync(d => d.Id == id);
             if (persisted == null)
                 return NotFound(new { message = "Dealer registration was not found." });
+
+            // Enforce location authorization (prevents cross-region / cross-state unauthorized access)
+            if (!await HasUserLocationAccessAsync(persisted))
+                return Forbid();
+
+            // 1. Permanently protect assigned location from overwrite
+            if (persisted.StateId > 0) entity.StateId = persisted.StateId;
+            if (persisted.Region > 0) entity.Region = persisted.Region;
+            if (persisted.HQ > 0) entity.HQ = persisted.HQ;
+
+            // 2. Protect Status & InactiveProposal from stale-model or partial-payload overwrites:
+            // Terminated and InActive records must never be unintentionally changed to Active.
+            if (persisted.Status == DealerStatus.Terminated)
+            {
+                entity.Status = DealerStatus.Terminated;
+                entity.InactiveProposal = persisted.InactiveProposal;
+            }
+            else if (persisted.Status == DealerStatus.InActive)
+            {
+                if (entity.Status != DealerStatus.Terminated)
+                {
+                    entity.Status = DealerStatus.InActive;
+                    if (entity.InactiveProposal == null && persisted.InactiveProposal != null)
+                        entity.InactiveProposal = persisted.InactiveProposal;
+                }
+            }
+
+            // 3. Server-side approval stage and permission verification:
+            bool isTerminationTransition = persisted.Status != DealerStatus.Terminated && entity.Status == DealerStatus.Terminated;
+            bool isRestrictedResubmission = IsRestrictedResubmission(persisted, entity);
+
+            if (isTerminationTransition)
+            {
+                // Matches UpdateDealerWithUser and Register.razor: terminating a non-Terminated
+                // dealer restarts the RM -> SMM -> AVP approval cycle cleanly.
+                entity.RMApproved = null;
+                entity.SMApproved = null;
+                entity.AVPApproved = null;
+            }
+            else
+            {
+                bool isRmApprovalAttempt = entity.RMApproved == true && (persisted.RMApproved != true || (persisted.SMApproved == false && entity.SMApproved == null));
+                bool isSmApprovalAttempt = entity.SMApproved == true && (persisted.SMApproved != true || (persisted.AVPApproved == false && entity.AVPApproved == null));
+                bool isAvpApprovalAttempt = entity.AVPApproved == true && persisted.AVPApproved != true;
+
+                if (isAvpApprovalAttempt)
+                {
+                    if (!LoginCanApproveAvp(role))
+                        return Forbid();
+
+                    if (persisted.RMApproved != true || persisted.SMApproved != true)
+                        return BadRequest(new { message = "AVP approval requires preceding RM and SMM approvals." });
+                }
+                else if (entity.AVPApproved != persisted.AVPApproved && !isAvpApprovalAttempt)
+                {
+                    // Allowed only when SM re-approves after AVP Send Back, or restricted flow resubmits after AVP Send Back
+                    if ((isSmApprovalAttempt || isRestrictedResubmission) && persisted.AVPApproved == false && entity.AVPApproved == null)
+                    {
+                        // allowed
+                    }
+                    else
+                    {
+                        entity.AVPApproved = persisted.AVPApproved;
+                    }
+                }
+
+                if (isSmApprovalAttempt)
+                {
+                    if (!LoginCanApproveSm(role))
+                        return Forbid();
+
+                    if (persisted.RMApproved != true)
+                        return BadRequest(new { message = "SMM approval requires preceding RM approval." });
+                }
+                else if (entity.SMApproved != persisted.SMApproved && !isSmApprovalAttempt)
+                {
+                    // Allowed only when RM re-approves after SM Send Back, or restricted flow resubmits after SM/RM Send Back
+                    if ((isRmApprovalAttempt || (isRestrictedResubmission && (persisted.SMApproved == false || persisted.RMApproved == false))) && entity.SMApproved == null)
+                    {
+                        // allowed
+                    }
+                    else
+                    {
+                        entity.SMApproved = persisted.SMApproved;
+                    }
+                }
+
+                if (isRmApprovalAttempt)
+                {
+                    if (!LoginCanApproveRm(role))
+                        return Forbid();
+                }
+                else if (entity.RMApproved != persisted.RMApproved && !isRmApprovalAttempt)
+                {
+                    if (isRestrictedResubmission && persisted.RMApproved == false && entity.RMApproved == null)
+                    {
+                        // allowed
+                    }
+                    else
+                    {
+                        entity.RMApproved = persisted.RMApproved;
+                    }
+                }
+
+                // Non-approval callers (MO, JMDO, MDO, CreditLimit, Enclosures) must never approve,
+                // while preserving valid restricted-flow resubmission false->null resets checked above.
+                if (IsHqCreatorRole(role) && !IsAdminRole(role) && !isRestrictedResubmission)
+                {
+                    entity.RMApproved = persisted.RMApproved;
+                    entity.SMApproved = persisted.SMApproved;
+                    entity.AVPApproved = persisted.AVPApproved;
+                }
+            }
 
             if (!IsOfficialContactNumberOptional(entity) && string.IsNullOrWhiteSpace(entity.OfficialContactNumber))
                 return BadRequest("Dealer login cannot be created because the Official Contact Number is missing.");
@@ -184,7 +398,10 @@ namespace SpicAPI.Controllers
                 entity.UserTableId = persisted.UserTableId;
 
             ClearTerminatedContactNumbers(entity);
-            return await base.Update(id, entity);
+            var updateResult = await base.Update(id, entity);
+            if (transaction != null)
+                await transaction.CommitAsync();
+            return updateResult;
         }
 
         [HttpDelete("{id}")]
@@ -801,6 +1018,7 @@ namespace SpicAPI.Controllers
                     throw new Exception(string.Join(", ", addRoleResult.Errors.Select(e => e.Description)));
             }
         }
+
         [HttpPut("update-with-user/{id}")]
         public async Task<IActionResult> UpdateDealerWithUser(int id, [FromBody] DealerRegistration dealer)
         {
@@ -809,6 +1027,8 @@ namespace SpicAPI.Controllers
                 return Forbid();
 
             if (id != dealer.Id) return BadRequest("ID mismatch");
+
+            await using var transaction = await BeginDealerWriteTransactionAsync(id);
 
             // A dealer's State/HQ/Region are assigned once at registration from the
             // original registering MO and must remain permanently fixed. Editors of any
@@ -820,11 +1040,51 @@ namespace SpicAPI.Controllers
             if (persisted == null)
                 return NotFound(new { message = "Dealer registration was not found." });
 
+            // Enforce location authorization (prevents cross-region / cross-state unauthorized access)
+            if (!await HasUserLocationAccessAsync(persisted))
+                return Forbid();
+
             // A record that never had a location (older dealers, imports) may be filled in once;
             // a stored value is never replaced.
             if (persisted.StateId > 0) dealer.StateId = persisted.StateId;
             if (persisted.Region > 0) dealer.Region = persisted.Region;
             if (persisted.HQ > 0) dealer.HQ = persisted.HQ;
+
+            // Protect Status and InactiveProposal against stale-model or partial-payload overwrites:
+            if (persisted.Status == DealerStatus.Terminated)
+            {
+                dealer.Status = DealerStatus.Terminated;
+                dealer.InactiveProposal = persisted.InactiveProposal;
+            }
+            else if (persisted.Status == DealerStatus.InActive)
+            {
+                if (dealer.Status != DealerStatus.Terminated)
+                {
+                    dealer.Status = DealerStatus.InActive;
+                    if (dealer.InactiveProposal == null && persisted.InactiveProposal != null)
+                        dealer.InactiveProposal = persisted.InactiveProposal;
+                }
+            }
+
+            // Protect approval flags from being altered during registration edits:
+            if (persisted.Status != DealerStatus.Terminated && dealer.Status == DealerStatus.Terminated)
+            {
+                dealer.RMApproved = null;
+                dealer.SMApproved = null;
+                dealer.AVPApproved = null;
+            }
+            else if (IsRestrictedResubmission(persisted, dealer))
+            {
+                dealer.RMApproved = (persisted.RMApproved == false && dealer.RMApproved == null) ? null : persisted.RMApproved;
+                dealer.SMApproved = ((persisted.SMApproved == false || persisted.RMApproved == false) && dealer.SMApproved == null) ? null : persisted.SMApproved;
+                dealer.AVPApproved = ((persisted.AVPApproved == false || persisted.SMApproved == false || persisted.RMApproved == false) && dealer.AVPApproved == null) ? null : persisted.AVPApproved;
+            }
+            else
+            {
+                dealer.RMApproved = persisted.RMApproved;
+                dealer.SMApproved = persisted.SMApproved;
+                dealer.AVPApproved = persisted.AVPApproved;
+            }
 
             // A Terminated registration must never provision or activate a login. It has no
             // usable contact-number credential (the Terminated form does not require one), and
@@ -839,7 +1099,8 @@ namespace SpicAPI.Controllers
             if (string.IsNullOrEmpty(dealer.UserTableId) && !string.IsNullOrEmpty(persisted.UserTableId))
                 dealer.UserTableId = persisted.UserTableId;
 
-            if (string.IsNullOrEmpty(dealer.UserTableId)
+            if (dealer.DealerType != RegistrationDealerType.Department
+                && string.IsNullOrEmpty(dealer.UserTableId)
                 && !string.IsNullOrEmpty(dealer.DealerCode))
             {
                 var userError = await EnsureDealerUserAsync(dealer);
@@ -849,15 +1110,22 @@ namespace SpicAPI.Controllers
 
             ClearTerminatedContactNumbers(dealer);
 
-            // Save the DealerRegistration changes
-            await _repo.UpdateAsync(dealer);
+            // Save the DealerRegistration changes safely via PatchAsync to avoid entity tracking conflicts
+            var updated = await _repo.PatchAsync(id, dealer);
+            if (updated == null)
+                return NotFound(new { message = "Dealer registration was not found." });
 
-            return Ok(dealer);
+            if (transaction != null)
+                await transaction.CommitAsync();
+
+            return Ok(updated);
         }
 
         private static bool IsOfficialContactNumberOptional(DealerRegistration dealer)
         {
-            return dealer.Status == DealerStatus.Terminated
+            return dealer.DealerType == RegistrationDealerType.Department
+                || dealer.DealerType == RegistrationDealerType.Institution
+                || dealer.Status == DealerStatus.Terminated
                 || (dealer.Status == DealerStatus.InActive && dealer.InactiveProposal == FutureBusinessProposal.NotTraceable)
                 || (dealer.Status == DealerStatus.InActive && dealer.InactiveProposal == FutureBusinessProposal.Terminated);
         }
@@ -868,6 +1136,9 @@ namespace SpicAPI.Controllers
         /// </summary>
         private async Task<string?> EnsureDealerUserAsync(DealerRegistration dealer)
         {
+            if (dealer.DealerType == RegistrationDealerType.Department)
+                return null;
+
             if (dealer.Status == DealerStatus.Terminated)
             {
                 var existingTermUser = await _userInfoRepo.GetAll()

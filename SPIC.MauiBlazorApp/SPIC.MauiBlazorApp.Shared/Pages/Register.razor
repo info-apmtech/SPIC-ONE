@@ -2,6 +2,7 @@
 @* REQUIRED-VALIDATION BUILD: Parent Dealer and every visible starred field are enforced before navigation. *@
 @implements IDisposable
 @using System.Net.Http.Json
+@using System.Text.Json
 @using System.Text.RegularExpressions
 @using Microsoft.AspNetCore.Components
 @using SPIC.Core.Entities
@@ -101,8 +102,16 @@
         @if (!string.IsNullOrEmpty(_message))
         {
             <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show mb-3" role="alert">
-                @_message
-                <button type="button" class="btn-close" @onclick='() => _message = null'></button>
+                <div class="d-flex align-items-start justify-content-between">
+                    <div class="flex-grow-1">
+                        @if (!string.IsNullOrEmpty(_messageTitle))
+                        {
+                            <h6 class="alert-heading fw-bold mb-1">@_messageTitle</h6>
+                        }
+                        <div class="alert-body" style="white-space: pre-line;">@_message</div>
+                    </div>
+                    <button type="button" class="btn-close ms-2" @onclick="DismissAlert" aria-label="Close"></button>
+                </div>
             </div>
         }
 
@@ -1626,6 +1635,7 @@
     private bool _showBankDropdown;
 
     private string? _message;
+    private string? _messageTitle;
     private bool _isError;
     private bool _isPincodeLookup;
     private string? _pincodeMessage;
@@ -2181,7 +2191,7 @@ void ToggleGreenStar()
     private async Task OnDealerCodeChanged()
     {
         _errors.Clear();
-        _message = null;
+        DismissAlert();
 
         if (_dealerCodeId > 0)
         {
@@ -2382,7 +2392,7 @@ void ToggleGreenStar()
         _ocrPopulatedTan = false;
         _ocrPopulatedCheque = false;
         _errors.Clear();
-        _message = null;
+        DismissAlert();
         SyncDateBuffersFromModel();
 
     }
@@ -2539,7 +2549,7 @@ void ToggleGreenStar()
         if (!Validate()) return false;
 
         _isSaving = true;
-        _message = null;
+        DismissAlert();
         var success = false;
 
         try
@@ -2724,13 +2734,20 @@ void ToggleGreenStar()
             }
             else
             {
-                var error = await response.Content.ReadAsStringAsync();
-                ShowMessage($"Failed to save: {error}", true);
+                await HandleSaveErrorResponseAsync(response);
             }
         }
-        catch (Exception ex)
+        catch (HttpRequestException)
         {
-            ShowMessage($"Error: {ex.Message}", true);
+            ShowMessage("Unable to reach the server. Please check your network connection and try again.", true, "Network Error");
+        }
+        catch (TaskCanceledException)
+        {
+            ShowMessage("The request timed out while communicating with the server. Please check your connection and try again.", true, "Request Timeout");
+        }
+        catch (Exception)
+        {
+            ShowMessage("An unexpected error occurred while saving the dealer registration. Please try again or contact support if the issue persists.", true, "Save Error");
         }
         finally
         {
@@ -3363,10 +3380,188 @@ if (!string.IsNullOrEmpty(result?.GSTConstitutionofBusiness))
         }
     }
 
-    private void ShowMessage(string message, bool isError)
+    private void ShowMessage(string message, bool isError, string? title = null)
     {
         _message = message;
         _isError = isError;
+        _messageTitle = title;
+    }
+
+    private void DismissAlert()
+    {
+        _message = null;
+        _messageTitle = null;
+    }
+
+    private async Task HandleSaveErrorResponseAsync(HttpResponseMessage response)
+    {
+        string? rawContent = null;
+        try
+        {
+            rawContent = await response.Content.ReadAsStringAsync();
+        }
+        catch
+        {
+            // Fall back to status code defaults if body cannot be read
+        }
+
+        string title = "Unable to Save Dealer";
+        string message = "An error occurred while saving the dealer registration. Please try again.";
+
+        switch (response.StatusCode)
+        {
+            case System.Net.HttpStatusCode.BadRequest:
+                title = "Validation Error";
+                message = ParseValidationErrorMessage(rawContent) ?? "One or more required fields are missing or invalid.";
+                break;
+
+            case System.Net.HttpStatusCode.Unauthorized:
+                title = "Session Expired";
+                message = "Your session has expired or you are not signed in. Please sign in again to continue.";
+                break;
+
+            case System.Net.HttpStatusCode.Forbidden:
+                title = "Access Denied";
+                message = "You do not have permission to modify or update this dealer registration.";
+                break;
+
+            case System.Net.HttpStatusCode.NotFound:
+                title = "Dealer Not Found";
+                message = "The requested dealer record could not be found. It may have been moved or removed.";
+                break;
+
+            case System.Net.HttpStatusCode.Conflict:
+                title = "Duplicate Record Conflict";
+                message = ParseJsonMessage(rawContent) ?? "A dealer record with this information already exists in the system.";
+                break;
+
+            case System.Net.HttpStatusCode.InternalServerError:
+            default:
+                title = "System Error";
+                message = "An unexpected server error occurred while processing your request. Please try again later or contact support.";
+                break;
+        }
+
+        ShowMessage(message, true, title);
+    }
+
+    private static bool IsUserFriendlyMessage(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var trimmed = text.Trim();
+
+        // Must not be raw JSON or HTML
+        if (trimmed.StartsWith("{") || trimmed.StartsWith("[") || trimmed.StartsWith("<"))
+            return false;
+        if (trimmed.IndexOf("<!DOCTYPE", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            trimmed.IndexOf("<html", StringComparison.OrdinalIgnoreCase) >= 0)
+            return false;
+
+        // Must not contain stack trace or exception signatures
+        if (trimmed.Contains("   at ") ||
+            trimmed.IndexOf("Exception", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            trimmed.IndexOf("StackTrace", StringComparison.OrdinalIgnoreCase) >= 0)
+            return false;
+
+        // Must not contain Reference IDs or trace IDs
+        if (trimmed.IndexOf("traceId", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            Regex.IsMatch(trimmed, @"Reference\s+[0-9a-fA-F-]+"))
+            return false;
+
+        return true;
+    }
+
+    private static string? ParseValidationErrorMessage(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content)) return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(content);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                // ASP.NET Core ValidationProblemDetails: { "errors": { "Field": ["Error 1", "Error 2"] } }
+                if (root.TryGetProperty("errors", out var errorsProp) && errorsProp.ValueKind == JsonValueKind.Object)
+                {
+                    var errors = new List<string>();
+                    foreach (var prop in errorsProp.EnumerateObject())
+                    {
+                        if (prop.Value.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var item in prop.Value.EnumerateArray())
+                            {
+                                var err = item.GetString()?.Trim();
+                                if (IsUserFriendlyMessage(err)) errors.Add(err!);
+                            }
+                        }
+                        else if (prop.Value.ValueKind == JsonValueKind.String)
+                        {
+                            var err = prop.Value.GetString()?.Trim();
+                            if (IsUserFriendlyMessage(err)) errors.Add(err!);
+                        }
+                    }
+                    if (errors.Count > 0) return string.Join("\n", errors);
+                }
+
+                if (root.TryGetProperty("message", out var msgProp) && msgProp.ValueKind == JsonValueKind.String)
+                {
+                    var msg = msgProp.GetString()?.Trim();
+                    if (IsUserFriendlyMessage(msg)) return msg;
+                }
+
+                if (root.TryGetProperty("title", out var titleProp) && titleProp.ValueKind == JsonValueKind.String)
+                {
+                    var title = titleProp.GetString()?.Trim();
+                    if (IsUserFriendlyMessage(title) && !title.Equals("One or more validation errors occurred.", StringComparison.OrdinalIgnoreCase))
+                        return title;
+                }
+
+                return null;
+            }
+        }
+        catch
+        {
+            // Not JSON: check if plain text is a safe, user-friendly message
+            if (IsUserFriendlyMessage(content))
+                return content.Trim();
+        }
+
+        if (IsUserFriendlyMessage(content))
+            return content.Trim();
+
+        return null;
+    }
+
+    private static string? ParseJsonMessage(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(content);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                if (root.TryGetProperty("message", out var msgProp) && msgProp.ValueKind == JsonValueKind.String)
+                {
+                    var msg = msgProp.GetString()?.Trim();
+                    if (IsUserFriendlyMessage(msg)) return msg;
+                }
+
+                if (root.TryGetProperty("title", out var titleProp) && titleProp.ValueKind == JsonValueKind.String)
+                {
+                    var title = titleProp.GetString()?.Trim();
+                    if (IsUserFriendlyMessage(title)) return title;
+                }
+            }
+        }
+        catch
+        {
+            if (IsUserFriendlyMessage(content))
+                return content.Trim();
+        }
+
+        return null;
     }
 
     private async Task OnGoogleMapUrlChanged()
