@@ -138,7 +138,27 @@
     private void OnUserName(ChangeEventArgs e) { _userName = e.Value?.ToString() ?? string.Empty; Clear("userName"); }
     private void OnPassword(ChangeEventArgs e) { _password = e.Value?.ToString() ?? string.Empty; Clear("password"); }
     private void OnConfirm(ChangeEventArgs e) { _confirm = e.Value?.ToString() ?? string.Empty; Clear("confirm"); }
-    private void OnPhone(ChangeEventArgs e) { _phone = e.Value?.ToString() ?? string.Empty; Clear("phone"); }
+    private async Task OnPhone(ChangeEventArgs e)
+    {
+        Clear("phone");
+        await OnPhoneInput(e, () => _phone, v => _phone = v);
+    }
+
+    // At most 10 digits (FarmerPhone.InputDigits). When the cleaned text equals what is already shown, Blazor would not
+    // touch the box and the extra character would stay visible, so the typed text is rendered once first.
+    private async Task OnPhoneInput(ChangeEventArgs e, Func<string> get, Action<string> set)
+    {
+        var raw = e.Value?.ToString() ?? string.Empty;
+        var clean = FarmerPhone.InputDigits(raw);
+        if (clean != raw && clean == get())
+        {
+            set(raw);
+            StateHasChanged();
+            await Task.Yield();
+        }
+        set(clean);
+    }
+
 
     private string? Err(string field) => _errors.TryGetValue(field, out var m) ? m : null;
 

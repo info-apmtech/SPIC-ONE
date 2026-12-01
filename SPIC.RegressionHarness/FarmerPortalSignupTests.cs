@@ -26,18 +26,74 @@ internal static class FarmerPortalSignupTests
 		LoginPage();
 		ClientIpForSignup();
 		FinalReviewFixes();
+		PhoneBox();
+		PublicityBellSkipsFarmers();
+	}
+
+	private sealed class CountingHandler : HttpMessageHandler
+	{
+		public int Calls;
+		protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+		{
+			Interlocked.Increment(ref Calls);
+			return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+			{
+				Content = new StringContent("{\"count\":0}", System.Text.Encoding.UTF8, "application/json")
+			});
+		}
+	}
+
+	/// <summary>Farmers have no Publicity: the unread-count call is refused for them by the API's farmer filter and
+	/// each refusal showed "This is not available in the farmer app." (three toasts right after sign-in).</summary>
+	private static void PublicityBellSkipsFarmers()
+	{
+		int CallsFor(SPIC.Core.Entities.AppRole role)
+		{
+			var handler = new CountingHandler();
+			var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
+			var login = TestLogin.SignedOut();
+			var api = new SPIC.MauiBlazorApp.Shared.Services.PublicityApi(http, login, new SPIC.MauiBlazorApp.Shared.Services.ToastService());
+			using var state = new SPIC.MauiBlazorApp.Shared.Services.PublicityNotificationState(api, login);
+			login.Token = TestLogin.As(role, "").Token; // sign-in: LoginState.OnChange
+			state.RefreshAsync().GetAwaiter().GetResult();
+			Thread.Sleep(200);
+			return handler.Calls;
+		}
+
+		Check.Equal("publicity bell: a signed-in farmer never asks for the unread count", 0, CallsFor(SPIC.Core.Entities.AppRole.Farmer));
+		Check.That("publicity bell: an RM still does", CallsFor(SPIC.Core.Entities.AppRole.RM) > 0);
+	}
+
+	private static void PhoneBox()
+	{
+		// The +91 is shown beside the box, so the box itself holds at most the 10 digits.
+		Check.Equal("phone box: an 11th typed digit is dropped", "9876543210", FarmerPhone.InputDigits("98765432101"));
+		Check.Equal("phone box: a pasted +91 number keeps its 10 digits", "9876543210", FarmerPhone.InputDigits("+91 98765 43210"));
+		Check.Equal("phone box: a pasted 0091 number too", "9876543210", FarmerPhone.InputDigits("0091 98765 43210"));
+		Check.Equal("phone box: a leading 0 is dropped", "9876543210", FarmerPhone.InputDigits("09876543210"));
+		Check.Equal("phone box: spaces, dashes and letters are dropped", "98765432", FarmerPhone.InputDigits("98765-43a2"));
+		Check.Equal("phone box: Tamil digits are dropped (ASCII only)", "9", FarmerPhone.InputDigits("9௮௭"));
+		Check.Equal("phone box: empty stays empty", "", FarmerPhone.InputDigits(null));
+		Check.Equal("phone box: a partly typed number is kept", "98765", FarmerPhone.InputDigits("98765"));
+
+		foreach (var file in new[] { "FarmerSignUp.razor", "FarmerMobileSignIn.razor" })
+		{
+			var src = Source("SPIC.MauiBlazorApp", "SPIC.MauiBlazorApp.Shared", "Components", "FarmerPortal", file);
+			Check.That($"phone box: {file} keeps at most 10 digits as you type", src.Contains("FarmerPhone.InputDigits("));
+		}
 	}
 
 	private static void FinalReviewFixes()
 	{
 		// F1: "/" on a device whose last sign-in was a farmer opens the mobile view in place (navigating to
 		// /login?mode=mobile reused this page and left it blank).
-		Check.Equal("F1: '/' after a farmer sign-in asks for the mobile view", "mobile", SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("", null, lastSignInFarmer: true));
-		Check.Equal("F1: explicit /login keeps the staff form", (string?)null, SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("login", null, lastSignInFarmer: true));
-		Check.Equal("F1: ?mode=signup is read", "signup", SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("login", "signup", lastSignInFarmer: false));
-		Check.Equal("F1: unknown mode ignored", (string?)null, SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("login", "admin", lastSignInFarmer: false));
+		Check.Equal("start page: '/' after a farmer sign-in shows the normal form (owner, 2026-12-01)", (string?)null, SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested(null));
+		Check.Equal("start page: ?mode=mobile is read", "mobile", SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("mobile"));
+		Check.Equal("F1: ?mode=signup is read", "signup", SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("signup"));
+		Check.Equal("F1: unknown mode ignored", (string?)null, SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("admin"));
 		var page = Source("SPIC.MauiBlazorApp", "SPIC.MauiBlazorApp.Shared", "Pages", "Login.razor");
 		Check.That("F1: the login page never navigates to itself for the farmer view", !page.Contains("Nav.NavigateTo(SessionPersistence.FarmerLoginPath"));
+		Check.That("start page: the login page no longer opens the mobile view for 'last sign-in was a farmer'", !page.Contains("LastSignInWasFarmerAsync"));
 
 		// F4: the staff form never waits for the options call.
 		Check.That("F4: plain /login does not wait for the options", !SPIC.MauiBlazorApp.Shared.Services.LoginModes.WaitForOptions(null));
@@ -104,8 +160,10 @@ internal static class FarmerPortalSignupTests
 		var old = Shared("Pages", "FarmerPortal", "FarmerLogin.razor");
 		Check.That("login page: /farmer/login still exists for old links", old.Contains("@page \"/farmer/login\""));
 		Check.That("login page: /farmer/login only redirects to the login page in mobile mode",
-			old.Contains("SessionPersistence.FarmerLoginPath") && !old.Contains("<form"));
-		Check.Equal("login page: farmers are sent to the login page in mobile mode", "/login?mode=mobile",
+			old.Contains("SessionPersistence.FarmerMobileLoginPath") && !old.Contains("<form"));
+		Check.Equal("login page: the old farmer address opens the mobile view", "/login?mode=mobile",
+			SPIC.MauiBlazorApp.Shared.Services.SessionPersistence.FarmerMobileLoginPath);
+		Check.Equal("login page: a farmer signs out to the normal login form (owner, 2026-12-01)", "/login",
 			SPIC.MauiBlazorApp.Shared.Services.SessionPersistence.FarmerLoginPath);
 
 		var card = Shared("Pages", "LoginCard.razor");
