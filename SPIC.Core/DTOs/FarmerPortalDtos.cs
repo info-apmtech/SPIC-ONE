@@ -70,6 +70,9 @@ public class FarmerAuthOptionsDto
 {
     /// <summary>False while production has no real SMS provider (the OTP request would answer 503).</summary>
     public bool MobileCodeAvailable { get; set; }
+
+    /// <summary>False in Production until FarmerPortal:TrustedClientKey is set (the sign-up per-IP cap needs it).</summary>
+    public bool SignupAvailable { get; set; }
 }
 
 public class FarmerProfileUpsertDto

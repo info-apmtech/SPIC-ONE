@@ -101,8 +101,8 @@
 	/// <summary>One line shown under the form title (for example when the mobile code is not available).</summary>
 	[Parameter] public string? Notice { get; set; }
 
-	public const string MobileMode = "mobile";
-	public const string SignUpMode = "signup";
+	public const string MobileMode = LoginModes.Mobile;
+	public const string SignUpMode = LoginModes.SignUp;
 
 	private Task SetModeAsync(string? mode) => ModeChanged.InvokeAsync(mode);
 

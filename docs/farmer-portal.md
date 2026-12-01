@@ -49,7 +49,7 @@ plan: `docs/superpowers/plans/2026-11-27-farmer-portal.md`. Each task appends it
 | POST | `api/FarmerAuth/otp/request` `{ phone }` | anonymous | 200 `{ success, expiresInSeconds: 300, resendInSeconds: 30, devCode? }`; 400 bad number; 409 staff number; 429 `{ message, retryAfterSeconds }`; 502 SMS failed; 503 Production with `Sms:Provider = Log` |
 | POST | `api/FarmerAuth/otp/verify` `{ phone, code }` | anonymous | 200 = normal `LoginResponseModel` + `profileComplete`, `isNewUser`; 400 wrong / expired / too many tries; 403 inactive; 409 staff number |
 | POST | `api/FarmerAuth/signup` `{ userName, password, phone }` | anonymous | 200 = same as `otp/verify` (`profileComplete: false`, `isNewUser: true`); 400 `{ message, field }` (`userName` / `password` / `phone`); 409 staff number / number already has a farmer account / user name taken; 429 `{ message, retryAfterSeconds }` |
-| GET | `api/FarmerAuth/options` | anonymous | `{ mobileCodeAvailable }`: false only in Production while `Sms:Provider = Log` |
+| GET | `api/FarmerAuth/options` | anonymous | `{ mobileCodeAvailable, signupAvailable }`: mobile code false in Production while `Sms:Provider = Log`; sign-up false in Production while `FarmerPortal:TrustedClientKey` is empty (`signup` then answers 503) |
 | GET | `api/Farmer/profile` | Farmer | 200 `FarmerProfileDto` (with `stateName`, `districtName`, `profileComplete`, `sasLinked`) or 404 `{ profileComplete: false, sasLinked, phone }` |
 | PUT | `api/Farmer/profile` | Farmer | validates, saves, copies the Name (never the email) to the Identity user; 400 `{ message, errors: { field: text } }` |
 
@@ -145,7 +145,8 @@ Design: `docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md`; pl
 
 - **Two ways in, one page.** Farmers use the normal login page. The bar under the card offers
   "Sign in with mobile code" (shown only when `api/FarmerAuth/options` says SMS works) and "Create account";
-  each swaps the card body (`LoginCard` `Mode`: null / `mobile` / `signup`), "Back to sign in" returns. The
+  each swaps the card body (`LoginCard` `Mode`: null / `mobile` / `signup`; rules in `Services/LoginModes.cs`),
+  "Back to sign in" returns. The staff form never waits for the options call; a farmer view waits up to 5 s. The
   web top-bar "Farmer sign in" opens the mobile code, or sign-up while SMS is off. `?mode=mobile|signup`
   opens a view directly; `?mode=mobile` without SMS shows the password form with "Farmers: sign in with your
   username and password." `SessionPersistence.FarmerLoginPath` is `/login?mode=mobile`; `/farmer/login`
@@ -162,10 +163,20 @@ Design: `docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md`; pl
   Staff call-backs show "Not verified" (`StaffFarmerRequestDto.FarmerPhoneVerified`). When SMS works, an
   OTP sign-in with the same number opens that account, confirms the number and links the SAS record.
 - **Lockout.** `api/Authentication/login` counts wrong passwords for Farmer accounts only: 5 wrong -> locked
-  15 minutes ("Too many wrong attempts. Try again in 15 minutes."). Staff never lock (unchanged).
+  15 minutes ("Too many wrong attempts. Try again in 15 minutes."). Staff never lock (unchanged). An in-memory
+  `SpicAPI/Services/FarmerLoginThrottle.cs` lets at most 5 farmer password checks start per user per 15 minutes,
+  so parallel guesses cannot race the lockout count. Trade-off: anyone can keep a known farmer user name locked
+  by sending wrong passwords; the farmer can still use the mobile code once SMS works.
+- **OTP takes over an unverified sign-up.** When an OTP sign-in proves a number held unverified by a password
+  sign-up, the phone's owner gets that account: the password is replaced by a random one, the security stamp
+  renewed and every refresh token revoked (`FarmerSignupRules.OtpResetsPassword`). A farmer who signed up with
+  their own number simply signs in by mobile code after that (no password reset page yet).
+- **Sign-up needs the trusted key on live.** In Production `signup` is closed (503, and the login page hides
+  "Create account") until `FarmerPortal:TrustedClientKey` is set on the API and the web host; without it all web
+  farmers share the web host's IP and there is no per-IP cap.
 - **Limits.** In-memory `SpicAPI/Services/FarmerSignupLimiter.cs`: 5 per client IP and 200 in all per hour
-  (config keys above). The web host forwards the browser IP on `signup` like on `otp/request`; without
-  `FarmerPortal:TrustedClientKey` only the global cap applies (otherwise all web farmers would share one IP).
+  (config keys above). The web host forwards the browser IP on `signup` like on `otp/request`; outside Production
+  without `FarmerPortal:TrustedClientKey` only the global cap applies.
 - `LoginCard` clears a leftover `Authorization` header before `api/Authentication/login` (a stale farmer
   token would get 403 from the Farmer deny-by-default filter).
 - Not done: setting a password for existing OTP farmers, farmer password reset, verifying the number from

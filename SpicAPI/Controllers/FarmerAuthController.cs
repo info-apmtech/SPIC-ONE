@@ -256,7 +256,14 @@ namespace SpicAPI.Controllers
         /// <summary>Which farmer sign-in ways work right now: the login page shows the mobile code only when SMS really goes out.</summary>
         [HttpGet("options")]
         public ActionResult<FarmerAuthOptionsDto> Options() =>
-            Ok(new FarmerAuthOptionsDto { MobileCodeAvailable = !(_env.IsProduction() && !_sms.DeliversRealSms) });
+            Ok(new FarmerAuthOptionsDto
+            {
+                MobileCodeAvailable = !(_env.IsProduction() && !_sms.DeliversRealSms),
+                SignupAvailable = SignupOpen()
+            });
+
+        private bool SignupOpen() =>
+            FarmerSignupRules.SignupAvailable(_env.IsProduction(), !string.IsNullOrEmpty(_config["FarmerPortal:TrustedClientKey"]));
 
         // POST api/FarmerAuth/signup
         /// <summary>
@@ -267,6 +274,9 @@ namespace SpicAPI.Controllers
         [HttpPost("signup")]
         public async Task<IActionResult> Signup([FromBody] FarmerSignupDto? dto)
         {
+            if (!SignupOpen())
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, Error("Farmer sign-up is not open yet. Please try later."));
+
             var userName = FarmerSignupRules.NormaliseUserName(dto?.UserName);
             if (FarmerSignupRules.UserNameError(userName) is { } nameError)
                 return BadRequest(FieldError(nameError, "userName"));
@@ -411,8 +421,21 @@ namespace SpicAPI.Controllers
                         existing.PhoneNumber = phone;
                     }
                     existing.PhoneNumber ??= phone;
+                    // Final review F2: the number was typed at a password sign-up and is only now proved. The phone's
+                    // owner takes the account over: whoever chose that password (maybe not them) loses it and every
+                    // session (refresh tokens; the security stamp). They sign in by mobile code from now on.
+                    var takeOver = FarmerSignupRules.OtpResetsPassword(existing.CreatedBy, existing.PhoneNumberConfirmed);
                     existing.PhoneNumberConfirmed = true;
                     await _db.SaveChangesAsync();
+                    if (takeOver)
+                    {
+                        await _userManager.RemovePasswordAsync(existing);
+                        await _userManager.AddPasswordAsync(existing, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+                        await _userManager.UpdateSecurityStampAsync(existing);
+                        await _db.RefreshTokens.Where(t => t.UserId == existing.Id && !t.IsRevoked)
+                            .ExecuteUpdateAsync(s => s.SetProperty(t => t.IsRevoked, true));
+                        _logger.LogInformation("Farmer {Phone}: number proved by OTP, password sign-up access reset", FarmerPhone.Mask(phone));
+                    }
                 }
                 return (existing, false);
             }

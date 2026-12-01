@@ -51,7 +51,7 @@
             @* Farmer portal (docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md): farmers sign in on
                the form above with a user name and password, or here switch the card to the mobile code (only when
                the server can send SMS) or to creating an account. No page change. *@
-            @if (_mode is null)
+            @if (_mode is null && (_mobileCode || _signup))
             {
                 <div class="farmer-login-entry" role="group" aria-label="Farmer sign in">
                     <span class="farmer-login-entry__icon" aria-hidden="true"><i class="bi bi-flower1"></i></span>
@@ -63,9 +63,12 @@
                                 <i class="bi bi-phone" aria-hidden="true"></i> Sign in with mobile code
                             </button>
                         }
-                        <button type="button" class="farmer-login-entry__link farmer-login-entry__link--strong" @onclick="OpenSignUp">
-                            Create account <i class="bi bi-arrow-right" aria-hidden="true"></i>
-                        </button>
+                        @if (_signup)
+                        {
+                            <button type="button" class="farmer-login-entry__link farmer-login-entry__link--strong" @onclick="OpenSignUp">
+                                Create account <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                            </button>
+                        }
                     </span>
                 </div>
             }
@@ -89,7 +92,10 @@
     private bool _sessionChecked;
     private string? _mode;
     private string? _notice;
-    private bool _mobileCode;
+    private SPIC.Core.DTOs.FarmerAuthOptionsDto? _options;
+
+    private bool _mobileCode => _options?.MobileCodeAvailable == true;
+    private bool _signup => _options?.SignupAvailable == true;
 
     private readonly List<string> _webLinks = new()
     {
@@ -115,33 +121,39 @@
                 Nav.NavigateTo(LoginState.LandingPage, replace: true);
                 return;
             }
-
-            // Recheck U5: "/" (the app's start page) on a device whose last sign-in was a farmer opens the farmer
-            // sign-in. An explicit /login keeps the staff form.
-            if (Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].Length == 0
-                && await SessionPersistence.LastSignInWasFarmerAsync(SessionStore))
-            {
-                Nav.NavigateTo(SessionPersistence.FarmerLoginPath, replace: true);
-                return;
-            }
         }
         catch
         {
             // Fall through to the login form.
         }
 
-        // Can the server send the sign-in SMS? (Not on live until MSG91 is set up.) Asked once; false on any error.
-        using (var optionsTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
-            _mobileCode = await FarmerApi.OptionsAsync(optionsTimeout.Token);
-
-        // ?mode=mobile (farmer sign-out, old /farmer/login links) or ?mode=signup opens that view of the card.
-        var requested = System.Web.HttpUtility.ParseQueryString(new Uri(Nav.Uri).Query)["mode"];
-        if (requested == LoginCard.SignUpMode) _mode = LoginCard.SignUpMode;
-        else if (requested == LoginCard.MobileMode)
+        // The view to open: ?mode=mobile|signup, or (recheck U5) the mobile view when "/" opens on a device whose last
+        // sign-in was a farmer. Applied here, never by navigating to this same page (final review F1: that reused
+        // this component past its first render and left the page blank).
+        string? requested = null;
+        try
         {
-            if (_mobileCode) _mode = LoginCard.MobileMode;
-            else _notice = "Farmers: sign in with your username and password.";
+            requested = LoginModes.Requested(Nav.ToBaseRelativePath(Nav.Uri),
+                System.Web.HttpUtility.ParseQueryString(new Uri(Nav.Uri).Query)["mode"],
+                await SessionPersistence.LastSignInWasFarmerAsync(SessionStore));
         }
+        catch
+        {
+            // Keep the form.
+        }
+
+        // The staff form never waits for the farmer options (final review F4); only a farmer view does.
+        if (!LoginModes.WaitForOptions(requested))
+        {
+            _sessionChecked = true;
+            StateHasChanged();
+        }
+
+        // Can the server send the sign-in SMS / take sign-ups? (Live: not until MSG91 / the trusted key are set.)
+        // Asked once, at most 5 s; unknown = neither.
+        using (var optionsTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+            _options = await FarmerApi.OptionsAsync(optionsTimeout.Token);
+        if (_mode is null) (_mode, _notice) = LoginModes.Resolve(requested, _options);
 
         _sessionChecked = true;
         StateHasChanged();
@@ -149,14 +161,15 @@
 
     private void SetMode(string? mode)
     {
-        _mode = mode == LoginCard.MobileMode && !_mobileCode ? null : mode;
-        if (mode is not null) _notice = null;
+        var (resolved, notice) = LoginModes.Resolve(mode, _options);
+        _mode = resolved;
+        _notice = mode is null ? null : notice;
     }
 
-    private void OpenMobile() => SetMode(LoginCard.MobileMode);
+    private void OpenMobile() => SetMode(LoginModes.Mobile);
 
-    private void OpenSignUp() => SetMode(LoginCard.SignUpMode);
+    private void OpenSignUp() => SetMode(LoginModes.SignUp);
 
-    /// <summary>Top-bar "Farmer sign in": the mobile code when SMS works, otherwise the sign-up view.</summary>
-    private void OpenFarmer() => SetMode(_mobileCode ? LoginCard.MobileMode : LoginCard.SignUpMode);
+    /// <summary>Top-bar "Farmer sign in": the mobile code when SMS works, else sign-up, else the farmer note.</summary>
+    private void OpenFarmer() => SetMode(_mobileCode ? LoginModes.Mobile : LoginModes.SignUp);
 }

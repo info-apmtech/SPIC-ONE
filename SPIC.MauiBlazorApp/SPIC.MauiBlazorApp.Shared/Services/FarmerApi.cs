@@ -91,17 +91,16 @@ public sealed class FarmerApi
         catch (Exception) { return new(null, OfflineMessage, null); }
     }
 
-    /// <summary>True when the server can send the sign-in SMS (api/FarmerAuth/options); false on any error.</summary>
-    public async Task<bool> OptionsAsync(CancellationToken ct = default)
+    /// <summary>Which farmer sign-in ways the server offers (api/FarmerAuth/options); null on any error.</summary>
+    public async Task<FarmerAuthOptionsDto?> OptionsAsync(CancellationToken ct = default)
     {
         try
         {
             using var response = await _http.GetAsync("api/FarmerAuth/options", ct);
-            if (!response.IsSuccessStatusCode) return false;
-            var options = await response.Content.ReadFromJsonAsync<FarmerAuthOptionsDto>(Json, ct);
-            return options?.MobileCodeAvailable == true;
+            if (!response.IsSuccessStatusCode) return null;
+            return await response.Content.ReadFromJsonAsync<FarmerAuthOptionsDto>(Json, ct);
         }
-        catch (Exception) { return false; }
+        catch (Exception) { return null; }
     }
 
     /// <summary>The signed-in farmer's profile. A missing profile is Ok with Profile = null.</summary>

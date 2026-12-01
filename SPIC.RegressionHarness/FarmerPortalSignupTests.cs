@@ -25,6 +25,65 @@ internal static class FarmerPortalSignupTests
 		StaffSeesUnverified();
 		LoginPage();
 		ClientIpForSignup();
+		FinalReviewFixes();
+	}
+
+	private static void FinalReviewFixes()
+	{
+		// F1: "/" on a device whose last sign-in was a farmer opens the mobile view in place (navigating to
+		// /login?mode=mobile reused this page and left it blank).
+		Check.Equal("F1: '/' after a farmer sign-in asks for the mobile view", "mobile", SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("", null, lastSignInFarmer: true));
+		Check.Equal("F1: explicit /login keeps the staff form", (string?)null, SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("login", null, lastSignInFarmer: true));
+		Check.Equal("F1: ?mode=signup is read", "signup", SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("login", "signup", lastSignInFarmer: false));
+		Check.Equal("F1: unknown mode ignored", (string?)null, SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("login", "admin", lastSignInFarmer: false));
+		var page = Source("SPIC.MauiBlazorApp", "SPIC.MauiBlazorApp.Shared", "Pages", "Login.razor");
+		Check.That("F1: the login page never navigates to itself for the farmer view", !page.Contains("Nav.NavigateTo(SessionPersistence.FarmerLoginPath"));
+
+		// F4: the staff form never waits for the options call.
+		Check.That("F4: plain /login does not wait for the options", !SPIC.MauiBlazorApp.Shared.Services.LoginModes.WaitForOptions(null));
+		Check.That("F4: a farmer view waits for the options", SPIC.MauiBlazorApp.Shared.Services.LoginModes.WaitForOptions("mobile")
+			&& SPIC.MauiBlazorApp.Shared.Services.LoginModes.WaitForOptions("signup"));
+		var both = new SPIC.Core.DTOs.FarmerAuthOptionsDto { MobileCodeAvailable = true, SignupAvailable = true };
+		var none = new SPIC.Core.DTOs.FarmerAuthOptionsDto();
+		Check.Equal("F4: mobile view when SMS works", ("mobile", (string?)null), SPIC.MauiBlazorApp.Shared.Services.LoginModes.Resolve("mobile", both));
+		Check.Equal("F4: no SMS -> password form with the farmer note", ((string?)null, (string?)"Farmers: sign in with your username and password."),
+			SPIC.MauiBlazorApp.Shared.Services.LoginModes.Resolve("mobile", none));
+		Check.Equal("F3: sign-up closed -> password form with the farmer note", ((string?)null, (string?)"Farmers: sign in with your username and password."),
+			SPIC.MauiBlazorApp.Shared.Services.LoginModes.Resolve("signup", none));
+		Check.Equal("F4: options unknown -> password form with the note", ((string?)null, (string?)"Farmers: sign in with your username and password."),
+			SPIC.MauiBlazorApp.Shared.Services.LoginModes.Resolve("signup", null));
+
+		// F3: public sign-up stays shut in Production until the web host can pass the browser IP (per-IP cap).
+		Check.That("F3: production without the trusted key: sign-up closed", !FarmerSignupRules.SignupAvailable(isProduction: true, trustedKeyConfigured: false));
+		Check.That("F3: production with the key: open", FarmerSignupRules.SignupAvailable(isProduction: true, trustedKeyConfigured: true));
+		Check.That("F3: development: open", FarmerSignupRules.SignupAvailable(isProduction: false, trustedKeyConfigured: false));
+		var controller = Source("SpicAPI", "Controllers", "FarmerAuthController.cs");
+		Check.That("F3: signup answers 503 while closed and options says so",
+			controller.Contains("FarmerSignupRules.SignupAvailable(") && controller.Contains("SignupAvailable = "));
+
+		// F2: an OTP sign-in that proves a number held unverified by a password sign-up takes the account over:
+		// the old password and refresh tokens stop working.
+		Check.That("F2: OTP resets an unverified sign-up account's password", FarmerSignupRules.OtpResetsPassword(FarmerSignupRules.CreatedBy, phoneConfirmed: false));
+		Check.That("F2: a confirmed sign-up account keeps its password", !FarmerSignupRules.OtpResetsPassword(FarmerSignupRules.CreatedBy, phoneConfirmed: true));
+		Check.That("F2: OTP / staff-made accounts are untouched", !FarmerSignupRules.OtpResetsPassword("FarmerOtp", false) && !FarmerSignupRules.OtpResetsPassword(null, false));
+		Check.That("F2: the OTP path removes the password, renews the security stamp and revokes refresh tokens",
+			controller.Contains("FarmerSignupRules.OtpResetsPassword(") && controller.Contains("RemovePasswordAsync(") && controller.Contains("UpdateSecurityStampAsync(")
+			&& controller.Contains("SetProperty(t => t.IsRevoked, true)"));
+
+		// F5: parallel guesses cannot get past the farmer lockout (atomic, in-memory, per user).
+		var throttle = new SpicAPI.Services.FarmerLoginThrottle();
+		var granted = Enumerable.Range(0, 50).AsParallel().Count(_ => throttle.TryBegin("u1", Now));
+		Check.Equal("F5: 50 parallel attempts -> only 5 checked", 5, granted);
+		Check.That("F5: another farmer is not affected", throttle.TryBegin("u2", Now));
+		Check.That("F5: still refused inside the 15 minutes", !throttle.TryBegin("u1", Now.AddMinutes(14)));
+		Check.That("F5: allowed again after 15 minutes", throttle.TryBegin("u1", Now.AddMinutes(16)));
+		var ok = new SpicAPI.Services.FarmerLoginThrottle();
+		for (var i = 0; i < 4; i++) ok.TryBegin("u3", Now);
+		ok.Succeeded("u3");
+		Check.That("F5: a successful sign-in clears the count", Enumerable.Range(0, 5).All(_ => ok.TryBegin("u3", Now)));
+		var login = Source("SpicAPI", "Controllers", "AuthenticationController.cs");
+		Check.That("F5: login throttles farmer attempts before checking the password",
+			login.Contains("_farmerThrottle.TryBegin(user.Id, DateTime.UtcNow)") && login.Contains("_farmerThrottle.Succeeded(user.Id)"));
 	}
 
 	private static void ClientIpForSignup()
@@ -58,8 +117,8 @@ internal static class FarmerPortalSignupTests
 		Check.That("login page: farmer links switch the card, no page change",
 			page.Contains("Sign in with mobile code") && page.Contains("Create account <i class=\"bi bi-arrow-right\"") && !page.Contains("href=\"/farmer/login\""));
 		Check.That("login page: mobile code shown only when the server can send SMS", page.Contains("OptionsAsync("));
-		Check.That("login page: farmer note when the mobile code is off",
-			page.Contains("Farmers: sign in with your username and password."));
+		Check.Equal("login page: farmer note when the mobile code is off", "Farmers: sign in with your username and password.",
+			SPIC.MauiBlazorApp.Shared.Services.LoginModes.FarmerNote);
 
 		var signUp = Shared("Components", "FarmerPortal", "FarmerSignUp.razor");
 		Check.That("sign-up form: calls the sign-up API and goes to onboarding",

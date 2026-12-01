@@ -74,6 +74,19 @@ public static class FarmerSignupRules
     /// </summary>
     public static string? LimiterIp(string? clientIp, bool trustedKeyConfigured) => trustedKeyConfigured ? clientIp : null;
 
+    /// <summary>
+    /// Public sign-up is open in Production only once FarmerPortal:TrustedClientKey is set: without it the API
+    /// cannot tell web farmers apart (they all come from the web host), so there is no per-IP cap and one client
+    /// could make accounts, probe numbers and use up the global cap. Always open outside Production.
+    /// </summary>
+    public static bool SignupAvailable(bool isProduction, bool trustedKeyConfigured) => !isProduction || trustedKeyConfigured;
+
+    /// <summary>
+    /// An OTP sign-in that proves a number held, unverified, by a password sign-up takes that account over: the
+    /// phone's owner gets it, so the password (set by whoever typed the number) and its sessions must stop working.
+    /// </summary>
+    public static bool OtpResetsPassword(string? createdBy, bool phoneConfirmed) => createdBy == CreatedBy && !phoneConfirmed;
+
     /// <summary>Whether one more sign-up may go ahead, given the attempts already made (UTC).</summary>
     public static (SignupOutcome Outcome, int RetryAfterSeconds) DecideSignup(DateTime nowUtc,
         IReadOnlyList<DateTime> ipAttemptsUtc, IReadOnlyList<DateTime> globalAttemptsUtc, SignupLimits limits)

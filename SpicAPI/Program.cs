@@ -100,6 +100,8 @@ builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<ITokenIssuer, TokenIssuer>();
 // Farmer password sign-up: in-memory per-IP / all-sign-ups hourly caps (FarmerPortal:Signup*HourlyCap).
 builder.Services.AddSingleton<SpicAPI.Services.FarmerSignupLimiter>();
+// Farmer password logins: at most 5 checks per user per 15 minutes, even in parallel (final review F5).
+builder.Services.AddSingleton<SpicAPI.Services.FarmerLoginThrottle>();
 // Farmer portal OTP SMS (docs/farmer-portal.md): Sms:Provider = Log (default) | Msg91.
 builder.Services.AddSpicSms(builder.Configuration);
 // Farmer portal Task 3 (docs/farmer-portal.md): Open-Meteo forecast (8 s timeout, cached 1 h per
