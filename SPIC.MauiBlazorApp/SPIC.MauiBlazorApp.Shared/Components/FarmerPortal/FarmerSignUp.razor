@@ -1,0 +1,192 @@
+@using SPIC.Core.FarmerPortal
+@inject FarmerApi Api
+@inject FarmerSession Farmer
+@inject HttpClient Http
+@inject ISessionStore SessionStore
+@inject LoginState LoginState
+@inject NavigationManager Nav
+
+@*
+    Farmer sign-up with a user name and password, inside the login card
+    (docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md). The same rules as the API
+    (SPIC.Core.FarmerPortal.FarmerSignupRules / FarmerPhone) are checked here first; the API's answer
+    (field + message) is shown under the field it belongs to. On success the farmer is signed in and goes
+    to onboarding (name, farm and village are asked there). The mobile number stays unverified until an
+    OTP sign-in confirms it.
+*@
+
+<div class="fp fps">
+    <h2 class="fps-title">Create your farmer account</h2>
+    <p class="fps-sub">Choose a user name and password. You will use them to sign in.</p>
+
+    <form @onsubmit="CreateAsync" @onsubmit:preventDefault novalidate>
+        <label for="fps-user" class="fp-label">User name</label>
+        <input id="fps-user" class="fp-input @(Err("userName") is not null ? "is-invalid" : null)" type="text"
+               autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="30" placeholder="e.g. ravi.kumar"
+               value="@_userName" @oninput="OnUserName"
+               aria-invalid="@(Err("userName") is not null ? "true" : "false")" aria-describedby="fps-user-help" />
+        @if (Err("userName") is { } userError)
+        {
+            <p id="fps-user-help" class="fp-field-error fps-error" role="alert"><i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i> @userError</p>
+        }
+        else
+        {
+            <p id="fps-user-help" class="fp-hint fps-hint">4 to 30 letters or numbers. Dot (.) and underscore (_) are allowed.</p>
+        }
+
+        <div class="fps-pair">
+            <div class="fps-pair__col">
+                <label for="fps-pass" class="fp-label fps-gap">Password</label>
+                <div class="fp-input-group @(Err("password") is not null ? "is-invalid" : null)">
+                    <input id="fps-pass" class="fp-input" type="@(_show ? "text" : "password")" autocomplete="new-password"
+                           value="@_password" @oninput="OnPassword"
+                           aria-invalid="@(Err("password") is not null ? "true" : "false")" aria-describedby="fps-pass-help" />
+                    <button type="button" class="fps-eye" @onclick="() => _show = !_show"
+                            aria-label="@(_show ? "Hide password" : "Show password")" aria-pressed="@(_show ? "true" : "false")">
+                        <i class="bi @(_show ? "bi-eye-slash" : "bi-eye")" aria-hidden="true"></i>
+                    </button>
+                </div>
+                @if (Err("password") is { } passError)
+                {
+                    <p id="fps-pass-help" class="fp-field-error fps-error" role="alert"><i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i> @passError</p>
+                }
+                else
+                {
+                    <p id="fps-pass-help" class="fp-hint fps-hint">At least 8 characters.</p>
+                }
+
+            </div>
+            <div class="fps-pair__col">
+                <label for="fps-confirm" class="fp-label fps-gap">Confirm password</label>
+                <input id="fps-confirm" class="fp-input @(Err("confirm") is not null ? "is-invalid" : null)" type="@(_show ? "text" : "password")"
+                       autocomplete="new-password" value="@_confirm" @oninput="OnConfirm"
+                       aria-invalid="@(Err("confirm") is not null ? "true" : "false")" aria-describedby="fps-confirm-error" />
+                @if (Err("confirm") is { } confirmError)
+                {
+                    <p id="fps-confirm-error" class="fp-field-error fps-error" role="alert"><i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i> @confirmError</p>
+                }
+
+            </div>
+        </div>
+
+        <label for="fps-phone" class="fp-label fps-gap">Mobile number</label>
+        <div class="fp-input-group @(Err("phone") is not null ? "is-invalid" : null)">
+            <span class="fp-input-addon" aria-hidden="true">+91</span>
+            <input id="fps-phone" class="fp-input fps-phone-input" type="tel" inputmode="numeric" autocomplete="tel-national"
+                   maxlength="20" placeholder="98765 43210"
+                   value="@_phone" @oninput="OnPhone"
+                   aria-invalid="@(Err("phone") is not null ? "true" : "false")" aria-describedby="fps-phone-help" />
+        </div>
+        @if (Err("phone") is { } phoneError)
+        {
+            <p id="fps-phone-help" class="fp-field-error fps-error" role="alert"><i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i> @phoneError</p>
+        }
+        else
+        {
+            <p id="fps-phone-help" class="fp-hint fps-hint">We will use this number to reach you. You can verify it by SMS later.</p>
+        }
+
+        @if (_error is not null)
+        {
+            <p class="fp-field-error fps-error" role="alert"><i class="bi bi-exclamation-circle-fill" aria-hidden="true"></i> @_error</p>
+        }
+
+        <label class="fp-check fps-remember">
+            <input type="checkbox" @bind="_remember" />
+            Keep me signed in on this device
+        </label>
+
+        <button type="submit" class="fp-btn fp-btn--primary fp-btn--block fps-submit" disabled="@_busy">
+            @if (_busy)
+            {
+                <span class="fp-spinner" aria-hidden="true"></span>
+                <span>Creating account...</span>
+            }
+            else
+            {
+                <span>Create account</span>
+                <i class="bi bi-arrow-right" aria-hidden="true"></i>
+            }
+        </button>
+    </form>
+
+    <p class="fps-consent">
+        <i class="bi bi-shield-check" aria-hidden="true"></i>
+        <span>By continuing you agree to the <a href="@FarmerPrivacyRules.PrivacyPath">Privacy notice</a>.</span>
+    </p>
+
+    <p class="fps-back">
+        <span>Already have an account?</span>
+        <button type="button" class="fp-link-btn" @onclick="OnBack">Sign in</button>
+    </p>
+</div>
+
+@code {
+    /// <summary>"Sign in": the login card shows its username / password form again.</summary>
+    [Parameter] public EventCallback OnBack { get; set; }
+
+    private string _userName = "";
+    private string _password = "";
+    private string _confirm = "";
+    private string _phone = "";
+    private bool _show;
+    private bool _remember = true;
+    private bool _busy;
+    private string? _error;
+    private readonly Dictionary<string, string> _errors = new();
+
+    private void OnUserName(ChangeEventArgs e) { _userName = e.Value?.ToString() ?? string.Empty; Clear("userName"); }
+    private void OnPassword(ChangeEventArgs e) { _password = e.Value?.ToString() ?? string.Empty; Clear("password"); }
+    private void OnConfirm(ChangeEventArgs e) { _confirm = e.Value?.ToString() ?? string.Empty; Clear("confirm"); }
+    private void OnPhone(ChangeEventArgs e) { _phone = e.Value?.ToString() ?? string.Empty; Clear("phone"); }
+
+    private string? Err(string field) => _errors.TryGetValue(field, out var m) ? m : null;
+
+    private void Clear(string field)
+    {
+        _errors.Remove(field);
+        _error = null;
+    }
+
+    private async Task CreateAsync()
+    {
+        if (_busy) return;
+        _errors.Clear();
+        _error = null;
+
+        if (FarmerSignupRules.UserNameError(_userName) is { } nameError) _errors["userName"] = nameError;
+        if (FarmerSignupRules.PasswordError(_password) is { } passError) _errors["password"] = passError;
+        else if (_confirm != _password) _errors["confirm"] = "Passwords do not match.";
+        var phone = FarmerPhone.Normalise(_phone);
+        if (!FarmerPhone.IsValid(phone)) _errors["phone"] = "Please enter your 10-digit mobile number. It starts with 6, 7, 8 or 9.";
+        if (_errors.Count > 0) return;
+
+        _busy = true;
+        try
+        {
+            var result = await Api.SignupAsync(FarmerSignupRules.NormaliseUserName(_userName), _password, phone);
+            var session = result.Session;
+            if (session is null)
+            {
+                if (result.Field is "userName" or "password" or "phone" && result.Message is not null)
+                    _errors[result.Field] = result.Message;
+                else
+                    _error = result.Message ?? "Something went wrong. Please try again.";
+                return;
+            }
+
+            await SessionPersistence.StartAsync(Http, SessionStore, LoginState, session.Token, session.Expiration,
+                session.RoleAccess, session.DesignationName, session.RefreshToken, _remember);
+            Farmer.Reset();
+            Nav.NavigateTo("/farmer/onboarding");
+        }
+        catch (Exception)
+        {
+            _error = "Something went wrong while creating your account. Please try again.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

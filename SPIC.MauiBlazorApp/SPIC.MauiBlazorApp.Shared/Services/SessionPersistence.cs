@@ -206,7 +206,9 @@ public static class SessionPersistence
         return farmerLink || lastSignInFarmer ? FarmerLoginPath : StaffLoginPath;
     }
 
-    public const string FarmerLoginPath = "/farmer/login";
+    /// <summary>Farmers sign in on the normal login page, with the mobile-code view open (falls back to the password
+    /// form while the server cannot send SMS).</summary>
+    public const string FarmerLoginPath = "/login?mode=mobile";
     public const string StaffLoginPath = "/login";
 
     /// <summary>True when this device's last sign-in was a farmer (never throws).</summary>

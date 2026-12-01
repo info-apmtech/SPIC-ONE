@@ -78,6 +78,6 @@
 
 @code {
     private bool SignedIn => LoginState.IsLoggedIn;
-    private string BackHref => SignedIn ? "/farmer/profile" : "/farmer/login";
+    private string BackHref => SignedIn ? "/farmer/profile" : SessionPersistence.FarmerLoginPath;
     private string BackLabel => SignedIn ? "Back to my profile" : "Back to sign in";
 }

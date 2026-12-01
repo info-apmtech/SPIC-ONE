@@ -1,3 +1,4 @@
+using SPIC.Core.FarmerPortal;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -26,6 +27,7 @@ namespace SpicAPI.Controllers
         private readonly SignInManager<UserInfo> _signInManager;
         private readonly AppDbContext _db;
         private readonly ITokenIssuer _tokens;
+        private readonly FarmerLoginThrottle _farmerThrottle;
 
         public AuthenticationController(
             IUserService userService,
@@ -33,8 +35,10 @@ namespace SpicAPI.Controllers
             SignInManager<UserInfo> signInManager,
             IConfiguration config,
             AppDbContext db,
-            ITokenIssuer tokens)
+            ITokenIssuer tokens,
+            FarmerLoginThrottle farmerThrottle)
         {
+            _farmerThrottle = farmerThrottle;
             _userManager = userManager;
             _signInManager = signInManager;
             _config = config;
@@ -54,9 +58,18 @@ namespace SpicAPI.Controllers
             if (user == null)
                 return Unauthorized("Invalid username or password");
 
-            var result = await _signInManager.CheckPasswordSignInAsync(user, model.Password, false);
+            // Farmer accounts (public sign-up) lock for 15 minutes after 5 wrong passwords; staff never lock.
+            // The throttle makes that hold for parallel guesses too (final review F5).
+            var farmer = FarmerSignupRules.CountsFailedPasswords(user.Role);
+            if (farmer && !_farmerThrottle.TryBegin(user.Id, DateTime.UtcNow))
+                return Unauthorized("Too many wrong attempts. Try again in 15 minutes.");
+            var result = await _signInManager.CheckPasswordSignInAsync(user, model.Password, FarmerSignupRules.CountsFailedPasswords(user.Role));
+            if (result.IsLockedOut)
+                return Unauthorized("Too many wrong attempts. Try again in 15 minutes.");
             if (!result.Succeeded)
                 return Unauthorized("Invalid username or password");
+
+            if (farmer) _farmerThrottle.Succeeded(user.Id);
 
             // JWT + refresh token + designation snapshot: one shared issuer (SpicAPI/Services/TokenIssuer)
             // so the farmer OTP login returns exactly the same session.

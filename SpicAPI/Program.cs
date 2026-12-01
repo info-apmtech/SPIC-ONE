@@ -85,6 +85,9 @@ builder.Services.AddIdentity<UserInfo, IdentityRole>(options =>
     options.Password.RequireUppercase = false;
     options.Password.RequireNonAlphanumeric = false;
     options.Password.RequiredLength = 8;
+    // Only farmer logins count wrong passwords (AuthenticationController.Login), so this only ever locks farmers.
+    options.Lockout.MaxFailedAccessAttempts = SPIC.Core.FarmerPortal.FarmerSignupRules.MaxFailedPasswords;
+    options.Lockout.DefaultLockoutTimeSpan = SPIC.Core.FarmerPortal.FarmerSignupRules.LockoutDuration;
     options.User.RequireUniqueEmail = false;
     options.User.AllowedUserNameCharacters =
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
@@ -95,6 +98,10 @@ builder.Services.AddIdentity<UserInfo, IdentityRole>(options =>
 builder.Services.AddScoped<IUserService, UserService>();
 // JWT + refresh token issuing, shared by the username/password login and the farmer OTP login.
 builder.Services.AddScoped<ITokenIssuer, TokenIssuer>();
+// Farmer password sign-up: in-memory per-IP / all-sign-ups hourly caps (FarmerPortal:Signup*HourlyCap).
+builder.Services.AddSingleton<SpicAPI.Services.FarmerSignupLimiter>();
+// Farmer password logins: at most 5 checks per user per 15 minutes, even in parallel (final review F5).
+builder.Services.AddSingleton<SpicAPI.Services.FarmerLoginThrottle>();
 // Farmer portal OTP SMS (docs/farmer-portal.md): Sms:Provider = Log (default) | Msg91.
 builder.Services.AddSpicSms(builder.Configuration);
 // Farmer portal Task 3 (docs/farmer-portal.md): Open-Meteo forecast (8 s timeout, cached 1 h per
