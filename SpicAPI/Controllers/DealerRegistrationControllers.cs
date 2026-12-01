@@ -131,6 +131,47 @@ namespace SpicAPI.Controllers
         private static bool LoginCanApproveSm(string role) => !string.IsNullOrEmpty(role) && _smApprovalRoles.Contains(role);
         private static bool LoginCanApproveAvp(string role) => !string.IsNullOrEmpty(role) && _avpApprovalRoles.Contains(role);
 
+        private bool HasRegionClaimAccess(int targetRegionId)
+        {
+            if (targetRegionId <= 0)
+                return false;
+
+            var regionIds = ClaimIntList("spic:region_ids");
+            if (regionIds != null)
+                return regionIds.Count > 0 && regionIds.Contains(targetRegionId);
+
+            var regionId = ClaimInt("spic:region_id");
+            return regionId > 0 && targetRegionId == regionId;
+        }
+
+        private bool HasHqRoleLocationAccess(string role, int targetStateId, int targetRegionId, int targetHqId)
+        {
+            if (targetStateId <= 0 || targetRegionId <= 0 || targetHqId <= 0)
+                return false;
+
+            var userStateId = ClaimInt("spic:state_id");
+            if (userStateId > 0 && targetStateId != userStateId)
+                return false;
+
+            var hqIds = ClaimIntList("spic:hq_ids");
+            if (hqIds != null && hqIds.Count > 0)
+                return hqIds.Contains(targetHqId);
+
+            var hqId = ClaimInt("spic:hq_id");
+            if (hqIds == null && hqId > 0)
+                return targetHqId == hqId;
+
+            // Fail closed when spic:hq_ids was explicitly empty while spic:hq_id still holds a stale scalar.
+            if (hqIds != null && hqIds.Count == 0 && hqId > 0)
+                return false;
+
+            // MDO accounts in production can carry HeadquartersId = 0 and operate at Region scope.
+            if (role.Equals("MDO", StringComparison.OrdinalIgnoreCase))
+                return userStateId > 0 && targetStateId == userStateId && HasRegionClaimAccess(targetRegionId);
+
+            return false;
+        }
+
         private async Task<bool> HasUserLocationAccessAsync(DealerRegistration dealer)
         {
             var role = User.FindFirst(ClaimTypes.Role)?.Value ?? string.Empty;
@@ -156,11 +197,7 @@ namespace SpicAPI.Controllers
             if (role.Equals("RM", StringComparison.OrdinalIgnoreCase) ||
                 role.Equals("RMD", StringComparison.OrdinalIgnoreCase))
             {
-                var regionIds = ClaimIntList("spic:region_ids");
-                if (regionIds != null)
-                    return regionIds.Count > 0 && regionIds.Contains(dealer.Region);
-                var regionId = ClaimInt("spic:region_id");
-                return regionId > 0 && dealer.Region == regionId;
+                return HasRegionClaimAccess(dealer.Region);
             }
 
             if (role.Equals("SMD", StringComparison.OrdinalIgnoreCase) ||
@@ -175,18 +212,121 @@ namespace SpicAPI.Controllers
                 role.Equals("MDO", StringComparison.OrdinalIgnoreCase) ||
                 role.Equals("JMDO", StringComparison.OrdinalIgnoreCase))
             {
-                var hqIds = ClaimIntList("spic:hq_ids");
-                if (hqIds != null)
-                    return hqIds.Count > 0 && hqIds.Contains(dealer.HQ);
-                var hqId = ClaimInt("spic:hq_id");
-                if (hqId > 0)
-                    return dealer.HQ == hqId;
-                var stateId = ClaimInt("spic:state_id");
-                return stateId > 0 && dealer.StateId == stateId;
+                return HasHqRoleLocationAccess(role, dealer.StateId, dealer.Region, dealer.HQ);
             }
 
             var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
             return !string.IsNullOrEmpty(userId) && string.Equals(dealer.CreatedBy, userId, StringComparison.Ordinal);
+        }
+
+        private bool HasUserInitialAssignmentAccess(DealerRegistration persisted, DealerRegistration incoming)
+        {
+            var role = User.FindFirst(ClaimTypes.Role)?.Value ?? string.Empty;
+            if (!IsHqCreatorRole(role))
+                return false;
+
+            if (persisted.StateId <= 0 || persisted.Region != 0 || persisted.HQ != 0)
+                return false;
+
+            var userStateId = ClaimInt("spic:state_id");
+            if (userStateId <= 0 || persisted.StateId != userStateId || incoming.StateId != userStateId)
+                return false;
+
+            if (!HasRegionClaimAccess(incoming.Region))
+                return false;
+
+            return HasHqRoleLocationAccess(role, incoming.StateId, incoming.Region, incoming.HQ);
+        }
+
+        private async Task<IActionResult?> ValidateAssignedLocationHierarchyAsync(
+            DealerRegistration persisted,
+            DealerRegistration incoming)
+        {
+            bool isAssigningState = persisted.StateId <= 0 && incoming.StateId > 0;
+            bool isAssigningRegion = persisted.Region <= 0 && incoming.Region > 0;
+            bool isAssigningHq = persisted.HQ <= 0 && incoming.HQ > 0;
+
+            if (!isAssigningState && !isAssigningRegion && !isAssigningHq)
+                return null;
+
+            if (incoming.StateId > 0)
+            {
+                var stateExists = await _db.States
+                    .AsNoTracking()
+                    .AnyAsync(s => s.Id == incoming.StateId);
+                if (!stateExists)
+                    return BadRequest(new { message = "Selected State was not found." });
+            }
+
+            if (isAssigningRegion || isAssigningHq)
+            {
+                if (incoming.StateId <= 0 || incoming.Region <= 0)
+                    return BadRequest(new { message = "Valid State and Region are required for initial location assignment." });
+
+                var regionValid = await _db.Regions
+                    .AsNoTracking()
+                    .AnyAsync(r => r.Id == incoming.Region && r.StateId == incoming.StateId);
+                if (!regionValid)
+                    return BadRequest(new { message = "Selected Region does not belong to the dealer's State." });
+            }
+
+            if (isAssigningHq)
+            {
+                if (incoming.Region <= 0 || incoming.HQ <= 0)
+                    return BadRequest(new { message = "Valid Region and HQ are required for initial location assignment." });
+
+                var hqValid = await _db.Headquarters
+                    .AsNoTracking()
+                    .AnyAsync(h => h.Id == incoming.HQ && h.RegionId == incoming.Region);
+                if (!hqValid)
+                    return BadRequest(new { message = "Selected HQ does not belong to the dealer's Region." });
+            }
+
+            return null;
+        }
+
+        private async Task<IActionResult?> AuthorizeAndPrepareLocationAsync(
+            DealerRegistration persisted,
+            DealerRegistration incoming)
+        {
+            bool hasPersistedAccess = await HasUserLocationAccessAsync(persisted);
+            if (!hasPersistedAccess)
+            {
+                var role = User.FindFirst(ClaimTypes.Role)?.Value ?? string.Empty;
+                if (!IsHqCreatorRole(role) ||
+                    persisted.StateId <= 0 || persisted.Region != 0 || persisted.HQ != 0)
+                {
+                    return Forbid();
+                }
+
+                var userStateId = ClaimInt("spic:state_id");
+                if (userStateId <= 0 || persisted.StateId != userStateId)
+                    return Forbid();
+
+                if (incoming.StateId > 0 && incoming.StateId != persisted.StateId)
+                    return Forbid();
+
+                incoming.StateId = persisted.StateId;
+
+                // Imported dealer with valid StateId, Region=0 and HQ=0: require explicit Region & HQ assignment.
+                if (incoming.Region <= 0 || incoming.HQ <= 0)
+                    return BadRequest(new { message = "Region and HQ are required for initial location assignment." });
+
+                if (!HasUserInitialAssignmentAccess(persisted, incoming))
+                    return Forbid();
+            }
+            else
+            {
+                // Preserve previously assigned location components; only unassigned (0) fields can be filled once.
+                if (persisted.StateId > 0) incoming.StateId = persisted.StateId;
+                if (persisted.Region > 0) incoming.Region = persisted.Region;
+                if (persisted.HQ > 0) incoming.HQ = persisted.HQ;
+
+                if (!await HasUserLocationAccessAsync(incoming))
+                    return Forbid();
+            }
+
+            return await ValidateAssignedLocationHierarchyAsync(persisted, incoming);
         }
 
         // Backward-compatible New Dealer identity recovery.
@@ -279,13 +419,10 @@ namespace SpicAPI.Controllers
                 return NotFound(new { message = "Dealer registration was not found." });
 
             // Enforce location authorization (prevents cross-region / cross-state unauthorized access)
-            if (!await HasUserLocationAccessAsync(persisted))
-                return Forbid();
-
-            // 1. Permanently protect assigned location from overwrite
-            if (persisted.StateId > 0) entity.StateId = persisted.StateId;
-            if (persisted.Region > 0) entity.Region = persisted.Region;
-            if (persisted.HQ > 0) entity.HQ = persisted.HQ;
+            // while restoring MO/MDO/JMDO first-save initial assignment for imported dealers (StateId > 0, Region = 0, HQ = 0).
+            var locationError = await AuthorizeAndPrepareLocationAsync(persisted, entity);
+            if (locationError != null)
+                return locationError;
 
             // 2. Protect Status & InactiveProposal from stale-model or partial-payload overwrites:
             // Terminated and InActive records must never be unintentionally changed to Active.
@@ -1041,14 +1178,10 @@ namespace SpicAPI.Controllers
                 return NotFound(new { message = "Dealer registration was not found." });
 
             // Enforce location authorization (prevents cross-region / cross-state unauthorized access)
-            if (!await HasUserLocationAccessAsync(persisted))
-                return Forbid();
-
-            // A record that never had a location (older dealers, imports) may be filled in once;
-            // a stored value is never replaced.
-            if (persisted.StateId > 0) dealer.StateId = persisted.StateId;
-            if (persisted.Region > 0) dealer.Region = persisted.Region;
-            if (persisted.HQ > 0) dealer.HQ = persisted.HQ;
+            // while restoring MO/MDO/JMDO first-save initial assignment for imported dealers (StateId > 0, Region = 0, HQ = 0).
+            var locationError = await AuthorizeAndPrepareLocationAsync(persisted, dealer);
+            if (locationError != null)
+                return locationError;
 
             // Protect Status and InactiveProposal against stale-model or partial-payload overwrites:
             if (persisted.Status == DealerStatus.Terminated)
