@@ -277,7 +277,8 @@ namespace SpicAPI.Controllers
                 return BadRequest(FieldError(InvalidPhoneMessage, "phone"));
 
             var limits = SignupLimits.From(_config["FarmerPortal:SignupPerIpHourlyCap"], _config["FarmerPortal:SignupGlobalHourlyCap"]);
-            var decision = _signupLimiter.TryAcquire(ClientIp(), DateTime.UtcNow, limits);
+            var limiterIp = FarmerSignupRules.LimiterIp(ClientIp(), !string.IsNullOrEmpty(_config["FarmerPortal:TrustedClientKey"]));
+            var decision = _signupLimiter.TryAcquire(limiterIp, DateTime.UtcNow, limits);
             if (decision.Outcome != SignupOutcome.Allowed)
             {
                 _logger.LogInformation("Farmer sign-up refused: {Outcome}", decision.Outcome);

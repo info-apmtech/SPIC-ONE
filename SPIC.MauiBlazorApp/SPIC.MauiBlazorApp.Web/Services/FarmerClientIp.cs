@@ -44,7 +44,7 @@ public sealed class BrowserClientIpCircuitHandler : CircuitHandler
 }
 
 /// <summary>
-/// Adds X-Spic-Client-Ip + X-Spic-Client-Key to api/FarmerAuth/otp/request only, and only when the
+/// Adds X-Spic-Client-Ip + X-Spic-Client-Key to api/FarmerAuth/otp/request and api/FarmerAuth/signup only, and only when the
 /// key is configured and the browser IP is known. Every other API call is untouched.
 /// </summary>
 public sealed class FarmerClientIpHandler : DelegatingHandler
@@ -62,7 +62,8 @@ public sealed class FarmerClientIpHandler : DelegatingHandler
     {
         var path = request.RequestUri?.AbsolutePath ?? string.Empty;
         if (!string.IsNullOrEmpty(_key) && !string.IsNullOrEmpty(_state.Ip)
-            && path.EndsWith("/api/FarmerAuth/otp/request", StringComparison.OrdinalIgnoreCase))
+            && (path.EndsWith("/api/FarmerAuth/otp/request", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith("/api/FarmerAuth/signup", StringComparison.OrdinalIgnoreCase)))
         {
             request.Headers.Remove(FarmerOtpRules.ClientIpHeader);
             request.Headers.Remove(FarmerOtpRules.ClientKeyHeader);

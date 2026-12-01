@@ -67,6 +67,43 @@ public sealed class FarmerApi
         catch (Exception) { return new(null, OfflineMessage); }
     }
 
+    public sealed record SignupResult(FarmerOtpVerifyResponse? Session, string? Message, string? Field);
+
+    /// <summary>Creates a farmer account with a user name and password and signs it in (api/FarmerAuth/signup).</summary>
+    public async Task<SignupResult> SignupAsync(string userName, string password, string phone, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await _http.PostAsJsonAsync("api/FarmerAuth/signup",
+                new FarmerSignupDto { UserName = userName, Password = password, Phone = phone }, Json, ct);
+            if (response.IsSuccessStatusCode)
+            {
+                var session = await response.Content.ReadFromJsonAsync<FarmerOtpVerifyResponse>(Json, ct);
+                return session is null || string.IsNullOrWhiteSpace(session.Token)
+                    ? new(null, "Something went wrong. Please try again.", null)
+                    : new(session, null, null);
+            }
+
+            var error = await ReadAsync<FarmerAuthError>(response, ct);
+            return new(null, error?.Message is { Length: > 0 } m ? m : Fallback(response.StatusCode), error?.Field);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return new(null, null, null); }
+        catch (Exception) { return new(null, OfflineMessage, null); }
+    }
+
+    /// <summary>True when the server can send the sign-in SMS (api/FarmerAuth/options); false on any error.</summary>
+    public async Task<bool> OptionsAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await _http.GetAsync("api/FarmerAuth/options", ct);
+            if (!response.IsSuccessStatusCode) return false;
+            var options = await response.Content.ReadFromJsonAsync<FarmerAuthOptionsDto>(Json, ct);
+            return options?.MobileCodeAvailable == true;
+        }
+        catch (Exception) { return false; }
+    }
+
     /// <summary>The signed-in farmer's profile. A missing profile is Ok with Profile = null.</summary>
     public async Task<ProfileResult> GetProfileAsync(CancellationToken ct = default)
     {

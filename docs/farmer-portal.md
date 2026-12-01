@@ -8,8 +8,9 @@ plan: `docs/superpowers/plans/2026-11-27-farmer-portal.md`. Each task appends it
 
 ### What it does
 
-- **Sign in** at `/farmer/login` (linked from the normal login page: a "Farmer? Sign in with mobile
-  number" entry under the card and a "Farmer sign in" button in the web top bar). Step 1 mobile
+- **Sign in** on the normal login page (since 2026-12-01 the mobile-code steps run inside the login card;
+  `/farmer/login` only redirects to `/login?mode=mobile` - see section "Password sign-up and in-card
+  sign-in" below). Step 1 mobile
   number (`+91` shown), step 2 the 6-digit SMS code with a 30 s resend countdown. Errors are shown
   inline in plain words. The session is stored exactly like the normal login
   (`Services/SessionPersistence.cs`, now also used by `LoginCard.razor` and `Login.razor`).
@@ -47,6 +48,8 @@ plan: `docs/superpowers/plans/2026-11-27-farmer-portal.md`. Each task appends it
 |---|---|---|---|
 | POST | `api/FarmerAuth/otp/request` `{ phone }` | anonymous | 200 `{ success, expiresInSeconds: 300, resendInSeconds: 30, devCode? }`; 400 bad number; 409 staff number; 429 `{ message, retryAfterSeconds }`; 502 SMS failed; 503 Production with `Sms:Provider = Log` |
 | POST | `api/FarmerAuth/otp/verify` `{ phone, code }` | anonymous | 200 = normal `LoginResponseModel` + `profileComplete`, `isNewUser`; 400 wrong / expired / too many tries; 403 inactive; 409 staff number |
+| POST | `api/FarmerAuth/signup` `{ userName, password, phone }` | anonymous | 200 = same as `otp/verify` (`profileComplete: false`, `isNewUser: true`); 400 `{ message, field }` (`userName` / `password` / `phone`); 409 staff number / number already has a farmer account / user name taken; 429 `{ message, retryAfterSeconds }` |
+| GET | `api/FarmerAuth/options` | anonymous | `{ mobileCodeAvailable }`: false only in Production while `Sms:Provider = Log` |
 | GET | `api/Farmer/profile` | Farmer | 200 `FarmerProfileDto` (with `stateName`, `districtName`, `profileComplete`, `sasLinked`) or 404 `{ profileComplete: false, sasLinked, phone }` |
 | PUT | `api/Farmer/profile` | Farmer | validates, saves, copies the Name (never the email) to the Identity user; 400 `{ message, errors: { field: text } }` |
 
@@ -89,6 +92,8 @@ the API directly, so its farmers are bucketed by their own (often carrier-shared
 | `FarmerPortal:TrustedClientKey` | shared secret, the SAME value on the API and the web host (both appsettings have an empty placeholder); empty = the web host's browser-IP header is never sent / trusted |
 | `FarmerPortal:OtpPerIpHourlyCap` | codes + staff-number probes per client IP per hour; empty = 20 |
 | `FarmerPortal:OtpGlobalHourlyCap` | codes per hour across all numbers (SMS pumping backstop); empty = 500 |
+| `FarmerPortal:SignupPerIpHourlyCap` | password sign-ups per client IP per hour (in memory, per API replica); empty = 5. Applied only when `FarmerPortal:TrustedClientKey` is set |
+| `FarmerPortal:SignupGlobalHourlyCap` | password sign-ups per hour in all (in memory, per API replica); empty = 200 |
 
 MSG91 is called through the Flow API (`POST https://control.msg91.com/api/v5/flow`, JSON body, 10 s
 timeout); the code never appears in a URL or a log line.
@@ -132,6 +137,39 @@ timeout); the code never appears in a URL or a log line.
   change which `X-Forwarded-For` entry is the client.
 - Prod migration `V34_FarmerPortalAuth` (owner runs prod).
 - Task 1b restyles these screens with the shared `Fp*` components (six-box OTP input, steps).
+
+## Password sign-up and in-card sign-in (2026-12-01)
+
+Design: `docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md`; plan:
+`docs/superpowers/plans/2026-12-01-farmer-password-signup.md`.
+
+- **Two ways in, one page.** Farmers use the normal login page. The bar under the card offers
+  "Sign in with mobile code" (shown only when `api/FarmerAuth/options` says SMS works) and "Create account";
+  each swaps the card body (`LoginCard` `Mode`: null / `mobile` / `signup`), "Back to sign in" returns. The
+  web top-bar "Farmer sign in" opens the mobile code, or sign-up while SMS is off. `?mode=mobile|signup`
+  opens a view directly; `?mode=mobile` without SMS shows the password form with "Farmers: sign in with your
+  username and password." `SessionPersistence.FarmerLoginPath` is `/login?mode=mobile`; `/farmer/login`
+  only redirects there. In the farmer views the staff greeting is hidden.
+- **Password sign-up** (`Components/FarmerPortal/FarmerSignUp.razor`): user name, password + confirm,
+  mobile, "Keep me signed in". Rules in `SPIC.Core/FarmerPortal/FarmerSignupRules.cs` (pinned): user name
+  4-30 of `[A-Za-z0-9._]` with at least one letter (never a mobile number), `f` + 10 digits reserved for OTP
+  accounts, unique case-insensitive; password at least 8. The account is `Role = Farmer`,
+  `CreatedBy = "FarmerSignup"`, `PhoneNumberConfirmed = false`, legacy `Password` column empty. The farmer
+  is signed in and sent to onboarding; later they log in on the normal Username/Password form.
+- **Unverified mobile.** A staff/dealer number is refused (409), so is a number that already has a farmer
+  account. No `SasFarmers` row is linked, and every SAS match by phone (fertilizer, AI assistant, lab
+  reports, SAS) uses `FarmerSignupRules.TrustedSasPhone`, which ignores an unconfirmed self-sign-up number.
+  Staff call-backs show "Not verified" (`StaffFarmerRequestDto.FarmerPhoneVerified`). When SMS works, an
+  OTP sign-in with the same number opens that account, confirms the number and links the SAS record.
+- **Lockout.** `api/Authentication/login` counts wrong passwords for Farmer accounts only: 5 wrong -> locked
+  15 minutes ("Too many wrong attempts. Try again in 15 minutes."). Staff never lock (unchanged).
+- **Limits.** In-memory `SpicAPI/Services/FarmerSignupLimiter.cs`: 5 per client IP and 200 in all per hour
+  (config keys above). The web host forwards the browser IP on `signup` like on `otp/request`; without
+  `FarmerPortal:TrustedClientKey` only the global cap applies (otherwise all web farmers would share one IP).
+- `LoginCard` clears a leftover `Authorization` header before `api/Authentication/login` (a stale farmer
+  token would get 403 from the Farmer deny-by-default filter).
+- Not done: setting a password for existing OTP farmers, farmer password reset, verifying the number from
+  the profile page (after SMS works).
 
 ## Design system (Task 1b, 2026-11-28)
 

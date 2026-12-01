@@ -67,6 +67,13 @@ public static class FarmerSignupRules
     /// <summary>Only Farmer-role accounts count wrong passwords towards the lockout; staff login is unchanged.</summary>
     public static bool CountsFailedPasswords(SPIC.Core.Entities.AppRole role) => role == SPIC.Core.Entities.AppRole.Farmer;
 
+    /// <summary>
+    /// The IP the per-IP sign-up cap counts against. The web host is Blazor Server, so every web farmer reaches the
+    /// API from the web container; only with FarmerPortal:TrustedClientKey set does the API see the browser's IP.
+    /// Without the key the per-IP cap would lock every web farmer out after a few sign-ups, so only the global cap applies.
+    /// </summary>
+    public static string? LimiterIp(string? clientIp, bool trustedKeyConfigured) => trustedKeyConfigured ? clientIp : null;
+
     /// <summary>Whether one more sign-up may go ahead, given the attempts already made (UTC).</summary>
     public static (SignupOutcome Outcome, int RetryAfterSeconds) DecideSignup(DateTime nowUtc,
         IReadOnlyList<DateTime> ipAttemptsUtc, IReadOnlyList<DateTime> globalAttemptsUtc, SignupLimits limits)

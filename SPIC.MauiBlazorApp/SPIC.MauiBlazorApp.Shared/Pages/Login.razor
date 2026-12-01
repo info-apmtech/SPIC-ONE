@@ -7,6 +7,7 @@
 @inject LoginState LoginState
 @inject NavigationManager Nav
 @inject HttpClient Http
+@inject FarmerApi FarmerApi
 
 <div class="@(Platform.IsWeb ? "login-page web-bg" : "login-page app-bg")">
 
@@ -23,35 +24,51 @@
             <header class="top-header">
                 <h1 class="brand-logo">SPIC</h1>
                 <div class="top-header-actions">
-                    <a class="farmer-login-top" href="/farmer/login"><i class="bi bi-phone" aria-hidden="true"></i> Farmer sign in</a>
+                    <button type="button" class="farmer-login-top" @onclick="OpenFarmer"><i class="bi bi-phone" aria-hidden="true"></i> Farmer sign in</button>
                     <button type="button" class="btn-contact">Contact Us</button>
                 </div>
             </header>
         }
 
         <main class="login-wrapper @(Platform.IsWeb ? "" : "app-only-wrapper")">
-            <div class="login-logo-circle">
-                <img src="_content/SPIC.MauiBlazorApp.Shared/Images/LoginImages/logo.png"
-                     alt="Logo"
-                     class="login-logo-img" />
-            </div>
+            @* The staff greeting; the farmer views of the card carry their own title (and need the room). *@
+            @if (_mode is null)
+            {
+                <div class="login-logo-circle">
+                    <img src="_content/SPIC.MauiBlazorApp.Shared/Images/LoginImages/logo.png"
+                         alt="Logo"
+                         class="login-logo-img" />
+                </div>
 
-            <div class="login-header-text">
-                <h1>Glad to See you Again</h1>
-                <p>Authenticate to continue to the operations Dashboard</p>
-            </div>
+                <div class="login-header-text">
+                    <h1>Glad to See you Again</h1>
+                    <p>Authenticate to continue to the operations Dashboard</p>
+                </div>
+            }
 
-            <LoginCard />
+            <LoginCard Mode="@_mode" ModeChanged="SetMode" Notice="@_notice" />
 
-            @* Farmer portal: farmers sign in with their mobile number and a one-time code. *@
-            <a class="farmer-login-entry" href="/farmer/login">
-                <span class="farmer-login-entry__icon" aria-hidden="true"><i class="bi bi-phone"></i></span>
-                <span class="farmer-login-entry__text">
+            @* Farmer portal (docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md): farmers sign in on
+               the form above with a user name and password, or here switch the card to the mobile code (only when
+               the server can send SMS) or to creating an account. No page change. *@
+            @if (_mode is null)
+            {
+                <div class="farmer-login-entry" role="group" aria-label="Farmer sign in">
+                    <span class="farmer-login-entry__icon" aria-hidden="true"><i class="bi bi-flower1"></i></span>
                     <span class="farmer-login-entry__ask">Farmer?</span>
-                    <strong>Sign in with mobile number</strong>
-                </span>
-                <span class="farmer-login-entry__go" aria-hidden="true"><i class="bi bi-arrow-right"></i></span>
-            </a>
+                    <span class="farmer-login-entry__actions">
+                        @if (_mobileCode)
+                        {
+                            <button type="button" class="farmer-login-entry__link" @onclick="OpenMobile">
+                                <i class="bi bi-phone" aria-hidden="true"></i> Sign in with mobile code
+                            </button>
+                        }
+                        <button type="button" class="farmer-login-entry__link farmer-login-entry__link--strong" @onclick="OpenSignUp">
+                            Create account <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                        </button>
+                    </span>
+                </div>
+            }
         </main>
 
         @if (Platform.IsWeb)
@@ -70,6 +87,9 @@
 
 @code {
     private bool _sessionChecked;
+    private string? _mode;
+    private string? _notice;
+    private bool _mobileCode;
 
     private readonly List<string> _webLinks = new()
     {
@@ -110,7 +130,33 @@
             // Fall through to the login form.
         }
 
+        // Can the server send the sign-in SMS? (Not on live until MSG91 is set up.) Asked once; false on any error.
+        using (var optionsTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+            _mobileCode = await FarmerApi.OptionsAsync(optionsTimeout.Token);
+
+        // ?mode=mobile (farmer sign-out, old /farmer/login links) or ?mode=signup opens that view of the card.
+        var requested = System.Web.HttpUtility.ParseQueryString(new Uri(Nav.Uri).Query)["mode"];
+        if (requested == LoginCard.SignUpMode) _mode = LoginCard.SignUpMode;
+        else if (requested == LoginCard.MobileMode)
+        {
+            if (_mobileCode) _mode = LoginCard.MobileMode;
+            else _notice = "Farmers: sign in with your username and password.";
+        }
+
         _sessionChecked = true;
         StateHasChanged();
     }
+
+    private void SetMode(string? mode)
+    {
+        _mode = mode == LoginCard.MobileMode && !_mobileCode ? null : mode;
+        if (mode is not null) _notice = null;
+    }
+
+    private void OpenMobile() => SetMode(LoginCard.MobileMode);
+
+    private void OpenSignUp() => SetMode(LoginCard.SignUpMode);
+
+    /// <summary>Top-bar "Farmer sign in": the mobile code when SMS works, otherwise the sign-up view.</summary>
+    private void OpenFarmer() => SetMode(_mobileCode ? LoginCard.MobileMode : LoginCard.SignUpMode);
 }

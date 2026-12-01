@@ -2,12 +2,14 @@
    is styled by the global wwwroot/css/Login.css and is unchanged. Kept compact (44 px tap target)
    because the desktop login page does not scroll. */
 
-/* Same width and outer size as before (44 px tall, 10 px below the card) so the desktop page does not
-   move; styled as a sibling of the white login card: frosted white, green icon disc, arrow disc. */
+/* Farmer bar under the card (docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md): same width and
+   outer size as before (44 px tall, 10 px below the card) so the desktop page does not move; frosted white like a
+   sibling of the login card. "Sign in with mobile code" (only when SMS works) and "Create account"
+   switch the card; they never leave the page. */
 .farmer-login-entry {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     width: 100%;
     max-width: 480px;
     min-height: 44px;
@@ -17,16 +19,13 @@
     background: rgba(255, 255, 255, .94);
     border: 1px solid rgba(255, 255, 255, .7);
     color: #0f1f17;
-    font-size: .95rem;
+    font-size: .9rem;
     line-height: 1.25;
-    text-decoration: none;
     box-shadow: 0 8px 24px rgba(6, 61, 34, .18);
     backdrop-filter: blur(6px);
-    transition: background-color .18s ease-out, box-shadow .18s ease-out, transform .18s ease-out;
 }
 
-.farmer-login-entry__icon,
-.farmer-login-entry__go {
+.farmer-login-entry__icon {
     display: inline-flex;
     flex: 0 0 auto;
     align-items: center;
@@ -34,62 +33,62 @@
     width: 32px;
     height: 32px;
     border-radius: 10px;
-}
-
-.farmer-login-entry__icon {
     background: linear-gradient(135deg, #14935a, #0b6b3a);
     color: #fff;
     font-size: 1.05rem;
 }
 
-.farmer-login-entry__go {
-    border-radius: 50%;
-    background: #e8f5ee;
-    color: #0b6b3a;
-    font-size: 1rem;
-    transition: transform .18s ease-out, background-color .18s ease-out, color .18s ease-out;
-}
-
-.farmer-login-entry__text {
-    display: flex;
-    flex: 1 1 auto;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: 6px;
-    min-width: 0;
-}
-
 .farmer-login-entry__ask {
+    flex: 0 0 auto;
     color: #4b5b52;
 }
 
-.farmer-login-entry strong {
+.farmer-login-entry__actions {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    min-width: 0;
+}
+
+.farmer-login-entry__link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 32px;
+    padding: 4px 8px;
+    font-size: .85rem;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: transparent;
     color: #0b6b3a;
-    font-weight: 700;
+    font-family: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color .18s ease-out, color .18s ease-out;
 }
 
-.farmer-login-entry:hover,
-.farmer-login-entry:focus-visible {
-    background: #fff;
-    box-shadow: 0 12px 28px rgba(6, 61, 34, .24);
-    color: #0f1f17;
+.farmer-login-entry__link--strong {
+    background: #e8f5ee;
 }
 
-    .farmer-login-entry:hover .farmer-login-entry__go,
-    .farmer-login-entry:focus-visible .farmer-login-entry__go {
-        transform: translateX(2px);
+    .farmer-login-entry__link:hover,
+    .farmer-login-entry__link:focus-visible {
         background: #0b6b3a;
         color: #fff;
     }
 
-.farmer-login-entry:focus-visible {
-    outline: 3px solid #14935a;
-    outline-offset: 2px;
-}
+    .farmer-login-entry__link:focus-visible {
+        outline: 3px solid #14935a;
+        outline-offset: 2px;
+    }
 
-/* Phone: the question on its own small line above the action. */
+/* Phone: the two actions stack under "Farmer?", each a full 44 px tap target. */
 @media (max-width: 767.98px) {
     .farmer-login-entry {
+        flex-wrap: wrap;
         padding: 9px 10px 9px 9px;
     }
 
@@ -99,27 +98,45 @@
         font-size: 1.15rem;
     }
 
-    .farmer-login-entry__text {
+    .farmer-login-entry__actions {
+        flex: 1 1 100%;
         flex-direction: column;
-        align-items: flex-start;
+        align-items: stretch;
     }
 
-    .farmer-login-entry__ask {
-        font-size: .8rem;
+    .farmer-login-entry__link {
+        justify-content: center;
+        min-height: 44px;
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .farmer-login-entry,
-    .farmer-login-entry__go {
+    .farmer-login-entry__link {
         transition: none;
     }
 }
 
-/* Web top bar: the same entry as a small link next to Contact Us. The desktop login page does not
+/* Under the card title when the mobile code is off (?mode=mobile on live before SMS is set up). */
+.login-wrapper ::deep .login-farmer-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: -10px 0 14px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #e8f5ee;
+    color: #0b6b3a;
+    font-size: .8rem;
+    line-height: 1.3;
+}
+
+/* Web top bar: the same entry as a small button next to Contact Us. The desktop login page does not
    scroll (Login.css), so on a short screen the entry under the card can be cut off; this one is
    always visible. */
 .farmer-login-top {
+    background: transparent;
+    font-family: inherit;
+    cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 6px;

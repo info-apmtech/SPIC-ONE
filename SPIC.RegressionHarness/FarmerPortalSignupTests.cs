@@ -23,6 +23,53 @@ internal static class FarmerPortalSignupTests
 		LockoutWiring();
 		SasMatchers();
 		StaffSeesUnverified();
+		LoginPage();
+		ClientIpForSignup();
+	}
+
+	private static void ClientIpForSignup()
+	{
+		Check.Equal("signup ip: with the trusted key the client IP is capped", "203.0.113.7", FarmerSignupRules.LimiterIp("203.0.113.7", trustedKeyConfigured: true));
+		Check.Equal("signup ip: without the trusted key every web farmer shares the web host's IP, so only the global cap applies",
+			(string?)null, FarmerSignupRules.LimiterIp("10.0.0.5", trustedKeyConfigured: false));
+		var handler = Source("SPIC.MauiBlazorApp", "SPIC.MauiBlazorApp.Web", "Services", "FarmerClientIp.cs");
+		Check.That("signup ip: the web host forwards the browser IP on sign-up too", handler.Contains("\"/api/FarmerAuth/signup\""));
+		var controller = Source("SpicAPI", "Controllers", "FarmerAuthController.cs");
+		Check.That("signup ip: the sign-up limiter uses LimiterIp", controller.Contains("FarmerSignupRules.LimiterIp(ClientIp(), "));
+	}
+
+	private static void LoginPage()
+	{
+		string Shared(params string[] parts) => Source(new[] { "SPIC.MauiBlazorApp", "SPIC.MauiBlazorApp.Shared" }.Concat(parts).ToArray());
+
+		var old = Shared("Pages", "FarmerPortal", "FarmerLogin.razor");
+		Check.That("login page: /farmer/login still exists for old links", old.Contains("@page \"/farmer/login\""));
+		Check.That("login page: /farmer/login only redirects to the login page in mobile mode",
+			old.Contains("SessionPersistence.FarmerLoginPath") && !old.Contains("<form"));
+		Check.Equal("login page: farmers are sent to the login page in mobile mode", "/login?mode=mobile",
+			SPIC.MauiBlazorApp.Shared.Services.SessionPersistence.FarmerLoginPath);
+
+		var card = Shared("Pages", "LoginCard.razor");
+		Check.That("login card: has the mobile-code and create-account modes",
+			card.Contains("<FarmerMobileSignIn") && card.Contains("<FarmerSignUp"));
+		Check.That("login card: staff form text unchanged", card.Contains("Login To Your Account") && card.Contains("Remain logged in this device"));
+
+		var page = Shared("Pages", "Login.razor");
+		Check.That("login page: farmer links switch the card, no page change",
+			page.Contains("Sign in with mobile code") && page.Contains("Create account <i class=\"bi bi-arrow-right\"") && !page.Contains("href=\"/farmer/login\""));
+		Check.That("login page: mobile code shown only when the server can send SMS", page.Contains("OptionsAsync("));
+		Check.That("login page: farmer note when the mobile code is off",
+			page.Contains("Farmers: sign in with your username and password."));
+
+		var signUp = Shared("Components", "FarmerPortal", "FarmerSignUp.razor");
+		Check.That("sign-up form: calls the sign-up API and goes to onboarding",
+			signUp.Contains("Api.SignupAsync(") && signUp.Contains("\"/farmer/onboarding\""));
+		Check.That("sign-up form: confirm password is checked", signUp.Contains("Passwords do not match."));
+		Check.That("sign-up form: says the number is not verified yet",
+			signUp.Contains("We will use this number to reach you. You can verify it by SMS later."));
+
+		var staff = Shared("Pages", "FarmerPortal", "StaffFarmerRequests.razor");
+		Check.That("call-backs: staff see 'Not verified' on a self-sign-up number", staff.Contains("FarmerPhoneVerified") && staff.Contains("Not verified"));
 	}
 
 	private static string Source(params string[] parts)
