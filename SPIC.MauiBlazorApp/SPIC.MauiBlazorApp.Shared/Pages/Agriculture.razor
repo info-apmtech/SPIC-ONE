@@ -7,17 +7,17 @@
 
 <style>
     /* =====================================================================
-                       PHONE (max-width 767.98px) - see css/tokens.css breakpoint contract.
-                       Scoped to .agri-master-page so the shared .tabs-* / .section-header
-                       rules in css/LocationSaveList.css (used by several other pages) are
-                       untouched. Desktop / tablet are unchanged.
+                           PHONE (max-width 767.98px) - see css/tokens.css breakpoint contract.
+                           Scoped to .agri-master-page so the shared .tabs-* / .section-header
+                           rules in css/LocationSaveList.css (used by several other pages) are
+                           untouched. Desktop / tablet are unchanged.
 
-                       Problem fixed: .tabs-container is `width: fit-content` with no wrap,
-                       so at 392px the seven tabs ran off the screen - Units, Categories,
-                       Product Groups and Products were unreachable and the row was cut at
-                       the viewport edge. Make the strip a real horizontal scroller with
-                       compact, 44px-high tabs that snap.
-                       ===================================================================== */
+                           Problem fixed: .tabs-container is `width: fit-content` with no wrap,
+                           so at 392px the seven tabs ran off the screen - Units, Categories,
+                           Product Groups and Products were unreachable and the row was cut at
+                           the viewport edge. Make the strip a real horizontal scroller with
+                           compact, 44px-high tabs that snap.
+                           ===================================================================== */
     @@media (max-width: 767.98px) {
         .agri-master-page .tabs-wrapper {
             padding: 8px;
@@ -48,7 +48,7 @@
             scroll-snap-align: start;
         }
         /* Title and the Sample Format / Bulk Upload buttons stack; keep the
-                           gap tight so the card does not open with a band of dead space. */
+                               gap tight so the card does not open with a band of dead space. */
         .agri-master-page .section-header {
             gap: 12px;
             margin-bottom: 16px;
@@ -66,7 +66,7 @@
                 gap: 10px;
             }
         /* The blank label only lines the toggle up with the inputs beside it on
-                           desktop; stacked on a phone it is just an empty line. */
+                               desktop; stacked on a phone it is just an empty line. */
         .agri-master-page .agri-align-label {
             display: none !important;
         }
@@ -91,7 +91,7 @@
                     font-size: 12px;
                 }
         /* Pagination: one row, "Items Per Page" left and the pager right, only
-                           prev / current / next - same as the other lists. */
+                               prev / current / next - same as the other lists. */
         .agri-master-page .spic-dt .pagination-container {
             flex-direction: row;
             flex-wrap: nowrap;
@@ -136,8 +136,8 @@
     }
 
     /* Add / Edit form, all sizes: the field row (mb-4), the action row (pt-2 mt-4)
-                       and the buttons (mt-3) stacked ~70px of dead space between the last field
-                       and Cancel / Save. Keep one 20px gap instead. */
+                           and the buttons (mt-3) stacked ~70px of dead space between the last field
+                           and Cancel / Save. Keep one 20px gap instead. */
     .agri-master-page .agri-form-card .section-header {
         margin-bottom: 16px;
         padding-bottom: 0; /* Investment.css adds 12px to every .section-header */
@@ -1363,6 +1363,11 @@
                 _uploadResponse = System.Text.Json.JsonSerializer.Deserialize<BulkUploadResponse>(body, new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                 _uploadCompleted = true;
                 await LoadAllData();
+                if (typeMap == "product")
+                {
+                    ApplyFilter();
+                    _isLoading = false;
+                }
             }
             else
             {

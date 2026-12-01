@@ -85,6 +85,7 @@ public class JmdoTaskAllocationController : ControllerBase
         // entirely via the sidebar) - only reject a submission that has nothing at all in it.
         var hasAnyData =
             dto.DealerAssignments.Count > 0 ||
+            dto.UnavailableDays.Count > 0 ||
             dto.ProgramIds.Count > 0 ||
             dto.SpcmTarget.HasValue ||
             dto.SoilSampleTarget.HasValue ||
@@ -95,6 +96,30 @@ public class JmdoTaskAllocationController : ControllerBase
 
         if (!hasAnyData)
             return BadRequest(new { Success = false, Message = "Fill in at least one step before submitting." });
+
+        var unavailableDays = dto.UnavailableDays ?? new List<JmdoUnavailableDayDto>();
+        if (unavailableDays.Select(u => u.Day).Distinct().Count() != unavailableDays.Count)
+            return BadRequest(new { Success = false, Message = "Duplicate unavailable dates are not allowed." });
+
+        var unavailableDaySet = unavailableDays.Select(u => u.Day).ToHashSet();
+        if (dto.DealerAssignments.Any(a => unavailableDaySet.Contains(a.Day)))
+            return BadRequest(new { Success = false, Message = "Dealer assignments cannot be added on a day marked Not Available." });
+
+        Dictionary<int, UnavailabilityReason> reasonsById = new();
+        if (unavailableDays.Count > 0)
+        {
+            if (unavailableDays.Any(u => u.ReasonId <= 0))
+                return BadRequest(new { Success = false, Message = "Select a valid reason for every unavailable date." });
+
+            var reasonIds = unavailableDays.Select(u => u.ReasonId).Distinct().ToList();
+            reasonsById = await _db.UnavailabilityReasons
+                .AsNoTracking()
+                .Where(r => reasonIds.Contains(r.Id) && r.IsActive)
+                .ToDictionaryAsync(r => r.Id);
+
+            if (reasonsById.Count != reasonIds.Count)
+                return BadRequest(new { Success = false, Message = "One or more selected unavailability reasons are invalid or inactive." });
+        }
 
         var userId = CurrentUserId();
         if (string.IsNullOrWhiteSpace(userId))
@@ -191,6 +216,19 @@ public class JmdoTaskAllocationController : ControllerBase
             });
         }
 
+        foreach (var u in unavailableDays)
+        {
+            var reason = reasonsById[u.ReasonId];
+            _db.JmdoTaskAllocationUnavailableDays.Add(new JmdoTaskAllocationUnavailableDay
+            {
+                AllocationId = allocation.Id,
+                Day = u.Day,
+                UnavailableDate = weekStart.AddDays((int)u.Day),
+                UnavailabilityReasonId = reason.Id,
+                ReasonName = reason.ReasonName
+            });
+        }
+
         await _db.SaveChangesAsync();
         await tx.CommitAsync();
 
@@ -202,11 +240,15 @@ public class JmdoTaskAllocationController : ControllerBase
             .Where(p => p.AllocationId == allocation.Id)
             .ToListAsync();
 
+        var allocationUnavailableDays = await _db.JmdoTaskAllocationUnavailableDays
+            .Where(u => u.AllocationId == allocation.Id)
+            .ToListAsync();
+
         var csr1Lookup = programs
             .ToDictionary(c => c.Id, c => (SanctionNo: c.SanctionNo, CSR1Date: (DateTime?)c.CSR1Date));
         var dealerInsights = await _dealerInsightService.GetInsightsAsync(DealerRegistrationIdsOf(allocationDealers));
 
-        return StatusCode(201, ToResponseDto(allocation, allocationDealers, allocationPrograms, null, csr1Lookup, dealerInsights));
+        return StatusCode(201, ToResponseDto(allocation, allocationDealers, allocationPrograms, null, csr1Lookup, dealerInsights, null, allocationUnavailableDays));
     }
 
     // GET api/JmdoTaskAllocation/mine/today
@@ -233,6 +275,7 @@ public class JmdoTaskAllocationController : ControllerBase
         var allocation = await _db.JmdoTaskAllocations
             .Include(a => a.Dealers)
             .Include(a => a.Programs)
+            .Include(a => a.UnavailableDays)
             .Include(a => a.Closeouts).ThenInclude(c => c.Products)
             .AsNoTracking()
             .Where(a => a.SubmittedByUserId == userId
@@ -251,7 +294,7 @@ public class JmdoTaskAllocationController : ControllerBase
         var dealerInsights = await _dealerInsightService.GetInsightsAsync(DealerRegistrationIdsOf(allocation.Dealers));
         var pendingPostpone = await GetPendingPostponeByRowIdAsync(allocation.Dealers.Select(d => d.Id));
 
-        return Ok(ToResponseDto(allocation, allocation.Dealers.ToList(), allocation.Programs.ToList(), allocation.Closeouts.ToList(), csr1Lookup, dealerInsights, pendingPostpone));
+        return Ok(ToResponseDto(allocation, allocation.Dealers.ToList(), allocation.Programs.ToList(), allocation.Closeouts.ToList(), csr1Lookup, dealerInsights, pendingPostpone, allocation.UnavailableDays.ToList()));
     }
 
     // GET api/JmdoTaskAllocation/mine/summary?latitude=&longitude=
@@ -524,6 +567,7 @@ public class JmdoTaskAllocationController : ControllerBase
         var allocations = await _db.JmdoTaskAllocations
             .Include(a => a.Dealers)
             .Include(a => a.Programs)
+            .Include(a => a.UnavailableDays)
             .Include(a => a.Closeouts).ThenInclude(c => c.Products)
             .AsNoTracking()
             .Where(a => a.SubmittedByUserId == userId)
@@ -541,7 +585,7 @@ public class JmdoTaskAllocationController : ControllerBase
         var pendingPostpone = await GetPendingPostponeByRowIdAsync(allocations.SelectMany(a => a.Dealers).Select(d => d.Id));
 
         var result = allocations
-            .Select(a => ToResponseDto(a, a.Dealers.ToList(), a.Programs.ToList(), a.Closeouts.ToList(), csr1Lookup, dealerInsights, pendingPostpone))
+            .Select(a => ToResponseDto(a, a.Dealers.ToList(), a.Programs.ToList(), a.Closeouts.ToList(), csr1Lookup, dealerInsights, pendingPostpone, a.UnavailableDays.ToList()))
             .ToList();
 
         return Ok(result);
@@ -926,6 +970,11 @@ public class JmdoTaskAllocationController : ControllerBase
             if (!IsWithinAllocationWeek(allocation, dto.PlannedDate.Value))
                 return BadRequest(new { Success = false, Message = "The date must fall within the JMDO's allocated week." });
 
+            var isUnavailableDay = await _db.JmdoTaskAllocationUnavailableDays.AnyAsync(u =>
+                u.AllocationId == id && u.Day == dto.PlannedDate.Value.DayOfWeek);
+            if (isUnavailableDay)
+                return BadRequest(new { Success = false, Message = "That date is marked Not Available." });
+
             var alreadyOnThatDate = await _db.JmdoTaskAllocationDealers.AnyAsync(d =>
                 d.AllocationId == id && d.DealerRegistrationId == dto.DealerId
                 && d.PlannedDate.HasValue && d.PlannedDate.Value.Date == dto.PlannedDate.Value.Date);
@@ -1000,6 +1049,11 @@ public class JmdoTaskAllocationController : ControllerBase
         {
             if (!IsWithinAllocationWeek(allocation, dto.PlannedDate.Value))
                 return BadRequest(new { Success = false, Message = "The date must fall within the JMDO's allocated week." });
+
+            var isUnavailableDay = await _db.JmdoTaskAllocationUnavailableDays.AnyAsync(u =>
+                u.AllocationId == id && u.Day == dto.PlannedDate.Value.DayOfWeek);
+            if (isUnavailableDay)
+                return BadRequest(new { Success = false, Message = "That date is marked Not Available." });
 
             // Compared via the translatable (DealerRegistrationId ?? -SubDealerId) expression, not
             // a direct d.DealerRegistrationId == row.DealerRegistrationId comparison - when row is
@@ -1308,20 +1362,11 @@ public class JmdoTaskAllocationController : ControllerBase
         if (isGenuineStart)
         {
             var canonicalKey = CanonicalTaskKey(allocation, dto.TaskKey);
-            if (canonicalKey is null)
-            {
-                _logger.LogWarning(
-                    "Task start tracking skipped: CanonicalTaskKey resolved to null for user {UserId}, allocation {AllocationId}, raw task key {RawTaskKey}.",
-                    userId, allocation.Id, dto.TaskKey);
-            }
-            else
+            if (canonicalKey is not null)
             {
                 try
                 {
-                    var trackingSession = await GetOrCreateTaskTrackingSessionAsync(userId, allocation.Id, canonicalKey, dto.Latitude, dto.Longitude, dto.Accuracy);
-                    _logger.LogInformation(
-                        "Task start tracking: user {UserId}, allocation {AllocationId}, task {TaskKey} -> session {SessionId} (ownership {Ownership}).",
-                        userId, allocation.Id, canonicalKey, trackingSession?.Id, trackingSession?.Ownership);
+                    await GetOrCreateTaskTrackingSessionAsync(userId, allocation.Id, canonicalKey, dto.Latitude, dto.Longitude, dto.Accuracy);
                 }
                 catch (Exception ex)
                 {
@@ -2314,15 +2359,22 @@ public class JmdoTaskAllocationController : ControllerBase
 
         for (var attempt = 0; attempt < 2; attempt++)
         {
+            await using var tx = await _db.Database.BeginTransactionAsync();
             try
             {
-                var existing = await _db.JMDOTrackingSessions
-                    .FirstOrDefaultAsync(s => s.UserId == userId && s.Status == JMDOTrackingSessionStatus.Active);
+                var locked = await _db.JMDOTrackingSessions
+                    .FromSqlInterpolated($"SELECT * FROM \"JMDOTrackingSessions\" WHERE \"UserId\" = {userId} AND \"Status\" = 0 FOR UPDATE")
+                    .ToListAsync();
+                var existing = locked.FirstOrDefault();
                 var now = IndiaNow();
 
                 if (existing is not null && existing.Ownership == JMDOTrackingSessionOwnership.TaskStarted)
                 {
                     // Opportunistic orphan reconciliation: a previous ReleaseTaskTrackingAsync should
+                    // have ended this session but didn't commit (crash/swallowed exception between
+                    // its own steps). Safe to check now - the row lock above guarantees no concurrent
+                    // insert can land a new link while this runs. End it and fall through to "no
+                    // existing session" rather than reusing something nothing depends on anymore.
                     // have ended this session but didn't commit. Safe to check now.
                     var hasLinks = await _db.JmdoTaskTrackingLinks.AnyAsync(l => l.TrackingSessionId == existing.Id);
                     if (!hasLinks)
@@ -2345,6 +2397,8 @@ public class JmdoTaskAllocationController : ControllerBase
                 JMDOTrackingSession session;
                 if (existing is not null)
                 {
+                    // Genuinely still depended-on (has links), or Manual - reuse as-is, never touch
+                    // its StartLatitude/Longitude/Ownership.
                     session = existing;
                 }
                 else
@@ -2366,6 +2420,7 @@ public class JmdoTaskAllocationController : ControllerBase
                         UpdatedAt = now
                     };
                     _db.JMDOTrackingSessions.Add(session);
+                    await _db.SaveChangesAsync(); // need session.Id before the point/link below
                     try
                     {
                         await _db.SaveChangesAsync();
@@ -2418,10 +2473,17 @@ public class JmdoTaskAllocationController : ControllerBase
                     }
                 }
 
+                await _db.SaveChangesAsync();
+                await tx.CommitAsync();
                 return session;
             }
             catch (DbUpdateException) when (attempt == 0)
             {
+                // A concurrent request won either the per-user-Active-session race or the
+                // (AllocationId, TaskKey) link race. Roll back, detach anything this attempt staged
+                // so the change tracker isn't left holding phantom Added entities, then retry once -
+                // the fresh FOR UPDATE read will see whatever the other request just committed.
+                await tx.RollbackAsync();
                 foreach (var entry in _db.ChangeTracker.Entries().Where(e => e.State != EntityState.Unchanged).ToList())
                     entry.State = EntityState.Detached;
             }
@@ -2442,23 +2504,43 @@ public class JmdoTaskAllocationController : ControllerBase
         {
             var link = await _db.JmdoTaskTrackingLinks
                 .FirstOrDefaultAsync(l => l.AllocationId == allocationId && l.TaskKey == canonicalKey);
+            if (link is null) return; // nothing was ever linked - closure must never be blocked by this
             if (link is null) return;
 
             var sessionId = link.TrackingSessionId;
             _db.JmdoTaskTrackingLinks.Remove(link);
+            await _db.SaveChangesAsync(); // persisted before anything else runs
             await _db.SaveChangesAsync();
 
-            var session = await _db.JMDOTrackingSessions
-                .FirstOrDefaultAsync(s => s.Id == sessionId);
+            var ownershipCheck = await _db.JMDOTrackingSessions
+                .AsNoTracking()
+                .Where(s => s.Id == sessionId)
+                .Select(s => (JMDOTrackingSessionOwnership?)s.Ownership)
+                .FirstOrDefaultAsync();
+            if (ownershipCheck is null or JMDOTrackingSessionOwnership.Manual)
+                return; // never touch a manually-started session from task closure
+
+            await using var tx = await _db.Database.BeginTransactionAsync();
+
+            // Same row lock GetOrCreateTaskTrackingSessionAsync takes on this same session row -
+            // this is what actually serializes the two methods against each other.
+            var locked = await _db.JMDOTrackingSessions
+                .FromSqlInterpolated($"SELECT * FROM \"JMDOTrackingSessions\" WHERE \"Id\" = {sessionId} FOR UPDATE")
+                .ToListAsync();
+            var session = locked.FirstOrDefault();
             if (session is null || session.Status != JMDOTrackingSessionStatus.Active
                 || session.Ownership == JMDOTrackingSessionOwnership.Manual)
             {
+                await tx.CommitAsync();
                 return;
             }
 
             var remaining = await _db.JmdoTaskTrackingLinks.CountAsync(l => l.TrackingSessionId == sessionId);
             if (remaining > 0)
             {
+                // A concurrent task-start legitimately claimed this session while this request was
+                // between deleting its own link and acquiring the lock - leave it Active.
+                await tx.CommitAsync();
                 return;
             }
 
@@ -2471,14 +2553,21 @@ public class JmdoTaskAllocationController : ControllerBase
             session.EndTime = now;
             session.Duration = now - session.StartTime;
             session.Status = JMDOTrackingSessionStatus.TaskEnded;
+            session.EndLatitude = lastPoint?.Latitude; // from the session's own last point - never a
+            session.EndLongitude = lastPoint?.Longitude; // fabricated "current" fix
             session.EndLatitude = lastPoint?.Latitude;
             session.EndLongitude = lastPoint?.Longitude;
             session.UpdatedAt = now;
 
             await _db.SaveChangesAsync();
+            await tx.CommitAsync();
         }
         catch (Exception ex)
         {
+            // Swallowed on purpose - the orphan check in GetOrCreateTaskTrackingSessionAsync (next
+            // time this user starts anything) and the existing 24h stale-sweep
+            // (JMDOTrackingController.CloseStaleSessionsAsync) both self-heal a session this leaves
+            // behind; a thrown exception here must never surface as a failed task completion.
             _logger.LogWarning(ex,
                 "ReleaseTaskTrackingAsync failed for user {UserId}, allocation {AllocationId}, task {TaskKey} - leaving cleanup to the self-healing paths.",
                 userId, allocationId, canonicalKey);
@@ -2553,7 +2642,8 @@ public class JmdoTaskAllocationController : ControllerBase
         List<JmdoTaskCloseout>? closeouts = null,
         Dictionary<int, (string? SanctionNo, DateTime? CSR1Date)>? csr1Lookup = null,
         Dictionary<int, DealerInsightDto>? dealerInsights = null,
-        Dictionary<int, (int Id, DateTime RequestedDate)>? pendingPostponeByRowId = null) => new()
+        Dictionary<int, (int Id, DateTime RequestedDate)>? pendingPostponeByRowId = null,
+        List<JmdoTaskAllocationUnavailableDay>? unavailableDays = null) => new()
     {
         Id = allocation.Id,
         AllocationDate = allocation.AllocationDate,
@@ -2561,6 +2651,15 @@ public class JmdoTaskAllocationController : ControllerBase
         SubmittedAt = allocation.SubmittedAt,
         DealerCount = dealers.Count,
         ProgramCount = programs.Count,
+        UnavailableDays = (unavailableDays ?? new List<JmdoTaskAllocationUnavailableDay>())
+            .OrderBy(u => u.Day)
+            .Select(u => new JmdoUnavailableDayDto
+            {
+                Day = u.Day,
+                ReasonId = u.UnavailabilityReasonId,
+                ReasonName = u.ReasonName,
+                Date = u.UnavailableDate
+            }).ToList(),
         DealerAssignments = dealers.Select(d =>
         {
             DealerInsightDto? insight = null;

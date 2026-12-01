@@ -186,6 +186,19 @@ namespace Spic.Infrastructure.Data
                     .WithOne(p => p.Allocation)
                     .HasForeignKey(p => p.AllocationId)
                     .OnDelete(DeleteBehavior.Cascade);
+                entity.HasMany(x => x.UnavailableDays)
+                    .WithOne(u => u.Allocation)
+                    .HasForeignKey(u => u.AllocationId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<JmdoTaskAllocationUnavailableDay>(entity =>
+            {
+                entity.HasIndex(x => new { x.AllocationId, x.Day }).IsUnique();
+                entity.HasOne(x => x.UnavailabilityReason)
+                    .WithMany()
+                    .HasForeignKey(x => x.UnavailabilityReasonId)
+                    .OnDelete(DeleteBehavior.Restrict);
             });
 
             builder.Entity<JmdoTaskAllocationDealer>(entity =>
@@ -1330,6 +1343,8 @@ namespace Spic.Infrastructure.Data
         public DbSet<JmdoTaskAllocationDealer> JmdoTaskAllocationDealers { get; set; }
         public DbSet<JmdoTaskAllocationProgram> JmdoTaskAllocationPrograms { get; set; }
         public DbSet<JmdoTaskCloseout> JmdoTaskCloseouts { get; set; }
+        public DbSet<UnavailabilityReason> UnavailabilityReasons { get; set; }
+        public DbSet<JmdoTaskAllocationUnavailableDay> JmdoTaskAllocationUnavailableDays { get; set; }
         public DbSet<JmdoTaskCloseoutProduct> JmdoTaskCloseoutProducts { get; set; }
         public DbSet<JmdoDealerVisitPostponeRequest> JmdoDealerVisitPostponeRequests { get; set; }
         public DbSet<JmdoYearlyTarget> JmdoYearlyTargets { get; set; }

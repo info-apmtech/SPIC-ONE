@@ -86,8 +86,7 @@ namespace SpicAPI.Controllers
             var now = DateTime.UtcNow;
             var rejectedRecords = new List<RejectedRecord>();
             var totalRecords = 0;
-            // This uploader no longer creates anything, so there is no insert count to
-            // report; the field stays on the response for existing callers.
+            // Crop and Product master uploads support insertion.
             var insertedCount = 0;
             var updatedCount = 0;
 
@@ -96,10 +95,9 @@ namespace SpicAPI.Controllers
             // ─────────────────────────────────────────────────────────────────────────
             // MASTER LOOKUPS + VALIDATION PASS (read-only, before the transaction).
             //
-            // Nothing in this uploader creates a master. Every row must already exist in
-            // master maintenance; this upload only updates the existing record. A row naming
-            // something that does not exist is reported as a missing master and the whole file
-            // is refused, so a typo can never quietly invent a new Crop, Unit or Category.
+            // Crop and Product permit new records. Product imports can create named groups.
+            // Categories must exist; no category or unit is created implicitly.
+            // Other upload types retain existing update-only checks.
             //
             // Every name is compared through MasterNormalizer, and every lookup is built with
             // GroupBy(...).First() so duplicate rows already in the master tables cannot throw.
@@ -126,13 +124,15 @@ namespace SpicAPI.Controllers
                 .Where(g => g.Key.Length > 0)
                 .ToDictionary(g => g.Key, g => g.First());
 
-            // Existing products, keyed canonically. GroupBy(...).First() keeps a pre-existing
-            // duplicate from throwing; the row loop only needs one representative per name.
+            // Product identity is name + category, matching manual product maintenance.
             var productEntities = (await _db.Products.ToListAsync())
-                .GroupBy(p => MasterNormalizer.Normalize(p.Name))
-                .Where(g => g.Key.Length > 0)
-                .ToDictionary(g => g.Key, g => g.First());
-            var existingProductIds = productEntities.ToDictionary(kv => kv.Key, kv => kv.Value.Id);
+                .Where(p => !MasterNormalizer.IsBlank(p.Name))
+                .GroupBy(p => MasterNormalizer.Scoped(p.Name, p.CategoryId))
+                .ToDictionary(g => g.Key, g => g.ToList());
+            var ambiguousCategoryNames = categoryByScopedName.Values
+                .GroupBy(c => MasterNormalizer.Normalize(c.Name))
+                .Where(g => g.Count() > 1)
+                .Select(g => g.Key).ToHashSet();
 
             var missingMasters = new MissingMasterCollector();
 
@@ -141,12 +141,8 @@ namespace SpicAPI.Controllers
                 switch (t)
                 {
                     case "crop":
-                        {
-                            var name = GetCellString(row, headerMap, "name");
-                            if (!MasterNormalizer.IsBlank(name) && !cropByName.ContainsKey(MasterNormalizer.Normalize(name)))
-                                missingMasters.Add("Crop", name, row.RowNumber());
-                            break;
-                        }
+                        // A new crop name is valid for this direct master upload.
+                        break;
                     case "competitor":
                         {
                             var name = GetCellString(row, headerMap, "name");
@@ -198,19 +194,12 @@ namespace SpicAPI.Controllers
                         }
                     case "product":
                         {
-                            var productName = GetCellString(row, headerMap, "productname");
-                            if (!MasterNormalizer.IsBlank(productName) && !existingProductIds.ContainsKey(MasterNormalizer.Normalize(productName)))
-                                missingMasters.Add("Product", productName, row.RowNumber());
-
+                            // New products and named product groups are allowed. Categories must exist.
                             var catName = GetCellString(row, headerMap, "category");
                             if (!MasterNormalizer.IsBlank(catName) &&
                                 !categoryByName.ContainsKey(MasterNormalizer.Normalize(catName)))
                                 missingMasters.Add("Category", catName, row.RowNumber());
 
-                            var pgName = GetCellString(row, headerMap, "productgroup");
-                            if (!MasterNormalizer.IsBlank(pgName) &&
-                                !productGroupByName.ContainsKey(MasterNormalizer.Normalize(pgName)))
-                                missingMasters.Add("Product Group", pgName, row.RowNumber());
                             break;
                         }
                 }
@@ -253,14 +242,32 @@ namespace SpicAPI.Controllers
                             case "crop":
                                 {
                                     var name = GetCellString(row, headerMap, "name");
-                                    if (string.IsNullOrEmpty(name)) { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), name, "Name is empty")); break; }
+                                    if (MasterNormalizer.IsBlank(name)) { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), name, "Name is empty")); break; }
                                     var key = MasterNormalizer.Normalize(name);
+                                    if (string.IsNullOrEmpty(key)) { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), name, "Name is empty")); break; }
                                     if (!batchNames.Add(key)) { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), name, "Duplicate Crop in this file")); break; }
-                                    if (!cropByName.TryGetValue(key, out var ent)) { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), name, "Crop does not exist in master data")); break; }
-                                    ent.IsActive = ParseBoolCellByValue(GetCellString(row, headerMap, "isactive"));
-                                    ent.UpdatedAt = now;
-                                    ent.UpdatedBy = "bulk-upload";
-                                    updatedCount++;
+                                    var isActive = ParseBoolCellByValue(GetCellString(row, headerMap, "isactive"));
+                                    if (cropByName.TryGetValue(key, out var ent))
+                                    {
+                                        ent.IsActive = isActive;
+                                        ent.UpdatedAt = now;
+                                        ent.UpdatedBy = "bulk-upload";
+                                        updatedCount++;
+                                    }
+                                    else
+                                    {
+                                        var crop = new Crop
+                                        {
+                                            Name = name,
+                                            IsActive = isActive,
+                                            CreatedAt = now,
+                                            UpdatedAt = now,
+                                            UpdatedBy = "bulk-upload"
+                                        };
+                                        _db.Crops.Add(crop);
+                                        cropByName.Add(key, crop);
+                                        insertedCount++;
+                                    }
                                 }
                                 break;
                             case "competitor":
@@ -344,13 +351,13 @@ namespace SpicAPI.Controllers
 
                                     if (!categoryByName.TryGetValue(MasterNormalizer.Normalize(catName), out var category))
                                     { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), productName, "Category not found in master data")); break; }
+                                    if (ambiguousCategoryNames.Contains(MasterNormalizer.Normalize(catName)))
+                                    { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), productName, "Category name is ambiguous across units")); break; }
                                     var catId = category.Id;
 
                                     var pgName = GetCellString(row, headerMap, "productgroup");
                                     if (string.IsNullOrEmpty(pgName)) { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), productName, "Product Group is required")); break; }
 
-                                    if (!productGroupByName.TryGetValue(MasterNormalizer.Normalize(pgName), out var pgId))
-                                    { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), productName, "Product Group not found in master data")); break; }
 
                                     var rpuStr = GetCellString(row, headerMap, "rpu");
                                     if (string.IsNullOrEmpty(rpuStr) || !decimal.TryParse(rpuStr, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var rpuVal))
@@ -359,17 +366,60 @@ namespace SpicAPI.Controllers
                                         break;
                                     }
 
-                                    var productKey = MasterNormalizer.Normalize(productName);
-                                    if (!batchNames.Add(productKey)) { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), productName, "Duplicate Product in this file")); break; }
-                                    if (!productEntities.TryGetValue(productKey, out var existing))
-                                    { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), productName, "Product does not exist in master data")); break; }
+                                    var productKey = MasterNormalizer.Scoped(productName, catId);
+                                    if (!batchNames.Add(productKey)) { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), productName, "Duplicate Product in this Category in this file")); break; }
+                                    if (productEntities.TryGetValue(productKey, out var matches) && matches.Count != 1)
+                                    { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), productName, "Multiple existing products in this category; resolve duplicates first")); break; }
 
-                                    existing.CategoryId = catId;
-                                    existing.ProductGroupId = pgId;
-                                    existing.RPU = rpuVal;
-                                    existing.UpdatedAt = now;
-                                    existing.UpdatedBy = "bulk-upload";
-                                    updatedCount++;
+                                    var pgKey = MasterNormalizer.Normalize(pgName);
+                                    if (string.IsNullOrEmpty(pgKey))
+                                    { rejectedRecords.Add(new RejectedRecord(row.RowNumber(), productName, "Product Group is required")); break; }
+
+                                    // Create only for a validated product row, in the existing transaction.
+                                    if (!productGroupEntities.TryGetValue(pgKey, out var group))
+                                    {
+                                        group = new ProductGroup
+                                        {
+                                            Name = pgName,
+                                            IsActive = true,
+                                            CreatedAt = now,
+                                            UpdatedAt = now,
+                                            UpdatedBy = "bulk-upload"
+                                        };
+                                        _db.ProductGroups.Add(group);
+                                        // Obtain the database-generated key before assigning the product FK.
+                                        // Any database failure must roll back the entire upload.
+                                        await _db.SaveChangesAsync();
+                                        productGroupEntities.Add(pgKey, group);
+                                        productGroupByName.Add(pgKey, group.Id);
+                                    }
+                                    var pgId = group.Id;
+                                    if (matches != null)
+                                    {
+                                        var existing = matches[0];
+                                        existing.ProductGroupId = pgId;
+                                        existing.RPU = rpuVal;
+                                        existing.UpdatedAt = now;
+                                        existing.UpdatedBy = "bulk-upload";
+                                        updatedCount++;
+                                    }
+                                    else
+                                    {
+                                        var product = new Product
+                                        {
+                                            Name = productName,
+                                            CategoryId = catId,
+                                            ProductGroupId = pgId,
+                                            RPU = rpuVal,
+                                            IsActive = true,
+                                            CreatedAt = now,
+                                            UpdatedAt = now,
+                                            UpdatedBy = "bulk-upload"
+                                        };
+                                        _db.Products.Add(product);
+                                        productEntities.Add(productKey, new List<Product> { product });
+                                        insertedCount++;
+                                    }
                                 }
                                 break;
                             default:
@@ -378,6 +428,8 @@ namespace SpicAPI.Controllers
                     }
                     catch (Exception exRow)
                     {
+                        // Product writes (including new group creation) must roll back on unexpected errors.
+                        if (t == "product") throw;
                         _logger.LogWarning(exRow, "Row parse error");
                         rejectedRecords.Add(new RejectedRecord(row.RowNumber(), "", exRow.Message));
                     }

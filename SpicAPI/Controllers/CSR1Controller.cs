@@ -16,7 +16,7 @@ namespace SpicAPI.Controllers
     [Authorize]
     [ApiController]
     [Route("api/[controller]")]
-    public class CSR1Controller : ControllerBase
+    public partial class CSR1Controller : ControllerBase
     {
         private readonly IGenericRepository<CSR1> _csr1Repo;
         private readonly IGenericRepository<ProgramMaster> _programMasterRepo;

@@ -9192,6 +9192,41 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("JmdoTaskAllocationPrograms");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.JmdoTaskAllocationUnavailableDay", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AllocationId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Day")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ReasonName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<int>("UnavailabilityReasonId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UnavailableDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UnavailabilityReasonId");
+
+                    b.HasIndex("AllocationId", "Day")
+                        .IsUnique();
+
+                    b.ToTable("JmdoTaskAllocationUnavailableDays");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.JmdoTaskCloseout", b =>
                 {
                     b.Property<int>("Id")
@@ -15836,6 +15871,39 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("TxnTypes");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.UnavailabilityReason", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ReasonName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("UnavailabilityReasons");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.Unit", b =>
                 {
                     b.Property<int>("Id")
@@ -17517,6 +17585,25 @@ namespace Spic.Infrastructure.Migrations
                     b.Navigation("Allocation");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.JmdoTaskAllocationUnavailableDay", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.JmdoTaskAllocation", "Allocation")
+                        .WithMany("UnavailableDays")
+                        .HasForeignKey("AllocationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SPIC.Core.Entities.UnavailabilityReason", "UnavailabilityReason")
+                        .WithMany()
+                        .HasForeignKey("UnavailabilityReasonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Allocation");
+
+                    b.Navigation("UnavailabilityReason");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.JmdoTaskCloseout", b =>
                 {
                     b.HasOne("SPIC.Core.Entities.JmdoTaskAllocation", "Allocation")
@@ -18252,6 +18339,8 @@ namespace Spic.Infrastructure.Migrations
                     b.Navigation("Dealers");
 
                     b.Navigation("Programs");
+
+                    b.Navigation("UnavailableDays");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.JmdoTaskCloseout", b =>

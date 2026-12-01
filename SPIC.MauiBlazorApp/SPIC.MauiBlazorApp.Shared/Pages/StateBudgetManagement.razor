@@ -1,7 +1,16 @@
 @page "/StateBudgetManagement"
 @inject HttpClient Http
+@inject IJSRuntime JSRuntime
+@inject FileDownloadService Downloads
+@using System.Text
+@using ClosedXML.Excel
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
 @using System.Net.Http.Json
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.VisualBasic.FileIO
+@using ExcelDataReader
+@using System.IO
+@using System.Globalization
 @using SPIC.Core.DTOs
 @using DR = SPIC.Core.Entities
 
@@ -55,7 +64,8 @@
                     {
                         <select class="form-select-custom w-100"
                                 @bind="_selectedFinancialYearId"
-                                @bind:after="OnFYChangedAsync">
+                                @bind:after="OnFYChangedAsync"
+                                disabled="@(_showStateImport || _isSaving || _isSubmitting || _stateFYLoading)">
 
                             @foreach (var fy in _availableFYs)
                             {
@@ -123,6 +133,10 @@
                 <h3 class="section-title">
                     State-wise Budget Allocation
                 </h3>
+                <button type="button" class="state-import-button" @onclick="OpenStateImport"
+                        disabled="@(!CanOpenStateImport)">
+                    <i class="bi bi-file-earmark-excel"></i> Import State Budget
+                </button>
             </div>
 
             @if (!string.IsNullOrEmpty(_validationMessage))
@@ -135,74 +149,101 @@
                 <div class="success-box">✓ @_successMessage</div>
             }
 
-            <table class="budget-table">
-
-                <thead>
-                    <tr>
-                        <th>
-                            State
-                        </th>
-
-                        <th>
-                            Budget
-                        </th>
-                    </tr>
-                </thead>
-
-
-                <tbody>
-
-                    @foreach (var item in States)
+            <div class="allocation-list-card">
+                <div class="allocation-list-toolbar">
+                    <div class="allocation-list-top"><h3>State budget list</h3><div class="allocation-search"><i class="bi bi-search"></i><input type="search" placeholder="Search State..." aria-label="Search State" @bind="_allocationSearchState" @bind:event="oninput" /></div></div>
+                    <div class="allocation-export-row">
+                        <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("State", "Copy")'><i class="bi bi-front"></i> Copy</button>
+                        <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("State", "CSV")'><i class="bi bi-filetype-csv"></i> CSV</button>
+                        <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("State", "Excel")'><i class="bi bi-file-earmark-excel"></i> Excel</button>
+                        <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("State", "PDF")'><i class="bi bi-filetype-pdf"></i> PDF</button>
+                        <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("State", "Print")'><i class="bi bi-printer"></i> Print</button>
+                    </div>
+                    @if (!string.IsNullOrEmpty(_allocationExportMessage))
                     {
-                        <tr>
-
-                            <td>
-                                @item.StateName
-                            </td>
-
-
-                            <td>
-
-                                <input type="number"
-                                       class="budget-input"
-                                       min="0"
-                                       @bind="item.BudgetAmount"
-                                       @bind:event="oninput"
-                                       @bind:after="() => OnAmountChanged(item)" />
-
-                            </td>
-
-                        </tr>
+                        <div role="status">@_allocationExportMessage</div>
                     }
+                </div>
+                <div class="allocation-list-scroll" role="region" aria-label="State budget list" tabindex="0">
+                    <table class="budget-table allocation-list-table">
+
+                        <thead>
+                            <tr>
+                                <th>S:No</th>
+                                <th>
+                                    State
+                                </th>
+
+                                <th>
+                                    Budget
+                                </th>
+                            </tr>
+                        </thead>
 
 
-                </tbody>
+                        <tbody>
 
-                <!-- Total Budget / Allocated to State are the existing Annual Budget and the sum of
+                            @if (!FilteredAllocationState.Any())
+                            {
+                                <tr><td colspan="3" class="allocation-empty">No state budget records found.</td></tr>
+                            }
+                            @foreach (var entry in FilteredAllocationState.Select((item, index) => new { item, index }))
+                            {
+                                var item = entry.item;
+                                <tr>
+                                    <td>@(entry.index + 1)</td>
+
+                                    <td>
+                                        @item.StateName
+                                    </td>
+
+
+                                    <td>
+
+                                        <input type="number"
+                                               class="budget-input"
+                                               min="0"
+                                               @bind="item.BudgetAmount"
+                                               @bind:event="oninput"
+                                               @bind:after="() => OnAmountChanged(item)"
+                                               disabled="@(_showStateImport || _stateFYLoading)" />
+
+                                    </td>
+
+                                </tr>
+                            }
+
+
+                        </tbody>
+
+                        <!-- Total Budget / Allocated to State are the existing Annual Budget and the sum of
                  the rows above - reused as-is, never re-entered. Remaining Amount is the only
                  manually-entered summary value, saved into StateBudgetSummary alongside them
                  whenever the allocation above is saved - no auto-calculation, no separate form. -->
-                <tfoot>
-                    <tr class="budget-table-total-row">
-                        <td><strong>Total Allocated to State</strong></td>
-                        <td><strong>₹ @TotalAllocated.ToString("N0")</strong></td>
-                    </tr>
-                    @if (!LoginState.IsAdmin)
-                    {
-                        <tr>
-                            <td><strong>Remaining Amount</strong></td>
-                            <td>
-                                <input type="number"
-                                       class="budget-input"
-                                       min="0"
-                                       @bind="_stateSummaryRemaining"
-                                       @bind:event="oninput" />
-                            </td>
-                        </tr>
-                    }
-                </tfoot>
+                        <tfoot>
+                            <tr class="budget-table-total-row">
+                                <td colspan="2"><strong>Total Allocated to State</strong></td>
+                                <td><strong>₹ @TotalAllocated.ToString("N0")</strong></td>
+                            </tr>
+                            @if (!LoginState.IsAdmin)
+                            {
+                                <tr>
+                                    <td><strong>Remaining Amount</strong></td>
+                                    <td>
+                                        <input type="number"
+                                               class="budget-input"
+                                               min="0"
+                                               @bind="_stateSummaryRemaining"
+                                               @bind:event="oninput" />
+                                    </td>
+                                </tr>
+                            }
+                        </tfoot>
 
-            </table>
+                    </table>
+                </div>
+                <div class="allocation-row-count">Showing @FilteredAllocationState.Count of @States.Count records (no pagination)</div>
+            </div>
 
         </div>
     }
@@ -219,7 +260,7 @@
                     {
                         <select class="form-select-custom w-100"
                                 @bind="_selectedFinancialYearId"
-                                @bind:after="OnFYChangedAsync">
+                                @bind:after="OnFYChangedAsync" disabled="@(_showRegionImport || _regionImportBusy || _isSavingRegion || _stateFYLoading)">
                             @foreach (var fy in _availableFYs)
                             {
                                 <option value="@fy.Id">@fy.Name</option>
@@ -234,7 +275,7 @@
 
                 <div class="col-12 col-sm-6 col-lg-3">
                     <label class="form-label-custom">State</label>
-                    <select class="form-select-custom w-100" @bind="_selectedStateId" @bind:after="OnSelectedStateChangedAsync">
+                    <select class="form-select-custom w-100" @bind="_selectedStateId" @bind:after="OnSelectedStateChangedAsync" disabled="@(_showRegionImport || _regionImportBusy || _isSavingRegion || _stateFYLoading)">
                         <option value="0">-- Select State --</option>
                         @foreach (var s in States)
                         {
@@ -296,6 +337,7 @@
                     <h3 class="section-title">
                         Region-wise Budget Allocation
                     </h3>
+                    <button type="button" class="state-import-button" @onclick="OpenRegionImport" disabled="@(!CanOpenRegionImport)"><i class="bi bi-file-earmark-excel"></i> Import Region Budget</button>
                 </div>
 
                 @if (!string.IsNullOrEmpty(_regionValidationMessage))
@@ -318,62 +360,88 @@
                 }
                 else
                 {
-                    <table class="budget-table">
-
-                        <thead>
-                            <tr>
-                                <th>
-                                    Region
-                                </th>
-
-                                <th>
-                                    Allocation
-                                </th>
-                            </tr>
-                        </thead>
-
-
-                        <tbody>
-
-                            <!-- State MDO Amount must be shown first, before the region-wise rows. -->
-                            <tr class="budget-table-total-row">
-                                <td><strong>State MDO Amount</strong></td>
-                                <td>
-                                    <input type="number"
-                                           class="budget-input"
-                                           min="0"
-                                           @bind="_regionSummaryRemaining"
-                                           @bind:event="oninput" />
-                                </td>
-                            </tr>
-
-                            @foreach (var item in _regions)
+                    <div class="allocation-list-card">
+                        <div class="allocation-list-toolbar">
+                            <div class="allocation-list-top"><h3>Region budget list</h3><div class="allocation-search"><i class="bi bi-search"></i><input type="search" placeholder="Search Region..." aria-label="Search Region" @bind="_allocationSearchRegion" @bind:event="oninput" /></div></div>
+                            <div class="allocation-export-row">
+                                <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("Region", "Copy")'><i class="bi bi-front"></i> Copy</button>
+                                <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("Region", "CSV")'><i class="bi bi-filetype-csv"></i> CSV</button>
+                                <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("Region", "Excel")'><i class="bi bi-file-earmark-excel"></i> Excel</button>
+                                <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("Region", "PDF")'><i class="bi bi-filetype-pdf"></i> PDF</button>
+                                <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("Region", "Print")'><i class="bi bi-printer"></i> Print</button>
+                            </div>
+                            @if (!string.IsNullOrEmpty(_allocationExportMessage))
                             {
-                                <tr>
-
-                                    <td>
-                                        @item.RegionName
-                                    </td>
-
-
-                                    <td>
-
-                                        <input type="number"
-                                               class="budget-input"
-                                               min="0"
-                                               @bind="item.BudgetAmount"
-                                               @bind:event="oninput"
-                                               @bind:after="() => OnRegionAmountChanged(item)" />
-
-                                    </td>
-
-                                </tr>
+                                <div role="status">@_allocationExportMessage</div>
                             }
+                        </div>
+                        <div class="allocation-list-scroll" role="region" aria-label="Region budget list" tabindex="0">
+                            <table class="budget-table allocation-list-table">
+
+                                <thead>
+                                    <tr>
+                                        <th>S:No</th>
+                                        <th>
+                                            Region
+                                        </th>
+
+                                        <th>
+                                            Allocation
+                                        </th>
+                                    </tr>
+                                </thead>
 
 
-                        </tbody>
+                                <tbody>
 
-                    </table>
+                                    <!-- State MDO Amount must be shown first, before the region-wise rows. -->
+                                    <tr class="budget-table-total-row">
+                                        <td colspan="2"><strong>State MDO Amount</strong></td>
+                                        <td>
+                                            <input type="number"
+                                                   class="budget-input"
+                                                   min="0"
+                                                   @bind="_regionSummaryRemaining"
+                                                   @bind:event="oninput" disabled="@(_showRegionImport || _regionImportBusy || _isSavingRegion)" />
+                                        </td>
+                                    </tr>
+
+                                    @if (!FilteredAllocationRegion.Any())
+                                    {
+                                        <tr><td colspan="3" class="allocation-empty">No region budget records found.</td></tr>
+                                    }
+                                    @foreach (var entry in FilteredAllocationRegion.Select((item, index) => new { item, index }))
+                                    {
+                                        var item = entry.item;
+                                        <tr>
+                                            <td>@(entry.index + 1)</td>
+
+                                            <td>
+                                                @item.RegionName
+                                            </td>
+
+
+                                            <td>
+
+                                                <input type="number"
+                                                       class="budget-input"
+                                                       min="0"
+                                                       @bind="item.BudgetAmount"
+                                                       @bind:event="oninput"
+                                                       @bind:after="() => OnRegionAmountChanged(item)" disabled="@(_showRegionImport || _regionImportBusy || _isSavingRegion)" />
+
+                                            </td>
+
+                                        </tr>
+                                    }
+
+
+                                </tbody>
+
+                            </table>
+                        </div>
+                        <div class="allocation-row-count">Showing @FilteredAllocationRegion.Count of @_regions.Count records (no pagination)</div>
+                    </div>
 
                     <div class="bottom-bar">
                         <div class="bottom-summary">
@@ -396,7 +464,7 @@
                         <div class="action-buttons" data-help="bc-sb-save">
                             <button class="btn-draft"
                                     @onclick="SaveRegionAllocationsAsync"
-                                    disabled="@(_isSavingRegion || _hasRegionValidationError)">
+                                    disabled="@(_isSavingRegion || _hasRegionValidationError || _showRegionImport || _regionImportBusy || _stateFYLoading)">
                                 @(_isSavingRegion ? "Saving..." : "Save Region Allocation")
                             </button>
                         </div>
@@ -419,7 +487,7 @@
                     {
                         <select class="form-select-custom w-100"
                                 @bind="_selectedFinancialYearId"
-                                @bind:after="OnFYChangedAsync">
+                                @bind:after="OnFYChangedAsync" disabled="@(_showHqImport || _hqImportBusy || _isSavingHq || _stateFYLoading || _hqSelectionLoading)">
                             @foreach (var fy in _availableFYs)
                             {
                                 <option value="@fy.Id"> @fy.Name</option>
@@ -434,7 +502,7 @@
 
                 <div class="col-12 col-sm-6 col-lg-3">
                     <label class="form-label-custom">State</label>
-                    <select class="form-select-custom w-100" @bind="_hqSelectedStateId" @bind:after="OnHqSelectedStateChangedAsync">
+                    <select class="form-select-custom w-100" @bind="_hqSelectedStateId" @bind:after="OnHqSelectedStateChangedAsync" disabled="@(_showHqImport || _hqImportBusy || _isSavingHq || _stateFYLoading || _hqSelectionLoading)">
                         <option value="0">-- Select State --</option>
                         @foreach (var s in States)
                         {
@@ -447,7 +515,7 @@
                 {
                     <div class="col-12 col-sm-6 col-lg-3">
                         <label class="form-label-custom">Region</label>
-                        <select class="form-select-custom w-100" @bind="_hqSelectedRegionId" @bind:after="OnHqSelectedRegionChangedAsync">
+                        <select class="form-select-custom w-100" @bind="_hqSelectedRegionId" @bind:after="OnHqSelectedRegionChangedAsync" disabled="@(_showHqImport || _hqImportBusy || _isSavingHq || _stateFYLoading || _hqSelectionLoading)">
                             <option value="0">-- Select Region --</option>
                             @foreach (var r in _hqRegions)
                             {
@@ -517,6 +585,7 @@
                         <h3 class="section-title">
                             Headquarters-wise Budget Allocation
                         </h3>
+                        <button type="button" class="state-import-button" @onclick="OpenHqImport" disabled="@(!CanOpenHqImport)"><i class="bi bi-file-earmark-excel"></i> Import Headquarters Budget</button>
                     </div>
 
                     @if (!string.IsNullOrEmpty(_hqValidationMessage))
@@ -539,62 +608,88 @@
                     }
                     else
                     {
-                        <table class="budget-table">
-
-                            <thead>
-                                <tr>
-                                    <th>
-                                        Headquarters
-                                    </th>
-
-                                    <th>
-                                        Allocation
-                                    </th>
-                                </tr>
-                            </thead>
-
-
-                            <tbody>
-
-                                <!-- Region MDO Amount must be shown first, before the headquarters-wise rows. -->
-                                <tr class="budget-table-total-row">
-                                    <td><strong>Region MDO Amount</strong></td>
-                                    <td>
-                                        <input type="number"
-                                               class="budget-input"
-                                               min="0"
-                                               @bind="_hqSummaryRemaining"
-                                               @bind:event="oninput" />
-                                    </td>
-                                </tr>
-
-                                @foreach (var item in _headquarters)
+                        <div class="allocation-list-card">
+                            <div class="allocation-list-toolbar">
+                                <div class="allocation-list-top"><h3>Headquarters budget list</h3><div class="allocation-search"><i class="bi bi-search"></i><input type="search" placeholder="Search Headquarters..." aria-label="Search Headquarters" @bind="_allocationSearchHq" @bind:event="oninput" /></div></div>
+                                <div class="allocation-export-row">
+                                    <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("Hq", "Copy")'><i class="bi bi-front"></i> Copy</button>
+                                    <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("Hq", "CSV")'><i class="bi bi-filetype-csv"></i> CSV</button>
+                                    <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("Hq", "Excel")'><i class="bi bi-file-earmark-excel"></i> Excel</button>
+                                    <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("Hq", "PDF")'><i class="bi bi-filetype-pdf"></i> PDF</button>
+                                    <button type="button" class="allocation-export-btn" @onclick='() => ExportAllocationAsync("Hq", "Print")'><i class="bi bi-printer"></i> Print</button>
+                                </div>
+                                @if (!string.IsNullOrEmpty(_allocationExportMessage))
                                 {
-                                    <tr>
-
-                                        <td>
-                                            @item.HeadquarterName
-                                        </td>
-
-
-                                        <td>
-
-                                            <input type="number"
-                                                   class="budget-input"
-                                                   min="0"
-                                                   @bind="item.BudgetAmount"
-                                                   @bind:event="oninput"
-                                                   @bind:after="() => OnHqAmountChanged(item)" />
-
-                                        </td>
-
-                                    </tr>
+                                    <div role="status">@_allocationExportMessage</div>
                                 }
+                            </div>
+                            <div class="allocation-list-scroll" role="region" aria-label="Headquarters budget list" tabindex="0">
+                                <table class="budget-table allocation-list-table">
+
+                                    <thead>
+                                        <tr>
+                                            <th>S:No</th>
+                                            <th>
+                                                Headquarters
+                                            </th>
+
+                                            <th>
+                                                Allocation
+                                            </th>
+                                        </tr>
+                                    </thead>
 
 
-                            </tbody>
+                                    <tbody>
 
-                        </table>
+                                        <!-- Region MDO Amount must be shown first, before the headquarters-wise rows. -->
+                                        <tr class="budget-table-total-row">
+                                            <td colspan="2"><strong>Region MDO Amount</strong></td>
+                                            <td>
+                                                <input type="number"
+                                                       class="budget-input"
+                                                       min="0"
+                                                       @bind="_hqSummaryRemaining"
+                                                       @bind:event="oninput" />
+                                            </td>
+                                        </tr>
+
+                                        @if (!FilteredAllocationHq.Any())
+                                        {
+                                            <tr><td colspan="3" class="allocation-empty">No headquarters budget records found.</td></tr>
+                                        }
+                                        @foreach (var entry in FilteredAllocationHq.Select((item, index) => new { item, index }))
+                                        {
+                                            var item = entry.item;
+                                            <tr>
+                                                <td>@(entry.index + 1)</td>
+
+                                                <td>
+                                                    @item.HeadquarterName
+                                                </td>
+
+
+                                                <td>
+
+                                                    <input type="number"
+                                                           class="budget-input"
+                                                           min="0"
+                                                           @bind="item.BudgetAmount"
+                                                           @bind:event="oninput"
+                                                           @bind:after="() => OnHqAmountChanged(item)" disabled="@(_showHqImport || _hqImportBusy || _isSavingHq || _stateFYLoading || _hqSelectionLoading)" />
+
+                                                </td>
+
+                                            </tr>
+                                        }
+
+
+                                    </tbody>
+
+                                </table>
+                            </div>
+                            <div class="allocation-row-count">Showing @FilteredAllocationHq.Count of @_headquarters.Count records (no pagination)</div>
+                        </div>
 
                         <div class="bottom-bar">
                             <div class="bottom-summary">
@@ -617,7 +712,7 @@
                             <div class="action-buttons" data-help="bc-sb-save">
                                 <button class="btn-draft"
                                         @onclick="SaveHeadquarterAllocationsAsync"
-                                        disabled="@(_isSavingHq || _hasHqValidationError)">
+                                        disabled="@(_isSavingHq || _hasHqValidationError || _showHqImport || _hqImportBusy || _stateFYLoading || _hqSelectionLoading)">
                                     @(_isSavingHq ? "Saving..." : "Save Headquarters Allocation")
                                 </button>
                             </div>
@@ -669,14 +764,14 @@
 
                 <button class="btn-draft"
                         @onclick="SaveAllocationsAsync"
-                        disabled="@(_isSaving || _isSubmitting || _hasValidationError || _availableFYs.Count == 0)">
+                        disabled="@(_isSaving || _isSubmitting || _hasValidationError || _availableFYs.Count == 0 || _showStateImport || _stateFYLoading)">
                     @(_isSaving ? "Saving..." : "Save Draft")
                 </button>
 
 
                 <button class="btn-submit"
                         @onclick="SubmitForValidationAsync"
-                        disabled="@(_isSaving || _isSubmitting || _hasValidationError || _availableFYs.Count == 0 || _currentStatus == "Submitted")">
+                        disabled="@(_isSaving || _isSubmitting || _hasValidationError || _availableFYs.Count == 0 || _currentStatus == "Submitted" || _showStateImport || _stateFYLoading)">
                     @(_isSubmitting ? "Submitting..." : (_currentStatus == "Submitted" ? "Submitted" : "Submit For Validation"))
                 </button>
 
@@ -705,8 +800,8 @@
 
 
     /* Metric card accents re-use the LocationMaster metric-card look
-                           (.bg-blue-light/.bg-mint-light/.bg-gray-light come from LocationSaveList.css);
-                           .bg-amber-light adds a 4th tone following the same gradient formula. */
+                                           (.bg-blue-light/.bg-mint-light/.bg-gray-light come from LocationSaveList.css);
+                                           .bg-amber-light adds a 4th tone following the same gradient formula. */
     .metric-card.bg-amber-light {
         border: 1px solid #fde7c7;
         background: linear-gradient(90deg, #fff7ed24, #fff7ed 100%);
@@ -851,12 +946,1123 @@
     }
 </style>
 
+
+@if (_showStateImport && CanSeeStateTab)
+{
+    <div class="state-import-backdrop">
+        <div class="state-import-modal" role="dialog" aria-modal="true" aria-label="Import State Budget">
+            <div class="state-import-header">
+                <h3>Import State Budget</h3>
+                <button type="button" class="btn-close" aria-label="Close" @onclick="CloseStateImport" disabled="@(_checkingStateImport || _isSaving)"></button>
+            </div>
+            <p>Sum ApprovedBudget across all rows for each State. Confirm Import saves a draft for the selected FY; it does not submit for validation.</p>
+            <label class="form-label-custom">Financial Year (FY)</label>
+            <div class="state-import-format">@_stateImportFYName</div>
+            <div class="state-import-format">
+                <strong>Required columns: State, ApprovedBudget</strong>
+                <a class="state-import-button" download="StateBudgetSample.csv" href="data:text/csv;charset=utf-8,State%2CApprovedBudget%0AKerala%2C2000000%0AKerala%2C2500000%0ATamil%20Nadu%2C25000000">Download Sample Format</a>
+            </div>
+            <div class="state-import-drop">
+                <i class="bi bi-file-earmark-excel"></i>
+                <strong>Choose Excel or CSV file</strong>
+                <small>.xlsx or .csv, maximum 10 MB</small>
+                <InputFile OnChange="StateImportFileChanged" accept=".csv,.xlsx" disabled="@(_checkingStateImport || _isSaving)" />
+            </div>
+            @if (!string.IsNullOrWhiteSpace(_stateImportError))
+            {
+                <div class="@(_stateImportAlreadySaved ? "success-box" : "alert-box")">@_stateImportError</div>
+            }
+            @if (_stateImportPreview.Count > 0)
+            {
+                <div class="state-import-format">
+                    Imported rows: @_stateImportRows | Matched states: @_stateImportMatched<br />
+                    Annual budget: ₹ @TotalStateBudget.ToString("N2")<br />
+                    Resulting allocation: ₹ @_stateImportPreview.Sum(x => x.NewAmount).ToString("N2")<br />
+                    States absent from the file retain their saved amounts. Imported amounts replace saved amounts for matched states. Unsaved manual edits are not included.
+                </div>
+                <div class="state-import-preview">
+                    <table class="budget-table">
+                        <thead><tr><th>State</th><th>Saved budget</th><th>After import</th><th>Action</th></tr></thead>
+                        <tbody>
+                            @foreach (var item in _stateImportPreview)
+                            {
+                                <tr><td>@item.Name</td><td>@item.OldAmount.ToString("N2")</td><td>@item.NewAmount.ToString("N2")</td><td>@(item.Imported ? "Import" : "Keep")</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <div class="state-import-actions">
+                <button type="button" class="btn-draft" @onclick="CloseStateImport" disabled="@(_checkingStateImport || _isSaving)">Cancel</button>
+                <button type="button" class="state-import-button" @onclick="CheckStateImportAsync" disabled="@(_checkingStateImport || _isSaving || _stateImportFile == null)">@(_checkingStateImport ? "Checking..." : "Check Import")</button>
+                <button type="button" class="btn-submit" @onclick="ConfirmStateImportAsync" disabled="@(_checkingStateImport || _isSaving || !_stateImportReady)">@(_isSaving ? "Saving..." : "Confirm Import")</button>
+            </div>
+        </div>
+    </div>
+}
+<style>
+    .state-import-button {
+        border: 1px solid #059669;
+        color: #047857;
+        background: #fff;
+        border-radius: 6px;
+        padding: 8px 12px;
+        font-size: 13px;
+        text-decoration: none;
+    }
+
+        .state-import-button:disabled {
+            opacity: .5;
+            cursor: not-allowed;
+        }
+
+    .state-import-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 1055;
+        background: rgba(0,0,0,.45);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+    }
+
+    .state-import-modal {
+        background: #fff;
+        color: #1f2937;
+        border-radius: 12px;
+        padding: 24px;
+        width: 100%;
+        max-width: 700px;
+        max-height: 90vh;
+        overflow: auto;
+    }
+
+    .state-import-header, .state-import-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+
+        .state-import-header h3 {
+            font-size: 18px;
+            margin: 0;
+        }
+
+    .state-import-modal p {
+        font-size: 13px;
+        color: #6b7280;
+        margin: 10px 0;
+    }
+
+    .state-import-format {
+        border: 1px solid #d1d5db;
+        border-radius: 8px;
+        background: #f9fafb;
+        padding: 12px;
+        margin: 10px 0;
+        font-size: 13px;
+    }
+
+        .state-import-format a {
+            display: inline-block;
+            margin: 6px;
+        }
+
+    .state-import-drop {
+        border: 1px dashed #6cb899;
+        border-radius: 8px;
+        padding: 18px;
+        background: #f2faf6;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        margin: 12px 0;
+    }
+
+        .state-import-drop i {
+            color: #059669;
+            font-size: 28px;
+        }
+
+        .state-import-drop input {
+            max-width: 100%;
+        }
+
+    .state-import-preview {
+        max-height: 240px;
+        overflow: auto;
+    }
+
+    .state-import-actions {
+        justify-content: flex-end;
+        margin-top: 18px;
+    }
+
+        .state-import-actions button:disabled {
+            opacity: .5;
+            cursor: not-allowed;
+        }
+</style>
+
+@if (_showRegionImport && CanSeeRegionTab)
+{
+    <div class="state-import-backdrop">
+        <div class="state-import-modal" role="dialog" aria-modal="true" aria-label="Import Region Budget">
+            <div class="state-import-header">
+                <h3>Import Region Budget</h3>
+                <button type="button" class="btn-close" aria-label="Close" @onclick="CloseRegionImport" disabled="@(_regionImportBusy || _isSavingRegion)"></button>
+            </div>
+            <p>Take one RegionBudget per distinct Region for the selected State. State MDO (or State MD) is saved as Remaining Amount. Confirm uses the existing Save Region Allocation flow, including summary submission.</p>
+            <div class="state-import-format"><strong>FY:</strong> @_regionImportFYName | <strong>State:</strong> @_regionImportStateName</div>
+            <div class="state-import-format">
+                <strong>Required columns: State, Region, RegionBudget</strong>
+                <a class="state-import-button" download="RegionBudgetSample.csv" href="data:text/csv;charset=utf-8,State%2CRegion%2CRegionBudget%0ATamil%20Nadu%2CTN%20State%20MDO%2C3500000%0ATamil%20Nadu%2CMadurai%2C3800000%0ATamil%20Nadu%2CMadurai%2C3800000">Download Sample Format</a>
+            </div>
+            <div class="state-import-drop">
+                <i class="bi bi-file-earmark-excel"></i><strong>Choose Excel or CSV file</strong>
+                <small>.xlsx or .csv, maximum 10 MB</small>
+                <InputFile OnChange="RegionImportFileChanged" accept=".csv,.xlsx" disabled="@(_regionImportBusy || _isSavingRegion)" />
+            </div>
+            @if (!string.IsNullOrWhiteSpace(_regionImportError))
+            {
+                <div class="@(_regionImportAlreadySaved ? "success-box" : "alert-box")">@_regionImportError</div>
+            }
+            @if (_regionImportPreview.Count > 0)
+            {
+                <div class="state-import-format">
+                    Selected State rows: @_regionImportRows<br />
+                    Total Budget: ₹ @_regionImportTotal.ToString("N2")<br />
+                    Region Allocation: ₹ @_regionImportPreview.Sum(x => x.NewAmount).ToString("N2")<br />
+                    State MDO / Remaining Amount: ₹ @_regionImportMdo.ToString("N2")<br />
+                    Regions absent from the file retain saved amounts; unsaved manual edits are not included.
+                </div>
+                <div class="state-import-preview">
+                    <table class="budget-table">
+                        <thead><tr><th>Region</th><th>Saved budget</th><th>After import</th></tr></thead>
+                        <tbody>
+                            @foreach (var item in _regionImportPreview)
+                            {
+                                <tr><td>@item.Name</td><td>@item.OldAmount.ToString("N2")</td><td>@item.NewAmount.ToString("N2")</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <div class="state-import-actions">
+                <button type="button" class="btn-draft" @onclick="CloseRegionImport" disabled="@(_regionImportBusy || _isSavingRegion)">Cancel</button>
+                <button type="button" class="state-import-button" @onclick="CheckRegionImportAsync" disabled="@(_regionImportBusy || _isSavingRegion || _regionImportFile == null)">Check Import</button>
+                <button type="button" class="btn-submit" @onclick="ConfirmRegionImportAsync" disabled="@(_regionImportBusy || _isSavingRegion || !_regionImportReady)">@(_regionImportBusy ? "Processing..." : "Confirm Import")</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_showHqImport && CanSeeHeadquartersTab)
+{
+    <div class="state-import-backdrop">
+        <div class="state-import-modal" role="dialog" aria-modal="true" aria-label="Import Headquarters Budget">
+            <div class="state-import-header">
+                <h3>Import Headquarters Budget</h3>
+                <button type="button" class="btn-close" aria-label="Close" @onclick="CloseHqImport" disabled="@(_hqImportBusy || _isSavingHq)"></button>
+            </div>
+            <p>Take one HQBudget per distinct HQ for the selected State and Region. Region MDO is saved as Remaining Amount. Confirm saves and submits the summary.</p>
+            <div class="state-import-format"><strong>FY:</strong> @_hqImportFYName | <strong>State:</strong> @_hqImportStateName | <strong>Region:</strong> @_hqImportRegionName</div>
+            <div class="state-import-format">
+                <strong>Required columns: State, Region, HQ, HQBudget</strong>
+                <a class="state-import-button" download="HeadquarterBudgetSample.csv" href="data:text/csv;charset=utf-8,State%2CRegion%2CHQ%2CHQBudget%0ATamil%20Nadu%2CMadurai%2CRegion%20MDO%2C625000%0ATamil%20Nadu%2CMadurai%2CKovilpatti%2C527500">Download Sample Format</a>
+            </div>
+            <div class="state-import-drop">
+                <i class="bi bi-file-earmark-excel"></i><strong>Choose Excel or CSV file</strong>
+                <small>.xlsx or .csv, maximum 10 MB</small>
+                <InputFile OnChange="HqImportFileChanged" accept=".csv,.xlsx" disabled="@(_hqImportBusy || _isSavingHq)" />
+            </div>
+            @if (!string.IsNullOrWhiteSpace(_hqImportError))
+            {
+                <div class="@(_hqImportAlreadySaved ? "success-box" : "alert-box")">@_hqImportError</div>
+            }
+            @if (_hqImportPreview.Count > 0)
+            {
+                <div class="state-import-format">
+                    Selected Region rows: @_hqImportRows<br />
+                    Total Budget: ₹ @_hqImportTotal.ToString("N2")<br />
+                    Headquarters Allocation: ₹ @_hqImportPreview.Sum(x => x.NewAmount).ToString("N2")<br />
+                    Region MDO / Remaining Amount: ₹ @_hqImportMdo.ToString("N2")<br />
+                    Headquarters absent from the file retain saved amounts; unsaved manual edits are not included.
+                </div>
+                <div class="state-import-preview">
+                    <table class="budget-table">
+                        <thead><tr><th>Headquarters</th><th>Saved budget</th><th>After import</th></tr></thead>
+                        <tbody>
+                            @foreach (var item in _hqImportPreview)
+                            {
+                                <tr><td>@item.Name</td><td>@item.OldAmount.ToString("N2")</td><td>@item.NewAmount.ToString("N2")</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <div class="state-import-actions">
+                <button type="button" class="btn-draft" @onclick="CloseHqImport" disabled="@(_hqImportBusy || _isSavingHq)">Cancel</button>
+                <button type="button" class="state-import-button" @onclick="CheckHqImportAsync" disabled="@(_hqImportBusy || _isSavingHq || _hqImportFile == null)">Check Import</button>
+                <button type="button" class="btn-submit" @onclick="ConfirmHqImportAsync" disabled="@(_hqImportBusy || _isSavingHq || !_hqImportReady)">@(_hqImportBusy ? "Processing..." : "Confirm Import")</button>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    .budget-page .allocation-list-card {
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        overflow: hidden;
+        background: #fff;
+        min-width: 0;
+        margin-top: 12px;
+    }
+
+    .budget-page .allocation-list-toolbar {
+        padding: 18px 16px 14px;
+    }
+
+    .budget-page .allocation-list-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 28px;
+    }
+
+        .budget-page .allocation-list-top h3 {
+            font-size: 13px;
+            font-weight: 600;
+            color: #16233a;
+            margin: 0;
+        }
+
+    .budget-page .allocation-search {
+        display: flex;
+        align-items: center;
+        width: 182px;
+        max-width: 100%;
+        background: #f1f5f9;
+        border-radius: 8px;
+        padding: 0 10px;
+    }
+
+        .budget-page .allocation-search input {
+            width: 100%;
+            min-width: 0;
+            height: 38px;
+            background: transparent;
+            border: 0;
+            outline: 0;
+            padding: 0 7px;
+            font-size: 11px;
+        }
+
+    .budget-page .allocation-export-row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    .budget-page .allocation-export-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        background: #fff;
+        border: 1px solid #94a3b8;
+        border-radius: 4px;
+        color: #334155;
+        padding: 5px 8px;
+        font-size: 11px;
+        cursor: pointer;
+    }
+
+        .budget-page .allocation-export-btn:hover {
+            background: #f1f5f9;
+        }
+
+    .budget-page .allocation-list-scroll {
+        overflow: auto;
+        max-height: 65vh;
+        width: 100%;
+    }
+
+    .budget-page .allocation-list-table {
+        margin: 0;
+        min-width: 420px;
+        border-collapse: separate;
+        border-spacing: 0;
+    }
+
+        .budget-page .allocation-list-table thead th {
+            position: sticky;
+            top: 0;
+            z-index: 2;
+            background: #f8fafc;
+        }
+
+        .budget-page .allocation-list-table th:first-child {
+            width: 65px;
+        }
+
+        .budget-page .allocation-list-table th:last-child {
+            width: 35%;
+        }
+
+        .budget-page .allocation-list-table .allocation-empty {
+            text-align: center;
+            padding: 32px;
+        }
+
+    .budget-page .allocation-row-count {
+        font-size: 12px;
+        color: #334155;
+        padding: 10px 16px;
+    }
+</style>
+
 @code {
+
+    private string _allocationSearchState = "", _allocationSearchRegion = "", _allocationSearchHq = "";
+    private string? _allocationExportMessage;
+    private static bool AllocationMatches(string? name, string search) =>
+        string.IsNullOrWhiteSpace(search) || (name ?? "").Contains(search.Trim(), StringComparison.OrdinalIgnoreCase);
+    private List<StateBudgetDto> FilteredAllocationState => States.Where(x => AllocationMatches(x.StateName, _allocationSearchState)).ToList();
+    private List<RegionBudgetDto> FilteredAllocationRegion => _regions.Where(x => AllocationMatches(x.RegionName, _allocationSearchRegion)).ToList();
+    private List<HeadquarterBudgetDto> FilteredAllocationHq => _headquarters.Where(x => AllocationMatches(x.HeadquarterName, _allocationSearchHq)).ToList();
+    private async Task ExportAllocationAsync(string level, string format)
+    {
+        _allocationExportMessage = null;
+        try
+        {
+            string label;
+            var values = new List<(string Name, decimal Amount, bool Summary)>();
+            switch (level)
+            {
+                case "State" when CanSeeStateTab && _activeSection == "State":
+                    label = "State";
+                    values.AddRange(FilteredAllocationState.Select(x => (x.StateName ?? "", x.BudgetAmount, false)));
+                    values.Add(("Total Allocated to State (all rows)", TotalAllocated, true));
+                    if (!LoginState.IsAdmin) values.Add(("Remaining Amount", _stateSummaryRemaining, true));
+                    break;
+                case "Region" when CanSeeRegionTab && _activeSection == "Region":
+                    label = "Region";
+                    values.Add(("State MDO Amount", _regionSummaryRemaining, true));
+                    values.AddRange(FilteredAllocationRegion.Select(x => (x.RegionName ?? "", x.BudgetAmount, false)));
+                    break;
+                case "Hq" when CanSeeHeadquartersTab && _activeSection == "Headquarters":
+                    label = "Headquarters";
+                    values.Add(("Region MDO Amount", _hqSummaryRemaining, true));
+                    values.AddRange(FilteredAllocationHq.Select(x => (x.HeadquarterName ?? "", x.BudgetAmount, false)));
+                    break;
+                default: return;
+            }
+            var headers = new List<string> { "S:No", label, "Budget Amount" };
+            var serial = 0;
+            var rows = values.Select(x => new List<string> { x.Summary ? "" : (++serial).ToString(), x.Name, x.Amount.ToString(CultureInfo.InvariantCulture) }).ToList();
+            var title = label + " Budget Allocation - " + SelectedFY;
+            var file = label + "_Budget_" + DateTime.Now.ToString("yyyyMMdd");
+            string Csv(string x) => "\"" + x.Replace("\"", "\"\"") + "\"";
+            switch (format)
+            {
+                case "Copy":
+                    await JSRuntime.InvokeVoidAsync("navigator.clipboard.writeText", string.Join("\n", new[] { headers }.Concat(rows).Select(r => string.Join("\t", r))));
+                    _allocationExportMessage = "Budget list copied.";
+                    break;
+                case "CSV":
+                    await Downloads.SaveAsync(file + ".csv", "text/csv", Encoding.UTF8.GetBytes(string.Join("\r\n", new[] { headers }.Concat(rows).Select(r => string.Join(",", r.Select(Csv))))));
+                    break;
+                case "Excel":
+                    using (var workbook = new XLWorkbook())
+                    {
+                        var sheet = workbook.Worksheets.Add("Allocation");
+                        for (int i = 0; i < headers.Count; i++) sheet.Cell(1, i + 1).Value = headers[i];
+                        for (int i = 0; i < rows.Count; i++)
+                        {
+                            sheet.Cell(i + 2, 1).Value = rows[i][0];
+                            sheet.Cell(i + 2, 2).Value = values[i].Name;
+                            sheet.Cell(i + 2, 3).Value = values[i].Amount;
+                        }
+                        sheet.Range(1, 1, 1, 3).Style.Font.Bold = true;
+                        sheet.Columns().AdjustToContents();
+                        using var stream = new MemoryStream();
+                        workbook.SaveAs(stream);
+                        await Downloads.SaveAsync(file + ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", stream.ToArray());
+                    }
+                    break;
+                case "PDF":
+                    await Downloads.PostAsync("api/Export/table-pdf", new { Title = title, Headers = headers, Rows = rows }, file + ".pdf");
+                    break;
+                case "Print":
+                    var html = new StringBuilder("<html><head><style>body{font-family:Arial}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ddd;padding:8px}</style></head><body><h2>");
+                    html.Append(System.Net.WebUtility.HtmlEncode(title)).Append("</h2><table><thead><tr>");
+                    foreach (var h in headers) html.Append("<th>").Append(System.Net.WebUtility.HtmlEncode(h)).Append("</th>");
+                    html.Append("</tr></thead><tbody>");
+                    foreach (var r in rows) { html.Append("<tr>"); foreach (var c in r) html.Append("<td>").Append(System.Net.WebUtility.HtmlEncode(c)).Append("</td>"); html.Append("</tr>"); }
+                    html.Append("</tbody></table></body></html>");
+                    await JSRuntime.InvokeVoidAsync("openPrintableHtml", html.ToString());
+                    break;
+            }
+        }
+        catch (Exception ex) { _allocationExportMessage = "Export failed: " + ex.Message; }
+    }
+
+    // Region import is scoped to the selected State and Financial Year.
+    private bool _showHqImport, _hqImportBusy, _hqImportReady;
+    private IBrowserFile? _hqImportFile;
+    private string? _hqImportError;
+    private bool _hqImportAlreadySaved;
+    private int _hqImportFY, _hqImportState, _hqImportRegion, _hqImportRows;
+    private string _hqImportRegionName = "";
+    private bool _hqSelectionLoading;
+    private string _hqImportStateName = "", _hqImportFYName = "";
+    private decimal _hqImportMdo, _hqImportTotal;
+    private HeadquarterBudgetSummaryDto? _hqImportSummary;
+    private sealed record HqImportRow(int Id, string Name, decimal OldAmount, decimal NewAmount);
+    private List<HqImportRow> _hqImportPreview = new();
+
+    private bool CanOpenHqImport => CanSeeHeadquartersTab && !_stateFYLoading && !_isSavingHq &&
+        !_showHqImport && !_hqImportBusy && _selectedFinancialYearId > 0 && _hqSelectedStateId > 0 && _hqSelectedRegionId > 0 && !_hqSelectionLoading &&
+        SelectedRegionAmount > 0 && _headquarters.Count > 0;
+
+    private void ResetHqImport()
+    {
+        _hqImportAlreadySaved = false;
+        _hqImportReady = false;
+        _hqImportPreview.Clear();
+        _hqImportSummary = null;
+        _hqImportError = null;
+        _hqImportRows = 0;
+        _hqImportMdo = _hqImportTotal = 0m;
+    }
+    private void OpenHqImport()
+    {
+        if (!CanOpenHqImport) return;
+        _hqImportFY = _selectedFinancialYearId;
+        _hqImportState = _hqSelectedStateId;
+        _hqImportRegion = _hqSelectedRegionId;
+        _hqImportRegionName = _hqRegions.Single(x => x.RegionId == _hqImportRegion).RegionName ?? "";
+        _hqImportStateName = States.Single(x => x.StateId == _hqImportState).StateName ?? "";
+        _hqImportFYName = SelectedFY;
+        _hqImportFile = null;
+        ResetHqImport();
+        _showHqImport = true;
+    }
+    private void CloseHqImport()
+    {
+        if (_hqImportBusy || _isSavingHq) return;
+        _showHqImport = false;
+        _hqImportFile = null;
+        ResetHqImport();
+    }
+    private void HqImportFileChanged(InputFileChangeEventArgs e)
+    {
+        if (_hqImportBusy || _isSavingHq) return;
+        _hqImportFile = e.File;
+        ResetHqImport();
+    }
+    private async Task<(List<HeadquarterBudgetDto> Rows, decimal Total, HeadquarterBudgetSummaryDto Summary)> GetHqImportSnapshotAsync()
+    {
+        if (!CanSeeHeadquartersTab || !_showHqImport || _stateFYLoading || _hqSelectionLoading ||
+            _hqImportFY != _selectedFinancialYearId || _hqImportState != _hqSelectedStateId ||
+            _hqImportRegion != _hqSelectedRegionId || _hqImportFY <= 0 || _hqImportState <= 0 || _hqImportRegion <= 0)
+            throw new InvalidOperationException("FY, State or Region changed. Reopen import.");
+        var years = await Http.GetFromJsonAsync<List<FinancialYearLookupDto>>("api/FinancialYear/all") ?? new();
+        if (!years.Any(x => x.Id == _hqImportFY && x.IsActive))
+            throw new InvalidOperationException("Financial Year is not active.");
+        var states = await Http.GetFromJsonAsync<List<StateBudgetDto>>($"api/Budget/states-budget?fy={_hqImportFY}") ?? new();
+        var state = states.SingleOrDefault(x => x.StateId == _hqImportState);
+        if (state == null || state.StateName != _hqImportStateName)
+            throw new InvalidOperationException("Selected State changed or is unavailable.");
+        var regions = await Http.GetFromJsonAsync<List<RegionBudgetDto>>($"api/Budget/regions-budget?stateId={_hqImportState}&fy={_hqImportFY}") ?? new();
+        var region = regions.SingleOrDefault(x => x.RegionId == _hqImportRegion);
+        if (region == null || region.RegionName != _hqImportRegionName || region.BudgetAmount <= 0 || region.BudgetAmount != SelectedRegionAmount)
+            throw new InvalidOperationException("Saved Region budget changed or is unavailable. Reload the page.");
+        var rows = await Http.GetFromJsonAsync<List<HeadquarterBudgetDto>>($"api/Budget/hq-budget?regionId={_hqImportRegion}&fy={_hqImportFY}") ?? new();
+        if (rows.Count == 0 || rows.Any(x => x.HeadquarterId <= 0 || x.BudgetAmount < 0) || rows.Select(x => x.HeadquarterId).Distinct().Count() != rows.Count)
+            throw new InvalidOperationException("No valid unique Headquarters master records for the selected Region.");
+        var summary = await Http.GetFromJsonAsync<HeadquarterBudgetSummaryDto>($"api/Budget/hq-budget-summary?regionId={_hqImportRegion}&fy={_hqImportFY}")
+            ?? throw new InvalidOperationException("Headquarters budget summary unavailable.");
+        return (rows, region.BudgetAmount, summary);
+    }
+
+    private async Task CheckHqImportAsync()
+    {
+        if (!CanSeeHeadquartersTab || !_showHqImport || _hqImportBusy || _isSavingHq) return;
+        ResetHqImport();
+        _hqImportBusy = true;
+        try
+        {
+            var file = _hqImportFile;
+            if (file == null || file.Size == 0 || file.Size > StateImportMaxBytes)
+                throw new InvalidDataException("Choose a non-empty CSV or XLSX file, maximum 10 MB.");
+            var groups = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            int stateIndex = -1, regionIndex = -1, hqIndex = -1, budgetIndex = -1, rowNumber = 0;
+            void ReadRow(string[] cells)
+            {
+                rowNumber++;
+                if (cells.All(string.IsNullOrWhiteSpace)) return;
+                if (stateIndex < 0)
+                {
+                    int Header(string name) => Array.FindIndex(cells, c => c.Trim().TrimStart('\uFEFF').Equals(name, StringComparison.OrdinalIgnoreCase));
+                    stateIndex = Header("State"); regionIndex = Header("Region"); hqIndex = Header("HQ"); budgetIndex = Header("HQBudget");
+                    if (stateIndex < 0 || regionIndex < 0 || hqIndex < 0 || budgetIndex < 0)
+                        throw new InvalidDataException("Required columns: State, Region, HQ, HQBudget.");
+                    return;
+                }
+                if (cells.Length <= stateIndex) throw new InvalidDataException($"Missing State at row {rowNumber}.");
+                if (!string.Equals(cells[stateIndex].Trim(), _hqImportStateName.Trim(), StringComparison.OrdinalIgnoreCase)) return;
+                if (cells.Length <= regionIndex) throw new InvalidDataException($"Missing Region at row {rowNumber}.");
+                if (!string.Equals(cells[regionIndex].Trim(), _hqImportRegionName.Trim(), StringComparison.OrdinalIgnoreCase)) return;
+                if (cells.Length <= Math.Max(hqIndex, budgetIndex)) throw new InvalidDataException($"Missing columns at row {rowNumber}.");
+                var name = cells[hqIndex].Trim();
+                if (string.IsNullOrWhiteSpace(name) || name.Equals("NULL", StringComparison.OrdinalIgnoreCase) ||
+                    !decimal.TryParse(cells[budgetIndex].Trim(), NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var amount) || amount < 0)
+                    throw new InvalidDataException($"Invalid HQ or HQBudget at row {rowNumber}.");
+                if (groups.TryGetValue(name, out var old) && old != amount)
+                    throw new InvalidDataException($"Conflicting HQBudget values for {name} at row {rowNumber}.");
+                groups[name] = amount; // Repeated HQ rows contribute only once per HQ.
+                _hqImportRows++;
+            }
+            using var stream = new MemoryStream();
+            using (var input = file.OpenReadStream(StateImportMaxBytes)) await input.CopyToAsync(stream);
+            stream.Position = 0;
+            switch (Path.GetExtension(file.Name).ToLowerInvariant())
+            {
+                case ".csv":
+                    using (var parser = new TextFieldParser(stream))
+                    {
+                        parser.SetDelimiters(","); parser.HasFieldsEnclosedInQuotes = true;
+                        while (!parser.EndOfData) ReadRow(parser.ReadFields() ?? Array.Empty<string>());
+                    }
+                    break;
+                case ".xlsx":
+                    using (var reader = ExcelReaderFactory.CreateOpenXmlReader(stream))
+                    {
+                        while (reader.Read()) ReadRow(Enumerable.Range(0, reader.FieldCount)
+                            .Select(i => Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture) ?? "").ToArray());
+                    }
+                    break;
+                default: throw new InvalidDataException("Only CSV and XLSX files are supported.");
+            }
+            if (groups.Count == 0) throw new InvalidDataException($"No rows found for {_hqImportStateName}, {_hqImportRegionName}.");
+            var mdo = groups.Where(x => x.Key.Equals("Region MDO", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (mdo.Count != 1) throw new InvalidDataException("Exactly one distinct Region MDO entry is required for the selected Region.");
+            _hqImportMdo = mdo[0].Value;
+            groups.Remove(mdo[0].Key);
+            if (groups.Count == 0) throw new InvalidDataException("No actual HQ rows found.");
+            var snapshot = await GetHqImportSnapshotAsync();
+            var master = snapshot.Rows.GroupBy(x => (x.HeadquarterName ?? "").Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+            foreach (var name in groups.Keys)
+                if (!master.TryGetValue(name, out var matches) || matches.Count != 1)
+                    throw new InvalidDataException($"HQ '{name}' is missing, inactive or ambiguous for {_hqImportRegionName}.");
+            _hqImportPreview = snapshot.Rows.Select(x => new HqImportRow(x.HeadquarterId, x.HeadquarterName ?? "", x.BudgetAmount,
+                groups.TryGetValue((x.HeadquarterName ?? "").Trim(), out var amount) ? amount : x.BudgetAmount)).OrderBy(x => x.Name).ToList();
+            _hqImportTotal = snapshot.Total;
+            _hqImportSummary = snapshot.Summary;
+            if (!TryValidateHqImportAmounts(_hqImportTotal, _hqImportPreview.Sum(x => x.NewAmount), _hqImportMdo, out var error))
+            {
+                _hqImportError = error;
+                return;
+            }
+            // Compare persisted rows and summary within the selected FY/location.
+            if (_hqImportPreview.All(x => x.OldAmount == x.NewAmount) &&
+                SummaryAmountsMatch(snapshot.Summary.TotalBudget, snapshot.Summary.AllocatedAmount,
+                    snapshot.Summary.RemainingAmount, _hqImportTotal,
+                    _hqImportPreview.Sum(x => x.NewAmount), _hqImportMdo) &&
+                IsCompletedImportSummary(snapshot.Summary.Status))
+            {
+                _hqImportAlreadySaved = true;
+                _hqImportReady = false;
+                _hqImportError = "Budget already saved for the selected FY and location. No changes found.";
+                return;
+            }
+            _hqImportReady = true;
+        }
+        catch (Exception ex) { ResetHqImport(); _hqImportError = ex.Message; }
+        finally { _hqImportBusy = false; }
+    }
+    private async Task ConfirmHqImportAsync()
+    {
+        if (!CanSeeHeadquartersTab || !_showHqImport || !_hqImportReady || _hqImportBusy || _isSavingHq) return;
+        _hqImportBusy = true;
+        _hqImportError = null;
+        try
+        {
+            var snapshot = await GetHqImportSnapshotAsync();
+            var preview = _hqImportPreview.ToDictionary(x => x.Id);
+            var prior = _hqImportSummary;
+            if (prior == null || snapshot.Total != _hqImportTotal || snapshot.Summary.Status != prior.Status ||
+                snapshot.Summary.TotalBudget != prior.TotalBudget || snapshot.Summary.AllocatedAmount != prior.AllocatedAmount ||
+                snapshot.Summary.RemainingAmount != prior.RemainingAmount || snapshot.Rows.Count != preview.Count ||
+                snapshot.Rows.Any(x => !preview.TryGetValue(x.HeadquarterId, out var p) || p.OldAmount != x.BudgetAmount || p.Name != (x.HeadquarterName ?? "")))
+                throw new InvalidOperationException("Saved headquarters allocations or summary changed after preview. Check Import again.");
+            if (!TryValidateHqImportAmounts(snapshot.Total, preview.Values.Sum(x => x.NewAmount), _hqImportMdo, out var error))
+                throw new InvalidOperationException(error);
+            foreach (var row in snapshot.Rows) row.BudgetAmount = preview[row.HeadquarterId].NewAmount;
+            _headquarters = snapshot.Rows;
+            _hqSummaryRemaining = _hqImportMdo;
+            _hqSuccessMessage = null; _hqValidationMessage = null;
+            await SaveHeadquarterAllocationsAsync(); // Existing detail + summary + submit flow.
+            if (string.IsNullOrWhiteSpace(_hqSuccessMessage))
+                throw new InvalidOperationException((_hqValidationMessage ?? "Save not confirmed.") + " Check saved values before retrying; existing save uses separate API requests.");
+            var after = await GetHqImportSnapshotAsync();
+            if (after.Rows.Count != preview.Count || after.Rows.Any(x => !preview.TryGetValue(x.HeadquarterId, out var p) || p.NewAmount != x.BudgetAmount) ||
+                after.Summary.TotalBudget != _hqImportTotal || after.Summary.AllocatedAmount != preview.Values.Sum(x => x.NewAmount) ||
+                after.Summary.RemainingAmount != _hqImportMdo || after.Summary.Status != "Submitted")
+                throw new InvalidOperationException("Saved details or summary differ from preview. Reload and verify before retrying.");
+            _showHqImport = false; _hqImportFile = null;
+            ResetHqImport();
+            _hqSuccessMessage = $"Headquarters budget imported and saved for {_hqImportRegionName}, {_hqImportFYName}.";
+        }
+        catch (Exception ex) { _hqSuccessMessage = null; _hqImportError = ex.Message; _hqImportReady = false; }
+        finally { _hqImportBusy = false; }
+    }
+
+
+
+    private static bool SummaryAmountsMatch(decimal savedTotal, decimal savedAllocated, decimal savedRemaining,
+        decimal expectedTotal, decimal expectedAllocated, decimal expectedRemaining) =>
+        savedTotal == expectedTotal && savedAllocated == expectedAllocated && savedRemaining == expectedRemaining;
+
+    private static bool IsCompletedImportSummary(string? status) =>
+        string.Equals(status, "Submitted", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(status, "Validated", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(status, "Approved", StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryValidateHqImportAmounts(decimal total, decimal allocated, decimal remaining, out string error)
+    {
+        if (total <= 0 || allocated <= 0 || remaining < 0 || total != allocated + remaining)
+        {
+            error = $"HQ allocation and Region MDO must reconcile with the saved Region budget (Total: {total:N2}, HQ: {allocated:N2}, MDO: {remaining:N2}). Total and HQ allocation must be positive.";
+            return false;
+        }
+        error = "";
+        return true;
+    }
+
+
+    // Region import is scoped to the selected State and Financial Year.
+    private bool _showRegionImport, _regionImportBusy, _regionImportReady;
+    private IBrowserFile? _regionImportFile;
+    private string? _regionImportError;
+    private bool _regionImportAlreadySaved;
+    private int _regionImportFY, _regionImportState, _regionImportRows;
+    private string _regionImportStateName = "", _regionImportFYName = "";
+    private decimal _regionImportMdo, _regionImportTotal;
+    private RegionBudgetSummaryDto? _regionImportSummary;
+    private sealed record RegionImportRow(int Id, string Name, decimal OldAmount, decimal NewAmount);
+    private List<RegionImportRow> _regionImportPreview = new();
+
+    private bool CanOpenRegionImport => CanSeeRegionTab && !_stateFYLoading && !_isSavingRegion &&
+        !_showRegionImport && !_regionImportBusy && _selectedFinancialYearId > 0 && _selectedStateId > 0 &&
+        SelectedStateAmount > 0 && _regions.Count > 0;
+
+    private void ResetRegionImport()
+    {
+        _regionImportAlreadySaved = false;
+        _regionImportReady = false;
+        _regionImportPreview.Clear();
+        _regionImportSummary = null;
+        _regionImportError = null;
+        _regionImportRows = 0;
+        _regionImportMdo = _regionImportTotal = 0m;
+    }
+    private void OpenRegionImport()
+    {
+        if (!CanOpenRegionImport) return;
+        _regionImportFY = _selectedFinancialYearId;
+        _regionImportState = _selectedStateId;
+        _regionImportStateName = States.Single(x => x.StateId == _regionImportState).StateName ?? "";
+        _regionImportFYName = SelectedFY;
+        _regionImportFile = null;
+        ResetRegionImport();
+        _showRegionImport = true;
+    }
+    private void CloseRegionImport()
+    {
+        if (_regionImportBusy || _isSavingRegion) return;
+        _showRegionImport = false;
+        _regionImportFile = null;
+        ResetRegionImport();
+    }
+    private void RegionImportFileChanged(InputFileChangeEventArgs e)
+    {
+        if (_regionImportBusy || _isSavingRegion) return;
+        _regionImportFile = e.File;
+        ResetRegionImport();
+    }
+    private async Task<(List<RegionBudgetDto> Rows, decimal Total, RegionBudgetSummaryDto Summary)> GetRegionImportSnapshotAsync()
+    {
+        if (!CanSeeRegionTab || !_showRegionImport || _stateFYLoading || _regionImportFY != _selectedFinancialYearId ||
+            _regionImportState != _selectedStateId || _regionImportState <= 0 || _regionImportFY <= 0)
+            throw new InvalidOperationException("State or Financial Year changed. Reopen import.");
+        var years = await Http.GetFromJsonAsync<List<FinancialYearLookupDto>>("api/FinancialYear/all") ?? new();
+        if (!years.Any(x => x.Id == _regionImportFY && x.IsActive))
+            throw new InvalidOperationException("Financial Year is not active.");
+        var states = await Http.GetFromJsonAsync<List<StateBudgetDto>>($"api/Budget/states-budget?fy={_regionImportFY}") ?? new();
+        var state = states.SingleOrDefault(x => x.StateId == _regionImportState);
+        if (state == null || state.BudgetAmount <= 0 || state.BudgetAmount != SelectedStateAmount ||
+            !string.Equals(state.StateName, _regionImportStateName, StringComparison.Ordinal))
+            throw new InvalidOperationException("Saved State budget changed or is unavailable. Reload the page.");
+        var rows = await Http.GetFromJsonAsync<List<RegionBudgetDto>>($"api/Budget/regions-budget?stateId={_regionImportState}&fy={_regionImportFY}") ?? new();
+        if (rows.Count == 0 || rows.Any(x => x.RegionId <= 0 || x.BudgetAmount < 0) || rows.Select(x => x.RegionId).Distinct().Count() != rows.Count)
+            throw new InvalidOperationException("No valid unique Region master records for the selected State.");
+        var summary = await Http.GetFromJsonAsync<RegionBudgetSummaryDto>($"api/Budget/region-budget-summary?stateId={_regionImportState}&fy={_regionImportFY}")
+            ?? throw new InvalidOperationException("Region budget summary unavailable.");
+        return (rows, state.BudgetAmount, summary);
+    }
+    private static bool IsStateMdoRegion(string name) =>
+        name.EndsWith(" State MDO", StringComparison.OrdinalIgnoreCase) || name.EndsWith(" State MD", StringComparison.OrdinalIgnoreCase);
+
+    private async Task CheckRegionImportAsync()
+    {
+        if (!CanSeeRegionTab || !_showRegionImport || _regionImportBusy || _isSavingRegion) return;
+        ResetRegionImport();
+        _regionImportBusy = true;
+        try
+        {
+            var file = _regionImportFile;
+            if (file == null || file.Size == 0 || file.Size > StateImportMaxBytes)
+                throw new InvalidDataException("Choose a non-empty CSV or XLSX file, maximum 10 MB.");
+            var groups = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            int stateIndex = -1, regionIndex = -1, budgetIndex = -1, rowNumber = 0;
+            void ReadRow(string[] cells)
+            {
+                rowNumber++;
+                if (cells.All(string.IsNullOrWhiteSpace)) return;
+                if (stateIndex < 0)
+                {
+                    int Header(string name) => Array.FindIndex(cells, c => c.Trim().TrimStart('\uFEFF').Equals(name, StringComparison.OrdinalIgnoreCase));
+                    stateIndex = Header("State"); regionIndex = Header("Region"); budgetIndex = Header("RegionBudget");
+                    if (stateIndex < 0 || regionIndex < 0 || budgetIndex < 0)
+                        throw new InvalidDataException("Required columns: State, Region, RegionBudget.");
+                    return;
+                }
+                if (cells.Length <= stateIndex) throw new InvalidDataException($"Missing State at row {rowNumber}.");
+                if (!string.Equals(cells[stateIndex].Trim(), _regionImportStateName.Trim(), StringComparison.OrdinalIgnoreCase)) return;
+                if (cells.Length <= Math.Max(regionIndex, budgetIndex)) throw new InvalidDataException($"Missing columns at row {rowNumber}.");
+                var name = cells[regionIndex].Trim();
+                if (string.IsNullOrWhiteSpace(name) || name.Equals("NULL", StringComparison.OrdinalIgnoreCase) ||
+                    !decimal.TryParse(cells[budgetIndex].Trim(), NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var amount) || amount < 0)
+                    throw new InvalidDataException($"Invalid Region or RegionBudget at row {rowNumber}.");
+                if (groups.TryGetValue(name, out var old) && old != amount)
+                    throw new InvalidDataException($"Conflicting RegionBudget values for {name} at row {rowNumber}.");
+                groups[name] = amount; // Repeated HQ rows contribute only once per Region.
+                _regionImportRows++;
+            }
+            using var stream = new MemoryStream();
+            using (var input = file.OpenReadStream(StateImportMaxBytes)) await input.CopyToAsync(stream);
+            stream.Position = 0;
+            switch (Path.GetExtension(file.Name).ToLowerInvariant())
+            {
+                case ".csv":
+                    using (var parser = new TextFieldParser(stream))
+                    {
+                        parser.SetDelimiters(","); parser.HasFieldsEnclosedInQuotes = true;
+                        while (!parser.EndOfData) ReadRow(parser.ReadFields() ?? Array.Empty<string>());
+                    }
+                    break;
+                case ".xlsx":
+                    using (var reader = ExcelReaderFactory.CreateOpenXmlReader(stream))
+                    {
+                        while (reader.Read()) ReadRow(Enumerable.Range(0, reader.FieldCount)
+                            .Select(i => Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture) ?? "").ToArray());
+                    }
+                    break;
+                default: throw new InvalidDataException("Only CSV and XLSX files are supported.");
+            }
+            if (groups.Count == 0) throw new InvalidDataException($"No rows found for {_regionImportStateName}.");
+            var mdo = groups.Where(x => IsStateMdoRegion(x.Key)).ToList();
+            if (mdo.Count != 1) throw new InvalidDataException("Exactly one distinct State MDO (or State MD) entry is required for the selected State.");
+            _regionImportMdo = mdo[0].Value;
+            groups.Remove(mdo[0].Key);
+            if (groups.Count == 0) throw new InvalidDataException("No actual Region rows found.");
+            var snapshot = await GetRegionImportSnapshotAsync();
+            var master = snapshot.Rows.GroupBy(x => (x.RegionName ?? "").Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+            foreach (var name in groups.Keys)
+                if (!master.TryGetValue(name, out var matches) || matches.Count != 1)
+                    throw new InvalidDataException($"Region '{name}' is missing, inactive or ambiguous for {_regionImportStateName}.");
+            _regionImportPreview = snapshot.Rows.Select(x => new RegionImportRow(x.RegionId, x.RegionName ?? "", x.BudgetAmount,
+                groups.TryGetValue((x.RegionName ?? "").Trim(), out var amount) ? amount : x.BudgetAmount)).OrderBy(x => x.Name).ToList();
+            _regionImportTotal = snapshot.Total;
+            _regionImportSummary = snapshot.Summary;
+            if (!TryValidateSummaryAmounts(_regionImportTotal, _regionImportPreview.Sum(x => x.NewAmount), _regionImportMdo, out var error))
+            {
+                _regionImportError = error;
+                return;
+            }
+            // Compare persisted rows and summary within the selected FY/location.
+            if (_regionImportPreview.All(x => x.OldAmount == x.NewAmount) &&
+                SummaryAmountsMatch(snapshot.Summary.TotalBudget, snapshot.Summary.AllocatedAmount,
+                    snapshot.Summary.RemainingAmount, _regionImportTotal,
+                    _regionImportPreview.Sum(x => x.NewAmount), _regionImportMdo) &&
+                IsCompletedImportSummary(snapshot.Summary.Status))
+            {
+                _regionImportAlreadySaved = true;
+                _regionImportReady = false;
+                _regionImportError = "Budget already saved for the selected FY and location. No changes found.";
+                return;
+            }
+            _regionImportReady = true;
+        }
+        catch (Exception ex) { ResetRegionImport(); _regionImportError = ex.Message; }
+        finally { _regionImportBusy = false; }
+    }
+    private async Task ConfirmRegionImportAsync()
+    {
+        if (!CanSeeRegionTab || !_showRegionImport || !_regionImportReady || _regionImportBusy || _isSavingRegion) return;
+        _regionImportBusy = true;
+        _regionImportError = null;
+        try
+        {
+            var snapshot = await GetRegionImportSnapshotAsync();
+            var preview = _regionImportPreview.ToDictionary(x => x.Id);
+            var prior = _regionImportSummary;
+            if (prior == null || snapshot.Total != _regionImportTotal || snapshot.Summary.Status != prior.Status ||
+                snapshot.Summary.TotalBudget != prior.TotalBudget || snapshot.Summary.AllocatedAmount != prior.AllocatedAmount ||
+                snapshot.Summary.RemainingAmount != prior.RemainingAmount || snapshot.Rows.Count != preview.Count ||
+                snapshot.Rows.Any(x => !preview.TryGetValue(x.RegionId, out var p) || p.OldAmount != x.BudgetAmount || p.Name != (x.RegionName ?? "")))
+                throw new InvalidOperationException("Saved region allocations or summary changed after preview. Check Import again.");
+            if (!TryValidateSummaryAmounts(snapshot.Total, preview.Values.Sum(x => x.NewAmount), _regionImportMdo, out var error))
+                throw new InvalidOperationException(error);
+            foreach (var row in snapshot.Rows) row.BudgetAmount = preview[row.RegionId].NewAmount;
+            _regions = snapshot.Rows;
+            _regionSummaryRemaining = _regionImportMdo;
+            _regionSuccessMessage = null; _regionValidationMessage = null;
+            await SaveRegionAllocationsAsync(); // Existing detail + summary + submit flow.
+            if (string.IsNullOrWhiteSpace(_regionSuccessMessage))
+                throw new InvalidOperationException((_regionValidationMessage ?? "Save not confirmed.") + " Check saved values before retrying; existing save uses separate API requests.");
+            var after = await GetRegionImportSnapshotAsync();
+            if (after.Rows.Count != preview.Count || after.Rows.Any(x => !preview.TryGetValue(x.RegionId, out var p) || p.NewAmount != x.BudgetAmount) ||
+                after.Summary.TotalBudget != _regionImportTotal || after.Summary.AllocatedAmount != preview.Values.Sum(x => x.NewAmount) ||
+                after.Summary.RemainingAmount != _regionImportMdo || after.Summary.Status != "Submitted")
+                throw new InvalidOperationException("Saved details or summary differ from preview. Reload and verify before retrying.");
+            _showRegionImport = false; _regionImportFile = null;
+            ResetRegionImport();
+            _regionSuccessMessage = $"Region budget imported and saved for {_regionImportStateName}, {_regionImportFYName}.";
+        }
+        catch (Exception ex) { _regionSuccessMessage = null; _regionImportError = ex.Message; _regionImportReady = false; }
+        finally { _regionImportBusy = false; }
+    }
+
+
 
     // Section toggle only - purely a display switch, no data reload/reset on
     // change (State and Region data are each already loaded/reloaded by their
     // own existing triggers: FY change and State-dropdown change respectively).
     private string _activeSection = "State";
+
+    // State-only import; existing save and summary endpoints remain authoritative.
+    private const long StateImportMaxBytes = 10 * 1024 * 1024;
+    private bool _showStateImport, _checkingStateImport, _stateImportReady;
+    private bool _stateFYLoading = true;
+    private int _stateImportFY, _stateImportRows, _stateImportMatched;
+    private string _stateImportFYName = "";
+    private string? _stateImportError;
+    private bool _stateImportAlreadySaved;
+    private IBrowserFile? _stateImportFile;
+    private sealed record StateImportRow(int Id, string Name, decimal OldAmount, decimal NewAmount, bool Imported);
+    private List<StateImportRow> _stateImportPreview = new();
+    private StateBudgetSummaryDto? _stateImportCheckedSummary;
+    private bool CanOpenStateImport => CanSeeStateTab && !_stateFYLoading && !_showStateImport &&
+        !_isSaving && !_isSubmitting && _selectedFinancialYearId > 0 && TotalStateBudget > 0 &&
+        States.Count > 0 && string.Equals(_currentStatus, "Draft", StringComparison.OrdinalIgnoreCase);
+
+    private void OpenStateImport()
+    {
+        if (!CanOpenStateImport) return;
+        _stateImportFY = _selectedFinancialYearId;
+        _stateImportFYName = SelectedFY;
+        _stateImportFile = null;
+        ResetStateImportPreview();
+        _showStateImport = true;
+    }
+    private void ResetStateImportPreview()
+    {
+        _stateImportAlreadySaved = false;
+        _stateImportCheckedSummary = null;
+        _stateImportReady = false;
+        _stateImportPreview.Clear();
+        _stateImportRows = _stateImportMatched = 0;
+        _stateImportError = null;
+    }
+    private void CloseStateImport()
+    {
+        if (_checkingStateImport || _isSaving) return;
+        _showStateImport = false;
+        _stateImportFile = null;
+        ResetStateImportPreview();
+    }
+    private void StateImportFileChanged(InputFileChangeEventArgs e)
+    {
+        if (_checkingStateImport || _isSaving) return;
+        _stateImportFile = e.File;
+        ResetStateImportPreview();
+    }
+    private async Task<(List<StateBudgetDto> Rows, StateBudgetSummaryDto Summary)> GetStateImportSnapshotAsync()
+    {
+        if (!CanSeeStateTab || _stateImportFY <= 0 || _stateImportFY != _selectedFinancialYearId || _stateFYLoading)
+            throw new InvalidOperationException("Financial Year changed or access is unavailable. Reopen import.");
+        var status = await Http.GetFromJsonAsync<StateBudgetStatusDto>($"api/Budget/state-budget/status?fy={_stateImportFY}");
+        if (!string.Equals(status?.Status, "Draft", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Only Draft allocations can be imported. Check the FY status.");
+        var summary = await Http.GetFromJsonAsync<StateBudgetSummaryDto>($"api/Budget/state-budget-summary?fy={_stateImportFY}");
+        if (summary == null || !string.Equals(summary.Status, "Draft", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Only Draft budget summaries can be imported.");
+        var annual = await Http.GetFromJsonAsync<List<DR.AnnualBudgeting>>("api/AnnualBudgeting") ?? new();
+        var years = await Http.GetFromJsonAsync<List<FinancialYearLookupDto>>("api/FinancialYear/all") ?? new();
+        var applicable = annual.Where(x => x.FinancialYearId == _stateImportFY && x.IsActive).ToList();
+        if (!years.Any(x => x.Id == _stateImportFY && x.IsActive) || applicable.Count != 1 ||
+            applicable[0].Amount <= 0 || applicable[0].Amount != TotalStateBudget)
+            throw new InvalidOperationException("Annual Budget or Financial Year changed or is invalid. Reload the page before importing.");
+        var rows = await Http.GetFromJsonAsync<List<StateBudgetDto>>($"api/Budget/states-budget?fy={_stateImportFY}") ?? new();
+        if (rows.Count == 0) throw new InvalidOperationException("No State master records available.");
+        return (rows, summary);
+    }
+    private async Task CheckStateImportAsync()
+    {
+        if (!CanSeeStateTab || !_showStateImport || _checkingStateImport || _isSaving || _isSubmitting) return;
+        ResetStateImportPreview();
+        _checkingStateImport = true;
+        try
+        {
+            var file = _stateImportFile;
+            if (file == null || file.Size == 0 || file.Size > StateImportMaxBytes)
+                throw new InvalidDataException("Choose a non-empty CSV or XLSX file, maximum 10 MB.");
+            var groups = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            int stateIndex = -1, budgetIndex = -1, rowNumber = 0;
+            void ReadRow(string[] cells)
+            {
+                rowNumber++;
+                if (cells.All(string.IsNullOrWhiteSpace)) return;
+                if (stateIndex < 0)
+                {
+                    stateIndex = Array.FindIndex(cells, c => c.Trim().TrimStart('\uFEFF').Equals("State", StringComparison.OrdinalIgnoreCase));
+                    budgetIndex = Array.FindIndex(cells, c => c.Trim().TrimStart('\uFEFF').Equals("ApprovedBudget", StringComparison.OrdinalIgnoreCase));
+                    if (stateIndex < 0 || budgetIndex < 0) throw new InvalidDataException("Required columns: State, ApprovedBudget.");
+                    return;
+                }
+                if (cells.Length <= Math.Max(stateIndex, budgetIndex)) throw new InvalidDataException($"Missing columns at row {rowNumber}.");
+                var state = cells[stateIndex].Trim();
+                if (string.IsNullOrWhiteSpace(state) || state.Equals("NULL", StringComparison.OrdinalIgnoreCase) ||
+                    !decimal.TryParse(cells[budgetIndex].Trim(), NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var amount) || amount < 0)
+                    throw new InvalidDataException($"Invalid State or ApprovedBudget at row {rowNumber}.");
+                // Every ApprovedBudget row contributes to its state total.
+                groups.TryGetValue(state, out var existingAmount);
+                groups[state] = existingAmount + amount;
+                _stateImportRows++;
+            }
+            using var stream = new MemoryStream();
+            using (var input = file.OpenReadStream(StateImportMaxBytes)) await input.CopyToAsync(stream);
+            stream.Position = 0;
+            switch (Path.GetExtension(file.Name).ToLowerInvariant())
+            {
+                case ".csv":
+                    using (var parser = new TextFieldParser(stream))
+                    {
+                        parser.SetDelimiters(",");
+                        parser.HasFieldsEnclosedInQuotes = true;
+                        while (!parser.EndOfData) ReadRow(parser.ReadFields() ?? Array.Empty<string>());
+                    }
+                    break;
+                case ".xlsx":
+                    using (var reader = ExcelReaderFactory.CreateOpenXmlReader(stream))
+                    {
+                        while (reader.Read()) ReadRow(Enumerable.Range(0, reader.FieldCount)
+                            .Select(i => Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture) ?? "").ToArray());
+                    }
+                    break;
+                default: throw new InvalidDataException("Only CSV and XLSX files are supported.");
+            }
+            if (groups.Count == 0 || groups.Values.Sum() <= 0) throw new InvalidDataException("No positive state budget allocations found.");
+            var snapshot = await GetStateImportSnapshotAsync();
+            var saved = snapshot.Rows;
+            _stateImportCheckedSummary = snapshot.Summary;
+            if (saved.Select(x => x.StateId).Distinct().Count() != saved.Count || saved.Any(x => x.StateId <= 0 || x.BudgetAmount < 0))
+                throw new InvalidDataException("Invalid or duplicate State master allocation records.");
+            var master = saved.GroupBy(x => (x.StateName ?? "").Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+            foreach (var name in groups.Keys)
+                if (!master.TryGetValue(name, out var matches) || matches.Count != 1)
+                    throw new InvalidDataException($"State '{name}' is missing or ambiguous in the State master.");
+            _stateImportPreview = saved.Select(x =>
+            {
+                var imported = groups.TryGetValue((x.StateName ?? "").Trim(), out var amount);
+                return new StateImportRow(x.StateId, x.StateName ?? "", x.BudgetAmount, imported ? amount : x.BudgetAmount, imported);
+            }).OrderBy(x => x.Name).ToList();
+            _stateImportMatched = groups.Count;
+            var total = _stateImportPreview.Sum(x => x.NewAmount);
+            if (total <= 0 || total != TotalStateBudget)
+            {
+                _stateImportError = $"Resulting state allocations (₹{total:N2}) must equal the FY Annual Budget (₹{TotalStateBudget:N2}).";
+                return;
+            }
+            if (_stateImportPreview.All(x => x.OldAmount == x.NewAmount) &&
+                SummaryAmountsMatch(snapshot.Summary.TotalBudget, snapshot.Summary.AllocatedAmount,
+                    snapshot.Summary.RemainingAmount, TotalStateBudget, total, 0m))
+            {
+                _stateImportAlreadySaved = true;
+                _stateImportReady = false;
+                _stateImportError = "Budget already saved for the selected FY. No changes found.";
+                return;
+            }
+            _stateImportReady = true;
+        }
+        catch (Exception ex) { ResetStateImportPreview(); _stateImportError = ex.Message; }
+        finally { _checkingStateImport = false; }
+    }
+    private async Task ConfirmStateImportAsync()
+    {
+        if (!CanSeeStateTab || !_showStateImport || !_stateImportReady || _checkingStateImport || _isSaving || _isSubmitting) return;
+        _isSaving = true;
+        _stateImportError = null;
+        _successMessage = null;
+        try
+        {
+            var snapshot = await GetStateImportSnapshotAsync();
+            var saved = snapshot.Rows;
+            var prior = _stateImportCheckedSummary;
+            if (prior == null || snapshot.Summary.Status != prior.Status ||
+                !SummaryAmountsMatch(snapshot.Summary.TotalBudget, snapshot.Summary.AllocatedAmount,
+                    snapshot.Summary.RemainingAmount, prior.TotalBudget, prior.AllocatedAmount, prior.RemainingAmount))
+                throw new InvalidOperationException("Saved state summary changed after preview. Check Import again.");
+            var preview = _stateImportPreview.ToDictionary(x => x.Id);
+            if (saved.Count != preview.Count || saved.Any(x => !preview.TryGetValue(x.StateId, out var p) || p.OldAmount != x.BudgetAmount || p.Name != (x.StateName ?? "")))
+                throw new InvalidOperationException("Saved allocations changed after preview. Check Import again.");
+            if (_stateImportPreview.Sum(x => x.NewAmount) != TotalStateBudget)
+                throw new InvalidOperationException("Annual Budget changed. Check Import again.");
+            foreach (var item in saved) item.BudgetAmount = preview[item.StateId].NewAmount;
+            States = saved;
+            if (await TrySaveAllocationsAsync())
+            {
+                if (States.Count != preview.Count || States.Any(x => !preview.TryGetValue(x.StateId, out var expected) || expected.NewAmount != x.BudgetAmount))
+                    throw new InvalidOperationException("Saved allocations differ from the preview. Reload and check the database before retrying.");
+                _showStateImport = false;
+                ResetStateImportPreview();
+                _stateImportFile = null;
+                _successMessage = $"State budget imported and saved as draft for {SelectedFY}.";
+            }
+            else
+            {
+                _stateImportError = (_validationMessage ?? "Save failed.") + " Reload/check saved allocations before retrying; detail and summary saves are separate requests.";
+                _stateImportReady = false;
+                await LoadStatesAsync();
+            }
+        }
+        catch (Exception ex) { _stateImportError = ex.Message; _stateImportReady = false; }
+        finally { _isSaving = false; }
+    }
+
 
     // Role-gated tab visibility, reusing the existing LoginState role-group helpers (no new
     // permission architecture): Admin -> State, SM (SMD/SMM) -> Region, RM (RM/RMD) -> Headquarters.
@@ -1285,13 +2491,17 @@
             : CanSeeHeadquartersTab ? "Headquarters"
             : "State";
 
-        await LoadAnnualBudgetsAsync();
-        if (_selectedFinancialYearId > 0)
+        try
         {
-            await LoadStatesAsync();
-            await LoadStatusAsync();
-            await LoadStateBudgetSummaryAsync();
+            await LoadAnnualBudgetsAsync();
+            if (_selectedFinancialYearId > 0)
+            {
+                await LoadStatesAsync();
+                await LoadStatusAsync();
+                await LoadStateBudgetSummaryAsync();
+            }
         }
+        finally { _stateFYLoading = false; }
     }
 
 
@@ -1369,25 +2579,30 @@
 
     private async Task OnFYChangedAsync()
     {
-        _validationMessage = null;
-        _successMessage = null;
-        await LoadStatesAsync();
-        await LoadStatusAsync();
-        await LoadStateBudgetSummaryAsync();
+        _stateFYLoading = true;
+        try
+        {
+            _validationMessage = null;
+            _successMessage = null;
+            await LoadStatesAsync();
+            await LoadStatusAsync();
+            await LoadStateBudgetSummaryAsync();
 
-        // Region allocations are FY-scoped too - never mix one FY's regions with another's.
-        _regionValidationMessage = null;
-        _regionSuccessMessage = null;
-        await LoadRegionsAsync();
-        await LoadRegionBudgetSummaryAsync();
+            // Region allocations are FY-scoped too - never mix one FY's regions with another's.
+            _regionValidationMessage = null;
+            _regionSuccessMessage = null;
+            await LoadRegionsAsync();
+            await LoadRegionBudgetSummaryAsync();
 
-        // Headquarters allocations are FY-scoped too - reload whatever state/region is
-        // already selected in the Headquarters Allocation section for the new FY.
-        _hqValidationMessage = null;
-        _hqSuccessMessage = null;
-        await LoadHqRegionsAsync();
-        await LoadHeadquartersAsync();
-        await LoadHeadquarterBudgetSummaryAsync();
+            // Headquarters allocations are FY-scoped too - reload whatever state/region is
+            // already selected in the Headquarters Allocation section for the new FY.
+            _hqValidationMessage = null;
+            _hqSuccessMessage = null;
+            await LoadHqRegionsAsync();
+            await LoadHeadquartersAsync();
+            await LoadHeadquarterBudgetSummaryAsync();
+        }
+        finally { _stateFYLoading = false; }
     }
 
 
@@ -1452,7 +2667,7 @@
 
     private async Task SaveAllocationsAsync()
     {
-        if (_isSaving || _hasValidationError || _selectedFinancialYearId <= 0)
+        if (_isSaving || _showStateImport || _stateFYLoading || _hasValidationError || _selectedFinancialYearId <= 0)
             return;
 
         _isSaving = true;
@@ -1553,7 +2768,7 @@
     // saving/submitting is already in progress, so the same allocation can't be submitted twice.
     private async Task SubmitForValidationAsync()
     {
-        if (_isSaving || _isSubmitting || _hasValidationError || _selectedFinancialYearId <= 0 || _currentStatus == "Submitted")
+        if (_isSaving || _isSubmitting || _showStateImport || _stateFYLoading || _hasValidationError || _selectedFinancialYearId <= 0 || _currentStatus == "Submitted")
             return;
 
         _isSubmitting = true;
@@ -1715,12 +2930,17 @@
 
     private async Task OnHqSelectedStateChangedAsync()
     {
-        _hqSelectedRegionId = 0;
-        _headquarters = new();
-        _hqValidationMessage = null;
-        _hqSuccessMessage = null;
-        await LoadHqRegionsAsync();
-        await LoadHeadquarterBudgetSummaryAsync();
+        _hqSelectionLoading = true;
+        try
+        {
+            _hqSelectedRegionId = 0;
+            _headquarters = new();
+            _hqValidationMessage = null;
+            _hqSuccessMessage = null;
+            await LoadHqRegionsAsync();
+            await LoadHeadquarterBudgetSummaryAsync();
+        }
+        finally { _hqSelectionLoading = false; }
     }
 
     // Reuses the existing regions-budget endpoint (Region + its already-saved allocation
@@ -1742,10 +2962,15 @@
 
     private async Task OnHqSelectedRegionChangedAsync()
     {
-        _hqValidationMessage = null;
-        _hqSuccessMessage = null;
-        await LoadHeadquartersAsync();
-        await LoadHeadquarterBudgetSummaryAsync();
+        _hqSelectionLoading = true;
+        try
+        {
+            _hqValidationMessage = null;
+            _hqSuccessMessage = null;
+            await LoadHeadquartersAsync();
+            await LoadHeadquarterBudgetSummaryAsync();
+        }
+        finally { _hqSelectionLoading = false; }
     }
 
     // Loads only the headquarters belonging to the selected Region (existing

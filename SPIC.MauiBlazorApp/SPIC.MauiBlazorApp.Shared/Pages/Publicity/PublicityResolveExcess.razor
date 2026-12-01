@@ -52,35 +52,70 @@
             </div>
         </section>
 
-        @if (_d.Items.Count > 1)
+        @if (ProductRows.Count > 0)
         {
             <section class="pub-card">
                 <div class="pub-card__head"><h2 class="pub-h2">Product-Wise Resolution Requirements</h2></div>
                 <div class="pub-table-wrap">
                     <table class="pub-table">
                         <thead><tr>
-                            <th>Product</th><th>Dispatched</th><th>Received</th><th>Shortage</th><th>Damaged</th><th>Excess</th><th>Replacement Required</th>
+                            <th>Product</th><th>Dispatched</th><th>Received</th><th>Shortage</th><th>Damaged</th><th>Excess</th><th>Fulfilled</th><th>Outstanding</th><th>Active Transfer</th><th>Active Re-Dispatch</th><th>Selected for Transfer</th><th>Remaining Unallocated</th>
                         </tr></thead>
                         <tbody>
                             @foreach (var row in ProductRows)
                             {
                                 <tr>
-                                    <td data-label="Product">@row.Product</td>
+                                    <td data-label="Product"><b>@row.Product</b></td>
                                     <td data-label="Dispatched">@row.Dispatched Nos</td>
                                     <td data-label="Received">@row.Received Nos</td>
                                     <td data-label="Shortage">@row.Shortage Nos</td>
                                     <td data-label="Damaged">@row.Damaged Nos</td>
                                     <td data-label="Excess"><b class="@(row.Excess > 0 ? "pub-text-amber" : "")">@row.Excess Nos</b></td>
-                                    <td data-label="Replacement Required"><b class="@(row.ReplacementRequired > 0 ? "pub-text-red" : "")">@row.ReplacementRequired Nos</b></td>
+                                    <td data-label="Fulfilled"><b class="pub-text-green">@row.Fulfilled Nos</b></td>
+                                    <td data-label="Outstanding"><b class="@(row.GrossOutstanding > 0 ? "pub-text-red" : "")">@row.GrossOutstanding Nos</b></td>
+                                    <td data-label="Active Transfer">@row.ActiveTransfer Nos</td>
+                                    <td data-label="Active Re-Dispatch">@row.ActiveReDispatch Nos</td>
+                                    <td data-label="Selected for Transfer"><b class="pub-text-green">@row.SelectedTransfer Nos</b></td>
+                                    <td data-label="Remaining Unallocated">
+                                        <b class="@(row.RemainingForReDispatch > 0 ? "pub-text-amber" : "pub-text-green")">@row.RemainingForReDispatch Nos</b>
+                                    </td>
                                 </tr>
                             }
                         </tbody>
+                        <tfoot>
+                            <tr class="pub-tfoot-total">
+                                <td data-label="Product">Total</td>
+                                <td data-label="Dispatched">@TotalDispatched Nos</td>
+                                <td data-label="Received">@TotalReceived Nos</td>
+                                <td data-label="Shortage">@TotalShortage Nos</td>
+                                <td data-label="Damaged">@TotalDamaged Nos</td>
+                                <td data-label="Excess">@TotalExcess Nos</td>
+                                <td data-label="Fulfilled" class="pub-text-green">@TotalFulfilled Nos</td>
+                                <td data-label="Outstanding" class="@(TotalGrossOutstanding > 0 ? "pub-text-red" : "")">@TotalGrossOutstanding Nos</td>
+                                <td data-label="Active Transfer">@TotalActiveTransfer Nos</td>
+                                <td data-label="Active Re-Dispatch">@TotalActiveReDispatch Nos</td>
+                                <td data-label="Selected for Transfer" class="pub-text-green">@TotalSelectedTransfer Nos</td>
+                                <td data-label="Remaining Unallocated" class="@(TotalRemainingForReDispatch > 0 ? "pub-text-amber" : "pub-text-green")">@TotalRemainingForReDispatch Nos</td>
+                            </tr>
+                        </tfoot>
                     </table>
                 </div>
+                @if (!IsExcessOnly && TotalRemainingForReDispatch > 0)
+                {
+                    <div class="pub-banner pub-banner--amber pub-redispatch-bar">
+                        <span class="pub-banner__icon"><i class="bi bi-info-circle-fill"></i></span>
+                        <div>
+                            Remaining requirement of <b>@TotalRemainingForReDispatch Nos</b> is not covered by selected transfers and can be re-dispatched from the vendor.
+                        </div>
+                        <a class="pub-btn pub-btn--primary pub-btn--sm" href="@($"/PublicityReview/{Id}/dispatch?kind=1")">
+                            Create Re-Dispatch <i class="bi bi-chevron-double-right"></i>
+                        </a>
+                    </div>
+                }
             </section>
         }
 
-        @if (IsExcessOnly)
+        @if (TotalExcess > 0)
         {
             <section class="pub-card">
                 <div class="pub-card__head">
@@ -89,6 +124,12 @@
                         @if (_d.Summary.ExcessVerified)
                         {
                             <PubPill Text="Verified &amp; Available" Tone="green" />
+                        }
+                        else
+                        {
+                            <button type="button" class="pub-btn pub-btn--primary pub-btn--sm" disabled="@_busy" @onclick="VerifyExcessAsync">
+                                Verify Excess Stock <i class="bi bi-check-lg"></i>
+                            </button>
                         }
                     </div>
                 </div>
@@ -121,22 +162,20 @@
                 </div>
             </section>
         }
-        else if (NoReplacementRequired)
+
+        @if (!IsExcessOnly)
         {
-            <EmptyState Icon="bi-check2-circle" Title="No replacement required" Message="No replacement required for this request. Every product's reported shortage/damage is already fully covered." />
-        }
-        else
-        {
+            @if (NoReplacementRequired)
+            {
+                <EmptyState Icon="bi-check2-circle" Title="No replacement required" Message="No replacement required for this request. Every product's reported shortage/damage is already fully covered." />
+            }
+            else
+            {
             <section class="pub-card">
                 <div class="pub-card__head">
                     <h2 class="pub-h2">Available Stock Across All HQ (Excess)</h2>
                     <div class="pub-actions-right">
                         <input class="pub-input pub-input--search" placeholder="Search zones..." @bind="_search" @bind:event="oninput" />
-                        @* Same existing vendor re-dispatch route/permissions as before (/dispatch?kind=1) -
-                           always a deliberate click, never auto-chosen when stock is unavailable. Shown once
-                           here (Figma position) instead of also inside the empty-state below, so there is
-                           never more than one vendor-re-dispatch action on this page. *@
-                        <a class="pub-btn pub-btn--primary" href="@($"/PublicityReview/{Id}/dispatch?kind=1")">Create Re-Dispatch <i class="bi bi-chevron-double-right"></i></a>
                     </div>
                 </div>
                 <div class="pub-form pub-form--5">
@@ -208,7 +247,7 @@
                                         <td data-label="Source Request">@row.Row.IndentNo</td>
                                         <td data-label="Last Updated">@(row.Row.LastUpdated is null ? "-" : PubText.Date(row.Row.LastUpdated))</td>
                                         <td data-label="Transfer Quantity">
-                                            <input type="number" min="0" max="@row.Row.Remaining" class="pub-input pub-input--sm" @bind="row.Qty" @bind:event="oninput" />
+                                            <input type="number" min="0" max="@row.Row.Remaining" class="pub-input pub-input--sm" value="@row.Qty" @onchange="e => OnRowQtyChanged(row, e)" />
                                         </td>
                                     </tr>
                                 }
@@ -223,47 +262,51 @@
                 </div>
             </section>
 
-            @if (Selected.Count > 0)
+            @if (_selectedTransfers.Count > 0)
             {
                 <section class="pub-card">
-                    <h2 class="pub-h2">Transfer Summary</h2>
-                    @if (_d.Items.Count > 1)
-                    {
-                        <div class="pub-table-wrap">
-                            <table class="pub-table">
-                                <thead><tr><th>Product</th><th>Required</th><th>Selected for Transfer</th><th>Remaining</th></tr></thead>
-                                <tbody>
-                                    <tr>
-                                        <td data-label="Product">@SelectedProductName</td>
-                                        <td data-label="Required">@SelectedProductRequired Nos</td>
-                                        <td data-label="Selected for Transfer">@TotalQty Nos</td>
-                                        <td data-label="Remaining"><b>@Math.Max(0, SelectedProductRequired - TotalQty) Nos</b></td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                    }
-                    @foreach (var row in Selected)
-                    {
-                        <div class="pub-grid pub-grid--5">
-                            <PubInfo Label="State" Value="@row.Row.State" />
-                            <PubInfo Label="Region" Value="@row.Row.Region" />
-                            <PubInfo Label="Source HQ" Value="@row.Row.Hq" />
-                            <PubInfo Label="Source Request ID" Value="@row.Row.IndentNo" />
-                            <PubInfo Label="Reported Excess" Value="@($"{row.Row.ReportedExcess} Nos")" />
-                        </div>
-                        <div class="pub-grid pub-grid--2">
-                            <PubInfo Label="Transfer Quantity" Tone="green" Value="@($"{row.Qty} Nos")" />
-                            <PubInfo Label="Reason for Transfer" Value="@_remarks" />
-                        </div>
-                    }
-                    <div class="pub-grid pub-grid--2">
-                        <PubInfo Label="Destination HQ" Value="@_d.Hq" />
-                        <PubInfo Label="Product / Material" Value="@(_d.Items.Count > 1 ? SelectedProductName : $"{_d.Product} {_d.Material}")" />
+                    <div class="pub-card__head">
+                        <h2 class="pub-h2">Selected Products for Transfer (@_selectedTransfers.Count)</h2>
                     </div>
-                    <p class="pub-muted">Total selected: @TotalQty Nos @(RemainingRequirement > 0 ? $"(remaining shortage: {RemainingRequirement} Nos)" : "")</p>
+                    <div class="pub-table-wrap">
+                        <table class="pub-table">
+                            <thead>
+                                <tr>
+                                    <th>Product</th>
+                                    <th>Source HQ</th>
+                                    <th>Source Request ID</th>
+                                    <th>Reported Excess</th>
+                                    <th>Available Excess</th>
+                                    <th>Transfer Quantity (Nos)</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var sel in _selectedTransfers)
+                                {
+                                    <tr>
+                                        <td data-label="Product"><b>@sel.ProductName</b></td>
+                                        <td data-label="Source HQ">@sel.SourceHq <span class="pub-muted">(@sel.SourceRegion, @sel.SourceState)</span></td>
+                                        <td data-label="Source Request ID">@sel.SourceIndentNo</td>
+                                        <td data-label="Reported Excess">@sel.ReportedExcess Nos</td>
+                                        <td data-label="Available Excess"><b class="pub-text-green">@sel.AvailableStock Nos</b></td>
+                                        <td data-label="Transfer Quantity">
+                                            <input type="number" min="1" max="@sel.AvailableStock" class="pub-input pub-input--sm" style="max-width: 100px;"
+                                                   value="@sel.TransferQty" @onchange="e => UpdateSelectedTransferQty(sel, e)" />
+                                        </td>
+                                        <td data-label="Action">
+                                            <button type="button" class="pub-btn pub-btn--line pub-btn--sm pub-text-red" @onclick="() => RemoveSelectedTransfer(sel)">
+                                                <i class="bi bi-trash"></i> Remove
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
                 </section>
             }
+        }
         }
 
         <div class="pub-banner pub-banner--@(IsExcessOnly ? "green" : "amber")">
@@ -294,18 +337,9 @@
             <a class="pub-btn pub-btn--grey" href="@($"/PublicityReview/{Id}?tab=tracking")"><i class="bi bi-chevron-double-left"></i> Back to Exception Details</a>
             <span class="pub-footer__gap"></span>
             <a class="pub-btn pub-btn--grey" href="@($"/PublicityReview/{Id}?tab=tracking")">Cancel</a>
-            @if (IsExcessOnly)
+            @if (!IsExcessOnly && !NoReplacementRequired)
             {
-                @if (!_d.Summary.ExcessVerified)
-                {
-                    <button type="button" class="pub-btn pub-btn--primary" disabled="@_busy" @onclick="VerifyExcessAsync">
-                        Verify Excess Stock <i class="bi bi-chevron-double-right"></i>
-                    </button>
-                }
-            }
-            else if (!NoReplacementRequired)
-            {
-                <button type="button" class="pub-btn pub-btn--primary" disabled="@(_busy || Selected.Count == 0)" @onclick="SubmitAsync">
+                <button type="button" class="pub-btn pub-btn--primary" disabled="@(_busy || _selectedTransfers.Count == 0)" @onclick="SubmitAsync">
                     Send Transfer Order <i class="bi bi-chevron-double-right"></i>
                 </button>
             }
@@ -318,10 +352,27 @@
 
     private sealed class RowVm { public PubExcessDto Row = default!; public int Qty; }
 
+    private sealed class SelectedTransferItem
+    {
+        public int? RequestItemId { get; set; }
+        public int ProductId { get; set; }
+        public string ProductName { get; set; } = "";
+        public int SourceRequestId { get; set; }
+        public int SourceHqId { get; set; }
+        public string SourceHq { get; set; } = "";
+        public string SourceState { get; set; } = "";
+        public string SourceRegion { get; set; } = "";
+        public string SourceIndentNo { get; set; } = "";
+        public string? SourceEmployeeName { get; set; }
+        public int ReportedExcess { get; set; }
+        public int AvailableStock { get; set; }
+        public int TransferQty { get; set; }
+    }
+
     private sealed class ProductReqRow
     {
         public int RequestItemId; public int ProductId; public string Product = "";
-        public int Dispatched, Received, Shortage, Damaged, Excess, ReplacementRequired;
+        public int Dispatched, Received, Shortage, Damaged, Excess, Fulfilled, GrossOutstanding, ActiveTransfer, ActiveReDispatch, ActiveCovered, ReplacementRequired, SelectedTransfer, RemainingForReDispatch;
     }
 
     private sealed class ExcessRowVm
@@ -334,6 +385,7 @@
 
     private PubDetailDto? _d;
     private List<RowVm> _rows = new();
+    private List<SelectedTransferItem> _selectedTransfers = new();
     private List<PubOption> _states = new(), _regions = new(), _hqs = new();
     private int? _filterStateId, _filterRegionId, _filterHqId;
     private int? _selectedProductItemId;
@@ -345,33 +397,118 @@
     private string? _remarks;
     private bool _busy;
 
-    // Specific Product, multi-item requests only - per-product Dispatched/Received/Shortage/Damaged/
-    // Excess/Replacement Required, mirroring CreateDispatch's own per-item validation formula exactly
-    // (deficit = Quantity - Usable, minus whatever's already covered by an active in-flight replacement)
-    // so this read-only table never disagrees with what the server will actually accept.
-    private List<ProductReqRow> ProductRows => _d is null ? new() : _d.Items.Select(item =>
+    // Per-ProductId resolution metrics across the full request, mirroring CreateDispatch's own
+    // per-item validation formula (deficit = Quantity - Usable, minus active in-flight replacements).
+    private List<ProductReqRow> ProductRows
     {
-        var acrossDispatches = _d.Dispatches.SelectMany(d => d.Items.Where(i => i.RequestItemId == item.Id).Select(i => (Dispatch: d, Item: i))).ToList();
-        var acked = acrossDispatches.Where(x => x.Dispatch.Ack is { IsDraft: false }).Select(x => x.Item).ToList();
-        var received = acked.Sum(i => i.ReceivedQty);
-        var damaged = acked.Sum(i => i.DamagedQty);
-        var dispatched = acrossDispatches.Sum(x => x.Item.DispatchedQty);
-        var deficit = Math.Max(0, item.Quantity - (received - damaged));
-        var activeCovered = acrossDispatches.Where(x => x.Dispatch.Kind != PublicityDispatchKind.Original && (x.Dispatch.Ack is null || x.Dispatch.Ack.IsDraft))
-            .Sum(x => x.Item.DispatchedQty);
-        return new ProductReqRow
+        get
         {
-            RequestItemId = item.Id, ProductId = item.ProductId, Product = item.ProductName,
-            Dispatched = dispatched, Received = received, Damaged = damaged,
-            Shortage = Math.Max(0, item.Quantity - received), Excess = Math.Max(0, received - item.Quantity),
-            ReplacementRequired = Math.Max(0, deficit - activeCovered)
-        };
-    }).ToList();
+            if (_d is null) return new();
+            if (_d.Items.Count > 1)
+            {
+                return _d.Items
+                    .GroupBy(i => i.ProductId)
+                    .Select(g =>
+                    {
+                        var itemIds = g.Select(i => i.Id).ToHashSet();
+                        var totalRequested = g.Sum(i => i.Quantity);
+                        var acrossDispatches = _d.Dispatches
+                            .SelectMany(d => d.Items
+                                .Where(i => i.ProductId == g.Key || (i.RequestItemId.HasValue && itemIds.Contains(i.RequestItemId.Value)))
+                                .Select(i => (Dispatch: d, Item: i)))
+                            .ToList();
+                        var acked = acrossDispatches.Where(x => x.Dispatch.Ack is { IsDraft: false }).Select(x => x.Item).ToList();
+                        var received = acked.Sum(i => i.ReceivedQty);
+                        var damaged = acked.Sum(i => i.DamagedQty);
+                        var dispatched = acrossDispatches.Sum(x => x.Item.DispatchedQty);
+                        var fulfilled = Math.Max(0, received - damaged);
+                        var deficit = Math.Max(0, totalRequested - fulfilled);
+                        var activeDispatches = acrossDispatches
+                            .Where(x => x.Dispatch.Kind != PublicityDispatchKind.Original && (x.Dispatch.Ack is null || x.Dispatch.Ack.IsDraft))
+                            .ToList();
+                        var activeTransfer = activeDispatches.Where(x => x.Dispatch.Kind == PublicityDispatchKind.Transfer).Sum(x => x.Item.DispatchedQty);
+                        var activeReDispatch = activeDispatches.Where(x => x.Dispatch.Kind == PublicityDispatchKind.ReInitiation).Sum(x => x.Item.DispatchedQty);
+                        var activeCovered = activeTransfer + activeReDispatch;
+                        var replacementRequired = Math.Max(0, deficit - activeCovered);
+                        var selectedTransfer = _selectedTransfers.Where(x => x.ProductId == g.Key).Sum(x => x.TransferQty);
+                        return new ProductReqRow
+                        {
+                            RequestItemId = g.First().Id,
+                            ProductId = g.Key,
+                            Product = g.First().ProductName,
+                            Dispatched = dispatched,
+                            Received = received,
+                            Damaged = damaged,
+                            // 2026-11-27 fix: Shortage/Excess must be usable-based (net of damaged
+                            // stock), same as Fulfilled/GrossOutstanding below - a damaged unit was
+                            // still received but is not transferable/fulfilling, so it must not read as
+                            // part of "Excess" nor mask a real "Shortage".
+                            Shortage = Math.Max(0, totalRequested - fulfilled),
+                            Excess = Math.Max(0, fulfilled - totalRequested),
+                            Fulfilled = fulfilled,
+                            GrossOutstanding = deficit,
+                            ActiveTransfer = activeTransfer,
+                            ActiveReDispatch = activeReDispatch,
+                            ActiveCovered = activeCovered,
+                            ReplacementRequired = replacementRequired,
+                            SelectedTransfer = selectedTransfer,
+                            RemainingForReDispatch = Math.Max(0, replacementRequired - selectedTransfer)
+                        };
+                    })
+                    .ToList();
+            }
 
-    private int TotalShortage => _d is null ? 0 : _d.Items.Count > 1 ? ProductRows.Sum(r => r.Shortage) : _d.Summary.Shortage;
-    private int TotalDamaged => _d is null ? 0 : _d.Items.Count > 1 ? ProductRows.Sum(r => r.Damaged) : _d.Summary.Damaged;
-    private int TotalExcess => _d is null ? 0 : _d.Items.Count > 1 ? ProductRows.Sum(r => r.Excess) : _d.Summary.Excess;
-    private int TotalReplacementRequired => _d is null ? 0 : _d.Items.Count > 1 ? ProductRows.Sum(r => r.ReplacementRequired) : _d.Summary.Outstanding;
+            var singleProductId = _d.Items.Count == 1 ? _d.Items[0].ProductId : _d.ProductId;
+            var singleProductName = _d.Items.Count == 1 ? _d.Items[0].ProductName : _d.Product;
+            var singleReqItemId = _d.Items.Count == 1 ? _d.Items[0].Id : 0;
+            var singleActiveDispatches = _d.Dispatches
+                .Where(x => x.Kind != PublicityDispatchKind.Original && (x.Ack is null || x.Ack.IsDraft))
+                .ToList();
+            var singleActiveTransfer = singleActiveDispatches.Where(x => x.Kind == PublicityDispatchKind.Transfer).Sum(x => x.Quantity);
+            var singleActiveReDispatch = singleActiveDispatches.Where(x => x.Kind == PublicityDispatchKind.ReInitiation).Sum(x => x.Quantity);
+            var singleActive = singleActiveTransfer + singleActiveReDispatch;
+            var singleSelected = _selectedTransfers.Where(x => x.ProductId == singleProductId).Sum(x => x.TransferQty);
+            var singleGross = _d.Summary.Outstanding;
+            var singleRequired = Math.Max(0, singleGross - singleActive);
+
+            return new List<ProductReqRow>
+            {
+                new()
+                {
+                    RequestItemId = singleReqItemId,
+                    ProductId = singleProductId,
+                    Product = singleProductName,
+                    Dispatched = _d.Summary.Dispatched,
+                    Received = _d.Summary.Received,
+                    Damaged = _d.Summary.Damaged,
+                    Shortage = _d.Summary.Shortage,
+                    Excess = _d.Summary.Excess,
+                    Fulfilled = Math.Max(0, _d.Summary.Received - _d.Summary.Damaged),
+                    GrossOutstanding = singleGross,
+                    ActiveTransfer = singleActiveTransfer,
+                    ActiveReDispatch = singleActiveReDispatch,
+                    ActiveCovered = singleActive,
+                    ReplacementRequired = singleRequired,
+                    SelectedTransfer = singleSelected,
+                    RemainingForReDispatch = Math.Max(0, singleRequired - singleSelected)
+                }
+            };
+        }
+    }
+
+    private int TotalDispatched => ProductRows.Sum(r => r.Dispatched);
+    private int TotalReceived => ProductRows.Sum(r => r.Received);
+    private int TotalShortage => ProductRows.Sum(r => r.Shortage);
+    private int TotalDamaged => ProductRows.Sum(r => r.Damaged);
+    private int TotalExcess => ProductRows.Sum(r => r.Excess);
+    private int TotalFulfilled => ProductRows.Sum(r => r.Fulfilled);
+    private int TotalGrossOutstanding => ProductRows.Sum(r => r.GrossOutstanding);
+    private int TotalActiveTransfer => ProductRows.Sum(r => r.ActiveTransfer);
+    private int TotalActiveReDispatch => ProductRows.Sum(r => r.ActiveReDispatch);
+    private int TotalReplacementRequired => ProductRows.Sum(r => r.ReplacementRequired);
+    private int TotalActiveCovered => ProductRows.Sum(r => r.ActiveCovered);
+    private int TotalSelectedTransfer => ProductRows.Sum(r => r.SelectedTransfer);
+    private int TotalRemainingForReDispatch => ProductRows.Sum(r => r.RemainingForReDispatch);
     private bool IsExcessOnly => TotalShortage == 0 && TotalDamaged == 0 && TotalExcess > 0 && TotalReplacementRequired == 0;
 
     // Only products that STILL need a replacement - excludes excess-only products (ReplacementRequired
@@ -379,7 +516,7 @@
     // validates against server-side) - so the dropdown/transfer-required workflow never lists a product
     // that has nothing left to receive, even if the request as a whole still shows a gross shortage.
     private List<ProductReqRow> EligibleProducts => ProductRows.Where(r => r.ReplacementRequired > 0).ToList();
-    private bool NoReplacementRequired => _d is not null && _d.Items.Count > 1 && EligibleProducts.Count == 0;
+    private bool NoReplacementRequired => _d is not null && (_d.Items.Count > 1 ? EligibleProducts.Count == 0 : TotalReplacementRequired == 0);
 
     private List<ExcessRowVm> ExcessRows
     {
@@ -411,9 +548,15 @@
         }
     }
 
-    private string SelectedProductName => _d?.Items.FirstOrDefault(i => i.Id == _selectedProductItemId)?.ProductName ?? "";
-    private int SelectedProductRequired => ProductRows.FirstOrDefault(r => r.RequestItemId == _selectedProductItemId)?.ReplacementRequired ?? 0;
-    private int RemainingRequirement => _d is null ? 0 : _d.Items.Count > 1 ? SelectedProductRequired : _d.Summary.Outstanding;
+    private int GetProductRequired(int? requestItemId)
+    {
+        if (_d is null) return 0;
+        if (_d.Items.Count > 1 && requestItemId.HasValue)
+        {
+            return ProductRows.FirstOrDefault(r => r.RequestItemId == requestItemId.Value)?.ReplacementRequired ?? 0;
+        }
+        return TotalReplacementRequired;
+    }
 
     private List<RowVm> FilteredRows => _rows.Where(x =>
         (_filterStateId is null || x.Row.StateId == _filterStateId) &&
@@ -421,9 +564,6 @@
         (_filterHqId is null || x.Row.HqId == _filterHqId) &&
         (string.IsNullOrWhiteSpace(_search) ||
             (x.Row.State + " " + x.Row.Region + " " + x.Row.Hq).Contains(_search, StringComparison.OrdinalIgnoreCase))).ToList();
-
-    private List<RowVm> Selected => _rows.Where(x => x.Qty > 0).ToList();
-    private int TotalQty => Selected.Sum(x => x.Qty);
 
     protected override async Task OnInitializedAsync()
     {
@@ -440,7 +580,11 @@
             }
             else
             {
-                _rows = _d.ExcessSources.Select(r => new RowVm { Row = r }).ToList();
+                _rows = _d.ExcessSources.Select(r =>
+                {
+                    var existing = _selectedTransfers.FirstOrDefault(x => x.SourceRequestId == r.RequestId);
+                    return new RowVm { Row = r, Qty = existing?.TransferQty ?? 0 };
+                }).ToList();
                 await RefreshPendingFlagAsync(_d.ProductId);
             }
             _remarks = $"Shortage resolution for {_d.Hq}";
@@ -463,7 +607,8 @@
         var lines = ExcessRows.Select(r => $"• {r.Product}: {r.ReportedExcess} Nos at {r.HoldingHq}");
         var msg = $"Verify the following reported excess stock retained at {_d.Hq}?\n\n" +
                   string.Join("\n", lines) +
-                  "\n\nThis stock will be recorded as available for future HQ-to-HQ transfers, and this request will be marked as Completed.";
+                  "\n\nThis stock will be recorded as available for future HQ-to-HQ transfers" +
+                  (IsExcessOnly ? ", and this request will be marked as Completed." : ".");
 
         if (!await Toast.ConfirmAsync("Verify Excess Stock", msg, "Verify Excess Stock"))
             return;
@@ -475,8 +620,12 @@
         if (ok)
         {
             _ = PubNotify.RefreshAsync();
-            Toast.Success("Excess stock verified successfully. Request marked as Completed.");
-            Nav.NavigateTo($"/PublicityReview/{Id}?tab=tracking");
+            Toast.Success(IsExcessOnly ? "Excess stock verified successfully. Request marked as Completed." : "Excess stock verified successfully.");
+            _d = await Api.GetAsync(Id);
+            if (IsExcessOnly)
+            {
+                Nav.NavigateTo($"/PublicityReview/{Id}?tab=tracking");
+            }
         }
         else
         {
@@ -491,7 +640,11 @@
         var item = _d.Items.FirstOrDefault(i => i.Id == itemId);
         if (item is null) { _rows = new(); return; }
         var sources = await Api.ExcessSourcesForProductAsync(Id, item.ProductId) ?? new();
-        _rows = sources.Select(r => new RowVm { Row = r }).ToList();
+        _rows = sources.Select(r =>
+        {
+            var existing = _selectedTransfers.FirstOrDefault(x => x.RequestItemId == item.Id && x.SourceRequestId == r.RequestId);
+            return new RowVm { Row = r, Qty = existing?.TransferQty ?? 0 };
+        }).ToList();
         await RefreshPendingFlagAsync(item.ProductId);
     }
 
@@ -575,39 +728,220 @@
     private void OnRowToggled(RowVm row, ChangeEventArgs e)
     {
         var @checked = e.Value is bool b && b;
-        row.Qty = @checked ? Math.Min(row.Row.Remaining, Math.Max(1, RemainingRequirement - TotalQty)) : 0;
+        var destReqItemId = _d?.Items.Count > 1 ? _selectedProductItemId : null;
+        var prodId = _d?.Items.Count > 1
+            ? (_d.Items.FirstOrDefault(i => i.Id == _selectedProductItemId)?.ProductId ?? _d.ProductId)
+            : _d?.ProductId ?? 0;
+        var prodName = _d?.Items.Count > 1
+            ? (_d.Items.FirstOrDefault(i => i.Id == _selectedProductItemId)?.ProductName ?? _d.Product)
+            : _d?.Product ?? "";
+
+        var existing = _selectedTransfers.FirstOrDefault(x => x.RequestItemId == destReqItemId && x.SourceRequestId == row.Row.RequestId);
+
+        if (@checked)
+        {
+            var productRequired = GetProductRequired(destReqItemId);
+            var alreadySelectedForThisProduct = _selectedTransfers
+                .Where(x => x.RequestItemId == destReqItemId && x.SourceRequestId != row.Row.RequestId)
+                .Sum(x => x.TransferQty);
+            var needed = Math.Max(0, productRequired - alreadySelectedForThisProduct);
+            var qty = Math.Min(row.Row.Remaining, Math.Max(1, needed));
+
+            row.Qty = qty;
+            if (existing != null)
+            {
+                existing.TransferQty = qty;
+            }
+            else
+            {
+                _selectedTransfers.Add(new SelectedTransferItem
+                {
+                    RequestItemId = destReqItemId,
+                    ProductId = prodId,
+                    ProductName = prodName,
+                    SourceRequestId = row.Row.RequestId,
+                    SourceHqId = row.Row.HqId,
+                    SourceHq = row.Row.Hq,
+                    SourceState = row.Row.State,
+                    SourceRegion = row.Row.Region,
+                    SourceIndentNo = row.Row.IndentNo,
+                    SourceEmployeeName = row.Row.SourceEmployeeName,
+                    ReportedExcess = row.Row.ReportedExcess,
+                    AvailableStock = row.Row.Remaining,
+                    TransferQty = qty
+                });
+            }
+        }
+        else
+        {
+            row.Qty = 0;
+            if (existing != null)
+            {
+                _selectedTransfers.Remove(existing);
+            }
+        }
+    }
+
+    private void OnRowQtyChanged(RowVm row, ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var qty)) qty = 0;
+        var destReqItemId = _d?.Items.Count > 1 ? _selectedProductItemId : null;
+        var prodId = _d?.Items.Count > 1
+            ? (_d.Items.FirstOrDefault(i => i.Id == _selectedProductItemId)?.ProductId ?? _d.ProductId)
+            : _d?.ProductId ?? 0;
+        var prodName = _d?.Items.Count > 1
+            ? (_d.Items.FirstOrDefault(i => i.Id == _selectedProductItemId)?.ProductName ?? _d.Product)
+            : _d?.Product ?? "";
+
+        var existing = _selectedTransfers.FirstOrDefault(x => x.RequestItemId == destReqItemId && x.SourceRequestId == row.Row.RequestId);
+
+        if (qty > 0)
+        {
+            qty = Math.Min(qty, row.Row.Remaining);
+            row.Qty = qty;
+            if (existing != null)
+            {
+                existing.TransferQty = qty;
+            }
+            else
+            {
+                _selectedTransfers.Add(new SelectedTransferItem
+                {
+                    RequestItemId = destReqItemId,
+                    ProductId = prodId,
+                    ProductName = prodName,
+                    SourceRequestId = row.Row.RequestId,
+                    SourceHqId = row.Row.HqId,
+                    SourceHq = row.Row.Hq,
+                    SourceState = row.Row.State,
+                    SourceRegion = row.Row.Region,
+                    SourceIndentNo = row.Row.IndentNo,
+                    SourceEmployeeName = row.Row.SourceEmployeeName,
+                    ReportedExcess = row.Row.ReportedExcess,
+                    AvailableStock = row.Row.Remaining,
+                    TransferQty = qty
+                });
+            }
+        }
+        else
+        {
+            row.Qty = 0;
+            if (existing != null)
+            {
+                _selectedTransfers.Remove(existing);
+            }
+        }
+    }
+
+    private void UpdateSelectedTransferQty(SelectedTransferItem item, ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var q))
+        {
+            item.TransferQty = Math.Clamp(q, 1, item.AvailableStock);
+            var matchingRow = _rows.FirstOrDefault(r => r.Row.RequestId == item.SourceRequestId && (_selectedProductItemId == item.RequestItemId || _d?.Items.Count <= 1));
+            if (matchingRow != null)
+            {
+                matchingRow.Qty = item.TransferQty;
+            }
+        }
+    }
+
+    private void RemoveSelectedTransfer(SelectedTransferItem item)
+    {
+        _selectedTransfers.Remove(item);
+        var matchingRow = _rows.FirstOrDefault(r => r.Row.RequestId == item.SourceRequestId && (_selectedProductItemId == item.RequestItemId || _d?.Items.Count <= 1));
+        if (matchingRow != null)
+        {
+            matchingRow.Qty = 0;
+        }
     }
 
     private async Task SubmitAsync()
     {
-        if (_d!.Items.Count > 1 && _selectedProductItemId is null) { Toast.Error("Select a product first."); return; }
-        if (Selected.Count == 0) { Toast.Error("Select at least one source and a transfer quantity."); return; }
-        foreach (var row in Selected)
+        if (_selectedTransfers.Count == 0)
         {
-            if (row.Qty <= 0 || row.Qty > row.Row.Remaining) { Toast.Error($"{row.Row.Hq}: enter a transfer quantity between 1 and {row.Row.Remaining} Nos."); return; }
+            Toast.Error("Select at least one product source and transfer quantity.");
+            return;
         }
-        if (TotalQty > RemainingRequirement)
+
+        foreach (var sel in _selectedTransfers)
         {
-            Toast.Error($"Total transfer quantity ({TotalQty} Nos) cannot exceed the remaining shortage ({RemainingRequirement} Nos)."); return;
+            if (sel.TransferQty <= 0 || sel.TransferQty > sel.AvailableStock)
+            {
+                Toast.Error($"{sel.ProductName} ({sel.SourceHq}): enter a transfer quantity between 1 and {sel.AvailableStock} Nos.");
+                return;
+            }
         }
-        if (string.IsNullOrWhiteSpace(_remarks)) { Toast.Error("Enter the reason for transfer."); return; }
-        var productLabel = _d.Items.Count > 1 ? SelectedProductName : _d.Product;
+
+        if (_d!.Items.Count > 1)
+        {
+            foreach (var group in _selectedTransfers.GroupBy(x => x.RequestItemId))
+            {
+                var req = GetProductRequired(group.Key);
+                var sum = group.Sum(x => x.TransferQty);
+                if (sum > req)
+                {
+                    var pName = group.First().ProductName;
+                    Toast.Error($"Total transfer quantity for {pName} ({sum} Nos) cannot exceed the remaining requirement ({req} Nos).");
+                    return;
+                }
+            }
+        }
+        else
+        {
+            if (TotalSelectedTransfer > TotalReplacementRequired)
+            {
+                Toast.Error($"Total transfer quantity ({TotalSelectedTransfer} Nos) cannot exceed the remaining requirement ({TotalReplacementRequired} Nos).");
+                return;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(_remarks))
+        {
+            Toast.Error("Enter the reason for transfer.");
+            return;
+        }
+
+        var distinctSources = _selectedTransfers.Select(x => x.SourceRequestId).Distinct().Count();
+        var distinctProducts = _selectedTransfers.Select(x => x.ProductName).Distinct().Count();
+        var prodDesc = distinctProducts == 1 ? _selectedTransfers[0].ProductName : $"{distinctProducts} Products";
+
         if (!await Toast.ConfirmAsync("Send transfer order",
-                $"Transfer {TotalQty} Nos of {productLabel} from {Selected.Count} source HQ(s) to {_d.Hq}?", "Send Transfer Order")) return;
+                $"Transfer {TotalSelectedTransfer} Nos of {prodDesc} from {distinctSources} source HQ(s) to {_d.Hq}?", "Send Transfer Order"))
+            return;
 
         _busy = true;
-        string? lastNo = null;
-        foreach (var row in Selected)
+
+        var groups = _selectedTransfers.GroupBy(x => x.SourceRequestId).ToList();
+        var dtos = new List<PubDispatchCreateDto>();
+        foreach (var group in groups)
         {
-            var saved = await Api.CreateDispatchAsync(Id, new PubDispatchCreateDto
+            var items = group.Select(x => new PubDispatchItemCreateDto
             {
-                Kind = PublicityDispatchKind.Transfer, SourceRequestId = row.Row.RequestId, Quantity = row.Qty, Remarks = _remarks,
-                RequestItemId = _d.Items.Count > 1 ? _selectedProductItemId : null
-            });
-            if (saved is null) { _busy = false; return; }
-            lastNo = saved.DispatchNo;
+                RequestItemId = x.RequestItemId ?? 0,
+                ProductId = x.ProductId,
+                DispatchQty = x.TransferQty
+            }).ToList();
+
+            var dto = new PubDispatchCreateDto
+            {
+                Kind = PublicityDispatchKind.Transfer,
+                SourceRequestId = group.Key,
+                Quantity = items.Sum(i => i.DispatchQty),
+                Remarks = _remarks,
+                RequestItemId = items.Count == 1 ? items[0].RequestItemId : null,
+                Items = items
+            };
+            dtos.Add(dto);
         }
+
+        var saved = await Api.CreateTransfersBatchAsync(Id, dtos);
         _busy = false;
-        Nav.NavigateTo($"/PublicityReview/done?type=transfer&id={Id}&no={Uri.EscapeDataString(lastNo ?? "")}");
+
+        if (saved is not null)
+        {
+            _ = PubNotify.RefreshAsync();
+            Nav.NavigateTo($"/PublicityReview/done?type=transfer&id={Id}&no={Uri.EscapeDataString(saved.DispatchNo ?? "")}");
+        }
     }
 }

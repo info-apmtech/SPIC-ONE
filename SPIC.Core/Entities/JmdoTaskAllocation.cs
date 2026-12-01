@@ -78,6 +78,7 @@ public class JmdoTaskAllocation
     public ICollection<JmdoTaskAllocationDealer> Dealers { get; set; } = new List<JmdoTaskAllocationDealer>();
     public ICollection<JmdoTaskAllocationProgram> Programs { get; set; } = new List<JmdoTaskAllocationProgram>();
     public ICollection<JmdoTaskCloseout> Closeouts { get; set; } = new List<JmdoTaskCloseout>();
+    public ICollection<JmdoTaskAllocationUnavailableDay> UnavailableDays { get; set; } = new List<JmdoTaskAllocationUnavailableDay>();
 }
 
 /// <summary>One picked dealer task. Name/Code are a snapshot at submission time, independent of the
@@ -287,4 +288,32 @@ public class JmdoTaskCloseoutProduct
     public string ProductGroupName { get; set; } = string.Empty;
     public string ProductName { get; set; } = string.Empty;
     public string StockText { get; set; } = string.Empty;
+}
+
+/// <summary>Admin-managed master of unavailability reasons for weekly task allocation.</summary>
+public class UnavailabilityReason
+{
+    public int Id { get; set; }
+    [System.ComponentModel.DataAnnotations.Required]
+    [System.ComponentModel.DataAnnotations.MaxLength(150)]
+    public string ReasonName { get; set; } = string.Empty;
+    public bool IsActive { get; set; } = true;
+    public string? CreatedBy { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public string? UpdatedBy { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+}
+
+/// <summary>Date-level unavailability record on a weekly JMDO task allocation (no fake dealer rows).</summary>
+public class JmdoTaskAllocationUnavailableDay
+{
+    public int Id { get; set; }
+    public int AllocationId { get; set; }
+    public JmdoTaskAllocation? Allocation { get; set; }
+    public DayOfWeek Day { get; set; }
+    public DateTime UnavailableDate { get; set; }
+    public int UnavailabilityReasonId { get; set; }
+    public UnavailabilityReason? UnavailabilityReason { get; set; }
+    [System.ComponentModel.DataAnnotations.MaxLength(150)]
+    public string ReasonName { get; set; } = string.Empty;
 }

@@ -192,6 +192,37 @@ builder.Services.Configure<RazorpayOptions>(
     builder.Configuration.GetSection(RazorpayOptions.SectionName));
 builder.Services.AddScoped<IRazorpayService, RazorpayService>();
 
+
+builder.Services.AddSingleton<IPlantOnnxService, PlantOnnxService>();
+
+builder.Services.AddSingleton<LocalAgricultureOnnxService>();
+
+builder.Services.AddSingleton<ImageNetAutoIdentifyService>();
+
+builder.Services.AddScoped<DetailedAgricultureAnalysisService>();
+
+builder.Services.AddSingleton<OfflineOnnxBoxDetector>();
+
+builder.Services.AddHttpClient<
+    IPlantImageAnalysisService,
+    LocalPlantVisionService>();
+
+builder.Services.AddHttpClient<
+    IAgriculturalVisionService,
+    AgriculturalVisionService>();
+
+builder.Services.AddHttpClient<AgriculturalVisionAnalysisService>(
+    client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(90);
+    });
+builder.Services.AddSingleton<SpicAPI.Services.PlantDiseaseStandaloneService>();
+builder.Services.AddSingleton<SpicAPI.Services.DownloadedAgricultureOnnxService>();
+
+builder.Services.AddSingleton<HarvestedGrainOnnxService>();
+builder.Services.AddSingleton<ConfiguredDiseaseOnnxService>();
+builder.Services.AddSingleton<AgricultureVisionAnalysisService>();
+builder.Services.AddSingleton<FreeCropOnnxService>();
 // How long a PendingPayment Guest House booking still holds its room slot before the
 // hold lapses and the room becomes bookable by someone else again - see
 // GuestHouseBookingOptions.
@@ -282,7 +313,12 @@ builder.Services.AddAuthentication(options =>
         }
     };
 });
-
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("CSR1HistoricalImport", policy => policy
+        .RequireAuthenticatedUser()
+        .RequireRole("SMD", "SMDO", "RMD", "RMDO"));
+});
 builder.Services.AddAuthorization();
 
 builder.Services.AddSwaggerGen(c =>

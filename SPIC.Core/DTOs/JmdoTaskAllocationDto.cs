@@ -10,9 +10,18 @@ namespace SPIC.Core.DTOs
         public DayOfWeek Day { get; set; }
     }
 
+    public class JmdoUnavailableDayDto
+    {
+        public DayOfWeek Day { get; set; }
+        public int ReasonId { get; set; }
+        public string? ReasonName { get; set; }
+        public DateTime? Date { get; set; }
+    }
+
     public class JmdoTaskAllocationCreateDto
     {
         public List<JmdoDealerDayAssignmentDto> DealerAssignments { get; set; } = new();
+        public List<JmdoUnavailableDayDto> UnavailableDays { get; set; } = new();
         public int? SpcmTarget { get; set; }
         public int? SoilSampleTarget { get; set; }
         public List<int> ProgramIds { get; set; } = new();
@@ -70,6 +79,7 @@ namespace SPIC.Core.DTOs
         public int DealerCount { get; set; }
         public int ProgramCount { get; set; }
         public List<JmdoDealerAssignmentResponseDto> DealerAssignments { get; set; } = new();
+        public List<JmdoUnavailableDayDto> UnavailableDays { get; set; } = new();
         public List<JmdoAllocationProgramRowDto> Programs { get; set; } = new();
         public int? SpcmTarget { get; set; }
         public int? SoilSampleTarget { get; set; }

@@ -373,6 +373,25 @@ namespace SpicAPI.Controllers
             }
             try
             {
+                await using var transaction = await _db.Database.BeginTransactionAsync(
+                    request.FromImport ? System.Data.IsolationLevel.Serializable : System.Data.IsolationLevel.ReadCommitted);
+
+                if (request.FromImport)
+                {
+                    // Never trust the available amount posted by the import client.
+                    var budgetResult = await GetRoleBudget(request.FinancialYearId.ToString());
+                    if (budgetResult is not OkObjectResult { Value: RoleBudgetDto currentBudget } ||
+                        currentBudget.BudgetAmount <= 0 || currentBudget.BudgetAmount != request.ApprovedAmount)
+                        return BadRequest(new { message = "Available budget changed. Reload and check import again." });
+
+                    // An imported plan cannot create a second active submission for this user and FY/location.
+                    var existingSubmission = await _db.Set<BudgetProgramMains>().AsNoTracking().AnyAsync(x =>
+                        x.FinancialYearId == request.FinancialYearId && x.CreatedBy == CurrentUserId &&
+                        x.StateId == stateId && x.RegionId == regionId && x.HeadQuartersId == headquartersId &&
+                        x.Status != BudgetProgramStatus.Rejected && x.Status != BudgetProgramStatus.Draft);
+                    if (existingSubmission)
+                        return Conflict(new { message = "An active budget submission already exists for this FY and location." });
+                }
                 // =================================================
                 // VALIDATE PROGRAMS AGAINST STATE + ROLE
                 // =================================================
@@ -585,6 +604,9 @@ namespace SpicAPI.Controllers
                     });
                 }
 
+                if (request.FromImport && allocatedAmount != request.ApprovedAmount)
+                    return BadRequest(new { message = "Imported budget must equal available budget." });
+
                 decimal remainingAmount =
                     request.ApprovedAmount -
                     allocatedAmount;
@@ -661,6 +683,7 @@ namespace SpicAPI.Controllers
                     CurrentUserId,
                     DateTime.UtcNow);
                 await _db.SaveChangesAsync();
+                await transaction.CommitAsync();
 
                 // =================================================
                 // RESPONSE
@@ -1568,6 +1591,11 @@ namespace SpicAPI.Controllers
 
             foreach (var alloc in request.Allocations)
             {
+                // Do not create allocation records for unallocated states.
+                // Existing rows must still be updated to avoid stale positive amounts.
+                if (alloc.Amount == 0m && !existingByStateId.ContainsKey(alloc.StateId))
+                    continue;
+
                 if (existingByStateId.TryGetValue(
                         alloc.StateId,
                         out var row))
@@ -2311,6 +2339,11 @@ namespace SpicAPI.Controllers
 
             foreach (var alloc in request.Allocations)
             {
+                // Skip new zero-budget rows; retain existing rows for history.
+                // Existing positive allocations changed to zero must still be updated.
+                if (alloc.Amount == 0m && !existingByRegionId.ContainsKey(alloc.RegionId))
+                    continue;
+
                 if (existingByRegionId.TryGetValue(alloc.RegionId, out var row))
                 {
                     row.Amount = alloc.Amount;
@@ -2473,6 +2506,10 @@ namespace SpicAPI.Controllers
 
             foreach (var alloc in request.Allocations)
             {
+                // Skip new zero-budget HQ rows; keep existing rows synchronized.
+                if (alloc.Amount == 0m && !existingByHqId.ContainsKey(alloc.HeadquarterId))
+                    continue;
+
                 if (existingByHqId.TryGetValue(alloc.HeadquarterId, out var row))
                 {
                     row.Amount = alloc.Amount;
@@ -3415,6 +3452,35 @@ namespace SpicAPI.Controllers
         }
 
 
+        [HttpGet("program-import-scope")]
+        public async Task<IActionResult> GetProgramImportScope()
+        {
+            var role = (User.FindFirst(ClaimTypes.Role)?.Value ?? "").Trim().ToUpperInvariant();
+            int.TryParse(User.FindFirst("spic:state_id")?.Value, out var stateId);
+            int.TryParse(User.FindFirst("spic:region_id")?.Value, out var regionId);
+            int.TryParse(User.FindFirst("spic:hq_id")?.Value, out var hqId);
+            if (role is not ("SMD" or "SMDO" or "RMD" or "RMDO" or "MO")) return Forbid();
+            var state = await _stateRepo.GetAll().Where(x => x.Id == stateId && x.IsActive).Select(x => x.StateName).FirstOrDefaultAsync();
+            if (string.IsNullOrWhiteSpace(state)) return BadRequest("State not assigned.");
+            string? region = null, hq = null;
+            if (role is "RMD" or "RMDO" or "MO")
+            {
+                region = await _db.Set<Region>().Where(x => x.Id == regionId && x.StateId == stateId && x.IsActive).Select(x => x.RegionName).FirstOrDefaultAsync();
+                if (string.IsNullOrWhiteSpace(region)) return BadRequest("Region not assigned.");
+            }
+            if (role == "MO")
+            {
+                hq = await _headquarterRepo.GetAll().Where(x => x.Id == hqId && x.RegionId == regionId && x.IsActive).Select(x => x.HeadquarterName).FirstOrDefaultAsync();
+                if (string.IsNullOrWhiteSpace(hq)) return BadRequest("HQ not assigned.");
+            }
+            // Display optional assigned locations without changing role-based import filters.
+            if (region == null && regionId > 0)
+                region = await _db.Set<Region>().Where(x => x.Id == regionId && x.StateId == stateId && x.IsActive).Select(x => x.RegionName).FirstOrDefaultAsync();
+            if (hq == null && hqId > 0 && !string.IsNullOrWhiteSpace(region))
+                hq = await _headquarterRepo.GetAll().Where(x => x.Id == hqId && x.RegionId == regionId && x.IsActive).Select(x => x.HeadquarterName).FirstOrDefaultAsync();
+            return Ok(new { role, stateId, regionId, hqId, state, region, hq });
+        }
+
         [Authorize]
         [HttpGet("role-budget")]
         public async Task<IActionResult> GetRoleBudget(
@@ -3999,8 +4065,129 @@ namespace SpicAPI.Controllers
         }
 
 
+        // Manual CSR-1 allocation: separate from all existing budget workflows.
+        public sealed class ManualProgramRequest
+        {
+            public int ProgramId { get; set; }
+            public int Count { get; set; }
+            public decimal ProgramBudget { get; set; }
+            public int Month { get; set; }
+            public int Year { get; set; }
+        }
+
+        private async Task<BudgetProgramMains?> CreateEmergencyBudgetParentAsync(int month, int year)
+        {
+            var role = User.FindFirst(ClaimTypes.Role)?.Value;
+            bool state = IsSmUser();
+            bool region = IsRmUser();
+            bool mo = role == AppRole.MO.ToString() || role == AppRole.MDO.ToString() || role == AppRole.JMDO.ToString();
+            if ((!state && !region && !mo) || CurrentUserId == "System") return null;
+            if (!int.TryParse(User.FindFirst("spic:state_id")?.Value, out var stateId) || stateId <= 0) return null;
+            int.TryParse(User.FindFirst("spic:region_id")?.Value, out var r);
+            int.TryParse(User.FindFirst("spic:hq_id")?.Value, out var h);
+            if ((region || mo) && r <= 0 || mo && h <= 0) return null;
+            int? regionId = r > 0 ? r : null;
+            int? hqId = h > 0 ? h : null;
+            // Match existing approved-programs API month rule; fail closed if UI differs.
+            var now = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+            var target = new DateTime(now.Year, now.Month, 1).AddMonths(now.Day <= 26 ? 1 : 2);
+            if (target.Month != month || target.Year != year) return null;
+            var start = target.Month >= 4 ? target.Year : target.Year - 1;
+            var fy = await ResolveFinancialYearIdAsync($"FY {start % 100:D2}-{(start + 1) % 100:D2}");
+            if (!fy.HasValue) return null;
+            // Separate emergency parent: no existing approved plan or available balance required.
+            // Approved is the existing CSR-1 eligibility status, not a new financial sanction.
+            return new BudgetProgramMains
+            {
+                StateId = stateId,
+                RegionId = regionId,
+                HeadQuartersId = hqId,
+                FinancialYearId = fy.Value,
+                Status = BudgetProgramStatus.Approved,
+                ApprovedAmount = 0m,
+                CreatedBy = CurrentUserId,
+                CreatedAt = DateTime.Now
+            };
+        }
+
+        [HttpPost("manual-program")]
+        public async Task<IActionResult> SaveManualProgram([FromBody] ManualProgramRequest request)
+        {
+            if (request.Count <= 0 || request.ProgramBudget <= 0 || request.ProgramId <= 0 ||
+                request.ProgramBudget != Math.Round(request.ProgramBudget, 2))
+                return BadRequest(new { message = "Enter a valid program, count and budget (maximum two decimals)." });
+            try
+            {
+                await using var transaction = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+                var main = await CreateEmergencyBudgetParentAsync(request.Month, request.Year);
+                if (main == null) return BadRequest(new { message = "Invalid user scope, financial year or CSR-1 target month." });
+                // Reuse master eligibility and fixed/changeable amount rules server-side.
+                var masterResult = await GetProgramMasterList();
+                if (masterResult is not OkObjectResult { Value: IEnumerable<ProgramWiseBudgetDto> masters }) return Forbid();
+                var master = masters.SingleOrDefault(x => x.ProgramId == request.ProgramId);
+                if (master == null) return BadRequest(new { message = "Program is not applicable to your state and role." });
+                if (!master.IsChangeAmount && request.ProgramBudget != master.BudgetAmount)
+                    return BadRequest(new { message = "Budget must match the state program master amount." });
+                // Emergency allocation is intentionally not limited by remaining planned funds.
+                var amount = request.ProgramBudget * request.Count;
+                main.AllocatedAmount = amount;
+                var item = new BudgetProgram { BudgetProgramMain = main, ProgramId = request.ProgramId, ProgramBudget = request.ProgramBudget };
+                switch (request.Month)
+                {
+                    case 1: item.JanuaryCount = request.Count; break;
+                    case 2: item.FebruaryCount = request.Count; break;
+                    case 3: item.MarchCount = request.Count; break;
+                    case 4: item.AprilCount = request.Count; break;
+                    case 5: item.MayCount = request.Count; break;
+                    case 6: item.JuneCount = request.Count; break;
+                    case 7: item.JulyCount = request.Count; break;
+                    case 8: item.AugustCount = request.Count; break;
+                    case 9: item.SeptemberCount = request.Count; break;
+                    case 10: item.OctoberCount = request.Count; break;
+                    case 11: item.NovemberCount = request.Count; break;
+                    case 12: item.DecemberCount = request.Count; break;
+                    default: return BadRequest();
+                }
+                main.Programs.Add(item);
+                _db.Set<BudgetProgramMains>().Add(main);
+                await _db.SaveChangesAsync();
+                // Audit the emergency allocation without fabricating an approver.
+                _db.Set<BudgetProgramHistory>().Add(new BudgetProgramHistory
+                {
+                    BudgetProgramMainId = main.Id,
+                    BudgetProgramId = item.Id,
+                    ProgramId = item.ProgramId,
+                    ProgramBudget = item.ProgramBudget,
+                    AprilCount = item.AprilCount,
+                    MayCount = item.MayCount,
+                    JuneCount = item.JuneCount,
+                    JulyCount = item.JulyCount,
+                    AugustCount = item.AugustCount,
+                    SeptemberCount = item.SeptemberCount,
+                    OctoberCount = item.OctoberCount,
+                    NovemberCount = item.NovemberCount,
+                    DecemberCount = item.DecemberCount,
+                    JanuaryCount = item.JanuaryCount,
+                    FebruaryCount = item.FebruaryCount,
+                    MarchCount = item.MarchCount,
+                    Status = main.Status,
+                    ActionBy = CurrentUserId,
+                    ActionAt = DateTime.UtcNow
+                });
+                await _db.SaveChangesAsync();
+                await transaction.CommitAsync();
+                return Ok(new { id = item.Id, message = "Program saved successfully." });
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex);
+                return Conflict(new { message = "Save could not be confirmed. Reload the budget list before retrying." });
+            }
+        }
+
         public class SaveProgramBudgetRequest
         {
+            public bool FromImport { get; set; }
             public int FinancialYearId { get; set; }
 
             public decimal ApprovedAmount { get; set; }
@@ -4136,6 +4323,37 @@ namespace SpicAPI.Controllers
             }
         }
 
+        // Resolve budget submitters in one database round-trip using the existing
+        // Employeelogins.UserId -> EmployeeInformationID -> EmployeeInformation.Id relationship.
+        // This only supplies a display name; workflow ownership still uses CreatedBy/UserId.
+        private async Task<Dictionary<string, string>> GetBudgetSubmitterNamesAsync(
+            IEnumerable<string?> userIds)
+        {
+            var ids = userIds
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => id!.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            if (ids.Length == 0)
+                return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            var rows = await (
+                from login in _db.Set<Employeelogin>().AsNoTracking()
+                join employee in _db.Set<EmployeeInformation>().AsNoTracking()
+                    on login.EmployeeInformationID equals employee.Id
+                where ids.Contains(login.UserId)
+                select new { login.UserId, employee.Name }
+            ).ToListAsync();
+
+            return rows
+                .Where(x => !string.IsNullOrWhiteSpace(x.UserId) &&
+                            !string.IsNullOrWhiteSpace(x.Name))
+                .GroupBy(x => x.UserId.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Name.Trim(),
+                    StringComparer.OrdinalIgnoreCase);
+        }
+
         [Authorize]
         [HttpGet("pending-program-approvals")]
         public async Task<IActionResult> GetPendingProgramApprovals([FromQuery] string fy)
@@ -4179,6 +4397,7 @@ namespace SpicAPI.Controllers
                 query = query.Where(m => m.RegionId == regionId);
 
             var candidates = await query.OrderByDescending(m => m.CreatedAt).ToListAsync();
+            var submitterNames = await GetBudgetSubmitterNamesAsync(candidates.Select(m => m.CreatedBy));
             var roleCache = new Dictionary<string, AppRole?>(StringComparer.Ordinal);
             var result = new List<object>();
 
@@ -4208,6 +4427,8 @@ namespace SpicAPI.Controllers
                     main.FinancialYearId,
                     FinancialYear = main.FinancialYear != null ? main.FinancialYear.Name : main.FinancialYearId.ToString(),
                     SubmittedBy = creatorId,
+                    SubmittedByName = submitterNames.TryGetValue(creatorId, out var employeeName)
+                        ? employeeName : "",
                     SubmittedRole = creatorRole.ToString(),
                     Status = main.Status.ToString(),
                     TotalBudget = main.AllocatedAmount,
@@ -4604,6 +4825,7 @@ namespace SpicAPI.Controllers
                 query = query.Where(m => m.RegionId == regionId);
 
             var candidates = await query.OrderByDescending(m => m.CreatedAt).ToListAsync();
+            var submitterNames = await GetBudgetSubmitterNamesAsync(candidates.Select(m => m.CreatedBy));
             var roleCache = new Dictionary<string, AppRole?>(StringComparer.Ordinal);
             var result = new List<object>();
 
@@ -4636,6 +4858,8 @@ namespace SpicAPI.Controllers
                     main.FinancialYearId,
                     FinancialYear = main.FinancialYear != null ? main.FinancialYear.Name : main.FinancialYearId.ToString(),
                     SubmittedBy = creatorId,
+                    SubmittedByName = submitterNames.TryGetValue(creatorId, out var employeeName)
+                        ? employeeName : "",
                     SubmittedRole = creatorRole.ToString(),
                     Status = main.Status.ToString(),
                     TotalBudget = main.AllocatedAmount,

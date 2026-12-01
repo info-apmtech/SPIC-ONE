@@ -1,0 +1,164 @@
+﻿@page "/PlantDetection"
+@using System.Net.Http.Headers
+@using System.Net.Http.Json
+@using Microsoft.AspNetCore.Components.Forms
+@using SPIC.Core.DTOs
+@inject HttpClient Http
+
+<PageTitle>SPIC Agricultural Image Analysis</PageTitle>
+
+<div class="container py-4" style="max-width:850px">
+    <div class="card shadow-sm border-0 rounded-4">
+        <div class="card-body p-4">
+            <h3 class="text-success">Agricultural Image Analysis</h3>
+            <p class="text-muted">Upload an image. Supported models return preliminary recognition or disease results; unsupported crops/parts remain unassessed.</p>
+            <div class="alert alert-info py-2 small" role="note">
+                Automatic analysis uses available trained ONNX models. The optional ImageNet fallback recognizes
+                only some whole-object fruit/vegetable classes; leaf and disease coverage is limited.
+            </div>
+            <InputFile OnChange="OnFileSelected" accept="image/jpeg,image/png" class="form-control mb-3" />
+            @if (_preview is not null)
+            {
+                <img src="@_preview" alt="Uploaded agricultural image" class="rounded mb-3 d-block" style="max-width:100%;max-height:280px;object-fit:contain" />
+            }
+            <button class="btn btn-success" @onclick="AnalyzeAsync" disabled="@(_file is null || _busy)">
+                @(_busy ? "Processing..." : "Analyze Image")
+            </button>
+            @if (!string.IsNullOrWhiteSpace(_error))
+            {
+                <div class="alert alert-danger mt-3" role="alert">@_error</div>
+            }
+            @if (_result is not null)
+            {
+                <div class="border rounded-3 p-3 mt-3">
+                    <h5>Image Result</h5>
+                    <p><strong>Assessment:</strong> @_result.AssessmentStatus</p>
+                    <dl class="row mb-2">
+                        <dt class="col-sm-5">Category (AI result)</dt>
+                        <dd class="col-sm-7">@_result.ImageCategory</dd>
+                        <dt class="col-sm-5">Plant</dt>
+                        <dd class="col-sm-7">@_result.PlantName</dd>
+                        <dt class="col-sm-5">Part</dt>
+                        <dd class="col-sm-7">@_result.PlantPart</dd>
+                        <dt class="col-sm-5">Health</dt>
+                        <dd class="col-sm-7">@_result.HealthStatus</dd>
+                        <dt class="col-sm-5">Possible disease</dt>
+                        <dd class="col-sm-7">@_result.DiseaseName</dd>
+                        <dt class="col-sm-5">Model score</dt>
+                        <dd class="col-sm-7">@(_result.ModelScoreAvailable ? $"{_result.ModelScorePercent:F1}% (class score, not diagnostic accuracy)" : "N/A")</dd>
+                        <dt class="col-sm-5">Analysis source</dt>
+                        <dd class="col-sm-7">@_result.AnalysisSource</dd>
+                    </dl>
+                    @if (_result.VisibleSymptoms.Length > 0)
+                    {
+                        <h6>Typical symptoms of the model candidate (not verified from this photo)</h6><ul>@foreach (var item in _result.VisibleSymptoms) {
+                        <li>@item</li>
+                    }
+                </ul>
+            }
+            @if (_result.PossibleCauses.Length > 0)
+            {
+                <h6>Possible causes (unconfirmed)</h6><ul>@foreach (var item in _result.PossibleCauses) {
+                <li>@item</li>
+            }
+        </ul>
+    }
+    @if (_result.Recommendations.Length > 0)
+    {
+        <h6>General management advice (confirm before treatment)</h6><ul>@foreach (var item in _result.Recommendations) {
+        <li>@item</li>
+    }
+</ul>
+                    }
+                    @if (_result.Prevention.Length > 0)
+{
+    <h6>Prevention</h6><ul>@foreach (var item in _result.Prevention) {
+    <li>@item</li>
+}
+</ul>
+                    }
+                    @if (_result.RequiresReview)
+{
+    <div class="alert alert-warning py-2">@(_result.AssessmentStatus == "Auto identification unavailable" ? "Automatic identification is not configured or could not complete. See details below." : "Preliminary result; expert review recommended.")</div>
+}
+<p class="small text-muted mb-0">@_result.Message</p>
+</div>
+            }
+</div>
+</div>
+</div>
+
+@code {
+    private const long MaxSize = 4_000_000;
+    private IBrowserFile? _file;
+    private string? _preview;
+    private string? _error;
+    private bool _busy;
+    private PlantAnalysisResultDto? _result;
+
+
+    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        _result = null; _error = null; _preview = null;
+        _file = e.File;
+        if (_file.Size > MaxSize || _file.ContentType is not ("image/jpeg" or "image/png"))
+        {
+            _error = "Use JPEG or PNG smaller than 4 MB.";
+            _file = null;
+            return;
+        }
+        try
+        {
+            await using var stream = _file.OpenReadStream(MaxSize);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            _preview = $"data:{_file.ContentType};base64,{Convert.ToBase64String(ms.ToArray())}";
+        }
+        catch (Exception)
+        {
+            _error = "Image preview failed.";
+            _file = null;
+        }
+    }
+
+    private async Task AnalyzeAsync()
+    {
+        if (_busy || _file is null) return;
+        _busy = true; _error = null; _result = null;
+        try
+        {
+            await using var stream = _file.OpenReadStream(MaxSize);
+            using var form = new MultipartFormDataContent();
+            using var content = new StreamContent(stream);
+            content.Headers.ContentType = new MediaTypeHeaderValue(_file.ContentType);
+            form.Add(content, "image", _file.Name);
+            // Keep the project's existing authenticated SPIC API HttpClient.
+            using var response = await Http.PostAsync("api/PlantDetection/analyze", form);
+            if (!response.IsSuccessStatusCode)
+            {
+                // Preserve the server error message (e.g. missing ONNX weights) for diagnosis.
+                // Do not silently treat HTTP 503 as an unsupported image.
+                string? serverMessage = null;
+                try
+                {
+                    using var errorBody = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonDocument>();
+                    if (errorBody is not null &&
+                        errorBody.RootElement.TryGetProperty("message", out var messageElement) &&
+                        messageElement.ValueKind == System.Text.Json.JsonValueKind.String)
+                        serverMessage = messageElement.GetString();
+                }
+                catch (Exception) { /* Non-JSON errors still show the HTTP status. */ }
+                _error = $"HTTP {(int)response.StatusCode}: " +
+                    (string.IsNullOrWhiteSpace(serverMessage) ? "SPIC API request failed." : serverMessage);
+                return;
+            }
+            _result = await response.Content.ReadFromJsonAsync<PlantAnalysisResultDto>();
+            if (_result is null) _error = "Server returned an empty result.";
+        }
+        catch (Exception)
+        {
+            _error = "Unable to connect to SPIC API.";
+        }
+        finally { _busy = false; }
+    }
+}

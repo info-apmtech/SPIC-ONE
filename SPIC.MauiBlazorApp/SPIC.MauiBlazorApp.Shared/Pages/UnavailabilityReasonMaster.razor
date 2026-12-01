@@ -1,0 +1,449 @@
+@page "/UnavailabilityReasonMaster"
+
+@using System.Net.Http.Json
+@using SPIC.Core.Entities
+@inject HttpClient Http
+@inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
+
+<div class="container-fluid mf-page">
+
+    <PageHeader Title="Unavailability Reason Master" />
+
+    @if (!string.IsNullOrWhiteSpace(_message))
+    {
+        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show">
+            @_message
+            <button type="button" class="btn-close" @onclick="() => _message = null"></button>
+        </div>
+    }
+
+    @if (CanEntry || CanUpdate)
+    {
+        <div class="main-card mf-form-card">
+            <div class="section-header">
+                <h3 class="section-title">
+                    @(_isEditing ? "Edit Unavailability Reason" : "Add Unavailability Reason")
+                </h3>
+            </div>
+
+            <div class="row g-3 mb-4 mf-form-row">
+                <div class="col-md-6">
+                    <label class="form-label-custom">
+                        Reason Name <span class="text-danger">*</span>
+                    </label>
+                    <input type="text"
+                           class="form-control-custom w-100"
+                           placeholder="e.g. Casual Leave, Sick Leave, Official Meeting"
+                           maxlength="150"
+                           @bind="_formModel.ReasonName"
+                           disabled="@(!CanEditForm)" />
+                </div>
+
+                <div class="col-md-4">
+                    <label class="form-label-custom d-block mf-align-label">
+                        Status
+                    </label>
+                    <div class="status-toggle-box @(_formModel.IsActive ? "" : "status-toggle-inactive")">
+                        <span>@(_formModel.IsActive ? "Active" : "Inactive")</span>
+                        <label class="switch">
+                            <input type="checkbox"
+                                   @bind="_formModel.IsActive"
+                                   disabled="@(!CanEditForm)">
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="d-flex justify-content-end pt-2 mt-4 mf-form-actions">
+                <button type="button" class="btn-cancel mt-3" @onclick="ResetForm">
+                    <i class="bi bi-x"></i> Cancel
+                </button>
+                <button type="button" class="btn-save mt-3" @onclick="HandleSave" disabled="@(_isSaving || !CanEditForm)">
+                    <i class="bi bi-save"></i> @(_isSaving ? "Saving..." : "Save")
+                </button>
+            </div>
+        </div>
+    }
+
+    <div class="row g-3 mb-4">
+        <div class="col-md-4">
+            <div class="metric-card bg-blue-light">
+                <div class="metric-header"><h4 class="metric-title">Total Count</h4></div>
+                <div class="metric-val">@_allItems.Count</div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="metric-card bg-mint-light">
+                <div class="metric-header"><h4 class="metric-title">Active</h4></div>
+                <div class="metric-val">@_allItems.Count(x => x.IsActive)</div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="metric-card bg-gray-light">
+                <div class="metric-header"><h4 class="metric-title">Inactive</h4></div>
+                <div class="metric-val">@_allItems.Count(x => !x.IsActive)</div>
+            </div>
+        </div>
+    </div>
+
+    <SpicDataTable Items="_filteredItems"
+                   IsLoading="_isLoading"
+                   Title="Unavailability Reasons"
+                   FileName="UnavailabilityReasons"
+                   ExportColumns="GetExportColumns()"
+                   SearchText="@_searchText">
+
+        <FilterControls>
+            <div class="search-box">
+                <i class="bi bi-search"></i>
+                <input type="text"
+                       placeholder="Search reason..."
+                       @bind="_searchText"
+                       @bind:event="oninput"
+                       @bind:after="ApplyFilter" />
+            </div>
+
+            <select class="filter-select"
+                    @bind="_statusFilter"
+                    @bind:after="ApplyFilter">
+                <option value="All">All Status</option>
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+            </select>
+        </FilterControls>
+
+        <TableHeader>
+            <th>Reason Name</th>
+            <th>Status</th>
+            <th>Created At</th>
+            @if (CanUpdate || CanDelete)
+            {
+                <th>Action</th>
+            }
+        </TableHeader>
+
+        <TableRow Context="item">
+            <td>@item.ReasonName</td>
+            <td>
+                @if (CanUpdate)
+                {
+                    <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
+                          style="cursor:pointer"
+                          title="Click to toggle status"
+                          @onclick="() => ToggleStatus(item)">
+                        @(item.IsActive ? "Active" : "Inactive")
+                    </span>
+                }
+                else
+                {
+                    <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")">
+                        @(item.IsActive ? "Active" : "Inactive")
+                    </span>
+                }
+            </td>
+            <td>@item.CreatedAt.ToLocalTime().ToString("dd MMM yyyy")</td>
+            @if (CanUpdate || CanDelete)
+            {
+                <td>
+                    <div class="action-icons">
+                        @if (CanUpdate)
+                        {
+                            <i class="bi bi-pencil-square icon-edit"
+                               title="Edit"
+                               @onclick="() => StartEdit(item)"></i>
+                            <i class="bi @(item.IsActive ? "bi-toggle-on text-success" : "bi-toggle-off text-muted")"
+                               style="cursor:pointer; font-size: 1.15rem;"
+                               title="@(item.IsActive ? "Deactivate" : "Activate")"
+                               @onclick="() => ToggleStatus(item)"></i>
+                        }
+                        @if (CanDelete)
+                        {
+                            <i class="bi bi-trash icon-del"
+                               title="Delete"
+                               @onclick="() => AskDelete(item)"></i>
+                        }
+                    </div>
+                </td>
+            }
+        </TableRow>
+
+        <CardActions Context="item">
+            @if (CanUpdate)
+            {
+                <button type="button" class="btn btn-outline-primary btn-sm" @onclick="() => StartEdit(item)">
+                    <i class="bi bi-pencil-square"></i> Edit
+                </button>
+                <button type="button"
+                        class="btn btn-sm @(item.IsActive ? "btn-outline-warning" : "btn-outline-success")"
+                        @onclick="() => ToggleStatus(item)">
+                    @(item.IsActive ? "Deactivate" : "Activate")
+                </button>
+            }
+            @if (CanDelete)
+            {
+                <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => AskDelete(item)">
+                    <i class="bi bi-trash"></i> Delete
+                </button>
+            }
+        </CardActions>
+    </SpicDataTable>
+</div>
+
+@if (_showDeleteConfirm && _deleteTarget is not null)
+{
+    <div class="modal-backdrop fade show"></div>
+    <div class="modal fade show d-block wiz-modal" tabindex="-1">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Confirm Delete</h5>
+                    <button type="button" class="btn-close" @onclick="CancelDelete"></button>
+                </div>
+                <div class="modal-body">
+                    <p>Are you sure you want to delete this unavailability reason?</p>
+                    <p class="text-muted mb-0"><b>@_deleteTarget.ReasonName</b></p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="CancelDelete" disabled="@_isDeleting">Cancel</button>
+                    <button type="button" class="btn btn-danger" @onclick="ConfirmDeleteAsync" disabled="@_isDeleting">
+                        @(_isDeleting ? "Deleting..." : "Delete")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private const string ApiBase = "api/UnavailabilityReason";
+
+    private bool CanEntry => LoginState.Can(PagePermission.UnavailabilityReasonMaster, "Entry");
+    private bool CanUpdate => LoginState.Can(PagePermission.UnavailabilityReasonMaster, "Update");
+    private bool CanDelete => LoginState.Can(PagePermission.UnavailabilityReasonMaster, "Delete");
+    private bool CanEditForm => _isEditing ? CanUpdate : CanEntry;
+
+    private List<UnavailabilityReasonDto> _allItems = new();
+    private List<UnavailabilityReasonDto> _filteredItems = new();
+    private UnavailabilityReasonFormModel _formModel = new();
+
+    private bool _isLoading = true;
+    private bool _isSaving;
+    private bool _isEditing;
+    private int _editingId;
+    private bool _showDeleteConfirm;
+    private bool _isDeleting;
+    private UnavailabilityReasonDto? _deleteTarget;
+
+    private string _searchText = "";
+    private string _statusFilter = "All";
+    private string? _message;
+    private bool _isError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAllAsync();
+    }
+
+    private async Task LoadAllAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _allItems = await Http.GetFromJsonAsync<List<UnavailabilityReasonDto>>($"{ApiBase}/all") ?? new();
+            ApplyFilter();
+        }
+        catch (Exception ex)
+        {
+            _message = $"Could not load unavailability reasons: {ex.Message}";
+            _isError = true;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private void ApplyFilter()
+    {
+        IEnumerable<UnavailabilityReasonDto> query = _allItems;
+
+        if (!string.IsNullOrWhiteSpace(_searchText))
+        {
+            var term = _searchText.Trim();
+            query = query.Where(x => x.ReasonName.Contains(term, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (_statusFilter == "Active") query = query.Where(x => x.IsActive);
+        else if (_statusFilter == "Inactive") query = query.Where(x => !x.IsActive);
+
+        _filteredItems = query.ToList();
+    }
+
+    private void StartEdit(UnavailabilityReasonDto item)
+    {
+        _isEditing = true;
+        _editingId = item.Id;
+        _formModel = new UnavailabilityReasonFormModel
+        {
+            ReasonName = item.ReasonName,
+            IsActive = item.IsActive
+        };
+        _message = null;
+    }
+
+    private void ResetForm()
+    {
+        _isEditing = false;
+        _editingId = 0;
+        _formModel = new UnavailabilityReasonFormModel { IsActive = true };
+    }
+
+    private async Task HandleSave()
+    {
+        if (!CanEditForm) return;
+        var name = _formModel.ReasonName?.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            _message = "Reason Name is required.";
+            _isError = true;
+            return;
+        }
+
+        _isSaving = true;
+        _message = null;
+        try
+        {
+            var payload = new UnavailabilityReasonDto
+            {
+                Id = _editingId,
+                ReasonName = name,
+                IsActive = _formModel.IsActive
+            };
+
+            HttpResponseMessage response = _isEditing
+                ? await Http.PutAsJsonAsync($"{ApiBase}/{_editingId}", payload)
+                : await Http.PostAsJsonAsync(ApiBase, payload);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var err = await response.Content.ReadFromJsonAsync<ApiErrorMessage>();
+                _message = err?.Message ?? "Failed to save unavailability reason.";
+                _isError = true;
+                return;
+            }
+
+            _message = _isEditing ? "Unavailability reason updated." : "Unavailability reason added.";
+            _isError = false;
+            ResetForm();
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _message = $"Save failed: {ex.Message}";
+            _isError = true;
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    private async Task ToggleStatus(UnavailabilityReasonDto item)
+    {
+        if (!CanUpdate) return;
+        _message = null;
+        try
+        {
+            var response = await Http.PatchAsync($"{ApiBase}/{item.Id}/status", null);
+            if (!response.IsSuccessStatusCode)
+            {
+                _message = "Failed to update reason status.";
+                _isError = true;
+                return;
+            }
+            _message = $"Reason '{item.ReasonName}' {(item.IsActive ? "deactivated" : "activated")}.";
+            _isError = false;
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _message = $"Status update failed: {ex.Message}";
+            _isError = true;
+        }
+    }
+
+    private void AskDelete(UnavailabilityReasonDto item)
+    {
+        if (!CanDelete) return;
+        _deleteTarget = item;
+        _showDeleteConfirm = true;
+        _message = null;
+    }
+
+    private void CancelDelete()
+    {
+        _showDeleteConfirm = false;
+        _deleteTarget = null;
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (!CanDelete || _deleteTarget is null || _isDeleting) return;
+        _isDeleting = true;
+        _message = null;
+        try
+        {
+            var response = await Http.DeleteAsync($"{ApiBase}/{_deleteTarget.Id}");
+            if (!response.IsSuccessStatusCode)
+            {
+                var err = await response.Content.ReadFromJsonAsync<ApiErrorMessage>();
+                _message = err?.Message ?? "Failed to delete unavailability reason.";
+                _isError = true;
+                CancelDelete();
+                return;
+            }
+
+            _message = $"Reason '{_deleteTarget.ReasonName}' deleted.";
+            _isError = false;
+            CancelDelete();
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _message = $"Delete failed: {ex.Message}";
+            _isError = true;
+            CancelDelete();
+        }
+        finally
+        {
+            _isDeleting = false;
+        }
+    }
+
+    private static List<ExportColumn<UnavailabilityReasonDto>> GetExportColumns() => new()
+    {
+        new() { Header = "Reason Name", ValueSelector = x => x.ReasonName },
+        new() { Header = "Status", ValueSelector = x => x.IsActive ? "Active" : "Inactive" },
+        new() { Header = "Created At", ValueSelector = x => x.CreatedAt.ToLocalTime().ToString("dd MMM yyyy") }
+    };
+
+    public sealed class UnavailabilityReasonDto
+    {
+        public int Id { get; set; }
+        public string ReasonName { get; set; } = "";
+        public bool IsActive { get; set; } = true;
+        public DateTime CreatedAt { get; set; }
+    }
+
+    public sealed class UnavailabilityReasonFormModel
+    {
+        public string ReasonName { get; set; } = "";
+        public bool IsActive { get; set; } = true;
+    }
+
+    private sealed class ApiErrorMessage
+    {
+        public string? Message { get; set; }
+    }
+}

@@ -61,6 +61,13 @@
                 </PubOverview>
 
                 @if (d.Dispatches.Count > 0) { <PubSummary S="d.Summary" Title="Final Quantity Summary" /> }
+                else if (d.Status == PublicityStatus.NoDispatchRequired)
+                {
+                    <div class="pub-banner pub-banner--green">
+                        <span class="pub-banner__icon"><i class="bi bi-patch-check-fill"></i></span>
+                        <div><h3>No Dispatch Required</h3><p>No dispatch required because the approved quantity is zero.</p></div>
+                    </div>
+                }
 
                 @if (Review && d.Stage <= PublicityStage.Dispatch)
                 {
@@ -145,7 +152,11 @@
                 <h2 class="pub-h2">Tracking &amp; Delivery <small>(View Only)</small></h2>
                 <p class="pub-muted">Track the dispatch details, courier / transport information and delivery status</p>
 
-                @if (d.Dispatches.Count == 0 && d.OutgoingTransfers.Count == 0)
+                @if (d.Dispatches.Count == 0 && d.OutgoingTransfers.Count == 0 && d.Status == PublicityStatus.NoDispatchRequired)
+                {
+                    <EmptyState Icon="bi-patch-check" Title="No Dispatch Required" Message="No dispatch required because the approved quantity is zero." />
+                }
+                else if (d.Dispatches.Count == 0 && d.OutgoingTransfers.Count == 0)
                 {
                     <EmptyState Icon="bi-truck" Title="Not dispatched yet" Message="Dispatch details appear here once the material is dispatched.">
                         @if (d.CanDispatch) { <a class="pub-btn pub-btn--primary" href="@($"/PublicityReview/{d.Id}/dispatch")">Create Dispatch</a> }
@@ -217,10 +228,26 @@
                             ? "The material has been received and excess stock verified. It is now retained and available for future transfers."
                             : "The material has been successfully received and acknowledged. No shortage or damage was reported.";
                     }
-                    else if (isExcessPending)
+                    var openReplacements = d.Dispatches.Where(x => x.Kind != PublicityDispatchKind.Original && (x.Ack is null || x.Ack.IsDraft)).ToList();
+                    var hasActiveTransfer = openReplacements.Any(x => x.Kind == PublicityDispatchKind.Transfer);
+                    var hasActiveReInit = openReplacements.Any(x => x.Kind == PublicityDispatchKind.ReInitiation);
+                    var unallocatedQty = Math.Max(0, d.Summary.Outstanding - openReplacements.Sum(x => x.Quantity));
+                    if (isExcessPending)
                     {
                         (icon, heading, tone) = ("bi-shield-check", "Excess Verification Pending", "amber");
                         message = "Shortage and damaged material fulfilled. Reported excess stock is awaiting verification by ADMIN-MD-CS.";
+                    }
+                    else if (hasActiveTransfer && hasActiveReInit)
+                    {
+                        (icon, heading, tone) = ("bi-arrow-left-right", "Resolution In Progress", "blue");
+                        message = unallocatedQty > 0
+                            ? $"Inter-HQ transfer and vendor re-dispatch are in progress ({unallocatedQty} Nos still unallocated)."
+                            : "Inter-HQ transfer and vendor re-dispatch are both in progress and awaiting receipt.";
+                    }
+                    else if (d.Summary.Outstanding > 0 && unallocatedQty == 0 && openReplacements.Count > 0 && openReplacements.All(x => x.Status >= PublicityDispatchStatus.Dispatched))
+                    {
+                        (icon, heading, tone) = ("bi-hourglass-split", "Awaiting Receipt", "blue");
+                        message = "All required replacement quantities have been dispatched and are awaiting receipt acknowledgement.";
                     }
                     else if (isPartial)
                     {
@@ -266,7 +293,7 @@
                         {
                             <a class="pub-btn pub-btn--primary" href="@($"/PublicityReview/{d.Id}/resolve-exception")">Verify Excess Stock <i class="bi bi-arrow-right"></i></a>
                         }
-                        else if (isPartial && d.CanResolve)
+                        else if (unallocatedQty > 0 && d.CanResolve)
                         {
                             <a class="pub-btn pub-btn--primary" href="@($"/PublicityReview/{d.Id}/resolve-exception")">Resolve Outstanding Items <i class="bi bi-arrow-right"></i></a>
                         }
@@ -891,8 +918,12 @@
     private bool IsPartialTab => _d is not null && _d.Summary.Outstanding > 0 && _d.Dispatches.Any(x => x.Kind != PublicityDispatchKind.Original && x.Ack is { IsDraft: false });
     private bool IsResolvedTab => _d is not null && (_d.Summary.ExceptionStatus == "Resolved" || _d.Status is PublicityStatus.ExceptionResolved or PublicityStatus.Completed)
         && (_d.ExceptionRaisedAt != null || _d.Summary.ExcessVerified || _d.Dispatches.Any(x => x.Ack?.ExceptionType != "None"));
-    private int AckShortage => _ackTarget is null ? 0 : IsMultiItemAck ? _ackTarget.Items.Sum(i => i.ShortageQty) : Math.Max(0, _ackTarget.Quantity - _ack.ReceivedQty);
-    private int AckExcess => _ackTarget is null ? 0 : IsMultiItemAck ? _ackTarget.Items.Sum(i => i.ExcessQty) : Math.Max(0, _ack.ReceivedQty - _ackTarget.Quantity);
+    // 2026-11-27 fix: Exception Summary totals must be usable-based (net of damaged stock) - a damaged
+    // unit was received but is not transferable, so it must not inflate "Excess" nor mask a real
+    // "Shortage". Per-row ShortageQty/ExcessQty (gross) are preserved unchanged for the itemized/audit
+    // table displays elsewhere on this page.
+    private int AckShortage => _ackTarget is null ? 0 : IsMultiItemAck ? _ackTarget.Items.Sum(i => i.UsableShortageQty) : Math.Max(0, _ackTarget.Quantity - (_ack.ReceivedQty - _ack.DamagedQty));
+    private int AckExcess => _ackTarget is null ? 0 : IsMultiItemAck ? _ackTarget.Items.Sum(i => i.UsableExcessQty) : Math.Max(0, (_ack.ReceivedQty - _ack.DamagedQty) - _ackTarget.Quantity);
     private int AckDamaged => IsMultiItemAck ? _ackTarget!.Items.Sum(i => i.DamagedQty) : (_ack.IsDamaged ? _ack.DamagedQty : 0);
     private string AckType => string.Join(" + ", new[] { AckShortage > 0 ? "Shortage" : null, AckExcess > 0 ? "Excess" : null, AckDamaged > 0 ? "Damage" : null }.Where(x => x != null));
 

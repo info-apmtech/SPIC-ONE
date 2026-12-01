@@ -359,6 +359,10 @@
         if (Review && Api.MyStage is { } mine && r.Stage > mine && r.Stage <= PublicityStage.DgmMdCsReview
             && r.Status is PublicityStatus.PendingApproval or PublicityStatus.PendingFinalApproval)
             return ($"With {PubText.StageShort(r.Stage).Replace(" Approval", "")}", "blue");
+        if (r.StatusNote is "Resolution In Progress" or "Awaiting Receipt")
+            return (r.StatusNote, "blue");
+        if (r.StatusNote == "Partially Resolved")
+            return ("Partially Resolved", "amber");
         if (r.Status == PublicityStatus.ExceptionRaised && !string.IsNullOrWhiteSpace(r.ExceptionType))
             return (PubText.ExceptionStatus(r.ExceptionType), "red");
         return (PubText.Status(r.Status), PubText.StatusTone(r.Status));

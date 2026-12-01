@@ -1,0 +1,251 @@
+﻿@page "/PlantDetectionDetailed"
+@using System.Net.Http.Headers
+@using System.Net.Http.Json
+@using Microsoft.AspNetCore.Components.Forms
+@using SPIC.Core.DTOs
+@inject HttpClient Http
+
+<PageTitle>SPIC Advanced Agriculture Analysis</PageTitle>
+
+<div class="container py-4" style="max-width:950px">
+    <h3 class="text-success">Advanced Agricultural Image Analysis</h3>
+    <p class="text-muted">Preliminary image analysis using available trained models. Specialist measurements require compatible models.</p>
+
+    <label class="form-label" for="analysisMode">Analysis type</label>
+    <select id="analysisMode" @bind="_mode" class="form-select mb-2">
+        <option value="auto">General / Auto</option>
+        <option value="leaf">Plant leaf disease</option>
+        <option value="canopy">Canopy / overhead RGB</option>
+        <option value="fruit">Fruit ripeness and yield</option>
+        <option value="seed">Grain and seed inspection</option>
+        <option value="satellite">Satellite / field monitoring</option>
+    </select>
+
+    <label class="form-label" for="knownCrop">Known crop (optional)</label>
+    <input id="knownCrop" class="form-control mb-2" @bind="_knownCrop" maxlength="80" placeholder="e.g. Tomato" />
+    <InputFile OnChange="SelectFile" accept="image/jpeg,image/png" class="form-control mb-3" />
+
+    @if (_mode == "satellite")
+    {
+        <p class="small text-muted">True NDVI requires aligned red/NIR reflectance bands. CSV uploads are accepted for compatibility but NDVI calculation is not yet implemented.</p>
+        <label class="form-label">Red band CSV</label>
+        <InputFile OnChange="e => _redBand = e.File" accept=".csv,text/csv" class="form-control mb-2" />
+        <label class="form-label">NIR band CSV</label>
+        <InputFile OnChange="e => _nirBand = e.File" accept=".csv,text/csv" class="form-control mb-2" />
+    }
+
+    @if (_preview is not null)
+    {
+        <img src="@_preview" alt="Selected image preview" class="img-fluid rounded mb-3" style="max-height:300px;object-fit:contain" />
+    }
+
+    <div>
+        <button type="button" class="btn btn-success" disabled="@(_file is null || _busy)" @onclick="AnalyzeAsync">
+            @(_busy ? "Analyzing..." : "Analyze Image")
+        </button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div class="alert alert-danger mt-3" role="alert">@_error</div>
+    }
+
+    @if (_result is not null)
+    {
+        <div class="card mt-3">
+            <div class="card-body">
+                <h5>Detailed analysis result</h5>
+                @if (_result.Status == "Preliminary classification")
+                {
+                    <div class="alert alert-success">Preliminary model classification available. Confirm before treatment.</div>
+                }
+                else if (_result.Status == "Identification only")
+                {
+                    <div class="alert alert-info">Identification is available, but health/disease was not assessed.</div>
+                }
+                else
+                {
+                    <div class="alert alert-warning">No reliable compatible-model result for this request. See requirements below.</div>
+                }
+                <p><strong>Status:</strong> @_result.Status</p>
+                <dl class="row">
+                    <dt class="col-sm-4">Category</dt>
+                    <dd class="col-sm-8">@_result.Category</dd>
+                    <dt class="col-sm-4">Subject / plant</dt>
+                    <dd class="col-sm-8">@_result.Subject</dd>
+                    <dt class="col-sm-4">Part</dt>
+                    <dd class="col-sm-8">@_result.PlantPart</dd>
+                    <dt class="col-sm-4">Health</dt>
+                    <dd class="col-sm-8">@_result.Health</dd>
+                    <dt class="col-sm-4">Possible disease</dt>
+                    <dd class="col-sm-8">@_result.PossibleDisease</dd>
+                    <dt class="col-sm-4">Analysis source</dt>
+                    <dd class="col-sm-8">@_result.AnalysisSource</dd>
+                </dl>
+
+                @if (_result.Metrics?.Count > 0)
+                {
+                    <h6>Measurements / model outputs</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm">
+                            <thead><tr><th>Metric</th><th>Value</th><th>Status</th><th>Method / limitation</th></tr></thead>
+                            <tbody>
+                                @foreach (var item in _result.Metrics)
+                                {
+                                    <tr><td>@item.Name</td><td>@(item.Value.HasValue ? $"{item.Value:0.##} {item.Unit}" : "Not available")</td><td>@item.Status</td><td>@item.Method</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+
+                @if (_result.Detections?.Count > 0)
+                {
+                    <h6>Detected objects (original-image pixels)</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm">
+                            <thead><tr><th>Label</th><th>Model score</th><th>[x1,y1,x2,y2]</th></tr></thead>
+                            <tbody>
+                                @foreach (var detection in _result.Detections)
+                                {
+                                    <tr>
+                                        <td>@detection.Label</td>
+                                        <td>@(detection.ConfidencePercent.HasValue ? $"{detection.ConfidencePercent:0.0}%" : "N/A")</td>
+                                        <td>@(detection.BoundingBox is null ? "N/A" : string.Join(", ", detection.BoundingBox))</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+
+                @if (_result.Observations?.Count > 0)
+                {
+                    <h6>Analysis observations / model notes</h6>
+                    <ul>@foreach (var line in _result.Observations) {
+                        <li>@line</li>
+                    }
+                </ul>
+            }
+            @if (_result.Recommendations?.Count > 0)
+            {
+                <h6>Recommendations (review before action)</h6>
+                <ul>@foreach (var line in _result.Recommendations) {
+                    <li>@line</li>
+                }
+            </ul>
+        }
+        @if (_result.MissingRequirements?.Count > 0)
+        {
+            <h6>Requirements for unavailable analyses</h6>
+            <ul>@foreach (var line in _result.MissingRequirements) {
+                <li>@line</li>
+            }
+        </ul>
+    }
+    <p class="small text-muted">@_result.MethodNote</p>
+</div>
+</div>
+    }
+</div>
+
+@code {
+    private const long MaxBytes = 4_000_000;
+    private IBrowserFile? _file;
+    private IBrowserFile? _redBand;
+    private IBrowserFile? _nirBand;
+    private string? _preview;
+    private string? _error;
+    private bool _busy;
+    private string _mode = "auto";
+    private string _knownCrop = "";
+    private DetailedAgricultureResult? _result;
+
+    private async Task SelectFile(InputFileChangeEventArgs e)
+    {
+        _file = null; _preview = null; _error = null; _result = null;
+        var file = e.File;
+        if (file.Size <= 0 || file.Size > MaxBytes || file.ContentType is not ("image/jpeg" or "image/png"))
+        {
+            _error = "Choose JPEG or PNG up to 4 MB.";
+            return;
+        }
+        try
+        {
+            await using var stream = file.OpenReadStream(MaxBytes);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            _preview = $"data:{file.ContentType};base64,{Convert.ToBase64String(ms.ToArray())}";
+            _file = file;
+        }
+        catch (Exception)
+        {
+            _error = "Could not read the image.";
+        }
+    }
+
+    private async Task AnalyzeAsync()
+    {
+        if (_file is null || _busy) return;
+        _busy = true; _error = null; _result = null;
+        try
+        {
+            await using var stream = _file.OpenReadStream(MaxBytes);
+            using var form = new MultipartFormDataContent();
+            using var content = new StreamContent(stream);
+            content.Headers.ContentType = new MediaTypeHeaderValue(_file.ContentType);
+            form.Add(content, "image", _file.Name);
+            form.Add(new StringContent(_mode), "mode");
+            if (!string.IsNullOrWhiteSpace(_knownCrop))
+                form.Add(new StringContent(_knownCrop.Trim()), "knownCrop");
+
+            if (_mode == "satellite" && _redBand is not null && _nirBand is not null)
+            {
+                if (_redBand.Size > 3_000_000 || _nirBand.Size > 3_000_000)
+                    throw new InvalidDataException("Band CSV too large.");
+                await using var redStream = _redBand.OpenReadStream(3_000_000);
+                await using var nirStream = _nirBand.OpenReadStream(3_000_000);
+                using var redCopy = new MemoryStream();
+                using var nirCopy = new MemoryStream();
+                await redStream.CopyToAsync(redCopy);
+                await nirStream.CopyToAsync(nirCopy);
+                form.Add(new ByteArrayContent(redCopy.ToArray()), "redBandCsv", "red.csv");
+                form.Add(new ByteArrayContent(nirCopy.ToArray()), "nirBandCsv", "nir.csv");
+            }
+
+            using var response = await Http.PostAsync("api/PlantDetection/analyze-detailed", form);
+            if (!response.IsSuccessStatusCode)
+            {
+                var errorText = await response.Content.ReadAsStringAsync();
+                string message;
+                try
+                {
+                    using var parsed = System.Text.Json.JsonDocument.Parse(errorText);
+                    message = parsed.RootElement.TryGetProperty("message", out var detail)
+                        ? detail.GetString() ?? "Analysis service unavailable."
+                        : "Analysis service unavailable.";
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    message = "Analysis service unavailable. Check API logs.";
+                }
+                _error = $"Analysis failed (HTTP {(int)response.StatusCode}). {message}";
+                return;
+            }
+            _result = await response.Content.ReadFromJsonAsync<DetailedAgricultureResult>();
+            if (_result is null) _error = "The API returned an empty result.";
+        }
+        catch (InvalidDataException ex)
+        {
+            _error = ex.Message;
+        }
+        catch (Exception)
+        {
+            _error = "Could not contact the analysis API, or the response was invalid.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
