@@ -27,6 +27,41 @@ internal static class FarmerPortalSignupTests
 		ClientIpForSignup();
 		FinalReviewFixes();
 		PhoneBox();
+		PublicityBellSkipsFarmers();
+	}
+
+	private sealed class CountingHandler : HttpMessageHandler
+	{
+		public int Calls;
+		protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+		{
+			Interlocked.Increment(ref Calls);
+			return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+			{
+				Content = new StringContent("{\"count\":0}", System.Text.Encoding.UTF8, "application/json")
+			});
+		}
+	}
+
+	/// <summary>Farmers have no Publicity: the unread-count call is refused for them by the API's farmer filter and
+	/// each refusal showed "This is not available in the farmer app." (three toasts right after sign-in).</summary>
+	private static void PublicityBellSkipsFarmers()
+	{
+		int CallsFor(SPIC.Core.Entities.AppRole role)
+		{
+			var handler = new CountingHandler();
+			var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
+			var login = TestLogin.SignedOut();
+			var api = new SPIC.MauiBlazorApp.Shared.Services.PublicityApi(http, login, new SPIC.MauiBlazorApp.Shared.Services.ToastService());
+			using var state = new SPIC.MauiBlazorApp.Shared.Services.PublicityNotificationState(api, login);
+			login.Token = TestLogin.As(role, "").Token; // sign-in: LoginState.OnChange
+			state.RefreshAsync().GetAwaiter().GetResult();
+			Thread.Sleep(200);
+			return handler.Calls;
+		}
+
+		Check.Equal("publicity bell: a signed-in farmer never asks for the unread count", 0, CallsFor(SPIC.Core.Entities.AppRole.Farmer));
+		Check.That("publicity bell: an RM still does", CallsFor(SPIC.Core.Entities.AppRole.RM) > 0);
 	}
 
 	private static void PhoneBox()
@@ -124,8 +159,10 @@ internal static class FarmerPortalSignupTests
 		var old = Shared("Pages", "FarmerPortal", "FarmerLogin.razor");
 		Check.That("login page: /farmer/login still exists for old links", old.Contains("@page \"/farmer/login\""));
 		Check.That("login page: /farmer/login only redirects to the login page in mobile mode",
-			old.Contains("SessionPersistence.FarmerLoginPath") && !old.Contains("<form"));
-		Check.Equal("login page: farmers are sent to the login page in mobile mode", "/login?mode=mobile",
+			old.Contains("SessionPersistence.FarmerMobileLoginPath") && !old.Contains("<form"));
+		Check.Equal("login page: the old farmer address opens the mobile view", "/login?mode=mobile",
+			SPIC.MauiBlazorApp.Shared.Services.SessionPersistence.FarmerMobileLoginPath);
+		Check.Equal("login page: a farmer signs out to the normal login form (owner, 2026-12-01)", "/login",
 			SPIC.MauiBlazorApp.Shared.Services.SessionPersistence.FarmerLoginPath);
 
 		var card = Shared("Pages", "LoginCard.razor");
