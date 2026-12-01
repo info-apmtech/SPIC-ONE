@@ -2000,6 +2000,888 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("Crops");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.CropSoilTip", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Crop")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal?>("PhMax")
+                        .HasColumnType("numeric(4,1)");
+
+                    b.Property<decimal?>("PhMin")
+                        .HasColumnType("numeric(4,1)");
+
+                    b.Property<string>("SoilType")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<string>("SourceUrl")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(600)
+                        .HasColumnType("character varying(600)");
+
+                    b.Property<int>("WaterRegime")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Crop", "SoilType");
+
+                    b.ToTable("CropSoilTips");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Category = "Soil",
+                            IsActive = true,
+                            SoilType = "Black Cotton Soil",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "Black soil lets water in slowly. Plough deep with a mould board or disc plough in summer so water soaks in and drains better.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Category = "Soil",
+                            IsActive = true,
+                            SoilType = "Black Cotton Soil",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "Add FYM, composted coir pith or pressmud at 25 t/ha (about 10 t/acre) every year to improve drainage and soil structure.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 3,
+                            Category = "Water",
+                            IsActive = true,
+                            SoilType = "Black Cotton Soil",
+                            SortOrder = 3,
+                            Source = "TNAU Agritech: Irrigation management, Rice",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_cereals_rice.html",
+                            Text = "Do not let water stand in the field. Where it collects after rain or irrigation, cut open drains (TNAU: about 60 cm deep and 45 cm wide for waterlogged fields).",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 4,
+                            Category = "Soil",
+                            IsActive = true,
+                            SoilType = "Clay Loam",
+                            SortOrder = 4,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "Heavy clay soil: plough deep with a mould board or disc plough in summer to help water soak in and drain.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 5,
+                            Category = "Water",
+                            IsActive = true,
+                            SoilType = "Clay Loam",
+                            SortOrder = 5,
+                            Source = "TNAU Agritech: Irrigation management, Rice",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_cereals_rice.html",
+                            Text = "Do not let water stand in the field. Where it collects, cut open drains (TNAU: about 60 cm deep and 45 cm wide for waterlogged fields).",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 6,
+                            Category = "Soil",
+                            IsActive = true,
+                            SoilType = "Red Soil",
+                            SortOrder = 6,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "Red soil loses water fast. Add tank silt or black soil at 25 t/ha (about 10 t/acre) a year, together with FYM, composted coir pith or pressmud at 25 t/ha.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 7,
+                            Category = "Soil",
+                            IsActive = true,
+                            SoilType = "Red Soil",
+                            SortOrder = 7,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "If a hard layer below 15 cm stops the roots, chisel plough at 0.5 m spacing in both directions once in three years and add FYM or composted coir pith at 12.5 t/ha (about 5 t/acre).",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 8,
+                            Category = "Soil",
+                            IsActive = true,
+                            PhMax = 6.5m,
+                            SoilType = "Red Soil",
+                            SortOrder = 8,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "If the surface forms a hard crust after rain, break it by harrowing; lime or gypsum at 2 t/ha with FYM at 12.5 t/ha prevents it.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 9,
+                            Category = "Soil",
+                            IsActive = true,
+                            SoilType = "Sandy / Sandy Loam",
+                            SortOrder = 9,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "Sandy soil loses water and fertilizer fast. Roll it with a 400 kg stone roller (or an oil drum filled with stones) 8 times at the right moisture, once in three years.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 10,
+                            Category = "Soil",
+                            IsActive = true,
+                            SoilType = "Sandy / Sandy Loam",
+                            SortOrder = 10,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "Coastal sandy soil: add tank silt to make it more productive.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 11,
+                            Category = "Soil",
+                            IsActive = true,
+                            PhMax = 6.5m,
+                            SoilType = "Laterite Soil",
+                            SortOrder = 11,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "Laterite soils (for example in Pudukkottai and Kanyakumari) are often acidic. Below pH 6, apply lime as per the lime requirement test of your soil.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 12,
+                            Category = "Soil",
+                            IsActive = true,
+                            PhMax = 6.5m,
+                            SoilType = "Laterite Soil",
+                            SortOrder = 12,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "Where iron or aluminium toxicity shows up (common in these soils when flooded), lime as per the lime requirement and organic manure reduce it.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 13,
+                            Category = "Soil",
+                            IsActive = true,
+                            SoilType = "Coastal Saline",
+                            SortOrder = 13,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "Saline soil (EC above 4 dS/m on the soil report): make field and main drains 60 cm deep and 45 cm wide and wash the salts out with water.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 14,
+                            Category = "Soil",
+                            IsActive = true,
+                            SoilType = "Coastal Saline",
+                            SortOrder = 14,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "Apply FYM at 5 t/ha (about 2 t/acre) 10-15 days before transplanting or sowing to ease the salt problem.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 15,
+                            Category = "Soil",
+                            Crop = "Cotton",
+                            IsActive = true,
+                            SortOrder = 15,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html",
+                            Text = "Spread 12.5 t/ha (about 5 t/acre) of FYM or compost, or 2.5 t/ha of vermicompost, on the field before ploughing.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 16,
+                            Category = "Nutrient",
+                            Crop = "Cotton",
+                            IsActive = true,
+                            SortOrder = 16,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html",
+                            Text = "Zinc-deficient soil: zinc sulphate 50 kg/ha (about 20 kg/acre) as basal, or a 0.5 % zinc sulphate spray three times at 45, 60 and 75 days.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 17,
+                            Category = "Nutrient",
+                            Crop = "Cotton",
+                            IsActive = true,
+                            SortOrder = 17,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html",
+                            Text = "Where leaves turn red or magnesium is short: magnesium sulphate 20 kg/ha (about 8 kg/acre) as basal; a 2 % magnesium sulphate + 1 % urea spray at boll formation if needed.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 18,
+                            Category = "Nutrient",
+                            Crop = "Cotton",
+                            IsActive = true,
+                            SortOrder = 18,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html",
+                            Text = "Seed treatment and seed-line application of Azospirillum and Phosphobacteria (or Azophos) saves about 25 % of the nitrogen.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 19,
+                            Category = "Water",
+                            Crop = "Cotton",
+                            IsActive = true,
+                            SortOrder = 19,
+                            Source = "TNAU Agritech: Irrigation management, Cotton",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_cotton.html",
+                            Text = "Irrigate right after sowing and give a life irrigation on the 5th day. The flowering phase (about 45-100 days) needs plenty of water; give less water at maturity and stop after about 150 days.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 20,
+                            Category = "Water",
+                            Crop = "Cotton",
+                            IsActive = true,
+                            SoilType = "Black Cotton Soil",
+                            SortOrder = 20,
+                            Source = "TNAU Agritech: Irrigation management, Cotton",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_cotton.html",
+                            Text = "Heavy (black) soil schedule: about the 20th and 40th day, then in flowering about the 55th, 70th, 85th and 100th day.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 21,
+                            Category = "Water",
+                            Crop = "Cotton",
+                            IsActive = true,
+                            SoilType = "Clay Loam",
+                            SortOrder = 21,
+                            Source = "TNAU Agritech: Irrigation management, Cotton",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_cotton.html",
+                            Text = "Heavy soil schedule: about the 20th and 40th day, then in flowering about the 55th, 70th, 85th and 100th day.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 22,
+                            Category = "Water",
+                            Crop = "Cotton",
+                            IsActive = true,
+                            SoilType = "Sandy / Sandy Loam",
+                            SortOrder = 22,
+                            Source = "TNAU Agritech: Irrigation management, Cotton",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_cotton.html",
+                            Text = "Light soil schedule: about the 20th and 35th day, then in flowering about the 48th, 60th, 72nd and 84th day.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 23,
+                            Category = "Water",
+                            Crop = "Cotton",
+                            IsActive = true,
+                            SoilType = "Red Soil",
+                            SortOrder = 23,
+                            Source = "TNAU Agritech: Irrigation management, Cotton",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_cotton.html",
+                            Text = "Light soil schedule: about the 20th and 35th day, then in flowering about the 48th, 60th, 72nd and 84th day.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 24,
+                            Category = "Water",
+                            Crop = "Cotton",
+                            IsActive = true,
+                            SoilType = "Black Cotton Soil",
+                            SortOrder = 24,
+                            Source = "TNAU Agritech: Irrigation management, Cotton",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_cotton.html",
+                            Text = "Skip-furrow or alternate-furrow irrigation suits heavy soils and saves water (skip furrow saves about half).",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 25,
+                            Category = "Water",
+                            Crop = "Cotton",
+                            IsActive = true,
+                            SoilType = "Clay Loam",
+                            SortOrder = 25,
+                            Source = "TNAU Agritech: Irrigation management, Cotton",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_cotton.html",
+                            Text = "Skip-furrow or alternate-furrow irrigation suits clay and loam soils and saves water (skip furrow saves about half).",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 26,
+                            Category = "Nutrient",
+                            Crop = "Paddy",
+                            IsActive = true,
+                            SortOrder = 26,
+                            Source = "TNAU Agritech: Rice main field, application of inorganic fertilizers (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html",
+                            Text = "Zinc sulphate 25 kg/ha (about 10 kg/acre) mixed with 50 kg of dry sand just before transplanting; 12.5 kg/ha is enough when green manure (6.25 t/ha) or enriched FYM is applied.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 27,
+                            Category = "Nutrient",
+                            Crop = "Paddy",
+                            IsActive = true,
+                            SortOrder = 27,
+                            Source = "TNAU Agritech: Rice main field, application of inorganic fertilizers (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html",
+                            Text = "Gypsum 500 kg/ha (about 200 kg/acre) at the last ploughing gives calcium and sulphur.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 28,
+                            Category = "Nutrient",
+                            Crop = "Paddy",
+                            IsActive = true,
+                            SoilType = "Coastal Saline",
+                            SortOrder = 28,
+                            Source = "TNAU Agritech: Rice main field, application of inorganic fertilizers (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html",
+                            Text = "Saline or sodic soil: zinc sulphate 37.5 kg/ha (about 15 kg/acre).",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 29,
+                            Category = "Water",
+                            Crop = "Paddy",
+                            IsActive = true,
+                            SortOrder = 29,
+                            Source = "TNAU Agritech: Irrigation management, Rice",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_cereals_rice.html",
+                            Text = "Keep 2 cm of water for 7 days after transplanting. Then irrigate when the ponded water has just gone (clay soil) or one day later (loamy soil) in summer; in winter 1-2 days (clay) or 3 days (loamy) after it has gone.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 30,
+                            Category = "Water",
+                            Crop = "Paddy",
+                            IsActive = true,
+                            SortOrder = 30,
+                            Source = "TNAU Agritech: Irrigation management, Rice",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_cereals_rice.html",
+                            Text = "Panicle initiation, booting, heading and flowering are critical: do not delay irrigation then. Stop irrigating about 15 days before harvest.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 31,
+                            Category = "Soil",
+                            Crop = "Maize",
+                            IsActive = true,
+                            SortOrder = 31,
+                            Source = "TNAU Agritech: Nutrient management, Maize (updated 29.05.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_maize.html",
+                            Text = "Spread 12.5 t/ha (about 5 t/acre) of FYM, compost or composted coir pith with Azospirillum and Phosphobacteria (2 kg/ha each) or Azophos (4 kg/ha) before ploughing.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 32,
+                            Category = "Nutrient",
+                            Crop = "Maize",
+                            IsActive = true,
+                            SortOrder = 32,
+                            Source = "TNAU Agritech: Nutrient management, Maize (updated 29.05.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_maize.html",
+                            Text = "Zinc-deficient soil: zinc sulphate 37.5 kg/ha (about 15 kg/acre), or the micronutrient mixture of the Department of Agriculture 12.5 kg/ha mixed with sand.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 33,
+                            Category = "Water",
+                            Crop = "Maize",
+                            IsActive = true,
+                            SortOrder = 33,
+                            Source = "TNAU Agritech: Irrigation management, Maize",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_maize.html",
+                            Text = "45-65 days after sowing (flowering) is the most critical time for water: the yield drops a lot if the crop is short of water then.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 34,
+                            Category = "Water",
+                            Crop = "Maize",
+                            IsActive = true,
+                            SoilType = "Black Cotton Soil",
+                            SortOrder = 34,
+                            Source = "TNAU Agritech: Irrigation management, Maize",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_maize.html",
+                            Text = "Heavy soil schedule: after sowing, life irrigations on the 4th and 12th day, then about the 25th, 36th, 48th, 60th, 72nd and 85th day.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 35,
+                            Category = "Water",
+                            Crop = "Maize",
+                            IsActive = true,
+                            SoilType = "Clay Loam",
+                            SortOrder = 35,
+                            Source = "TNAU Agritech: Irrigation management, Maize",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_maize.html",
+                            Text = "Heavy soil schedule: after sowing, life irrigations on the 4th and 12th day, then about the 25th, 36th, 48th, 60th, 72nd and 85th day.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 36,
+                            Category = "Water",
+                            Crop = "Maize",
+                            IsActive = true,
+                            SoilType = "Sandy / Sandy Loam",
+                            SortOrder = 36,
+                            Source = "TNAU Agritech: Irrigation management, Maize",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_maize.html",
+                            Text = "Light soil schedule: after sowing, life irrigations on the 4th and 12th day, then about the 22nd, 32nd, 40th, 50th, 60th, 72nd, 85th and 95th day.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 37,
+                            Category = "Water",
+                            Crop = "Maize",
+                            IsActive = true,
+                            SoilType = "Red Soil",
+                            SortOrder = 37,
+                            Source = "TNAU Agritech: Irrigation management, Maize",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_maize.html",
+                            Text = "Light soil schedule: after sowing, life irrigations on the 4th and 12th day, then about the 22nd, 32nd, 40th, 50th, 60th, 72nd, 85th and 95th day.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 38,
+                            Category = "Nutrient",
+                            Crop = "Groundnut",
+                            IsActive = true,
+                            SortOrder = 38,
+                            Source = "TNAU Agritech: Groundnut, rainfed (crop production advisory)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html",
+                            Text = "Gypsum 400 kg/ha (about 160 kg/acre) beside the plants between the 40th and 70th day (depending on soil moisture), hoed in and earthed up: better pod filling. Do not use gypsum on calcareous soil.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 39,
+                            Category = "Nutrient",
+                            Crop = "Groundnut",
+                            IsActive = true,
+                            SortOrder = 39,
+                            Source = "TNAU Agritech: Groundnut, rainfed (crop production advisory)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html",
+                            Text = "Zinc sulphate 25 kg/ha (about 10 kg/acre) as basal when soil zinc is below 1.3 ppm.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 40,
+                            Category = "Nutrient",
+                            Crop = "Groundnut",
+                            IsActive = true,
+                            SortOrder = 40,
+                            Source = "TNAU Agritech: Groundnut, rainfed (crop production advisory)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html",
+                            Text = "Micronutrient mixture of the Department of Agriculture 12.5 kg/ha, mixed with sand to 50 kg and spread on the surface right after sowing. Do not mix it into the soil.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 41,
+                            Category = "Soil",
+                            Crop = "Groundnut",
+                            IsActive = true,
+                            PhMax = 6.5m,
+                            SortOrder = 41,
+                            Source = "TNAU Agritech: Groundnut, rainfed (crop production advisory)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html",
+                            Text = "If the surface crusts, lime at 2 t/ha with FYM or composted coir pith at 12.5 t/ha helps the seedlings come up.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 42,
+                            Category = "Soil",
+                            Crop = "Black gram",
+                            IsActive = true,
+                            PhMax = 6.0m,
+                            SortOrder = 42,
+                            Source = "TNAU Agritech: Nutrient management, Blackgram (2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_blackgram.html",
+                            Text = "Lime is recommended for pulses when the soil pH is below 6.0.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 43,
+                            Category = "Nutrient",
+                            Crop = "Black gram",
+                            IsActive = true,
+                            SortOrder = 43,
+                            Source = "TNAU Agritech: Nutrient management, Blackgram (2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_blackgram.html",
+                            Text = "Irrigated crop: zinc sulphate 25 kg/ha (about 10 kg/acre).",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 44,
+                            Category = "Nutrient",
+                            Crop = "Black gram",
+                            IsActive = true,
+                            SortOrder = 44,
+                            Source = "TNAU Agritech: Nutrient management, Blackgram (2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_blackgram.html",
+                            Text = "Spray 1 % urea on the 30th and 45th day after sowing for a better yield; a 2 % DAP spray at flowering and 15 days later also helps.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 45,
+                            Category = "Water",
+                            Crop = "Black gram",
+                            IsActive = true,
+                            SortOrder = 45,
+                            Source = "TNAU Agritech: Irrigation management, Blackgram / Greengram",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_blackgram.html",
+                            Text = "Irrigate right after sowing, a life irrigation on the 3rd day, then every 7-10 days. Flowering and pod formation must not lack water; never let water stand.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 46,
+                            Category = "Soil",
+                            Crop = "Green gram",
+                            IsActive = true,
+                            PhMax = 6.0m,
+                            SortOrder = 46,
+                            Source = "TNAU Agritech: Nutrient management, Blackgram (2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_blackgram.html",
+                            Text = "Lime is recommended for pulses when the soil pH is below 6.0.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 47,
+                            Category = "Nutrient",
+                            Crop = "Green gram",
+                            IsActive = true,
+                            SortOrder = 47,
+                            Source = "TNAU Agritech: Nutrient management, Greengram (04.06.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_greengram.html",
+                            Text = "Irrigated crop: zinc sulphate 25 kg/ha (about 10 kg/acre).",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 48,
+                            Category = "Nutrient",
+                            Crop = "Green gram",
+                            IsActive = true,
+                            SortOrder = 48,
+                            Source = "TNAU Agritech: Nutrient management, Greengram (04.06.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_greengram.html",
+                            Text = "Spray 1 % urea on the 30th and 45th day after sowing for a better yield.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 49,
+                            Category = "Water",
+                            Crop = "Green gram",
+                            IsActive = true,
+                            SortOrder = 49,
+                            Source = "TNAU Agritech: Irrigation management, Blackgram / Greengram",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_blackgram.html",
+                            Text = "Irrigate right after sowing, a life irrigation on the 3rd day, then every 7-10 days. Flowering and pod formation must not lack water; never let water stand.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 50,
+                            Category = "Nutrient",
+                            Crop = "Soybean",
+                            IsActive = true,
+                            SortOrder = 50,
+                            Source = "TNAU Agritech: Nutrient management, Soybean",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_soybean.html",
+                            Text = "Irrigated crop: zinc sulphate 25 kg/ha (about 10 kg/acre).",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 51,
+                            Category = "Water",
+                            Crop = "Soybean",
+                            IsActive = true,
+                            SortOrder = 51,
+                            Source = "TNAU Agritech: Irrigation management, Soybean",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_soybean.html",
+                            Text = "Irrigate after sowing, a life irrigation on the 3rd day, then every 7-10 days in summer or 10-15 days in winter. Soybean is harmed by standing water; keep it free of water stress from flowering to maturity.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 52,
+                            Category = "Soil",
+                            Crop = "Wheat",
+                            IsActive = true,
+                            SortOrder = 52,
+                            Source = "TNAU Agritech: Nutrient management, Wheat",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_wheat.html",
+                            Text = "Spread 12.5 t/ha (about 5 t/acre) of FYM or compost on the field before ploughing.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 53,
+                            Category = "Water",
+                            Crop = "Wheat",
+                            IsActive = true,
+                            SortOrder = 53,
+                            Source = "TNAU Agritech: Critical stages for irrigation",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_irrigationmgt_criticalstage.html",
+                            Text = "Crown root initiation (about 15-20 days) is the most critical stage for water; tillering, jointing, booting, flowering, milk and dough stages also need water.",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 54,
+                            Category = "Soil",
+                            Crop = "Chilli",
+                            IsActive = true,
+                            SortOrder = 54,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for vegetable crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20VEGETABLES.pdf",
+                            Text = "Apply FYM at 25 t/ha (about 10 t/acre) before planting.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 55,
+                            Category = "Nutrient",
+                            Crop = "Chilli",
+                            IsActive = true,
+                            SortOrder = 55,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for vegetable crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20VEGETABLES.pdf",
+                            Text = "Giving the potash as potassium sulphate improves the quality of the pods.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 56,
+                            Category = "Soil",
+                            Crop = "Tomato",
+                            IsActive = true,
+                            SortOrder = 56,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for vegetable crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20VEGETABLES.pdf",
+                            Text = "Apply FYM at 25 t/ha (about 10 t/acre) before planting.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 57,
+                            Category = "Nutrient",
+                            Crop = "Tomato",
+                            IsActive = true,
+                            SortOrder = 57,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for vegetable crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20VEGETABLES.pdf",
+                            Text = "Basal borax 10 kg/ha (about 4 kg/acre) and zinc sulphate 50 kg/ha (about 20 kg/acre).",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 58,
+                            Category = "Soil",
+                            Crop = "Onion",
+                            IsActive = true,
+                            SortOrder = 58,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for vegetable crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20VEGETABLES.pdf",
+                            Text = "Apply FYM at 25 t/ha (about 10 t/acre) with Azospirillum and Phosphobacteria 2 kg/ha each before planting.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 59,
+                            Category = "Nutrient",
+                            Crop = "Onion",
+                            IsActive = true,
+                            SortOrder = 59,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for vegetable crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20VEGETABLES.pdf",
+                            Text = "Bellary onion: zinc sulphate 50 kg/ha (about 20 kg/acre) at the last ploughing.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 60,
+                            Category = "Soil",
+                            Crop = "Turmeric",
+                            IsActive = true,
+                            SortOrder = 60,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for spice crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20SPICES.pdf",
+                            Text = "Mix in FYM 10 t/ha (about 4 t/acre) and neem or groundnut cake 200 kg/ha at planting; apply Azospirillum and Phosphobacteria 10 kg/ha each one month after planting.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 61,
+                            Category = "Nutrient",
+                            Crop = "Turmeric",
+                            IsActive = true,
+                            SortOrder = 61,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for spice crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20SPICES.pdf",
+                            Text = "Basal ferrous sulphate 30 kg/ha and zinc sulphate 15 kg/ha. For boron, iron and zinc shortage at rhizome development, TNAU advises a micronutrient spray twice at 25-day intervals.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 62,
+                            Category = "Water",
+                            Crop = "Banana",
+                            IsActive = true,
+                            SortOrder = 62,
+                            Source = "TNAU Agritech Horticulture: Banana (application of fertilizers, spacing)",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/horti_fruits_banana.html",
+                            Text = "Irrigate right after planting and again after 4 days, then once a week (garden land) or every 10-15 days (wetland). Irrigate well after every manure application.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 63,
+                            Category = "Water",
+                            Crop = "Banana",
+                            IsActive = true,
+                            SortOrder = 63,
+                            Source = "TNAU Agritech Horticulture: Banana (application of fertilizers, spacing)",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/horti_fruits_banana.html",
+                            Text = "With drip: 5-10 litres per plant a day up to the 4th month, 10-15 litres from the 5th month to shooting, and 15 litres from shooting until 15 days before harvest.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 64,
+                            Category = "Nutrient",
+                            Crop = "Banana",
+                            IsActive = true,
+                            SortOrder = 64,
+                            Source = "TNAU Agritech Horticulture: Banana (application of fertilizers, spacing)",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/horti_fruits_banana.html",
+                            Text = "Spray zinc sulphate 0.5 %, ferrous sulphate 0.2 %, copper sulphate 0.2 % and boric acid 0.1 % at 3, 5 and 7 months after planting for yield and quality.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 65,
+                            Category = "Soil",
+                            Crop = "Coconut",
+                            IsActive = true,
+                            SortOrder = 65,
+                            Source = "TNAU Agritech Horticulture: Coconut manuring; spacing 7.5 x 7.5 m = 175 palms/ha (coconut spacing page)",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/horti_pcrops_coconut_manuring.html",
+                            Text = "Give 50 kg of FYM, compost or green manure per palm a year; sunnhemp sown in the basin (50 g per palm) and ploughed in before flowering also works.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 66,
+                            Category = "Nutrient",
+                            Crop = "Coconut",
+                            IsActive = true,
+                            SortOrder = 66,
+                            Source = "TNAU Agritech Horticulture: Coconut manuring; spacing 7.5 x 7.5 m = 175 palms/ha (coconut spacing page)",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/horti_pcrops_coconut_manuring.html",
+                            Text = "Biofertilizers: 50 g Azospirillum, 50 g Phosphobacteria (or 100 g Azophos) and 50 g VAM per palm every 6 months, mixed with compost; never mixed with chemical fertilizer.",
+                            WaterRegime = 0
+                        },
+                        new
+                        {
+                            Id = 67,
+                            Category = "Soil",
+                            IsActive = true,
+                            PhMin = 6.5m,
+                            SoilType = "Red Soil",
+                            SortOrder = 8,
+                            Source = "TNAU Agritech: Soil related constraints and their management",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_reosurcemgt_soil_soilcontraints.html",
+                            Text = "If the surface forms a hard crust after rain, break it by harrowing; gypsum at 2 t/ha with FYM at 12.5 t/ha prevents it.",
+                            WaterRegime = 0
+                        });
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.CropStage", b =>
                 {
                     b.Property<int>("Id")
@@ -2070,6 +2952,388 @@ namespace Spic.Infrastructure.Migrations
                     b.HasIndex("CropId", "Name");
 
                     b.ToTable("CropTypes");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.CropYieldNorm", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Crop")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<decimal>("HighTPerHa")
+                        .HasColumnType("numeric(8,2)");
+
+                    b.Property<string>("IrrigationClass")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("LowTPerHa")
+                        .HasColumnType("numeric(8,2)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Product")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int>("RainHighMm")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RainLowMm")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("SourceUrl")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<decimal?>("StateAverageTPerHa")
+                        .HasColumnType("numeric(8,2)");
+
+                    b.Property<decimal>("TypicalTPerHa")
+                        .HasColumnType("numeric(8,2)");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasMaxLength(4)
+                        .HasColumnType("character varying(4)");
+
+                    b.Property<int>("WaterNeedMaxMm")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("WaterNeedMinMm")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("YieldResponseFactor")
+                        .HasColumnType("numeric(4,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Crop", "IrrigationClass")
+                        .IsUnique();
+
+                    b.ToTable("CropYieldNorms");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Crop = "Paddy",
+                            HighTPerHa = 7.0m,
+                            IrrigationClass = "Irrigated",
+                            IsActive = true,
+                            LowTPerHa = 4.5m,
+                            Notes = "State average 3,500 kg/ha is milled rice; at 67 % milling out-turn about 5.2 t/ha of paddy. Ky assumed (rice is not in FAO paper 33).",
+                            Product = "paddy grain",
+                            RainHighMm = 1300,
+                            RainLowMm = 800,
+                            SortOrder = 10,
+                            Source = "TNAU rice varieties: CO 51 6,623 kg/ha, ADT 45 5,900 kg/ha; DES Statistical Hand Book of Tamil Nadu 2022-23: rice 3,500 kg/ha; FAO water need (Irrigation Water Management manual 3, table 5); Ky assumed (rice is not in FAO I&D paper 33)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/CO51.html",
+                            StateAverageTPerHa = 5.2m,
+                            TypicalTPerHa = 5.8m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 700,
+                            WaterNeedMinMm = 450,
+                            YieldResponseFactor = 1.10m
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Crop = "Paddy",
+                            HighTPerHa = 4.5m,
+                            IrrigationClass = "Rainfed",
+                            IsActive = true,
+                            LowTPerHa = 2.5m,
+                            Notes = "Semi-dry / rainfed rice of the Ramanathapuram and Sivaganga tracts. Ky assumed.",
+                            Product = "paddy grain",
+                            RainHighMm = 1300,
+                            RainLowMm = 800,
+                            SortOrder = 11,
+                            Source = "TNAU ARS Paramakudi: ANNA (R) 4 3.7 t/ha, PMK (R) 3 3.2-3.5 t/ha; FAO water need (Irrigation Water Management manual 3, table 5); Ky assumed (rice is not in FAO I&D paper 33)",
+                            SourceUrl = "https://tnau.ac.in/site/ars-paramakudi/?p=379",
+                            TypicalTPerHa = 3.6m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 700,
+                            WaterNeedMinMm = 450,
+                            YieldResponseFactor = 1.10m
+                        },
+                        new
+                        {
+                            Id = 3,
+                            Crop = "Maize",
+                            HighTPerHa = 9.0m,
+                            IrrigationClass = "Irrigated",
+                            IsActive = true,
+                            LowTPerHa = 5.5m,
+                            Notes = "Hybrids. FAO: a good commercial irrigated grain yield is 6-9 t/ha.",
+                            Product = "grain",
+                            RainHighMm = 900,
+                            RainLowMm = 500,
+                            SortOrder = 20,
+                            Source = "TNAU maize hybrid COH(M) 8: 7,500-8,000 kg/ha irrigated; DES Statistical Hand Book of Tamil Nadu 2022-23: maize 7,007 kg/ha; FAO water need (Irrigation Water Management manual 3, table 5) and Ky (FAO I&D paper 33)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_maize_Characteristics_hybrids%20COhm8.html",
+                            StateAverageTPerHa = 7.0m,
+                            TypicalTPerHa = 7.5m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 800,
+                            WaterNeedMinMm = 500,
+                            YieldResponseFactor = 1.25m
+                        },
+                        new
+                        {
+                            Id = 4,
+                            Crop = "Maize",
+                            HighTPerHa = 6.0m,
+                            IrrigationClass = "Rainfed",
+                            IsActive = true,
+                            LowTPerHa = 3.5m,
+                            Product = "grain",
+                            RainHighMm = 900,
+                            RainLowMm = 500,
+                            SortOrder = 21,
+                            Source = "TNAU maize hybrid COH(M) 8: 5,000-5,500 kg/ha rainfed; FAO water need (Irrigation Water Management manual 3, table 5) and Ky (FAO I&D paper 33)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_maize_Characteristics_hybrids%20COhm8.html",
+                            TypicalTPerHa = 5.0m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 800,
+                            WaterNeedMinMm = 500,
+                            YieldResponseFactor = 1.25m
+                        },
+                        new
+                        {
+                            Id = 5,
+                            Crop = "Cotton",
+                            HighTPerHa = 2.6m,
+                            IrrigationClass = "Irrigated",
+                            IsActive = true,
+                            LowTPerHa = 1.4m,
+                            Notes = "The state average is lint (313 kg/ha in 2022-23, about 0.9 t/ha of kapas at 34 % ginning), so it is not shown.",
+                            Product = "seed cotton (kapas)",
+                            RainHighMm = 1100,
+                            RainLowMm = 600,
+                            SortOrder = 30,
+                            Source = "TNAU cotton varieties (seed cotton, irrigated): CO 14 1,768, CCH 2623 1,800, SVPR 6 2,312 kg/ha; DES Statistical Hand Book of Tamil Nadu 2022-23: cotton 313 kg lint/ha; FAO water need (Irrigation Water Management manual 3, table 5) and Ky (FAO I&D paper 33)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/CT%20CO14.html",
+                            TypicalTPerHa = 2.0m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 1300,
+                            WaterNeedMinMm = 700,
+                            YieldResponseFactor = 0.85m
+                        },
+                        new
+                        {
+                            Id = 6,
+                            Crop = "Cotton",
+                            HighTPerHa = 1.8m,
+                            IrrigationClass = "Rainfed",
+                            IsActive = true,
+                            LowTPerHa = 0.7m,
+                            Product = "seed cotton (kapas)",
+                            RainHighMm = 1100,
+                            RainLowMm = 600,
+                            SortOrder = 31,
+                            Source = "TNAU cotton: Sumangala 1,200 kg/ha seed cotton in rainfed tracts; FAO water need (Irrigation Water Management manual 3, table 5) and Ky (FAO I&D paper 33)",
+                            SourceUrl = "https://agritech.tnau.ac.in/CropProduction/Fibre%20crops/fibrecrops_cotton.html",
+                            TypicalTPerHa = 1.2m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 1300,
+                            WaterNeedMinMm = 700,
+                            YieldResponseFactor = 0.85m
+                        },
+                        new
+                        {
+                            Id = 7,
+                            Crop = "Groundnut",
+                            HighTPerHa = 3.2m,
+                            IrrigationClass = "Irrigated",
+                            IsActive = true,
+                            LowTPerHa = 1.8m,
+                            Product = "dry pods",
+                            RainHighMm = 800,
+                            RainLowMm = 500,
+                            SortOrder = 40,
+                            Source = "TNAU groundnut varieties (pods, irrigated): VRI 8 2,700 kg/ha, TMV 14 2,360 kg/ha; DES Statistical Hand Book of Tamil Nadu 2022-23: groundnut 2,598 kg/ha pods; FAO water need (Irrigation Water Management manual 3, table 5) and Ky (FAO I&D paper 33)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/grounnut%20VRI%208.html",
+                            StateAverageTPerHa = 2.6m,
+                            TypicalTPerHa = 2.6m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 700,
+                            WaterNeedMinMm = 500,
+                            YieldResponseFactor = 0.70m
+                        },
+                        new
+                        {
+                            Id = 8,
+                            Crop = "Groundnut",
+                            HighTPerHa = 2.6m,
+                            IrrigationClass = "Rainfed",
+                            IsActive = true,
+                            LowTPerHa = 1.2m,
+                            Product = "dry pods",
+                            RainHighMm = 800,
+                            RainLowMm = 500,
+                            SortOrder = 41,
+                            Source = "TNAU groundnut varieties (pods, rainfed): VRI 8 2,130 kg/ha, TMV 14 2,222 kg/ha; FAO water need (Irrigation Water Management manual 3, table 5) and Ky (FAO I&D paper 33)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/grounnut%20VRI%208.html",
+                            TypicalTPerHa = 2.0m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 700,
+                            WaterNeedMinMm = 500,
+                            YieldResponseFactor = 0.70m
+                        },
+                        new
+                        {
+                            Id = 9,
+                            Crop = "Sugarcane",
+                            HighTPerHa = 140m,
+                            IrrigationClass = "Irrigated",
+                            IsActive = true,
+                            LowTPerHa = 85m,
+                            Notes = "Irrigated only (no rainfed row): the water need is far above the rainfall.",
+                            Product = "cane",
+                            RainHighMm = 1400,
+                            RainLowMm = 800,
+                            SortOrder = 50,
+                            Source = "TNAU promising sugarcane varieties: Co 86032 110 t/ha, CoC 24 133 t/ha; DES Statistical Hand Book of Tamil Nadu 2022-23: sugarcane 111 t/ha; FAO water need (Irrigation Water Management manual 3, table 5) and Ky (FAO I&D paper 33)",
+                            SourceUrl = "https://agritech.tnau.ac.in/crop_improvement/crop_imprv_prom_varieties_sugarcrops.html",
+                            StateAverageTPerHa = 111m,
+                            TypicalTPerHa = 115m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 2500,
+                            WaterNeedMinMm = 1500,
+                            YieldResponseFactor = 1.20m
+                        },
+                        new
+                        {
+                            Id = 10,
+                            Crop = "Banana",
+                            HighTPerHa = 70m,
+                            IrrigationClass = "Irrigated",
+                            IsActive = true,
+                            LowTPerHa = 35m,
+                            Notes = "Irrigated only (no rainfed row). Ky: FAO gives 1.2-1.35.",
+                            Product = "fruit bunches",
+                            RainHighMm = 1400,
+                            RainLowMm = 800,
+                            SortOrder = 60,
+                            Source = "ICAR-NRCB: Robusta 47.2 t/ha conventional planting, 65.9 t/ha paired rows; TNAU Grand Naine about 30 kg per plant; DES Statistical Hand Book of Tamil Nadu 2022-23 table 4.20: banana 39.4 t/ha; FAO water need (Irrigation Water Management manual 3, table 5) and Ky (FAO I&D paper 33)",
+                            SourceUrl = "https://nrcb.icar.gov.in/oldwebsite/crop-production.php",
+                            StateAverageTPerHa = 39.4m,
+                            TypicalTPerHa = 50m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 2200,
+                            WaterNeedMinMm = 1200,
+                            YieldResponseFactor = 1.30m
+                        },
+                        new
+                        {
+                            Id = 11,
+                            Crop = "Black gram",
+                            HighTPerHa = 1.1m,
+                            IrrigationClass = "Irrigated",
+                            IsActive = true,
+                            LowTPerHa = 0.6m,
+                            Notes = "Water need and Ky of FAO's bean (pulses).",
+                            Product = "grain",
+                            RainHighMm = 700,
+                            RainLowMm = 450,
+                            SortOrder = 70,
+                            Source = "TNAU Pulses Research Station Vamban: VBN 10 900 kg/ha irrigated, VBN 8 900 kg/ha; FAO water need and Ky of FAO's bean as a pulses proxy (Irrigation Water Management manual 3, table 5; FAO I&D paper 33)",
+                            SourceUrl = "https://tnau.ac.in/site/prs-vamban/?p=379",
+                            TypicalTPerHa = 0.9m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 500,
+                            WaterNeedMinMm = 300,
+                            YieldResponseFactor = 1.15m
+                        },
+                        new
+                        {
+                            Id = 12,
+                            Crop = "Black gram",
+                            HighTPerHa = 0.9m,
+                            IrrigationClass = "Rainfed",
+                            IsActive = true,
+                            LowTPerHa = 0.45m,
+                            Notes = "Water need and Ky of FAO's bean (pulses).",
+                            Product = "grain",
+                            RainHighMm = 700,
+                            RainLowMm = 450,
+                            SortOrder = 71,
+                            Source = "TNAU Pulses Research Station Vamban: VBN 10 750 kg/ha rainfed; DES Statistical Hand Book of Tamil Nadu 2022-23: black gram 675 kg/ha; FAO water need and Ky of FAO's bean as a pulses proxy (Irrigation Water Management manual 3, table 5; FAO I&D paper 33)",
+                            SourceUrl = "https://tnau.ac.in/site/prs-vamban/?p=379",
+                            StateAverageTPerHa = 0.68m,
+                            TypicalTPerHa = 0.75m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 500,
+                            WaterNeedMinMm = 300,
+                            YieldResponseFactor = 1.15m
+                        },
+                        new
+                        {
+                            Id = 13,
+                            Crop = "Green gram",
+                            HighTPerHa = 1.25m,
+                            IrrigationClass = "Irrigated",
+                            IsActive = true,
+                            LowTPerHa = 0.7m,
+                            Notes = "Water need and Ky of FAO's bean (pulses).",
+                            Product = "grain",
+                            RainHighMm = 700,
+                            RainLowMm = 450,
+                            SortOrder = 80,
+                            Source = "TNAU green gram VBN 4: 1,251 kg/ha irrigated (EJPB 2021); TNAU green gram 850-1,000 kg/ha; FAO water need and Ky of FAO's bean as a pulses proxy (Irrigation Water Management manual 3, table 5; FAO I&D paper 33)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/CropProduction/Pulses/organic%20package%20greengram.html",
+                            TypicalTPerHa = 1.0m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 500,
+                            WaterNeedMinMm = 300,
+                            YieldResponseFactor = 1.15m
+                        },
+                        new
+                        {
+                            Id = 14,
+                            Crop = "Green gram",
+                            HighTPerHa = 1.0m,
+                            IrrigationClass = "Rainfed",
+                            IsActive = true,
+                            LowTPerHa = 0.35m,
+                            Notes = "Water need and Ky of FAO's bean (pulses). The state average (361 kg/ha) is low: most green gram is a rice-fallow or rainfed catch crop.",
+                            Product = "grain",
+                            RainHighMm = 700,
+                            RainLowMm = 450,
+                            SortOrder = 81,
+                            Source = "TNAU green gram VBN 4: 936 kg/ha rainfed (EJPB 2021); DES Statistical Hand Book of Tamil Nadu 2022-23: green gram 361 kg/ha; FAO water need and Ky of FAO's bean as a pulses proxy (Irrigation Water Management manual 3, table 5; FAO I&D paper 33)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/CropProduction/Pulses/organic%20package%20greengram.html",
+                            StateAverageTPerHa = 0.36m,
+                            TypicalTPerHa = 0.8m,
+                            Unit = "t",
+                            WaterNeedMaxMm = 500,
+                            WaterNeedMinMm = 300,
+                            YieldResponseFactor = 1.15m
+                        });
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.DealerApprovalHistory", b =>
@@ -4250,6 +5514,1768 @@ namespace Spic.Infrastructure.Migrations
                     b.HasIndex("FarmProductId");
 
                     b.ToTable("FarmProductRateRequests");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FarmerAiUsage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("FarmerUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAtUtc", "Kind");
+
+                    b.ToTable("FarmerAiUsages");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FarmerChatConversation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("FarmerUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FarmerUserId", "UpdatedAtUtc");
+
+                    b.ToTable("FarmerChatConversations");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FarmerChatMessage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("ConversationId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("FarmerUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("Language")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("SourcesJson")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("SourcesRelated")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("SuggestionsJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConversationId", "Id");
+
+                    b.HasIndex("FarmerUserId", "Role", "CreatedAtUtc");
+
+                    b.ToTable("FarmerChatMessages");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FarmerContactRequest", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("FarmerUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("PreferredTime")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("StaffNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("StaffRole")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("StaffUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Topic")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FarmerUserId", "CreatedAtUtc");
+
+                    b.HasIndex("StaffUserId", "Status", "CreatedAtUtc");
+
+                    b.ToTable("FarmerContactRequests");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FarmerOtpChallenge", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("ConsumedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("RequestIp")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAtUtc");
+
+                    b.HasIndex("Phone", "CreatedAtUtc");
+
+                    b.HasIndex("RequestIp", "CreatedAtUtc");
+
+                    b.ToTable("FarmerOtpChallenges");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FarmerProfile", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("DistrictId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("IrrigationType")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<decimal?>("LandAcres")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("PinCode")
+                        .IsRequired()
+                        .HasMaxLength(6)
+                        .HasColumnType("character varying(6)");
+
+                    b.Property<string>("PreferredLanguage")
+                        .IsRequired()
+                        .HasMaxLength(5)
+                        .HasColumnType("character varying(5)");
+
+                    b.Property<string>("PrimaryCrops")
+                        .HasMaxLength(700)
+                        .HasColumnType("character varying(700)");
+
+                    b.Property<DateTime?>("PrivacyAcceptedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("PrivacyVersion")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int>("StateId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Taluk")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("Village")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DistrictId");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("FarmerProfiles");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FertilizerCropNorm", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("Basis")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Crop")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<int?>("DurationDays")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("K2O")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<decimal>("N")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<decimal>("P2O5")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<int?>("PlantsPerHectare")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SoilType")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<string>("SourceUrl")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Spacing")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Variant")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<int>("WaterRegime")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Crop", "SortOrder");
+
+                    b.ToTable("FertilizerCropNorms");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Basis = 0,
+                            Crop = "Paddy",
+                            DurationDays = 135,
+                            IsActive = true,
+                            K2O = 50m,
+                            N = 150m,
+                            Notes = "TNAU: phosphorus all as basal; nitrogen and potash in four equal splits (basal, active tillering, panicle initiation, heading). Do not cut the tillering and panicle initiation doses. Stage days are counted from sowing.",
+                            P2O5 = 50m,
+                            SortOrder = 10,
+                            Source = "TNAU Agritech: Rice main field, application of inorganic fertilizers (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html",
+                            Variant = "Medium duration (about 135 days)",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Basis = 0,
+                            Crop = "Paddy",
+                            DurationDays = 150,
+                            IsActive = true,
+                            K2O = 50m,
+                            N = 150m,
+                            Notes = "TNAU: phosphorus all as basal; nitrogen and potash in four equal splits (basal, active tillering, panicle initiation, heading). Do not cut the tillering and panicle initiation doses. Stage days are counted from sowing.",
+                            P2O5 = 50m,
+                            SortOrder = 11,
+                            Source = "TNAU Agritech: Rice main field, application of inorganic fertilizers (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html",
+                            Variant = "Long duration (about 150 days)",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 3,
+                            Basis = 0,
+                            Crop = "Paddy",
+                            DurationDays = 105,
+                            IsActive = true,
+                            K2O = 50m,
+                            N = 150m,
+                            Notes = "TNAU: phosphorus all as basal; nitrogen and potash in four equal splits (basal, active tillering, panicle initiation, heading). Do not cut the tillering and panicle initiation doses. Stage days are counted from sowing.",
+                            P2O5 = 50m,
+                            SortOrder = 12,
+                            Source = "TNAU Agritech: Rice main field, application of inorganic fertilizers (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html",
+                            Variant = "Short duration, Cauvery delta and Coimbatore (about 105 days)",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 4,
+                            Basis = 0,
+                            Crop = "Paddy",
+                            DurationDays = 105,
+                            IsActive = true,
+                            K2O = 40m,
+                            N = 120m,
+                            Notes = "TNAU: phosphorus all as basal; nitrogen and potash in four equal splits (basal, active tillering, panicle initiation, heading). Do not cut the tillering and panicle initiation doses. Stage days are counted from sowing.",
+                            P2O5 = 40m,
+                            SortOrder = 13,
+                            Source = "TNAU Agritech: Rice main field, application of inorganic fertilizers (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html",
+                            Variant = "Short duration, other areas (about 105 days)",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 5,
+                            Basis = 0,
+                            Crop = "Cotton",
+                            IsActive = true,
+                            K2O = 40m,
+                            N = 80m,
+                            Notes = "TNAU: half the N and K and all the P2O5 as basal, the rest of N and K at 40-45 days. If the basal dose could not be given, apply it on the 25th day. Place the fertilizer in a band two-thirds down from the top of the ridge and cover it.",
+                            P2O5 = 40m,
+                            SortOrder = 20,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html",
+                            Variant = "Irrigated varieties (MCU 5, MCU 12, MCU 13, Suvin, SVPR 2)",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 6,
+                            Basis = 0,
+                            Crop = "Cotton",
+                            IsActive = true,
+                            K2O = 60m,
+                            N = 120m,
+                            Notes = "TNAU: hybrid nitrogen in three equal splits (basal, 40-45 and 60-65 days); all the P2O5 basal; potash half basal and half at 40-45 days, as for varieties.",
+                            P2O5 = 60m,
+                            SortOrder = 21,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html",
+                            Variant = "Irrigated hybrids (e.g. TCHB 213)",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 7,
+                            Basis = 0,
+                            Crop = "Cotton",
+                            IsActive = true,
+                            K2O = 40m,
+                            N = 40m,
+                            Notes = "TNAU gives no split for rainfed cotton: apply the whole dose at sowing when the soil has moisture. Spray 0.5 % urea + 1 % potassium chloride on the 45th and 65th day if there is moisture.",
+                            P2O5 = 20m,
+                            SortOrder = 22,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html",
+                            Variant = "Rainfed (SVPR 2, KC 2)",
+                            WaterRegime = 2
+                        },
+                        new
+                        {
+                            Id = 8,
+                            Basis = 0,
+                            Crop = "Maize",
+                            IsActive = true,
+                            K2O = 50m,
+                            N = 135m,
+                            Notes = "TNAU: a quarter of the N and all the P2O5 and K2O at sowing in a furrow 6 cm deep on the side of the ridge (cover with 4 cm of soil); half the N on the 25th day; the last quarter on the 45th day. With Azospirillum seed and soil treatment the N can be cut by 25 %.",
+                            P2O5 = 62.5m,
+                            SortOrder = 30,
+                            Source = "TNAU Agritech: Nutrient management, Maize (updated 29.05.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_maize.html",
+                            Variant = "Irrigated varieties",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 9,
+                            Basis = 0,
+                            Crop = "Maize",
+                            IsActive = true,
+                            K2O = 75m,
+                            N = 150m,
+                            Notes = "TNAU: hybrid maize 150:75:75, applied like the varieties (a quarter of N basal, half on the 25th day, a quarter on the 45th day).",
+                            P2O5 = 75m,
+                            SortOrder = 31,
+                            Source = "TNAU Agritech: Nutrient management, Maize (updated 29.05.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_maize.html",
+                            Variant = "Irrigated hybrids",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 10,
+                            Basis = 0,
+                            Crop = "Maize",
+                            IsActive = true,
+                            K2O = 0m,
+                            N = 40m,
+                            Notes = "TNAU: rainfed maize on Vertisols (black soils) 40:20:0; half the N and all the P2O5 with enriched FYM at sowing, the other half of N at tasselling.",
+                            P2O5 = 20m,
+                            SoilType = "Black Cotton Soil",
+                            SortOrder = 32,
+                            Source = "TNAU Agritech: Nutrient management, Maize (updated 29.05.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_maize.html",
+                            Variant = "Rainfed",
+                            WaterRegime = 2
+                        },
+                        new
+                        {
+                            Id = 11,
+                            Basis = 0,
+                            Crop = "Maize",
+                            IsActive = true,
+                            K2O = 30m,
+                            N = 60m,
+                            Notes = "TNAU: rainfed maize on Alfisols (red soils) 60:30:30; half the N and all the P2O5 and K2O with enriched FYM at sowing, the other half of N at tasselling.",
+                            P2O5 = 30m,
+                            SoilType = "Red Soil",
+                            SortOrder = 33,
+                            Source = "TNAU Agritech: Nutrient management, Maize (updated 29.05.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_maize.html",
+                            Variant = "Rainfed",
+                            WaterRegime = 2
+                        },
+                        new
+                        {
+                            Id = 12,
+                            Basis = 0,
+                            Crop = "Groundnut",
+                            IsActive = true,
+                            K2O = 45m,
+                            N = 10m,
+                            Notes = "TNAU rainfed groundnut blanket recommendation (no soil test). Gypsum and micronutrients are separate (see the nutrient tips).",
+                            P2O5 = 10m,
+                            SortOrder = 40,
+                            Source = "TNAU Agritech: Groundnut, rainfed (crop production advisory)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html",
+                            Variant = "Rainfed",
+                            WaterRegime = 2
+                        },
+                        new
+                        {
+                            Id = 13,
+                            Basis = 0,
+                            Crop = "Black gram",
+                            IsActive = true,
+                            K2O = 12.5m,
+                            N = 12.5m,
+                            Notes = "TNAU: all as basal before sowing, plus 10 kg sulphur per hectare as gypsum when SSP is not the phosphorus source.",
+                            P2O5 = 25m,
+                            SortOrder = 50,
+                            Source = "TNAU Agritech: Nutrient management, Blackgram (2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_blackgram.html",
+                            Variant = "Rainfed",
+                            WaterRegime = 2
+                        },
+                        new
+                        {
+                            Id = 14,
+                            Basis = 0,
+                            Crop = "Black gram",
+                            IsActive = true,
+                            K2O = 25m,
+                            N = 25m,
+                            Notes = "TNAU: all as basal before sowing, plus 20 kg sulphur per hectare as gypsum when SSP is not the phosphorus source.",
+                            P2O5 = 50m,
+                            SortOrder = 51,
+                            Source = "TNAU Agritech: Nutrient management, Blackgram (2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_blackgram.html",
+                            Variant = "Irrigated",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 15,
+                            Basis = 0,
+                            Crop = "Green gram",
+                            IsActive = true,
+                            K2O = 12.5m,
+                            N = 12.5m,
+                            Notes = "TNAU: all as basal before sowing, plus 10 kg sulphur per hectare as gypsum when SSP is not the phosphorus source.",
+                            P2O5 = 25m,
+                            SortOrder = 52,
+                            Source = "TNAU Agritech: Nutrient management, Greengram (04.06.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_greengram.html",
+                            Variant = "Rainfed",
+                            WaterRegime = 2
+                        },
+                        new
+                        {
+                            Id = 16,
+                            Basis = 0,
+                            Crop = "Green gram",
+                            IsActive = true,
+                            K2O = 25m,
+                            N = 25m,
+                            Notes = "TNAU: all as basal before sowing, plus 20 kg sulphur per hectare as gypsum when SSP is not the phosphorus source.",
+                            P2O5 = 50m,
+                            SortOrder = 53,
+                            Source = "TNAU Agritech: Nutrient management, Greengram (04.06.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_greengram.html",
+                            Variant = "Irrigated",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 17,
+                            Basis = 0,
+                            Crop = "Soybean",
+                            IsActive = true,
+                            K2O = 40m,
+                            N = 20m,
+                            Notes = "TNAU: all as basal, plus 40 kg sulphur per hectare as gypsum (220 kg gypsum/ha).",
+                            P2O5 = 80m,
+                            SortOrder = 54,
+                            Source = "TNAU Agritech: Nutrient management, Soybean",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_soybean.html",
+                            Variant = "Irrigated",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 18,
+                            Basis = 0,
+                            Crop = "Soybean",
+                            IsActive = true,
+                            K2O = 20m,
+                            N = 20m,
+                            Notes = "TNAU: all as basal when there is enough soil moisture, plus 20 kg sulphur per hectare.",
+                            P2O5 = 40m,
+                            SortOrder = 55,
+                            Source = "TNAU Agritech: Nutrient management, Soybean",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_soybean.html",
+                            Variant = "Rainfed",
+                            WaterRegime = 2
+                        },
+                        new
+                        {
+                            Id = 19,
+                            Basis = 0,
+                            Crop = "Wheat",
+                            IsActive = true,
+                            K2O = 40m,
+                            N = 80m,
+                            Notes = "TNAU: half the N and all the P2O5 and K2O basal in the sowing line; the other half of N at crown root initiation (15-20 days).",
+                            P2O5 = 40m,
+                            SortOrder = 60,
+                            Source = "TNAU Agritech: Nutrient management, Wheat",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_wheat.html",
+                            Variant = "Irrigated",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 20,
+                            Basis = 0,
+                            Crop = "Chilli",
+                            IsActive = true,
+                            K2O = 30m,
+                            N = 120m,
+                            Notes = "TNAU: 30:60:30 basal, then 30 kg N each on the 30th, 60th and 90th day after planting. Potash as potassium sulphate improves pod quality.",
+                            P2O5 = 60m,
+                            SortOrder = 70,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for vegetable crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20VEGETABLES.pdf",
+                            Variant = "Irrigated (transplanted)",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 21,
+                            Basis = 0,
+                            Crop = "Tomato",
+                            IsActive = true,
+                            K2O = 50m,
+                            N = 150m,
+                            Notes = "TNAU: 75:100:50 basal (with borax 10 kg and zinc sulphate 50 kg per hectare), then 75 kg N on the 30th day at earthing up.",
+                            P2O5 = 100m,
+                            SortOrder = 71,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for vegetable crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20VEGETABLES.pdf",
+                            Variant = "Varieties (transplanted)",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 22,
+                            Basis = 0,
+                            Crop = "Onion",
+                            IsActive = true,
+                            K2O = 30m,
+                            N = 60m,
+                            Notes = "TNAU: 30:60:30 basal, then 30 kg N on the 30th day.",
+                            P2O5 = 60m,
+                            SortOrder = 72,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for vegetable crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20VEGETABLES.pdf",
+                            Variant = "Small onion (aggregatum)",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 23,
+                            Basis = 0,
+                            Crop = "Onion",
+                            IsActive = true,
+                            K2O = 75m,
+                            N = 100m,
+                            Notes = "TNAU: 50:150:75 basal (and zinc sulphate 50 kg/ha at the last ploughing), then 50 kg N on the 30th day after planting.",
+                            P2O5 = 150m,
+                            SortOrder = 73,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for vegetable crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20VEGETABLES.pdf",
+                            Variant = "Bellary onion",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 24,
+                            Basis = 0,
+                            Crop = "Turmeric",
+                            IsActive = true,
+                            K2O = 108m,
+                            N = 150m,
+                            Notes = "TNAU: 25:60:18 basal, then 25 kg N and 18 kg K2O on the 30th, 60th, 90th, 120th and 150th day after planting (total 150:60:108).",
+                            P2O5 = 60m,
+                            SortOrder = 74,
+                            Source = "TNAU Agritech Horticulture: Fertilizer schedule for spice crops",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/FERTILIZER%20SCHEDULE%20FOR%20SPICES.pdf",
+                            Variant = "Irrigated",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 25,
+                            Basis = 1,
+                            Crop = "Banana",
+                            IsActive = true,
+                            K2O = 330m,
+                            N = 110m,
+                            Notes = "TNAU: grams per plant; N and K in three splits (3rd, 5th and 7th month), P in the 3rd month; N as neem coated urea. Tissue culture banana: 50 % extra fertilizer at the 2nd, 4th, 6th and 8th month. Plants are counted at 1.8 x 1.8 m (3,080 per hectare); enter your own count for other spacing.",
+                            P2O5 = 35m,
+                            PlantsPerHectare = 3080,
+                            SortOrder = 80,
+                            Source = "TNAU Agritech Horticulture: Banana (application of fertilizers, spacing)",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/horti_fruits_banana.html",
+                            Spacing = "1.8 x 1.8 m",
+                            Variant = "Garden land, varieties other than Nendran (e.g. Robusta)",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 26,
+                            Basis = 1,
+                            Crop = "Banana",
+                            IsActive = true,
+                            K2O = 300m,
+                            N = 150m,
+                            Notes = "TNAU: grams per plant; N and K in three splits (3rd, 5th and 7th month), P in the 3rd month; N as neem coated urea. Plants are counted at 1.8 x 1.8 m (3,080 per hectare); enter your own count for other spacing.",
+                            P2O5 = 90m,
+                            PlantsPerHectare = 3080,
+                            SortOrder = 81,
+                            Source = "TNAU Agritech Horticulture: Banana (application of fertilizers, spacing)",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/horti_fruits_banana.html",
+                            Spacing = "1.8 x 1.8 m",
+                            Variant = "Garden land, Nendran",
+                            WaterRegime = 1
+                        },
+                        new
+                        {
+                            Id = 27,
+                            Basis = 1,
+                            Crop = "Coconut",
+                            IsActive = true,
+                            K2O = 1200m,
+                            N = 560m,
+                            Notes = "TNAU: grams per palm per year in two equal splits (June - July and December - January), with 50 kg FYM or compost per palm. Apply in a 1.8 m circle around the palm, mix in and irrigate. Younger palms get a quarter to three quarters of this dose. Palms are counted at 7.5 x 7.5 m (175 per hectare).",
+                            P2O5 = 320m,
+                            PlantsPerHectare = 175,
+                            SortOrder = 90,
+                            Source = "TNAU Agritech Horticulture: Coconut manuring; spacing 7.5 x 7.5 m = 175 palms/ha (coconut spacing page)",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/horti_pcrops_coconut_manuring.html",
+                            Spacing = "7.5 x 7.5 m",
+                            Variant = "Palms from the 5th year",
+                            WaterRegime = 0
+                        });
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FertilizerNormSplit", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("DayBasis")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("DayFrom")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("DayTo")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("K2O")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<decimal>("N")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<int>("NormId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("P2O5")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<int>("Seq")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NormId", "Seq")
+                        .IsUnique();
+
+                    b.ToTable("FertilizerNormSplits");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            DayBasis = 1,
+                            K2O = 12.5m,
+                            N = 37.5m,
+                            NormId = 1,
+                            P2O5 = 50m,
+                            Seq = 1,
+                            Stage = "Basal (at transplanting)"
+                        },
+                        new
+                        {
+                            Id = 2,
+                            DayBasis = 0,
+                            DayFrom = 50,
+                            DayTo = 55,
+                            K2O = 12.5m,
+                            N = 37.5m,
+                            NormId = 1,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "Active tillering"
+                        },
+                        new
+                        {
+                            Id = 3,
+                            DayBasis = 0,
+                            DayFrom = 70,
+                            DayTo = 75,
+                            K2O = 12.5m,
+                            N = 37.5m,
+                            NormId = 1,
+                            P2O5 = 0m,
+                            Seq = 3,
+                            Stage = "Panicle initiation"
+                        },
+                        new
+                        {
+                            Id = 4,
+                            DayBasis = 0,
+                            DayFrom = 100,
+                            DayTo = 105,
+                            K2O = 12.5m,
+                            N = 37.5m,
+                            NormId = 1,
+                            P2O5 = 0m,
+                            Seq = 4,
+                            Stage = "Heading"
+                        },
+                        new
+                        {
+                            Id = 5,
+                            DayBasis = 1,
+                            K2O = 12.5m,
+                            N = 37.5m,
+                            NormId = 2,
+                            P2O5 = 50m,
+                            Seq = 1,
+                            Stage = "Basal (at transplanting)"
+                        },
+                        new
+                        {
+                            Id = 6,
+                            DayBasis = 0,
+                            DayFrom = 55,
+                            DayTo = 60,
+                            K2O = 12.5m,
+                            N = 37.5m,
+                            NormId = 2,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "Active tillering"
+                        },
+                        new
+                        {
+                            Id = 7,
+                            DayBasis = 0,
+                            DayFrom = 85,
+                            DayTo = 90,
+                            K2O = 12.5m,
+                            N = 37.5m,
+                            NormId = 2,
+                            P2O5 = 0m,
+                            Seq = 3,
+                            Stage = "Panicle initiation"
+                        },
+                        new
+                        {
+                            Id = 8,
+                            DayBasis = 0,
+                            DayFrom = 115,
+                            DayTo = 120,
+                            K2O = 12.5m,
+                            N = 37.5m,
+                            NormId = 2,
+                            P2O5 = 0m,
+                            Seq = 4,
+                            Stage = "Heading"
+                        },
+                        new
+                        {
+                            Id = 9,
+                            DayBasis = 1,
+                            K2O = 12.5m,
+                            N = 37.5m,
+                            NormId = 3,
+                            P2O5 = 50m,
+                            Seq = 1,
+                            Stage = "Basal (at transplanting)"
+                        },
+                        new
+                        {
+                            Id = 10,
+                            DayBasis = 0,
+                            DayFrom = 35,
+                            DayTo = 40,
+                            K2O = 12.5m,
+                            N = 37.5m,
+                            NormId = 3,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "Active tillering"
+                        },
+                        new
+                        {
+                            Id = 11,
+                            DayBasis = 0,
+                            DayFrom = 45,
+                            DayTo = 50,
+                            K2O = 12.5m,
+                            N = 37.5m,
+                            NormId = 3,
+                            P2O5 = 0m,
+                            Seq = 3,
+                            Stage = "Panicle initiation"
+                        },
+                        new
+                        {
+                            Id = 12,
+                            DayBasis = 0,
+                            DayFrom = 70,
+                            DayTo = 75,
+                            K2O = 12.5m,
+                            N = 37.5m,
+                            NormId = 3,
+                            P2O5 = 0m,
+                            Seq = 4,
+                            Stage = "Heading"
+                        },
+                        new
+                        {
+                            Id = 13,
+                            DayBasis = 1,
+                            K2O = 10m,
+                            N = 30m,
+                            NormId = 4,
+                            P2O5 = 40m,
+                            Seq = 1,
+                            Stage = "Basal (at transplanting)"
+                        },
+                        new
+                        {
+                            Id = 14,
+                            DayBasis = 0,
+                            DayFrom = 35,
+                            DayTo = 40,
+                            K2O = 10m,
+                            N = 30m,
+                            NormId = 4,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "Active tillering"
+                        },
+                        new
+                        {
+                            Id = 15,
+                            DayBasis = 0,
+                            DayFrom = 45,
+                            DayTo = 50,
+                            K2O = 10m,
+                            N = 30m,
+                            NormId = 4,
+                            P2O5 = 0m,
+                            Seq = 3,
+                            Stage = "Panicle initiation"
+                        },
+                        new
+                        {
+                            Id = 16,
+                            DayBasis = 0,
+                            DayFrom = 70,
+                            DayTo = 75,
+                            K2O = 10m,
+                            N = 30m,
+                            NormId = 4,
+                            P2O5 = 0m,
+                            Seq = 4,
+                            Stage = "Heading"
+                        },
+                        new
+                        {
+                            Id = 17,
+                            DayBasis = 0,
+                            K2O = 20m,
+                            N = 40m,
+                            NormId = 5,
+                            P2O5 = 40m,
+                            Seq = 1,
+                            Stage = "Basal (at sowing)"
+                        },
+                        new
+                        {
+                            Id = 18,
+                            DayBasis = 0,
+                            DayFrom = 40,
+                            DayTo = 45,
+                            K2O = 20m,
+                            N = 40m,
+                            NormId = 5,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "Top dressing"
+                        },
+                        new
+                        {
+                            Id = 19,
+                            DayBasis = 0,
+                            K2O = 30m,
+                            N = 40m,
+                            NormId = 6,
+                            P2O5 = 60m,
+                            Seq = 1,
+                            Stage = "Basal (at sowing)"
+                        },
+                        new
+                        {
+                            Id = 20,
+                            DayBasis = 0,
+                            DayFrom = 40,
+                            DayTo = 45,
+                            K2O = 30m,
+                            N = 40m,
+                            NormId = 6,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "1st top dressing"
+                        },
+                        new
+                        {
+                            Id = 21,
+                            DayBasis = 0,
+                            DayFrom = 60,
+                            DayTo = 65,
+                            K2O = 0m,
+                            N = 40m,
+                            NormId = 6,
+                            P2O5 = 0m,
+                            Seq = 3,
+                            Stage = "2nd top dressing"
+                        },
+                        new
+                        {
+                            Id = 22,
+                            DayBasis = 0,
+                            K2O = 40m,
+                            N = 40m,
+                            NormId = 7,
+                            P2O5 = 20m,
+                            Seq = 1,
+                            Stage = "Basal (at sowing)"
+                        },
+                        new
+                        {
+                            Id = 23,
+                            DayBasis = 0,
+                            K2O = 50m,
+                            N = 33.75m,
+                            NormId = 8,
+                            P2O5 = 62.5m,
+                            Seq = 1,
+                            Stage = "Basal (at sowing)"
+                        },
+                        new
+                        {
+                            Id = 24,
+                            DayBasis = 0,
+                            DayFrom = 25,
+                            DayTo = 25,
+                            K2O = 0m,
+                            N = 67.5m,
+                            NormId = 8,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "1st top dressing"
+                        },
+                        new
+                        {
+                            Id = 25,
+                            DayBasis = 0,
+                            DayFrom = 45,
+                            DayTo = 45,
+                            K2O = 0m,
+                            N = 33.75m,
+                            NormId = 8,
+                            P2O5 = 0m,
+                            Seq = 3,
+                            Stage = "2nd top dressing"
+                        },
+                        new
+                        {
+                            Id = 26,
+                            DayBasis = 0,
+                            K2O = 75m,
+                            N = 37.5m,
+                            NormId = 9,
+                            P2O5 = 75m,
+                            Seq = 1,
+                            Stage = "Basal (at sowing)"
+                        },
+                        new
+                        {
+                            Id = 27,
+                            DayBasis = 0,
+                            DayFrom = 25,
+                            DayTo = 25,
+                            K2O = 0m,
+                            N = 75m,
+                            NormId = 9,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "1st top dressing"
+                        },
+                        new
+                        {
+                            Id = 28,
+                            DayBasis = 0,
+                            DayFrom = 45,
+                            DayTo = 45,
+                            K2O = 0m,
+                            N = 37.5m,
+                            NormId = 9,
+                            P2O5 = 0m,
+                            Seq = 3,
+                            Stage = "2nd top dressing"
+                        },
+                        new
+                        {
+                            Id = 29,
+                            DayBasis = 0,
+                            K2O = 0m,
+                            N = 20m,
+                            NormId = 10,
+                            P2O5 = 20m,
+                            Seq = 1,
+                            Stage = "Basal (at sowing)"
+                        },
+                        new
+                        {
+                            Id = 30,
+                            DayBasis = 2,
+                            K2O = 0m,
+                            N = 20m,
+                            NormId = 10,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "At tasselling"
+                        },
+                        new
+                        {
+                            Id = 31,
+                            DayBasis = 0,
+                            K2O = 30m,
+                            N = 30m,
+                            NormId = 11,
+                            P2O5 = 30m,
+                            Seq = 1,
+                            Stage = "Basal (at sowing)"
+                        },
+                        new
+                        {
+                            Id = 32,
+                            DayBasis = 2,
+                            K2O = 0m,
+                            N = 30m,
+                            NormId = 11,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "At tasselling"
+                        },
+                        new
+                        {
+                            Id = 33,
+                            DayBasis = 0,
+                            K2O = 45m,
+                            N = 10m,
+                            NormId = 12,
+                            P2O5 = 10m,
+                            Seq = 1,
+                            Stage = "Basal (at sowing)"
+                        },
+                        new
+                        {
+                            Id = 34,
+                            DayBasis = 0,
+                            K2O = 12.5m,
+                            N = 12.5m,
+                            NormId = 13,
+                            P2O5 = 25m,
+                            Seq = 1,
+                            Stage = "Basal (before sowing)"
+                        },
+                        new
+                        {
+                            Id = 35,
+                            DayBasis = 0,
+                            K2O = 25m,
+                            N = 25m,
+                            NormId = 14,
+                            P2O5 = 50m,
+                            Seq = 1,
+                            Stage = "Basal (before sowing)"
+                        },
+                        new
+                        {
+                            Id = 36,
+                            DayBasis = 0,
+                            K2O = 12.5m,
+                            N = 12.5m,
+                            NormId = 15,
+                            P2O5 = 25m,
+                            Seq = 1,
+                            Stage = "Basal (before sowing)"
+                        },
+                        new
+                        {
+                            Id = 37,
+                            DayBasis = 0,
+                            K2O = 25m,
+                            N = 25m,
+                            NormId = 16,
+                            P2O5 = 50m,
+                            Seq = 1,
+                            Stage = "Basal (before sowing)"
+                        },
+                        new
+                        {
+                            Id = 38,
+                            DayBasis = 0,
+                            K2O = 40m,
+                            N = 20m,
+                            NormId = 17,
+                            P2O5 = 80m,
+                            Seq = 1,
+                            Stage = "Basal (at sowing)"
+                        },
+                        new
+                        {
+                            Id = 39,
+                            DayBasis = 0,
+                            K2O = 20m,
+                            N = 20m,
+                            NormId = 18,
+                            P2O5 = 40m,
+                            Seq = 1,
+                            Stage = "Basal (at sowing)"
+                        },
+                        new
+                        {
+                            Id = 40,
+                            DayBasis = 0,
+                            K2O = 40m,
+                            N = 40m,
+                            NormId = 19,
+                            P2O5 = 40m,
+                            Seq = 1,
+                            Stage = "Basal (at sowing)"
+                        },
+                        new
+                        {
+                            Id = 41,
+                            DayBasis = 0,
+                            DayFrom = 15,
+                            DayTo = 20,
+                            K2O = 0m,
+                            N = 40m,
+                            NormId = 19,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "Crown root initiation"
+                        },
+                        new
+                        {
+                            Id = 42,
+                            DayBasis = 1,
+                            K2O = 30m,
+                            N = 30m,
+                            NormId = 20,
+                            P2O5 = 60m,
+                            Seq = 1,
+                            Stage = "Basal (at planting)"
+                        },
+                        new
+                        {
+                            Id = 43,
+                            DayBasis = 1,
+                            DayFrom = 30,
+                            DayTo = 30,
+                            K2O = 0m,
+                            N = 30m,
+                            NormId = 20,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "1st top dressing"
+                        },
+                        new
+                        {
+                            Id = 44,
+                            DayBasis = 1,
+                            DayFrom = 60,
+                            DayTo = 60,
+                            K2O = 0m,
+                            N = 30m,
+                            NormId = 20,
+                            P2O5 = 0m,
+                            Seq = 3,
+                            Stage = "2nd top dressing"
+                        },
+                        new
+                        {
+                            Id = 45,
+                            DayBasis = 1,
+                            DayFrom = 90,
+                            DayTo = 90,
+                            K2O = 0m,
+                            N = 30m,
+                            NormId = 20,
+                            P2O5 = 0m,
+                            Seq = 4,
+                            Stage = "3rd top dressing"
+                        },
+                        new
+                        {
+                            Id = 46,
+                            DayBasis = 1,
+                            K2O = 50m,
+                            N = 75m,
+                            NormId = 21,
+                            P2O5 = 100m,
+                            Seq = 1,
+                            Stage = "Basal (at planting)"
+                        },
+                        new
+                        {
+                            Id = 47,
+                            DayBasis = 1,
+                            DayFrom = 30,
+                            DayTo = 30,
+                            K2O = 0m,
+                            N = 75m,
+                            NormId = 21,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "Top dressing (earthing up)"
+                        },
+                        new
+                        {
+                            Id = 48,
+                            DayBasis = 1,
+                            K2O = 30m,
+                            N = 30m,
+                            NormId = 22,
+                            P2O5 = 60m,
+                            Seq = 1,
+                            Stage = "Basal (at planting)"
+                        },
+                        new
+                        {
+                            Id = 49,
+                            DayBasis = 1,
+                            DayFrom = 30,
+                            DayTo = 30,
+                            K2O = 0m,
+                            N = 30m,
+                            NormId = 22,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "Top dressing"
+                        },
+                        new
+                        {
+                            Id = 50,
+                            DayBasis = 1,
+                            K2O = 75m,
+                            N = 50m,
+                            NormId = 23,
+                            P2O5 = 150m,
+                            Seq = 1,
+                            Stage = "Basal (at planting)"
+                        },
+                        new
+                        {
+                            Id = 51,
+                            DayBasis = 1,
+                            DayFrom = 30,
+                            DayTo = 30,
+                            K2O = 0m,
+                            N = 50m,
+                            NormId = 23,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "Top dressing"
+                        },
+                        new
+                        {
+                            Id = 52,
+                            DayBasis = 1,
+                            K2O = 18m,
+                            N = 25m,
+                            NormId = 24,
+                            P2O5 = 60m,
+                            Seq = 1,
+                            Stage = "Basal (at planting)"
+                        },
+                        new
+                        {
+                            Id = 53,
+                            DayBasis = 1,
+                            DayFrom = 30,
+                            DayTo = 30,
+                            K2O = 18m,
+                            N = 25m,
+                            NormId = 24,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "1st top dressing"
+                        },
+                        new
+                        {
+                            Id = 54,
+                            DayBasis = 1,
+                            DayFrom = 60,
+                            DayTo = 60,
+                            K2O = 18m,
+                            N = 25m,
+                            NormId = 24,
+                            P2O5 = 0m,
+                            Seq = 3,
+                            Stage = "2nd top dressing"
+                        },
+                        new
+                        {
+                            Id = 55,
+                            DayBasis = 1,
+                            DayFrom = 90,
+                            DayTo = 90,
+                            K2O = 18m,
+                            N = 25m,
+                            NormId = 24,
+                            P2O5 = 0m,
+                            Seq = 4,
+                            Stage = "3rd top dressing"
+                        },
+                        new
+                        {
+                            Id = 56,
+                            DayBasis = 1,
+                            DayFrom = 120,
+                            DayTo = 120,
+                            K2O = 18m,
+                            N = 25m,
+                            NormId = 24,
+                            P2O5 = 0m,
+                            Seq = 5,
+                            Stage = "4th top dressing"
+                        },
+                        new
+                        {
+                            Id = 57,
+                            DayBasis = 1,
+                            DayFrom = 150,
+                            DayTo = 150,
+                            K2O = 18m,
+                            N = 25m,
+                            NormId = 24,
+                            P2O5 = 0m,
+                            Seq = 6,
+                            Stage = "5th top dressing"
+                        },
+                        new
+                        {
+                            Id = 58,
+                            DayBasis = 2,
+                            K2O = 110m,
+                            N = 36.67m,
+                            NormId = 25,
+                            P2O5 = 35m,
+                            Seq = 1,
+                            Stage = "3rd month after planting"
+                        },
+                        new
+                        {
+                            Id = 59,
+                            DayBasis = 2,
+                            K2O = 110m,
+                            N = 36.67m,
+                            NormId = 25,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "5th month after planting"
+                        },
+                        new
+                        {
+                            Id = 60,
+                            DayBasis = 2,
+                            K2O = 110m,
+                            N = 36.66m,
+                            NormId = 25,
+                            P2O5 = 0m,
+                            Seq = 3,
+                            Stage = "7th month after planting"
+                        },
+                        new
+                        {
+                            Id = 61,
+                            DayBasis = 2,
+                            K2O = 100m,
+                            N = 50m,
+                            NormId = 26,
+                            P2O5 = 90m,
+                            Seq = 1,
+                            Stage = "3rd month after planting"
+                        },
+                        new
+                        {
+                            Id = 62,
+                            DayBasis = 2,
+                            K2O = 100m,
+                            N = 50m,
+                            NormId = 26,
+                            P2O5 = 0m,
+                            Seq = 2,
+                            Stage = "5th month after planting"
+                        },
+                        new
+                        {
+                            Id = 63,
+                            DayBasis = 2,
+                            K2O = 100m,
+                            N = 50m,
+                            NormId = 26,
+                            P2O5 = 0m,
+                            Seq = 3,
+                            Stage = "7th month after planting"
+                        },
+                        new
+                        {
+                            Id = 64,
+                            DayBasis = 2,
+                            K2O = 600m,
+                            N = 280m,
+                            NormId = 27,
+                            P2O5 = 160m,
+                            Seq = 1,
+                            Stage = "June - July"
+                        },
+                        new
+                        {
+                            Id = 65,
+                            DayBasis = 2,
+                            K2O = 600m,
+                            N = 280m,
+                            NormId = 27,
+                            P2O5 = 160m,
+                            Seq = 2,
+                            Stage = "December - January"
+                        });
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FertilizerRecommendationRun", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("AreaAcres")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Crop")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("FarmerUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<bool>("FromSoilReport")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("InputsJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("KStatus")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("NStatus")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<decimal>("NeedKKgPerAcre")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<decimal>("NeedNKgPerAcre")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<decimal>("NeedPKgPerAcre")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<int>("NormId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PStatus")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("PhBand")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("ResultJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("SoilK")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<decimal>("SoilN")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<decimal>("SoilP")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<decimal>("SoilPh")
+                        .HasColumnType("numeric(4,1)");
+
+                    b.Property<int?>("SoilReportId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SoilType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Variant")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FarmerUserId", "CreatedAtUtc");
+
+                    b.ToTable("FertilizerRecommendationRuns");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.FinancialYear", b =>
@@ -7679,6 +10705,84 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("LabTranslations");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.LeafDiagnosis", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("BasicReason")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Condition")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<double?>("Confidence")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Crop")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("FarmerUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<int>("ImageBytes")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ImageHeight")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ImagePath")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("ImageWidth")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("LeafAgeHint")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("MetricsJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("ResultJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("TopNutrient")
+                        .HasMaxLength(4)
+                        .HasColumnType("character varying(4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FarmerUserId", "CreatedAtUtc");
+
+                    b.ToTable("LeafDiagnoses");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.LibraryCategory", b =>
                 {
                     b.Property<int>("Id")
@@ -8019,6 +11123,753 @@ namespace Spic.Infrastructure.Migrations
                             Name = "Warehouse",
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             UpdatedBy = "System"
+                        });
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.NutrientCorrective", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Crop")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Dose")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<string>("Nutrient")
+                        .IsRequired()
+                        .HasMaxLength(4)
+                        .HasColumnType("character varying(4)");
+
+                    b.Property<string>("Product")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<string>("SourceUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Nutrient", "Crop");
+
+                    b.ToTable("NutrientCorrectives");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Dose = "1 % spray: 10 g urea per litre of water",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "Repeat every week until the new leaves are green, then top-dress urea as in your fertilizer advice.",
+                            Nutrient = "N",
+                            Product = "Urea (46 % N)",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Dose = "Top-dress the next urea split as in your Fertilizer advice",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "Apply on moist soil, not just before heavy rain. Fertilizer advice gives the dose for your crop and soil.",
+                            Nutrient = "N",
+                            Product = "Urea (46 % N)",
+                            SortOrder = 2,
+                            Source = "SPIC ONE Fertilizer advice (TNAU crop norms)"
+                        },
+                        new
+                        {
+                            Id = 3,
+                            Dose = "2 % spray: 20 g DAP per litre of water (soak overnight, spray the clear liquid)",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "TNAU sprays 2 % DAP with 1 % potash (KCl) to improve yield.",
+                            Nutrient = "P",
+                            Product = "DAP (18-46-0)",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (nutritional disorders correction, updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html"
+                        },
+                        new
+                        {
+                            Id = 4,
+                            Dose = "As basal for the next crop, as per your soil test (Fertilizer advice)",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "Phosphorus works best at sowing or planting; in a standing crop use the spray.",
+                            Nutrient = "P",
+                            Product = "SSP or DAP",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech: Rice main field, inorganic fertilizers and micronutrients (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html"
+                        },
+                        new
+                        {
+                            Id = 5,
+                            Dose = "1 % spray: 10 g per litre of water",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Nutrient = "K",
+                            Product = "Muriate of potash (KCl, 60 % K2O)",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 6,
+                            Dose = "25 % more potash than the recommended dose",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "In the next top-dressing and the next crop.",
+                            Nutrient = "K",
+                            Product = "Muriate of potash (KCl, 60 % K2O)",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 7,
+                            Dose = "2 % magnesium sulphate with 1 % urea: 20 g and 10 g per litre of water",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "TNAU sprays it at boll formation in cotton.",
+                            Nutrient = "Mg",
+                            Product = "Magnesium sulphate + urea",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (nutritional disorders correction, updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html"
+                        },
+                        new
+                        {
+                            Id = 8,
+                            Dose = "20 kg per hectare (about 8 kg per acre) as basal",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "In magnesium-deficient areas.",
+                            Nutrient = "Mg",
+                            Product = "Magnesium sulphate",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (nutritional disorders correction, updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html"
+                        },
+                        new
+                        {
+                            Id = 9,
+                            Dose = "25 kg per hectare (about 10 kg per acre), mixed with 50 kg dry sand",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "Before sowing or transplanting.",
+                            Nutrient = "Zn",
+                            Product = "Zinc sulphate",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Rice main field, inorganic fertilizers and micronutrients (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html"
+                        },
+                        new
+                        {
+                            Id = 10,
+                            Dose = "0.5 % spray: 5 g per litre of water",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "Repeat every 7-15 days until the symptoms go.",
+                            Nutrient = "Zn",
+                            Product = "Zinc sulphate",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech: Rice main field, inorganic fertilizers and micronutrients (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html"
+                        },
+                        new
+                        {
+                            Id = 11,
+                            Dose = "1 % spray: 10 g per litre of water",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "TNAU sprays it three times, on the 30th, 40th and 50th day after sowing (groundnut).",
+                            Nutrient = "Fe",
+                            Product = "Ferrous sulphate",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Groundnut crop production advisory (nutritional disorders, gypsum)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html"
+                        },
+                        new
+                        {
+                            Id = 12,
+                            Dose = "50 kg per hectare with 12.5 t farmyard manure",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "When the soil is short of iron.",
+                            Nutrient = "Fe",
+                            Product = "Ferrous sulphate",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech: Rice main field, inorganic fertilizers and micronutrients (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html"
+                        },
+                        new
+                        {
+                            Id = 13,
+                            Dose = "500 kg per hectare (about 200 kg per acre) at the last ploughing",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "Gypsum gives sulphur and calcium. SSP and ammonium sulphate also give sulphur.",
+                            Nutrient = "S",
+                            Product = "Gypsum",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Rice main field, inorganic fertilizers and micronutrients (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html"
+                        },
+                        new
+                        {
+                            Id = 14,
+                            Dose = "10 kg per hectare (about 4 kg per acre)",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "Mix with sand or gypsum for even spreading.",
+                            Nutrient = "B",
+                            Product = "Borax",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Groundnut crop production advisory (nutritional disorders, gypsum)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html"
+                        },
+                        new
+                        {
+                            Id = 15,
+                            Dose = "400 kg per hectare (about 160 kg per acre) beside the plants",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "Not on calcareous soil. On acid soil, lime (as per a lime requirement test) gives calcium.",
+                            Nutrient = "Ca",
+                            Product = "Gypsum",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Groundnut crop production advisory (nutritional disorders, gypsum)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html"
+                        },
+                        new
+                        {
+                            Id = 16,
+                            Dose = "A calcium chloride spray for quick correction of a severe shortage",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "Ask your SPIC officer for the strength for your crop.",
+                            Nutrient = "Ca",
+                            Product = "Calcium chloride",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 17,
+                            Dose = "0.5 % spray: 5 g manganese sulphate per litre of water",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "Spray every two weeks until the new leaves are green.",
+                            Nutrient = "Mn",
+                            Product = "Manganese sulphate (MnSO4)",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Mineral nutrition, Groundnut manganese deficiency (correction measure)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/plant_nutri/gnut_mangan.html"
+                        },
+                        new
+                        {
+                            Id = 18,
+                            Dose = "5-10 kg manganese sulphate per hectare (about 2-4 kg per acre)",
+                            IsActive = true,
+                            Method = "Soil",
+                            Nutrient = "Mn",
+                            Product = "Manganese sulphate (MnSO4)",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech: Mineral nutrition, Groundnut manganese deficiency (correction measure)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/plant_nutri/gnut_mangan.html"
+                        },
+                        new
+                        {
+                            Id = 20,
+                            Crop = "Paddy",
+                            Dose = "1 % spray: 10 g per litre of water, every week until the symptoms go",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "Top-dress when the leaf colour chart reads below 4 (3 for White Ponni): 35 kg N per hectare in the dry season, 30 kg in the wet season.",
+                            Nutrient = "N",
+                            Product = "Urea (46 % N)",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 21,
+                            Crop = "Paddy",
+                            Dose = "25 % more nitrogen than the recommended dose",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "Keep the field flooded; do not let water run off over the bunds just after applying.",
+                            Nutrient = "N",
+                            Product = "Urea (46 % N)",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 22,
+                            Crop = "Paddy",
+                            Dose = "15-30 kg P per hectare",
+                            IsActive = false,
+                            Method = "Soil",
+                            Note = "Phosphobacteria as seed coating or seedling dip also helps.",
+                            Nutrient = "P",
+                            Product = "SSP or DAP",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 23,
+                            Crop = "Paddy",
+                            Dose = "1 % spray: 10 g per litre of water",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Nutrient = "K",
+                            Product = "Muriate of potash (KCl)",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 24,
+                            Crop = "Paddy",
+                            Dose = "25 % more potash than the recommended dose",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "Spread the straw back on the field instead of burning it.",
+                            Nutrient = "K",
+                            Product = "Muriate of potash (KCl)",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 25,
+                            Crop = "Paddy",
+                            Dose = "25 kg per hectare (about 10 kg per acre) with 50 kg dry sand, just before transplanting",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "12.5 kg per hectare is enough when green manure or enriched FYM is applied; 37.5 kg on saline or sodic soil.",
+                            Nutrient = "Zn",
+                            Product = "Zinc sulphate",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Rice main field, inorganic fertilizers and micronutrients (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html"
+                        },
+                        new
+                        {
+                            Id = 26,
+                            Crop = "Paddy",
+                            Dose = "0.5 % spray: 5 g per litre of water",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "Every 7-10 days (short duration) or 15 days (medium and long duration) until the symptoms go.",
+                            Nutrient = "Zn",
+                            Product = "Zinc sulphate",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech: Rice main field, inorganic fertilizers and micronutrients (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html"
+                        },
+                        new
+                        {
+                            Id = 27,
+                            Crop = "Paddy",
+                            Dose = "2-3 % spray: 20-30 g per litre of water, 2-3 sprays two weeks apart",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Nutrient = "Fe",
+                            Product = "Ferrous sulphate",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 28,
+                            Crop = "Paddy",
+                            Dose = "50 kg per hectare with 12.5 t farmyard manure",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "When the soil is short of iron.",
+                            Nutrient = "Fe",
+                            Product = "Ferrous sulphate",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech: Rice main field, inorganic fertilizers and micronutrients (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html"
+                        },
+                        new
+                        {
+                            Id = 29,
+                            Crop = "Paddy",
+                            Dose = "500 kg per hectare (about 200 kg per acre) at the last ploughing",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "Gives sulphur and calcium.",
+                            Nutrient = "S",
+                            Product = "Gypsum",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Rice main field, inorganic fertilizers and micronutrients (updated Jan 2023)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_main_feild_%20InOrganic_biofertilizers_Rice.html"
+                        },
+                        new
+                        {
+                            Id = 30,
+                            Crop = "Paddy",
+                            Dose = "2 % spray: 20 g per litre of water",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "Kieserite in the soil corrects it quickly too.",
+                            Nutrient = "Mg",
+                            Product = "Magnesium chloride",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 31,
+                            Crop = "Paddy",
+                            Dose = "1-5 kg Mn per hectare in about 200 litres of water",
+                            IsActive = false,
+                            Method = "Foliar",
+                            Note = "Use ammonium sulphate instead of urea.",
+                            Nutrient = "Mn",
+                            Product = "Manganese sulphate",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 32,
+                            Crop = "Paddy",
+                            Dose = "0.5-3 kg B per hectare, before planting or as a spray during growth",
+                            IsActive = false,
+                            Method = "Soil",
+                            Note = "Avoid too much water draining through the field.",
+                            Nutrient = "B",
+                            Product = "Borax",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 33,
+                            Crop = "Paddy",
+                            Dose = "Gypsum on high-pH (sodic) soil; lime on acid soil",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "A calcium chloride spray corrects a severe shortage quickly.",
+                            Nutrient = "Ca",
+                            Product = "Gypsum or lime",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Expert System for Paddy: nutritional disorders and corrective measures",
+                            SourceUrl = "https://agritech.tnau.ac.in/expert_system/paddy/nutrientmanagement.html"
+                        },
+                        new
+                        {
+                            Id = 40,
+                            Crop = "Cotton",
+                            Dose = "50 kg per hectare (about 20 kg per acre) as basal",
+                            IsActive = true,
+                            Method = "Soil",
+                            Nutrient = "Zn",
+                            Product = "Zinc sulphate",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (nutritional disorders correction, updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html"
+                        },
+                        new
+                        {
+                            Id = 41,
+                            Crop = "Cotton",
+                            Dose = "0.5 % spray: 5 g per litre, three times at 45, 60 and 75 days",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Nutrient = "Zn",
+                            Product = "Zinc sulphate",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (nutritional disorders correction, updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html"
+                        },
+                        new
+                        {
+                            Id = 42,
+                            Crop = "Cotton",
+                            Dose = "2 % magnesium sulphate with 1 % urea: 20 g and 10 g per litre",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "At boll formation; also against leaf reddening.",
+                            Nutrient = "Mg",
+                            Product = "Magnesium sulphate + urea",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (nutritional disorders correction, updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html"
+                        },
+                        new
+                        {
+                            Id = 43,
+                            Crop = "Cotton",
+                            Dose = "20 kg per hectare (about 8 kg per acre) as basal",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "In magnesium-deficient areas, to prevent reddening.",
+                            Nutrient = "Mg",
+                            Product = "Magnesium sulphate",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (nutritional disorders correction, updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html"
+                        },
+                        new
+                        {
+                            Id = 44,
+                            Crop = "Cotton",
+                            Dose = "0.5 % urea with 1 % KCl: 5 g and 10 g per litre, on the 45th and 65th day",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "When the soil has moisture.",
+                            Nutrient = "N",
+                            Product = "Urea + potash (KCl)",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (nutritional disorders correction, updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html"
+                        },
+                        new
+                        {
+                            Id = 45,
+                            Crop = "Cotton",
+                            Dose = "1 % KCl with 0.5 % urea: 10 g and 5 g per litre, on the 45th and 65th day",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "When the soil has moisture.",
+                            Nutrient = "K",
+                            Product = "Potash (KCl) + urea",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (nutritional disorders correction, updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html"
+                        },
+                        new
+                        {
+                            Id = 46,
+                            Crop = "Cotton",
+                            Dose = "2 % DAP with 1 % KCl: 20 g and 10 g per litre",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "Improves kapas yield.",
+                            Nutrient = "P",
+                            Product = "DAP + potash (KCl)",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Nutrient management, Cotton (nutritional disorders correction, updated 19.03.2013)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_cotton.html"
+                        },
+                        new
+                        {
+                            Id = 50,
+                            Crop = "Groundnut",
+                            Dose = "25 kg per hectare (about 10 kg per acre) as basal",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "When the soil has less than 1.3 ppm zinc.",
+                            Nutrient = "Zn",
+                            Product = "Zinc sulphate",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Groundnut crop production advisory (nutritional disorders, gypsum)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html"
+                        },
+                        new
+                        {
+                            Id = 51,
+                            Crop = "Groundnut",
+                            Dose = "0.5 % spray: 5 g per litre of water",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "For the standing crop.",
+                            Nutrient = "Zn",
+                            Product = "Zinc sulphate",
+                            SortOrder = 2,
+                            Source = "TNAU Agritech: Groundnut crop production advisory (nutritional disorders, gypsum)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html"
+                        },
+                        new
+                        {
+                            Id = 52,
+                            Crop = "Groundnut",
+                            Dose = "1 % spray: 10 g per litre, on the 30th, 40th and 50th day",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Nutrient = "Fe",
+                            Product = "Ferrous sulphate",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Groundnut crop production advisory (nutritional disorders, gypsum)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html"
+                        },
+                        new
+                        {
+                            Id = 53,
+                            Crop = "Groundnut",
+                            Dose = "Borax 10 kg per hectare with gypsum, on the 45th day",
+                            IsActive = true,
+                            Method = "Soil",
+                            Nutrient = "B",
+                            Product = "Borax + gypsum",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Groundnut crop production advisory (nutritional disorders, gypsum)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html"
+                        },
+                        new
+                        {
+                            Id = 54,
+                            Crop = "Groundnut",
+                            Dose = "400 kg per hectare (about 160 kg per acre) beside the plants on the 40th-45th day",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "Hoe it in and earth up. Not on calcareous soil.",
+                            Nutrient = "Ca",
+                            Product = "Gypsum",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Groundnut crop production advisory (nutritional disorders, gypsum)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html"
+                        },
+                        new
+                        {
+                            Id = 55,
+                            Crop = "Groundnut",
+                            Dose = "400 kg per hectare (about 160 kg per acre) beside the plants on the 40th-45th day",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "Gypsum gives calcium and sulphur and helps pod filling.",
+                            Nutrient = "S",
+                            Product = "Gypsum",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Groundnut crop production advisory (nutritional disorders, gypsum)",
+                            SourceUrl = "https://agritech.tnau.ac.in/govt_schemes_services/aas/groundnut.html"
+                        },
+                        new
+                        {
+                            Id = 60,
+                            Crop = "Maize",
+                            Dose = "37.5 kg per hectare (about 15 kg per acre) for hybrid maize",
+                            IsActive = true,
+                            Method = "Soil",
+                            Note = "In zinc-deficient soil.",
+                            Nutrient = "Zn",
+                            Product = "Zinc sulphate",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Nutrient management, Maize (micronutrients)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_maize.html"
+                        },
+                        new
+                        {
+                            Id = 61,
+                            Crop = "Maize",
+                            Dose = "40 kg S with 5 kg Zn and 1.5 kg B per hectare",
+                            IsActive = false,
+                            Method = "Soil",
+                            Note = "In deficient soils.",
+                            Nutrient = "S",
+                            Product = "Sulphur with zinc and boron",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Nutrient management, Maize (micronutrients)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_maize.html"
+                        },
+                        new
+                        {
+                            Id = 62,
+                            Crop = "Maize",
+                            Dose = "1.5 kg B with 5 kg Zn and 40 kg S per hectare",
+                            IsActive = false,
+                            Method = "Soil",
+                            Note = "In deficient soils.",
+                            Nutrient = "B",
+                            Product = "Boron with zinc and sulphur",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech: Nutrient management, Maize (micronutrients)",
+                            SourceUrl = "https://agritech.tnau.ac.in/agriculture/agri_nutrientmgt_maize.html"
+                        },
+                        new
+                        {
+                            Id = 70,
+                            Crop = "Banana",
+                            Dose = "Zinc sulphate 0.5 % + ferrous sulphate 0.2 % + copper sulphate 0.2 % + boric acid 0.1 %: 5 g + 2 g + 2 g + 1 g per litre",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "At 3, 5 and 7 months after planting.",
+                            Nutrient = "Zn",
+                            Product = "Micronutrient spray",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Horticulture: Banana (micronutrient spray)",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/horti_fruits_banana.html"
+                        },
+                        new
+                        {
+                            Id = 71,
+                            Crop = "Banana",
+                            Dose = "Zinc sulphate 0.5 % + ferrous sulphate 0.2 % + copper sulphate 0.2 % + boric acid 0.1 %: 5 g + 2 g + 2 g + 1 g per litre",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "At 3, 5 and 7 months after planting.",
+                            Nutrient = "Fe",
+                            Product = "Micronutrient spray",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Horticulture: Banana (micronutrient spray)",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/horti_fruits_banana.html"
+                        },
+                        new
+                        {
+                            Id = 72,
+                            Crop = "Banana",
+                            Dose = "Zinc sulphate 0.5 % + ferrous sulphate 0.2 % + copper sulphate 0.2 % + boric acid 0.1 %: 5 g + 2 g + 2 g + 1 g per litre",
+                            IsActive = true,
+                            Method = "Foliar",
+                            Note = "At 3, 5 and 7 months after planting.",
+                            Nutrient = "B",
+                            Product = "Micronutrient spray",
+                            SortOrder = 1,
+                            Source = "TNAU Agritech Horticulture: Banana (micronutrient spray)",
+                            SourceUrl = "https://agritech.tnau.ac.in/horticulture/horti_fruits_banana.html"
                         });
                 });
 
@@ -12761,6 +16612,82 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("WholesalerStockAsOnTodays");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.YieldPrediction", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("AreaAcres")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<string>("ConfidenceLabel")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Crop")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<decimal>("ExpectedT")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<string>("FarmerUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<decimal>("HighT")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<string>("IrrigationClass")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<decimal>("LowT")
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<decimal>("Ndvi")
+                        .HasColumnType("numeric(4,2)");
+
+                    b.Property<string>("NdviSource")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<int>("NormId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("NpkPercent")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RainfallMm")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ResultJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FarmerUserId", "CreatedAtUtc");
+
+                    b.ToTable("YieldPredictions");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.Zone", b =>
                 {
                     b.Property<int>("Id")
@@ -13228,6 +17155,28 @@ namespace Spic.Infrastructure.Migrations
                         .HasForeignKey("FarmProductId");
 
                     b.Navigation("FarmProduct");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FarmerChatMessage", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.FarmerChatConversation", "Conversation")
+                        .WithMany("Messages")
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Conversation");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FertilizerNormSplit", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.FertilizerCropNorm", "Norm")
+                        .WithMany("Splits")
+                        .HasForeignKey("NormId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Norm");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouseBill", b =>
@@ -14220,6 +18169,16 @@ namespace Spic.Infrastructure.Migrations
                     b.Navigation("IncomeItems");
 
                     b.Navigation("InventoryItems");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FarmerChatConversation", b =>
+                {
+                    b.Navigation("Messages");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.FertilizerCropNorm", b =>
+                {
+                    b.Navigation("Splits");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouse", b =>

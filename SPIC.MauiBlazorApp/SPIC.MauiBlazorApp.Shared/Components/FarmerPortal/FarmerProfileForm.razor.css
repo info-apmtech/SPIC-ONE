@@ -1,0 +1,96 @@
+/* Farmer profile form (onboarding + My profile). Cards, inputs, chips, buttons and the sticky phone
+   action bar come from wwwroot/css/farmer-portal.css (.fp); this file only arranges the form. */
+
+.fpf {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+}
+
+    .fpf ::deep .fpf-steps {
+        max-width: 560px;
+        width: 100%;
+        margin: 4px auto 4px;
+    }
+
+.fpf-addcrop {
+    display: flex;
+    gap: 8px;
+    max-width: 380px;
+    margin-top: 12px;
+}
+
+    .fpf-addcrop .fp-btn {
+        flex: 0 0 auto;
+    }
+
+.fpf-location {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 14px;
+    padding: 12px 14px;
+    border: 1px dashed var(--fp-line-strong);
+    border-radius: var(--fp-radius-input);
+    background: var(--fp-bg);
+}
+
+    .fpf-location.is-set {
+        border-style: solid;
+        border-color: #cfe2f8;
+        background: var(--fp-sky-50);
+    }
+
+.fpf-location-status {
+    display: flex;
+    flex: 1 1 200px;
+    flex-direction: column;
+    min-width: 0;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--fp-ink-600);
+}
+
+    .fpf-location-status strong {
+        font-size: 14px;
+        color: var(--fp-ink-900);
+    }
+
+.fpf-actions .fpf-submit {
+    min-width: 220px;
+}
+
+@media (max-width: 767.98px) {
+    .fpf-addcrop {
+        max-width: none;
+    }
+
+    .fpf-actions .fpf-submit {
+        min-width: 0;
+    }
+
+    .fpf-actions .fpf-back {
+        flex: 0 0 auto;
+    }
+}
+
+/* Privacy line above the save button (final fix wave). */
+.fpf-privacy {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+    .fpf-privacy i {
+        color: var(--fp-green-700);
+    }
+
+    .fpf-privacy a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }

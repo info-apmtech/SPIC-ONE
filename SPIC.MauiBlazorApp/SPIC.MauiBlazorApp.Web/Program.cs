@@ -84,6 +84,15 @@ builder.Services.AddScoped<HelpTourState>();
 builder.Services.AddScoped<HelpPanelState>();
 builder.Services.AddScoped<HelpApi>();
 builder.Services.AddScoped<JmdoTrackingClientLoop>();
+// Farmer portal (docs/farmer-portal.md): OTP sign-in + profile calls and the farmer's profile state.
+builder.Services.AddScoped<FarmerApi>();
+builder.Services.AddScoped<FarmerSession>();
+builder.Services.AddScoped<FarmerConnectApi>();
+builder.Services.AddScoped<FarmerAreaApi>();
+builder.Services.AddScoped<FarmerFertilizerApi>();
+builder.Services.AddScoped<FarmerAssistantApi>();
+builder.Services.AddScoped<FarmerLeafCheckApi>();
+builder.Services.AddScoped<FarmerYieldApi>();
 
 // Usage + error telemetry (docs/metrics-telemetry-plan.md): the app / version header on every API
 // call, page views and client errors per circuit, and anything this host logs at Error or above.
@@ -94,6 +103,11 @@ builder.Services.AddSingleton(new ClientInfo(TelemetryApp.Web,
 builder.Services.AddSingleton<TelemetryCircuitRegistry>();
 builder.Services.AddScoped<ClientTelemetry>();
 builder.Services.AddScoped<CircuitHandler, TelemetryCircuitHandler>();
+// Farmer portal OTP: pass each browser's IP to the API (Services/FarmerClientIp.cs) so its per-IP
+// limit is per farmer rather than one bucket for the whole web portal.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<BrowserClientIp>();
+builder.Services.AddScoped<CircuitHandler, BrowserClientIpCircuitHandler>();
 builder.Logging.Services.AddSingleton<ILoggerProvider>(sp =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
@@ -110,6 +124,8 @@ builder.Services.AddSingleton(new PlatformService
 {
     IsWeb = true
 });
+// Leaf check "Take a photo": mobile browsers honour capture="environment" (recheck fix U2: no native camera here).
+builder.Services.AddSingleton<INativeCamera, NoNativeCamera>();
 builder.Services.AddTransient<AuthHttpMessageHandler>();
 builder.Services.AddScoped(sp =>
 {
@@ -124,7 +140,11 @@ builder.Services.AddScoped(sp =>
         httpClientHandler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
     }
     var handler = sp.GetRequiredService<AuthHttpMessageHandler>();
-    handler.InnerHandler = httpClientHandler;
+    // Farmer OTP request only: adds the browser IP + FarmerPortal:TrustedClientKey (no-op when the key is empty).
+    handler.InnerHandler = new FarmerClientIpHandler(sp.GetRequiredService<BrowserClientIp>(), config["FarmerPortal:TrustedClientKey"])
+    {
+        InnerHandler = httpClientHandler
+    };
     //var baseUrl = config["ApiBaseUrl"] ?? "https://previewspicapi.apmiot.com/";
     // var baseUrl = config["ApiBaseUrl"] ?? "https://localhost:7032/";
     return new HttpClient(handler)

@@ -12,6 +12,7 @@ using Spic.Infrastructure.Services.Help;
 using Spic.Infrastructure.Services.Lab;
 using Spic.Infrastructure.Services.LabReports;
 using Spic.Infrastructure.Services.Payments;
+using Spic.Infrastructure.Services.Sms;
 using Spic.Infrastructure.Services.Telemetry;
 using Microsoft.AspNetCore.Routing;
 using SPIC.Core.Entities;
@@ -24,7 +25,10 @@ AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers();
+// Farmer portal hardening (docs/farmer-portal.md): a Farmer JWT comes from open phone sign-up, so the
+// Farmer role is denied by default on every signed-in endpoint not marked [FarmerAccess]. Anonymous
+// endpoints and every staff / dealer caller are untouched (SpicAPI/Controllers/FarmerAccessAttribute.cs).
+builder.Services.AddControllers(o => o.Filters.Add<SpicAPI.Controllers.FarmerDenyByDefaultFilter>());
 builder.Services.AddHttpClient();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddHealthChecks();
@@ -89,6 +93,24 @@ builder.Services.AddIdentity<UserInfo, IdentityRole>(options =>
 .AddDefaultTokenProviders();
 
 builder.Services.AddScoped<IUserService, UserService>();
+// JWT + refresh token issuing, shared by the username/password login and the farmer OTP login.
+builder.Services.AddScoped<ITokenIssuer, TokenIssuer>();
+// Farmer portal OTP SMS (docs/farmer-portal.md): Sms:Provider = Log (default) | Msg91.
+builder.Services.AddSpicSms(builder.Configuration);
+// Farmer portal Task 3 (docs/farmer-portal.md): Open-Meteo forecast (8 s timeout, cached 1 h per
+// 0.1-degree point), area trends cache (1 h per district) and the Community "near me" author lookup.
+builder.Services.AddMemoryCache();
+// No HTTP loggers on this client: with FarmerPortal:WeatherApiKey the request URL carries the key.
+builder.Services.AddHttpClient(FarmerWeatherService.HttpClientName, c => c.Timeout = FarmerWeatherService.Timeout)
+    .RemoveAllLoggers();
+builder.Services.AddSingleton<IFarmerWeatherService, FarmerWeatherService>();
+// Farmer portal "Delete my account" (DELETE api/Farmer/profile, final fix wave).
+builder.Services.AddScoped<FarmerAccountDeletion>();
+builder.Services.AddScoped<CommunityNearResolver>();
+builder.Services.AddScoped<FarmerAssistantContextLoader>();
+builder.Services.AddScoped<IFarmerAiBudget, FarmerAiBudget>();
+// Farmer portal Task 6: the leaf-photo check (Claude vision through the shared AnthropicMessagesClient).
+builder.Services.AddScoped<LeafVisionService>();
 builder.Services.AddScoped<IExcelBulkUploadService, ExcelBulkUploadService>();
 builder.Services.AddScoped<IIfmsAccountStore, IfmsAccountStore>();
 builder.Services.AddScoped<IIfmsRelayDeviceStore, IfmsRelayDeviceStore>();
@@ -129,6 +151,8 @@ builder.Services.AddScoped<IStockDetailsService, StockDetailsService>();
 builder.Services.Configure<AssistantOptions>(
     builder.Configuration.GetSection(AssistantOptions.SectionName));
 builder.Services.AddScoped<LibraryRetriever>();
+// The Messages API call itself (shared by the library assistant, SPIC AI for farmers and the leaf check).
+builder.Services.AddScoped<AnthropicMessagesClient>();
 builder.Services.AddScoped<KeywordAssistantProvider>();
 builder.Services.AddScoped<AnthropicAssistantProvider>();
 builder.Services.AddScoped<IAssistantProvider>(sp =>
@@ -307,6 +331,11 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+// Farmer portal (final fix wave, review M7 / #49): warn once when the private leaf photo root is not a usable
+// volume in Production, and refuse a FarmerPortal:LeafPhotoRoot inside Uploads / wwwroot.
+SpicAPI.Controllers.FarmerLeafCheckController.CheckPhotoRootAtStartup(
+    app.Environment, app.Configuration, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("FarmerPortal.LeafPhotoRoot"));
 
 // Telemetry FIRST: the exception middleware (outermost; unhandled exception -> error row + JSON 500)
 // and the request middleware (one row per request, written after the pipeline ran so the JWT claims

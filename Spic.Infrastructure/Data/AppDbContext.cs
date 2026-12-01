@@ -397,6 +397,198 @@ namespace Spic.Infrastructure.Data
             });
             builder.Entity<PublicityDeliveryAddress>(entity => entity.HasIndex(x => x.IsActive));
 
+            // Farmer Portal (docs/farmer-portal.md): OTP challenges and the farmer's own profile.
+            builder.Entity<FarmerOtpChallenge>(entity =>
+            {
+                entity.Property(x => x.Phone).HasMaxLength(10);
+                entity.Property(x => x.CodeHash).HasMaxLength(64);
+                entity.Property(x => x.RequestIp).HasMaxLength(64);
+                entity.HasIndex(x => new { x.Phone, x.CreatedAtUtc });
+                entity.HasIndex(x => new { x.RequestIp, x.CreatedAtUtc });
+                entity.HasIndex(x => x.CreatedAtUtc);
+            });
+            builder.Entity<FarmerProfile>(entity =>
+            {
+                entity.HasIndex(x => x.UserId).IsUnique();
+                entity.HasIndex(x => x.DistrictId);
+                entity.Property(x => x.UserId).HasMaxLength(450);
+                entity.Property(x => x.Name).HasMaxLength(100);
+                entity.Property(x => x.Email).HasMaxLength(256);
+                entity.Property(x => x.Phone).HasMaxLength(10);
+                entity.Property(x => x.Village).HasMaxLength(100);
+                entity.Property(x => x.Taluk).HasMaxLength(100);
+                entity.Property(x => x.PinCode).HasMaxLength(6);
+                entity.Property(x => x.PrimaryCrops).HasMaxLength(700);
+                entity.Property(x => x.LandAcres).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.IrrigationType).HasConversion<string>().HasMaxLength(20);
+                entity.Property(x => x.PreferredLanguage).HasMaxLength(5);
+                entity.Property(x => x.PrivacyVersion).HasMaxLength(20);
+            });
+            // Farmer portal Task 2: call-back requests (farmer -> one of their SPIC staff).
+            builder.Entity<FarmerContactRequest>(entity =>
+            {
+                entity.Property(x => x.FarmerUserId).HasMaxLength(450);
+                entity.Property(x => x.StaffUserId).HasMaxLength(450);
+                entity.Property(x => x.StaffRole).HasConversion<string>().HasMaxLength(20);
+                entity.Property(x => x.Topic).HasConversion<string>().HasMaxLength(20);
+                entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+                entity.Property(x => x.Message).HasMaxLength(500);
+                entity.Property(x => x.PreferredTime).HasMaxLength(40);
+                entity.Property(x => x.StaffNote).HasMaxLength(500);
+                entity.HasIndex(x => new { x.FarmerUserId, x.CreatedAtUtc });
+                entity.HasIndex(x => new { x.StaffUserId, x.Status, x.CreatedAtUtc });
+            });
+            // Farmer portal Task 4: fertilizer recommendation (seed: FertilizerAdviceSeed, sources on every row).
+            builder.Entity<FertilizerCropNorm>(entity =>
+            {
+                entity.Property(x => x.Crop).HasMaxLength(60);
+                entity.Property(x => x.Variant).HasMaxLength(120);
+                entity.Property(x => x.SoilType).HasMaxLength(40);
+                entity.Property(x => x.N).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.P2O5).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.K2O).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.Spacing).HasMaxLength(40);
+                entity.Property(x => x.Notes).HasMaxLength(1000);
+                entity.Property(x => x.Source).HasMaxLength(300);
+                entity.Property(x => x.SourceUrl).HasMaxLength(500);
+                entity.HasIndex(x => new { x.Crop, x.SortOrder });
+                entity.HasMany(x => x.Splits).WithOne(x => x.Norm!).HasForeignKey(x => x.NormId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasData(FertilizerAdviceSeed.Norms);
+            });
+            builder.Entity<FertilizerNormSplit>(entity =>
+            {
+                entity.Property(x => x.Stage).HasMaxLength(80);
+                entity.Property(x => x.N).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.P2O5).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.K2O).HasColumnType("numeric(10,2)");
+                entity.HasIndex(x => new { x.NormId, x.Seq }).IsUnique();
+                entity.HasData(FertilizerAdviceSeed.Splits);
+            });
+            builder.Entity<CropSoilTip>(entity =>
+            {
+                entity.Property(x => x.Crop).HasMaxLength(60);
+                entity.Property(x => x.SoilType).HasMaxLength(40);
+                entity.Property(x => x.Category).HasMaxLength(20);
+                entity.Property(x => x.Text).HasMaxLength(600);
+                entity.Property(x => x.Source).HasMaxLength(300);
+                entity.Property(x => x.SourceUrl).HasMaxLength(500);
+                entity.Property(x => x.PhMin).HasColumnType("numeric(4,1)");
+                entity.Property(x => x.PhMax).HasColumnType("numeric(4,1)");
+                entity.HasIndex(x => new { x.Crop, x.SoilType });
+                entity.HasData(FertilizerAdviceSeed.Tips);
+            });
+            builder.Entity<FertilizerRecommendationRun>(entity =>
+            {
+                entity.Property(x => x.FarmerUserId).HasMaxLength(450);
+                entity.Property(x => x.Crop).HasMaxLength(60);
+                entity.Property(x => x.Variant).HasMaxLength(120);
+                entity.Property(x => x.SoilType).HasMaxLength(40);
+                entity.Property(x => x.AreaAcres).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.SoilN).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.SoilP).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.SoilK).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.SoilPh).HasColumnType("numeric(4,1)");
+                entity.Property(x => x.NStatus).HasMaxLength(10);
+                entity.Property(x => x.PStatus).HasMaxLength(10);
+                entity.Property(x => x.KStatus).HasMaxLength(10);
+                entity.Property(x => x.PhBand).HasMaxLength(20);
+                entity.Property(x => x.NeedNKgPerAcre).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.NeedPKgPerAcre).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.NeedKKgPerAcre).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.Summary).HasMaxLength(500);
+                entity.HasIndex(x => new { x.FarmerUserId, x.CreatedAtUtc });
+            });
+
+            // Farmer portal Task 5: SPIC AI for farmers (docs/farmer-portal.md). Own tables, UTC times.
+            builder.Entity<FarmerChatConversation>(entity =>
+            {
+                entity.Property(x => x.FarmerUserId).HasMaxLength(450);
+                entity.Property(x => x.Title).HasMaxLength(80);
+                entity.HasIndex(x => new { x.FarmerUserId, x.UpdatedAtUtc });
+                entity.HasMany(x => x.Messages)
+                    .WithOne(m => m.Conversation)
+                    .HasForeignKey(m => m.ConversationId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+            builder.Entity<FarmerChatMessage>(entity =>
+            {
+                entity.Property(x => x.FarmerUserId).HasMaxLength(450);
+                entity.Property(x => x.Role).HasMaxLength(16);
+                entity.Property(x => x.Provider).HasMaxLength(20);
+                entity.Property(x => x.Language).HasMaxLength(8);
+                entity.HasIndex(x => new { x.ConversationId, x.Id });
+                // The daily cap: questions of one farmer since IST midnight.
+                entity.HasIndex(x => new { x.FarmerUserId, x.Role, x.CreatedAtUtc });
+            });
+            // Task 5 fix round 1: the shared daily AI budget across all farmers.
+            builder.Entity<FarmerAiUsage>(entity =>
+            {
+                entity.Property(x => x.Kind).HasMaxLength(20);
+                entity.Property(x => x.FarmerUserId).HasMaxLength(450);
+                entity.HasIndex(x => new { x.CreatedAtUtc, x.Kind });
+            });
+            // Farmer portal Task 6: the leaf-photo check (docs/farmer-portal.md). UTC times, soft delete.
+            builder.Entity<LeafDiagnosis>(entity =>
+            {
+                entity.Property(x => x.FarmerUserId).HasMaxLength(450);
+                entity.Property(x => x.Crop).HasMaxLength(40);
+                entity.Property(x => x.LeafAgeHint).HasMaxLength(10);
+                entity.Property(x => x.ImagePath).HasMaxLength(200);
+                entity.Property(x => x.Provider).HasMaxLength(10);
+                entity.Property(x => x.BasicReason).HasMaxLength(20);
+                entity.Property(x => x.Condition).HasMaxLength(30);
+                entity.Property(x => x.TopNutrient).HasMaxLength(4);
+                // History and the daily cap: one farmer's checks since IST midnight.
+                entity.HasIndex(x => new { x.FarmerUserId, x.CreatedAtUtc });
+            });
+            builder.Entity<NutrientCorrective>(entity =>
+            {
+                entity.Property(x => x.Nutrient).HasMaxLength(4);
+                entity.Property(x => x.Crop).HasMaxLength(40);
+                entity.Property(x => x.Product).HasMaxLength(120);
+                entity.Property(x => x.Method).HasMaxLength(10);
+                entity.Property(x => x.Dose).HasMaxLength(200);
+                entity.Property(x => x.Note).HasMaxLength(400);
+                entity.Property(x => x.Source).HasMaxLength(300);
+                entity.Property(x => x.SourceUrl).HasMaxLength(500);
+                entity.HasIndex(x => new { x.Nutrient, x.Crop });
+                entity.HasData(NutrientCorrectiveSeed.Rows);
+            });
+            // Farmer portal Task 7: the harvest yield forecast (seed: CropYieldNormSeed, sources on every row).
+            builder.Entity<CropYieldNorm>(entity =>
+            {
+                entity.Property(x => x.Crop).HasMaxLength(40);
+                entity.Property(x => x.IrrigationClass).HasMaxLength(10);
+                entity.Property(x => x.TypicalTPerHa).HasColumnType("numeric(8,2)");
+                entity.Property(x => x.LowTPerHa).HasColumnType("numeric(8,2)");
+                entity.Property(x => x.HighTPerHa).HasColumnType("numeric(8,2)");
+                entity.Property(x => x.StateAverageTPerHa).HasColumnType("numeric(8,2)");
+                entity.Property(x => x.YieldResponseFactor).HasColumnType("numeric(4,2)");
+                entity.Property(x => x.Product).HasMaxLength(40);
+                entity.Property(x => x.Unit).HasMaxLength(4);
+                entity.Property(x => x.Notes).HasMaxLength(500);
+                entity.Property(x => x.Source).HasMaxLength(500);
+                entity.Property(x => x.SourceUrl).HasMaxLength(500);
+                entity.HasIndex(x => new { x.Crop, x.IrrigationClass }).IsUnique();
+                entity.HasData(CropYieldNormSeed.Rows);
+            });
+            builder.Entity<YieldPrediction>(entity =>
+            {
+                entity.Property(x => x.FarmerUserId).HasMaxLength(450);
+                entity.Property(x => x.Crop).HasMaxLength(40);
+                entity.Property(x => x.Method).HasMaxLength(20);
+                entity.Property(x => x.IrrigationClass).HasMaxLength(10);
+                entity.Property(x => x.AreaAcres).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.Ndvi).HasColumnType("numeric(4,2)");
+                entity.Property(x => x.NdviSource).HasMaxLength(10);
+                entity.Property(x => x.ExpectedT).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.LowT).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.HighT).HasColumnType("numeric(10,2)");
+                entity.Property(x => x.ConfidenceLabel).HasMaxLength(30);
+                // History: one farmer's forecasts, newest first.
+                entity.HasIndex(x => new { x.FarmerUserId, x.CreatedAtUtc });
+            });
+
             builder.Entity<SampleLabResult>(entity =>
             {
                 entity.HasKey(x => x.Id);
@@ -1116,6 +1308,22 @@ namespace Spic.Infrastructure.Data
         public DbSet<HelpReviewItem> HelpReviewItems { get; set; }
         public DbSet<HelpReviewer> HelpReviewers { get; set; }
         public DbSet<HelpFeedback> HelpFeedbacks { get; set; }
+
+        //// Farmer Portal
+        public DbSet<FarmerOtpChallenge> FarmerOtpChallenges { get; set; }
+        public DbSet<FarmerProfile> FarmerProfiles { get; set; }
+        public DbSet<FarmerContactRequest> FarmerContactRequests { get; set; }
+        public DbSet<FertilizerCropNorm> FertilizerCropNorms { get; set; }
+        public DbSet<FertilizerNormSplit> FertilizerNormSplits { get; set; }
+        public DbSet<CropSoilTip> CropSoilTips { get; set; }
+        public DbSet<FertilizerRecommendationRun> FertilizerRecommendationRuns { get; set; }
+        public DbSet<FarmerChatConversation> FarmerChatConversations { get; set; }
+        public DbSet<FarmerChatMessage> FarmerChatMessages { get; set; }
+        public DbSet<FarmerAiUsage> FarmerAiUsages { get; set; }
+        public DbSet<LeafDiagnosis> LeafDiagnoses { get; set; }
+        public DbSet<NutrientCorrective> NutrientCorrectives { get; set; }
+        public DbSet<CropYieldNorm> CropYieldNorms { get; set; }
+        public DbSet<YieldPrediction> YieldPredictions { get; set; }
 
         //// JMDO Task Allocation
         public DbSet<JmdoTaskAllocation> JmdoTaskAllocations { get; set; }

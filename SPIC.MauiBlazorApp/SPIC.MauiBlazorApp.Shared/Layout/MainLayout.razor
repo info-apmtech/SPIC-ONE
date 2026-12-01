@@ -33,7 +33,8 @@
         <ToastHost />
         <ConfirmDialog />
         <OfflineBanner />
-        <SessionExpiryDialog />
+        <SessionExpiryDialog LoginPath="@SessionPersistence.LoginPathFor(LoginState.UserRole)"
+                             LeaveOnExpiry="@(LoginState.UserRole != AppRole.Farmer)" />
 
     @* Desktop (>= 1200px): full sidebar. Hidden on phone + tablet by Layout.css. *@
     <aside class="sidebar">
@@ -408,6 +409,25 @@ else
                     LoginState.Clock.Restore(await SessionStore.GetAsync(SessionKeys.ServerClockOffset));
 
                 /*
+                 * Recheck fix U1 (Farmer role only): an expired (or nearly expired) farmer JWT is
+                 * traded for a fresh one with the stored refresh token before anything uses it.
+                 * The refresh token is forgotten only when that attempt fails.
+                 */
+                var storedExpText = await SessionStore.GetAsync(SessionKeys.Expiration);
+                DateTime? storedExpiry = DateTime.TryParse(storedExpText, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out var storedExp) ? storedExp : null;
+                if (SessionPersistence.NeedsFarmerRefresh(SessionPersistence.RoleOf(token), storedExpiry, LoginState.Clock.UtcNow))
+                {
+                    LoginState.SetAllowedPages(await SessionStore.GetAsync(SessionKeys.RoleAccess));
+                    var outcome = await SessionPersistence.TryRefreshAsync(Http, SessionStore, LoginState);
+                    if (outcome == RefreshOutcome.Refreshed)
+                        token = LoginState.Token ?? token;
+                    else if (outcome == RefreshOutcome.Refused)
+                        await SessionPersistence.ForgetRefreshTokenAsync(SessionStore);
+                    // Unreachable (recheck residual N3): keep everything; the expiry tick retries.
+                }
+
+                /*
                  * Restore Authorization Header
                  */
 
@@ -527,8 +547,11 @@ else
             }
             else
             {
+                // Recheck U5: a /farmer/* link, or a device whose last sign-in was a farmer, opens the farmer sign-in.
                 Navigation.NavigateTo(
-                    "/login"
+                    SessionPersistence.SignedOutLoginPath(
+                        Navigation.ToBaseRelativePath(Navigation.Uri),
+                        await SessionPersistence.LastSignInWasFarmerAsync(SessionStore))
                 );
             }
         }
@@ -551,6 +574,9 @@ else
 
     private async Task Logout()
     {
+        // Recheck U5: the sign-in page for this role, read before anything is cleared.
+        var loginPath = SessionPersistence.LoginPathFor(LoginState.UserRole);
+
         // Enter the single logout transition FIRST: hide the entire
         // authenticated shell (menu, profile icon, page content) as one state
         // BEFORE any authentication state is cleared, so no intermediate
@@ -608,7 +634,7 @@ else
 
 
         Navigation.NavigateTo(
-            "/login"
+            loginPath
         );
     }
 
@@ -625,13 +651,13 @@ else
             new Timer(
                 async _ =>
                 {
-                    if (LoginState.IsTokenExpired)
+                    try
                     {
-                        await InvokeAsync(
-                            async () =>
-                                await AutoLogout()
-                        );
+                        await InvokeAsync(ExpiryTickAsync);
                     }
+                    catch (ObjectDisposedException) { }
+                    catch (InvalidOperationException) { }
+                    catch (TaskCanceledException) { }
                 },
                 null,
                 TimeSpan.FromSeconds(5),
@@ -644,8 +670,70 @@ else
        AUTO LOGOUT
        ========================================================= */
 
+    /// <summary>Last expiry-tick refresh attempt ("expiration|expired"), so each farmer token is refreshed at most once
+    /// ahead of the warning and once more at expiry.</summary>
+    private string? _farmerRefreshTried;
+    /// <summary>No farmer refresh before this time: a minute after a success, 30 s after an Unreachable attempt.</summary>
+    private DateTime _farmerNextTryUtc;
+    /// <summary>The last farmer refresh attempt could not reach the API (recheck residual N3): retry, never AutoLogout.</summary>
+    private bool _farmerRefreshUnreachable;
+    private bool _expiryTickBusy;
+
+    /// <summary>Wait after an Unreachable farmer refresh before the next try.</summary>
+    public static readonly TimeSpan FarmerRetryAfterUnreachable = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// One expiry check (every 5 s). Recheck fix U1, Farmer role only: a farmer session is refreshed silently
+    /// <see cref="SessionPersistence.FarmerRefreshAhead"/> before expiry (so the warning dialog does not appear) and
+    /// tried once more at expiry; AutoLogout (which clears the stored refresh token) runs only after that fails.
+    /// Staff keep the old rule: AutoLogout at expiry.
+    /// </summary>
+    private async Task ExpiryTickAsync()
+    {
+        if (_expiryTickBusy) return;
+        _expiryTickBusy = true;
+        try
+        {
+            var expiration = LoginState.Expiration;
+            if (LoginState.UserRole == AppRole.Farmer && expiration != default
+                && expiration.ToUniversalTime() - LoginState.Clock.UtcNow <= SessionPersistence.FarmerRefreshAhead)
+            {
+                var key = expiration.ToString("O") + "|" + LoginState.IsTokenExpired;
+                // At most one refresh a minute ahead of expiry, so a short Jwt:ExpiryMinutes cannot loop; one more try
+                // at expiry; after an Unreachable attempt, another try every 30 s.
+                if (DateTime.UtcNow >= _farmerNextTryUtc && (_farmerRefreshTried != key || _farmerRefreshUnreachable))
+                {
+                    _farmerRefreshTried = key;
+                    var outcome = await SessionPersistence.TryRefreshAsync(Http, SessionStore, LoginState);
+                    _farmerRefreshUnreachable = outcome == RefreshOutcome.Unreachable;
+                    if (outcome == RefreshOutcome.Refreshed)
+                    {
+                        _farmerNextTryUtc = DateTime.UtcNow + TimeSpan.FromMinutes(1);
+                        return;
+                    }
+                    if (_farmerRefreshUnreachable)
+                        _farmerNextTryUtc = DateTime.UtcNow + FarmerRetryAfterUnreachable;
+                }
+
+                // Recheck residual N3: offline, a timeout or a server error never signs the farmer out here; only a
+                // refused refresh (or the server's own 401 handling) does.
+                if (_farmerRefreshUnreachable) return;
+            }
+
+            if (LoginState.IsTokenExpired)
+                await AutoLogout();
+        }
+        finally
+        {
+            _expiryTickBusy = false;
+        }
+    }
+
     private async Task AutoLogout()
     {
+        // Recheck U5: the sign-in page for this role, read before anything is cleared.
+        var loginPath = SessionPersistence.LoginPathFor(LoginState.UserRole);
+
         // Hide the authenticated shell as one state before clearing anything.
         _isReady = false;
         StateHasChanged();
@@ -682,7 +770,7 @@ else
 
 
         Navigation.NavigateTo(
-            "/login"
+            loginPath
         );
     }
 

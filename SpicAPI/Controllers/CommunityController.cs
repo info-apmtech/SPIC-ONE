@@ -4,6 +4,8 @@ using Microsoft.EntityFrameworkCore;
 using Spic.Infrastructure.Data;
 using SPIC.Core.DTOs;
 using SPIC.Core.Entities;
+using SPIC.Core.FarmerPortal;
+using SpicAPI.Services;
 using System.Linq.Expressions;
 using System.Security.Claims;
 using System.Text;
@@ -16,6 +18,11 @@ namespace SpicAPI.Controllers
 	///
 	/// Every signed-in user may read and post; editing/deleting is limited to the author
 	/// or Admin/CorporateAdmin. Contracts are fixed in SPIC.Core/DTOs/CommunityDtos.cs.
+	/// <para>
+	/// Self-registered farmers (farmer portal, final fix wave) post under per-farmer IST-day caps: discussions,
+	/// replies and attachment megabytes (FarmerDailyCapRules, FarmerPortal:CommunityDaily* keys), counted under a
+	/// per-farmer advisory lock; their attachments are photos and PDFs only. Staff and dealers are unchanged.
+	/// </para>
 	/// </summary>
 	[Authorize]
 	[ApiController]
@@ -24,11 +31,15 @@ namespace SpicAPI.Controllers
 	{
 		private readonly AppDbContext _db;
 		private readonly IWebHostEnvironment _env;
+		private readonly SpicAPI.Services.CommunityNearResolver _near;
+		private readonly IConfiguration _config;
 
-		public CommunityController(AppDbContext db, IWebHostEnvironment env)
+		public CommunityController(AppDbContext db, IWebHostEnvironment env, SpicAPI.Services.CommunityNearResolver near, IConfiguration config)
 		{
 			_db = db;
 			_env = env;
+			_near = near;
+			_config = config;
 		}
 
 		// ---------------------------------------------------------------- constants
@@ -71,6 +82,7 @@ namespace SpicAPI.Controllers
 		// ---------------------------------------------------------------- stats
 
 		// GET /api/Community/stats
+		[FarmerAccess]
 		[HttpGet("stats")]
 		public async Task<IActionResult> GetStats()
 		{
@@ -114,6 +126,7 @@ namespace SpicAPI.Controllers
 		// ---------------------------------------------------------------- lists
 
 		// GET /api/Community/recent?take=6
+		[FarmerAccess]
 		[HttpGet("recent")]
 		public async Task<IActionResult> GetRecent([FromQuery] int take = 6)
 		{
@@ -131,6 +144,7 @@ namespace SpicAPI.Controllers
 		}
 
 		// GET /api/Community/discussions?tab=&category=&product=&crop=&status=&tags=&from=&to=&q=&sort=&page=&pageSize=
+		[FarmerAccess]
 		[HttpGet("discussions")]
 		public async Task<IActionResult> GetDiscussions(
 			[FromQuery] string? tab,
@@ -214,6 +228,13 @@ namespace SpicAPI.Controllers
 				case "expert":
 					query = query.Where(p => p.Status == CommunityDiscussionStatus.ExpertAnswer);
 					break;
+				case "near":
+					// Farmer portal Task 3: authors near the caller (district, else state; CommunityNearRules),
+					// as a SQL sub-query so counting and paging stay in the database.
+					var (_, _, nearPosts, _) = await NearAsync(HttpContext.RequestAborted);
+					var nearPostIds = nearPosts.Select(n => n.Id);
+					query = query.Where(p => nearPostIds.Contains(p.Id));
+					break;
 			}
 
 			query = (sort ?? "latest").ToLowerInvariant() switch
@@ -238,8 +259,41 @@ namespace SpicAPI.Controllers
 			return Ok(result);
 		}
 
+		// GET /api/Community/near?page=&pageSize=
+		// Farmer portal Task 3 ("Community near me"): discussions whose authors are near the caller
+		// (a farmer's profile district, else the state; staff: their state). Latest activity first.
+		[FarmerAccess]
+		[HttpGet("near")]
+		public async Task<IActionResult> GetNear([FromQuery] int page = 1, [FromQuery] int pageSize = 10)
+		{
+			if (page < 1) page = 1;
+			if (pageSize < 1) pageSize = 10;
+			if (pageSize > 50) pageSize = 50;
+
+			var ct = HttpContext.RequestAborted;
+			var (area, scope, nearPosts, total) = await NearAsync(ct);
+			var result = new CommunityNearPageDto
+			{
+				Scope = scope,
+				AreaName = SPIC.Core.FarmerPortal.FarmerTrendRules.AreaName(scope, area.DistrictName, area.StateName),
+				Page = page,
+				PageSize = pageSize
+			};
+			if (scope == SPIC.Core.DTOs.FarmerAreaScope.None) return Ok(result);
+
+			// The total is the scope count NearPostsAsync already ran; one more query reads the page.
+			// The "near" test is a SQL sub-query, so ordering and paging run in the database.
+			var query = nearPosts.OrderByDescending(p => p.LastActivityAt).ThenByDescending(p => p.Id);
+
+			result.Total = total;
+			var posts = await query.Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
+			result.Items = await BuildSummariesAsync(posts);
+			return Ok(result);
+		}
+
 		// GET /api/Community/discussions/{id}   (Views += 1)
 		// GET /api/Community/discussions/{id}?countView=false  (edit form / posted page: no view counted)
+		[FarmerAccess]
 		[HttpGet("discussions/{id:int}")]
 		public async Task<IActionResult> GetDiscussion(int id, [FromQuery] bool countView = true)
 		{
@@ -257,6 +311,7 @@ namespace SpicAPI.Controllers
 		}
 
 		// POST /api/Community/discussions/similar
+		[FarmerAccess]
 		[HttpPost("discussions/similar")]
 		public async Task<IActionResult> GetSimilar([FromBody] SimilarRequest request)
 		{
@@ -303,6 +358,7 @@ namespace SpicAPI.Controllers
 		// ---------------------------------------------------------------- write
 
 		// POST /api/Community/discussions
+		[FarmerAccess]
 		[HttpPost("discussions")]
 		public async Task<IActionResult> CreateDiscussion([FromBody] DiscussionUpsertDto request)
 		{
@@ -312,6 +368,18 @@ namespace SpicAPI.Controllers
 				return BadRequest(new { Success = false, Message = "Description is required." });
 
 			var author = await ResolveAuthorAsync();
+
+			// Farmer daily cap (counted under the farmer's lock, deleted posts included).
+			var farmer = CurrentRole() == AppRole.Farmer;
+			await using var capLock = farmer ? await FarmerDailyLock.AcquireAsync(_db, "fp:cpost:" + author.UserId, HttpContext.RequestAborted) : null;
+			if (farmer)
+			{
+				var limit = FarmerDailyCapRules.Limit(_config["FarmerPortal:CommunityDailyPosts"], FarmerDailyCapRules.CommunityPostsDefault);
+				var start = FarmerDayStartServerLocal();
+				var used = await _db.CommunityPosts.CountAsync(p => p.AuthorUserId == author.UserId && p.CreatedAt >= start);
+				if (!FarmerDailyCapRules.Allows(used, limit))
+					return FarmerCapped(FarmerDailyCapRules.CommunityPostMessage(limit));
+			}
 
 			var post = new CommunityPost
 			{
@@ -333,11 +401,13 @@ namespace SpicAPI.Controllers
 
 			_db.CommunityPosts.Add(post);
 			await _db.SaveChangesAsync();
+			if (capLock is not null) await capLock.CommitAsync();
 
 			return Ok(await BuildDetailAsync(post));
 		}
 
 		// PUT /api/Community/discussions/{id}
+		[FarmerAccess]
 		[HttpPut("discussions/{id:int}")]
 		public async Task<IActionResult> UpdateDiscussion(int id, [FromBody] DiscussionUpsertDto request)
 		{
@@ -366,6 +436,7 @@ namespace SpicAPI.Controllers
 		}
 
 		// DELETE /api/Community/discussions/{id}  (soft)
+		[FarmerAccess]
 		[HttpDelete("discussions/{id:int}")]
 		public async Task<IActionResult> DeleteDiscussion(int id)
 		{
@@ -384,6 +455,7 @@ namespace SpicAPI.Controllers
 		}
 
 		// PATCH /api/Community/discussions/{id}/status?status=Resolved|Open
+		[FarmerAccess]
 		[HttpPatch("discussions/{id:int}/status")]
 		public async Task<IActionResult> SetStatus(int id, [FromQuery] string status)
 		{
@@ -407,6 +479,7 @@ namespace SpicAPI.Controllers
 		// ---------------------------------------------------------------- replies
 
 		// POST /api/Community/discussions/{id}/replies
+		[FarmerAccess]
 		[HttpPost("discussions/{id:int}/replies")]
 		public async Task<IActionResult> CreateReply(int id, [FromBody] ReplyCreateDto request)
 		{
@@ -426,6 +499,18 @@ namespace SpicAPI.Controllers
 			}
 
 			var author = await ResolveAuthorAsync();
+
+			// Farmer daily cap (counted under the farmer's lock, deleted replies included).
+			var farmer = CurrentRole() == AppRole.Farmer;
+			await using var capLock = farmer ? await FarmerDailyLock.AcquireAsync(_db, "fp:creply:" + author.UserId, HttpContext.RequestAborted) : null;
+			if (farmer)
+			{
+				var limit = FarmerDailyCapRules.Limit(_config["FarmerPortal:CommunityDailyReplies"], FarmerDailyCapRules.CommunityRepliesDefault);
+				var start = FarmerDayStartServerLocal();
+				var used = await _db.CommunityPostReplies.CountAsync(r => r.AuthorUserId == author.UserId && r.CreatedAt >= start);
+				if (!FarmerDailyCapRules.Allows(used, limit))
+					return FarmerCapped(FarmerDailyCapRules.CommunityReplyMessage(limit));
+			}
 
 			var reply = new CommunityPostReply
 			{
@@ -458,11 +543,13 @@ namespace SpicAPI.Controllers
 			}
 
 			await _db.SaveChangesAsync();
+			if (capLock is not null) await capLock.CommitAsync();
 
 			return Ok(MapReply(reply, 0, false));
 		}
 
 		// DELETE /api/Community/replies/{id}  (soft)
+		[FarmerAccess]
 		[HttpDelete("replies/{id:int}")]
 		public async Task<IActionResult> DeleteReply(int id)
 		{
@@ -489,14 +576,17 @@ namespace SpicAPI.Controllers
 		// ---------------------------------------------------------------- reactions
 
 		// POST /api/Community/discussions/{id}/like
+		[FarmerAccess]
 		[HttpPost("discussions/{id:int}/like")]
 		public Task<IActionResult> LikePost(int id) => TogglePostReaction(id, CommunityReactionKind.Like);
 
 		// POST /api/Community/discussions/{id}/save
+		[FarmerAccess]
 		[HttpPost("discussions/{id:int}/save")]
 		public Task<IActionResult> SavePost(int id) => TogglePostReaction(id, CommunityReactionKind.Save);
 
 		// POST /api/Community/discussions/{id}/follow
+		[FarmerAccess]
 		[HttpPost("discussions/{id:int}/follow")]
 		public Task<IActionResult> FollowPost(int id) => TogglePostReaction(id, CommunityReactionKind.Follow);
 
@@ -521,6 +611,7 @@ namespace SpicAPI.Controllers
 		}
 
 		// POST /api/Community/replies/{id}/like
+		[FarmerAccess]
 		[HttpPost("replies/{id:int}/like")]
 		public async Task<IActionResult> LikeReply(int id)
 		{
@@ -570,6 +661,7 @@ namespace SpicAPI.Controllers
 		// ---------------------------------------------------------------- attachments
 
 		// POST /api/Community/discussions/{id}/attachments   (multipart, field name "files")
+		[FarmerAccess]
 		[HttpPost("discussions/{id:int}/attachments")]
 		[RequestSizeLimit(64 * 1024 * 1024)]
 		public async Task<IActionResult> UploadAttachments(int id, [FromForm] List<IFormFile> files)
@@ -598,7 +690,15 @@ namespace SpicAPI.Controllers
 				var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
 				if (!AllowedExtensions.Contains(ext))
 					return BadRequest(new { Success = false, Message = "Only JPG, PNG, WEBP, PDF, DOC and DOCX files are allowed." });
+				if (CurrentRole() == AppRole.Farmer && !FarmerDailyCapRules.FarmerAttachmentExtensions.Contains(ext))
+					return BadRequest(new { Success = false, Message = FarmerDailyCapRules.CommunityFarmerFileTypes });
 			}
+
+			// Farmer daily attachment megabytes, counted and written under the farmer's lock.
+			await using var capLock = CurrentRole() == AppRole.Farmer
+				? await FarmerDailyLock.AcquireAsync(_db, "fp:cfile:" + CurrentUserId(), HttpContext.RequestAborted) : null;
+			if (CurrentRole() == AppRole.Farmer && await FarmerAttachmentCapAsync(files.Sum(f => f.Length)) is { } capped)
+				return capped;
 
 			var folder = Path.Combine(GetUploadsRoot(), "Community", id.ToString());
 			Directory.CreateDirectory(folder);
@@ -634,6 +734,7 @@ namespace SpicAPI.Controllers
 
 				post.UpdatedAt = DateTime.Now;
 				await _db.SaveChangesAsync();
+				if (capLock is not null) await capLock.CommitAsync();
 			}
 			catch (Exception)
 			{
@@ -644,6 +745,7 @@ namespace SpicAPI.Controllers
 		}
 
 		// POST /api/Community/replies/{id}/attachments   (multipart, field name "files"; images only, max 3)
+		[FarmerAccess]
 		[HttpPost("replies/{id:int}/attachments")]
 		[RequestSizeLimit(32 * 1024 * 1024)]
 		public async Task<IActionResult> UploadReplyAttachments(int id, [FromForm] List<IFormFile> files)
@@ -673,6 +775,12 @@ namespace SpicAPI.Controllers
 				if (!AllowedImageExtensions.Contains(ext))
 					return BadRequest(new { Success = false, Message = "Only JPG, PNG and WEBP images can be attached to a reply." });
 			}
+
+			// Farmer daily attachment megabytes, counted and written under the farmer's lock.
+			await using var capLock = CurrentRole() == AppRole.Farmer
+				? await FarmerDailyLock.AcquireAsync(_db, "fp:cfile:" + CurrentUserId(), HttpContext.RequestAborted) : null;
+			if (CurrentRole() == AppRole.Farmer && await FarmerAttachmentCapAsync(files.Sum(f => f.Length)) is { } capped)
+				return capped;
 
 			var folder = Path.Combine(GetUploadsRoot(), "Community", reply.PostId.ToString());
 			Directory.CreateDirectory(folder);
@@ -708,6 +816,7 @@ namespace SpicAPI.Controllers
 				}
 
 				await _db.SaveChangesAsync();
+				if (capLock is not null) await capLock.CommitAsync();
 			}
 			catch (Exception)
 			{
@@ -718,6 +827,7 @@ namespace SpicAPI.Controllers
 		}
 
 		// DELETE /api/Community/attachments/{id}
+		[FarmerAccess]
 		[HttpDelete("attachments/{id:int}")]
 		public async Task<IActionResult> DeleteAttachment(int id)
 		{
@@ -762,6 +872,7 @@ namespace SpicAPI.Controllers
 		}
 
 		// GET /api/Community/file/{*path}   (also accepts ?access_token=, see Program.cs)
+		[FarmerAccess]
 		[HttpGet("file/{*path}")]
 		public IActionResult ViewFile(string path)
 		{
@@ -777,7 +888,18 @@ namespace SpicAPI.Controllers
 			var fullPath = Path.GetFullPath(Path.Combine(root, normalized));
 			var rootWithSep = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
+			// Farmer portal Task 6: leaf photos live in the private root (PrivateUploads, outside Uploads) and are served only
+			// to their owner (api/Farmer/leaf-check/{id}/image). Defence in depth: never serve a FarmerLeaf folder from here.
+			var leafRoot = Path.Combine(root, FarmerLeafCheckController.UploadFolder) + Path.DirectorySeparatorChar;
+			if (fullPath.StartsWith(leafRoot, StringComparison.OrdinalIgnoreCase))
+				return NotFound(new { Success = false, Message = "File not found." });
+
 			if (!fullPath.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase) || !System.IO.File.Exists(fullPath))
+				return NotFound(new { Success = false, Message = "File not found." });
+
+			// Recheck fix B2: a Farmer token reads only Uploads/Community (attachments, avatars, product images), never
+			// the rest of the tree (dealer KYC, payment proofs, ID proofs). Staff behaviour is unchanged.
+			if (FarmerDenyByDefaultFilter.IsFarmer(User) && !FarmerFileScope.IsInside(root, fullPath, FarmerFileScope.CommunitySubtree))
 				return NotFound(new { Success = false, Message = "File not found." });
 
 			return PhysicalFile(fullPath, ResolveContentType(Path.GetExtension(fullPath).ToLowerInvariant()));
@@ -786,6 +908,7 @@ namespace SpicAPI.Controllers
 		// ---------------------------------------------------------------- me / avatar
 
 		// GET /api/Community/me
+		[FarmerAccess]
 		[HttpGet("me")]
 		public async Task<IActionResult> GetMe()
 		{
@@ -794,6 +917,7 @@ namespace SpicAPI.Controllers
 		}
 
 		// POST /api/Community/me/avatar   (multipart, field name "file")
+		[FarmerAccess]
 		[HttpPost("me/avatar")]
 		[RequestSizeLimit(8 * 1024 * 1024)]
 		public async Task<IActionResult> UploadAvatar(IFormFile? file)
@@ -841,6 +965,7 @@ namespace SpicAPI.Controllers
 		}
 
 		// DELETE /api/Community/me/avatar
+		[FarmerAccess]
 		[HttpDelete("me/avatar")]
 		public IActionResult DeleteAvatar()
 		{
@@ -858,6 +983,7 @@ namespace SpicAPI.Controllers
 		// ---------------------------------------------------------------- products and lookups
 
 		// GET /api/Community/products
+		[FarmerAccess]
 		[HttpGet("products")]
 		public async Task<IActionResult> GetProducts()
 		{
@@ -957,6 +1083,7 @@ namespace SpicAPI.Controllers
 		}
 
 		// POST /api/Community/products/{name}/join   (toggle)
+		[FarmerAccess]
 		[HttpPost("products/{name}/join")]
 		public async Task<IActionResult> ToggleProductMembership(string name)
 		{
@@ -993,6 +1120,7 @@ namespace SpicAPI.Controllers
 		}
 
 		// GET /api/Community/lookups
+		[FarmerAccess]
 		[HttpGet("lookups")]
 		public async Task<IActionResult> GetLookups()
 		{
@@ -1245,7 +1373,20 @@ namespace SpicAPI.Controllers
 			if (string.IsNullOrWhiteSpace(name)) name = profile?.UserName;
 			if (string.IsNullOrWhiteSpace(name)) name = userName;
 
-			return new AuthorInfo(userId, name ?? "", DisplayRole(), await ResolveLocationAsync());
+			// Farmer portal Task 3: an OTP farmer shows their profile name (Task 1 copies it to the
+			// Identity user) and "Village, District" from the farmer profile; staff keep "HQ, State".
+			string? location;
+			if (CurrentRole() == AppRole.Farmer && await FarmerAuthorAsync() is { } farmer)
+			{
+				if (!string.IsNullOrWhiteSpace(farmer.Name)) name = farmer.Name.Trim();
+				location = farmer.Location ?? await ResolveLocationAsync();
+			}
+			else
+			{
+				location = await ResolveLocationAsync();
+			}
+
+			return new AuthorInfo(userId, name ?? "", DisplayRole(), location);
 		}
 
 		// "Headquarter, State" from the location claims the JWT carries; empty when the
@@ -1281,6 +1422,37 @@ namespace SpicAPI.Controllers
 			return parts.Count == 0 ? null : string.Join(", ", parts);
 		}
 
+		// ---------------------------------------------------------------- near me (farmer portal Task 3)
+
+		private async Task<(SpicAPI.Services.CommunityArea Area, SPIC.Core.DTOs.FarmerAreaScope Scope, IQueryable<CommunityPost> Posts, int Total)> NearAsync(CancellationToken ct)
+		{
+			var area = await _near.CallerAreaAsync(CurrentUserId(), CurrentRole(), ClaimInt("spic:state_id"), ct);
+			var (scope, posts, total) = await _near.NearPostsAsync(area, null, ct);
+			return (area, scope, posts, total);
+		}
+
+		/// <summary>An OTP farmer's profile name and "Village, District" (null when they have no farmer profile).</summary>
+		private async Task<(string Name, string? Location)?> FarmerAuthorAsync()
+		{
+			var userId = CurrentUserId();
+			if (string.IsNullOrWhiteSpace(userId)) return null;
+
+			var place = await (
+				from p in _db.FarmerProfiles.AsNoTracking()
+				join d in _db.Districts.AsNoTracking() on p.DistrictId equals d.Id into dj
+				from d in dj.DefaultIfEmpty()
+				where p.UserId == userId
+				select new { p.Name, p.Village, District = d != null ? d.DistrictName : null })
+				.FirstOrDefaultAsync();
+			if (place is null) return null;
+
+			var parts = new[] { place.Village?.Trim(), place.District?.Trim() }
+				.Where(x => !string.IsNullOrWhiteSpace(x))
+				.Distinct(StringComparer.OrdinalIgnoreCase)
+				.ToList();
+			return (place.Name, parts.Count == 0 ? null : string.Join(", ", parts));
+		}
+
 		private int ClaimInt(string type)
 		{
 			var raw = User.FindFirst(type)?.Value;
@@ -1288,6 +1460,38 @@ namespace SpicAPI.Controllers
 		}
 
 		private string CurrentUserId() => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
+
+		// ---------------------------------------------------------------- farmer daily caps (final fix wave)
+
+		/// <summary>Start of the IST day on the clock Community rows are stamped with (DateTime.Now, server local).</summary>
+		private static DateTime FarmerDayStartServerLocal() =>
+			FarmerDailyCapRules.IstDayStartServerLocal(DateTime.UtcNow, TimeZoneInfo.Local);
+
+		private IActionResult FarmerCapped(string message)
+		{
+			Response.Headers.RetryAfter = FarmerAssistantRules.SecondsUntilReset(DateTime.UtcNow).ToString();
+			return StatusCode(StatusCodes.Status429TooManyRequests, new { Success = false, Message = message });
+		}
+
+		/// <summary>
+		/// 429 when the farmer's attachments today (on their own discussions and replies, deleted ones included) plus
+		/// <paramref name="adding"/> bytes pass FarmerPortal:CommunityDailyAttachmentMb; otherwise null.
+		/// </summary>
+		private async Task<IActionResult?> FarmerAttachmentCapAsync(long adding)
+		{
+			var userId = CurrentUserId();
+			var mb = FarmerDailyCapRules.Limit(_config["FarmerPortal:CommunityDailyAttachmentMb"], FarmerDailyCapRules.CommunityAttachmentMbDefault);
+			var start = FarmerDayStartServerLocal();
+			var onPosts = await _db.CommunityPostAttachments
+				.Where(a => a.CreatedAt >= start && a.ReplyId == null && _db.CommunityPosts.Any(p => p.Id == a.PostId && p.AuthorUserId == userId))
+				.SumAsync(a => (long?)a.Size) ?? 0;
+			var onReplies = await _db.CommunityPostAttachments
+				.Where(a => a.CreatedAt >= start && a.ReplyId != null && _db.CommunityPostReplies.Any(r => r.Id == a.ReplyId && r.AuthorUserId == userId))
+				.SumAsync(a => (long?)a.Size) ?? 0;
+			return FarmerDailyCapRules.AllowsBytes(onPosts + onReplies, adding, FarmerDailyCapRules.MegaBytes(mb))
+				? null
+				: FarmerCapped(FarmerDailyCapRules.CommunityAttachmentMessage(mb));
+		}
 
 		private AppRole? CurrentRole()
 		{
