@@ -118,6 +118,8 @@ public class StaffFarmerRequestDto
     public string FarmerName { get; set; } = string.Empty;
     /// <summary>The full number for the addressed officer; masked ("98xxxxxx21") for anyone else.</summary>
     public string? FarmerPhone { get; set; }
+    /// <summary>False when the farmer signed up with a password and has not confirmed the number by OTP yet.</summary>
+    public bool FarmerPhoneVerified { get; set; } = true;
     /// <summary>True when <see cref="FarmerPhone"/> is masked (no call link).</summary>
     public bool FarmerPhoneMasked { get; set; }
     public string? Village { get; set; }

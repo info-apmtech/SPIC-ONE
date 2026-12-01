@@ -1,3 +1,4 @@
+using SPIC.Core.FarmerPortal;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -54,7 +55,10 @@ namespace SpicAPI.Controllers
             if (user == null)
                 return Unauthorized("Invalid username or password");
 
-            var result = await _signInManager.CheckPasswordSignInAsync(user, model.Password, false);
+            // Farmer accounts (public sign-up) lock for 15 minutes after 5 wrong passwords; staff never lock.
+            var result = await _signInManager.CheckPasswordSignInAsync(user, model.Password, FarmerSignupRules.CountsFailedPasswords(user.Role));
+            if (result.IsLockedOut)
+                return Unauthorized("Too many wrong attempts. Try again in 15 minutes.");
             if (!result.Succeeded)
                 return Unauthorized("Invalid username or password");
 

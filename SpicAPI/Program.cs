@@ -85,6 +85,9 @@ builder.Services.AddIdentity<UserInfo, IdentityRole>(options =>
     options.Password.RequireUppercase = false;
     options.Password.RequireNonAlphanumeric = false;
     options.Password.RequiredLength = 8;
+    // Only farmer logins count wrong passwords (AuthenticationController.Login), so this only ever locks farmers.
+    options.Lockout.MaxFailedAccessAttempts = SPIC.Core.FarmerPortal.FarmerSignupRules.MaxFailedPasswords;
+    options.Lockout.DefaultLockoutTimeSpan = SPIC.Core.FarmerPortal.FarmerSignupRules.LockoutDuration;
     options.User.RequireUniqueEmail = false;
     options.User.AllowedUserNameCharacters =
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";

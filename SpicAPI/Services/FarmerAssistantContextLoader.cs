@@ -68,10 +68,11 @@ namespace SpicAPI.Services
         {
             var account = await _db.Users.AsNoTracking()
                 .Where(u => u.Id == userId)
-                .Select(u => new { u.UserName, u.PhoneNumber })
+                .Select(u => new { u.UserName, u.PhoneNumber, u.PhoneNumberConfirmed, u.CreatedBy })
                 .FirstOrDefaultAsync(ct);
             var userName = account?.UserName ?? "";
-            var phone = account?.PhoneNumber ?? "";
+            // A self-sign-up number counts only once an OTP sign-in confirmed it (someone else's number shows nothing).
+            var phone = FarmerSignupRules.TrustedSasPhone(account?.PhoneNumber, account?.PhoneNumberConfirmed ?? false, account?.CreatedBy);
             var farmerIds = await _db.SasFarmers.AsNoTracking()
                 .Where(f => !f.IsDeleted && (
                     f.UserId == userId ||

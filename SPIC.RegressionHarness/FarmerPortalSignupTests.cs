@@ -20,6 +20,65 @@ internal static class FarmerPortalSignupTests
 		Lockout();
 		Limiter();
 		Dtos();
+		LockoutWiring();
+		SasMatchers();
+		StaffSeesUnverified();
+	}
+
+	private static string Source(params string[] parts)
+	{
+		var dir = AppContext.BaseDirectory;
+		while (dir is not null && !File.Exists(Path.Combine(dir, "SPIC.Core", "SPIC.Core.csproj")))
+			dir = Path.GetDirectoryName(dir);
+		return File.ReadAllText(Path.Combine(new[] { dir! }.Concat(parts).ToArray()));
+	}
+
+	private static void LockoutWiring()
+	{
+		Check.That("lockout: farmer wrong passwords count", FarmerSignupRules.CountsFailedPasswords(SPIC.Core.Entities.AppRole.Farmer));
+		Check.That("lockout: admin wrong passwords never lock", !FarmerSignupRules.CountsFailedPasswords(SPIC.Core.Entities.AppRole.Admin));
+		Check.That("lockout: staff wrong passwords never lock", !FarmerSignupRules.CountsFailedPasswords(SPIC.Core.Entities.AppRole.MDO));
+		Check.That("lockout: dealer wrong passwords never lock", !FarmerSignupRules.CountsFailedPasswords(SPIC.Core.Entities.AppRole.Dealer));
+
+		var login = Source("SpicAPI", "Controllers", "AuthenticationController.cs");
+		Check.That("lockout: login counts wrong passwords only for farmers",
+			login.Contains("CheckPasswordSignInAsync(user, model.Password, FarmerSignupRules.CountsFailedPasswords(user.Role))"));
+		Check.That("lockout: a locked farmer is told to wait",
+			login.Contains("result.IsLockedOut") && login.Contains("\"Too many wrong attempts. Try again in 15 minutes.\""));
+
+		var program = Source("SpicAPI", "Program.cs");
+		Check.That("lockout: Identity uses 5 tries / 15 minutes",
+			System.Text.RegularExpressions.Regex.IsMatch(program, @"options\.Lockout\.MaxFailedAccessAttempts = [\w.]*FarmerSignupRules\.MaxFailedPasswords;")
+			&& System.Text.RegularExpressions.Regex.IsMatch(program, @"options\.Lockout\.DefaultLockoutTimeSpan = [\w.]*FarmerSignupRules\.LockoutDuration;"));
+	}
+
+	private static void SasMatchers()
+	{
+		foreach (var file in new[]
+		{
+			new[] { "SpicAPI", "Controllers", "FarmerFertilizerController.cs" },
+			new[] { "SpicAPI", "Controllers", "LabReportsController.cs" },
+			new[] { "SpicAPI", "Controllers", "SasController.cs" },
+			new[] { "SpicAPI", "Services", "FarmerAssistantContextLoader.cs" },
+		})
+		{
+			var src = Source(file);
+			Check.That($"sas phone: {file[^1]} selects CreatedBy and PhoneNumberConfirmed",
+				src.Contains("u.UserName, u.PhoneNumber, u.PhoneNumberConfirmed, u.CreatedBy"));
+			Check.That($"sas phone: {file[^1]} uses the trusted-phone rule",
+				src.Contains("FarmerSignupRules.TrustedSasPhone(account?.PhoneNumber, account?.PhoneNumberConfirmed ?? false, account?.CreatedBy)"));
+			Check.That($"sas phone: {file[^1]} no longer trusts the raw phone",
+				!src.Contains("var phone = account?.PhoneNumber ?? \"\";"));
+		}
+	}
+
+	private static void StaffSeesUnverified()
+	{
+		Check.That("call-backs: DTO says whether the farmer's number is verified",
+			typeof(SPIC.Core.DTOs.StaffFarmerRequestDto).GetProperty("FarmerPhoneVerified")?.PropertyType == typeof(bool));
+		var src = Source("SpicAPI", "Controllers", "FarmerRequestsController.cs");
+		Check.That("call-backs: verified = confirmed, or not a self-sign-up account",
+			src.Contains("FarmerPhoneVerified = ") && src.Contains("FarmerSignupRules.CreatedBy"));
 	}
 
 	private static void Limiter()

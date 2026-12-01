@@ -64,6 +64,9 @@ public static class FarmerSignupRules
     public static string TrustedSasPhone(string? phone, bool phoneConfirmed, string? createdBy) =>
         createdBy == CreatedBy && !phoneConfirmed ? string.Empty : phone ?? string.Empty;
 
+    /// <summary>Only Farmer-role accounts count wrong passwords towards the lockout; staff login is unchanged.</summary>
+    public static bool CountsFailedPasswords(SPIC.Core.Entities.AppRole role) => role == SPIC.Core.Entities.AppRole.Farmer;
+
     /// <summary>Whether one more sign-up may go ahead, given the attempts already made (UTC).</summary>
     public static (SignupOutcome Outcome, int RetryAfterSeconds) DecideSignup(DateTime nowUtc,
         IReadOnlyList<DateTime> ipAttemptsUtc, IReadOnlyList<DateTime> globalAttemptsUtc, SignupLimits limits)
