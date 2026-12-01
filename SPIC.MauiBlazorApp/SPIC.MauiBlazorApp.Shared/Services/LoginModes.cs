@@ -14,15 +14,10 @@ public static class LoginModes
     public const string FarmerNote = "Farmers: sign in with your username and password.";
 
     /// <summary>
-    /// The view asked for: ?mode=mobile|signup, or the mobile view when the app's start page ("") opens on a device
-    /// whose last sign-in was a farmer (recheck U5). An explicit /login keeps the form.
+    /// The view asked for: ?mode=mobile|signup only. The start page always shows the normal form, also on a device
+    /// whose last sign-in was a farmer (owner, 2026-12-01): the farmer bar offers the mobile code one tap away.
     /// </summary>
-    public static string? Requested(string relativePath, string? queryMode, bool lastSignInFarmer)
-    {
-        if (queryMode is Mobile or SignUp) return queryMode;
-        var path = (relativePath ?? string.Empty).Split('?', '#')[0];
-        return path.Length == 0 && lastSignInFarmer ? Mobile : null;
-    }
+    public static string? Requested(string? queryMode) => queryMode is Mobile or SignUp ? queryMode : null;
 
     /// <summary>Only a farmer view waits for api/FarmerAuth/options; the staff form shows at once.</summary>
     public static bool WaitForOptions(string? requested) => requested is Mobile or SignUp;

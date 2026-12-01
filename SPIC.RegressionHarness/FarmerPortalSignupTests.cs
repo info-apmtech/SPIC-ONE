@@ -87,12 +87,13 @@ internal static class FarmerPortalSignupTests
 	{
 		// F1: "/" on a device whose last sign-in was a farmer opens the mobile view in place (navigating to
 		// /login?mode=mobile reused this page and left it blank).
-		Check.Equal("F1: '/' after a farmer sign-in asks for the mobile view", "mobile", SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("", null, lastSignInFarmer: true));
-		Check.Equal("F1: explicit /login keeps the staff form", (string?)null, SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("login", null, lastSignInFarmer: true));
-		Check.Equal("F1: ?mode=signup is read", "signup", SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("login", "signup", lastSignInFarmer: false));
-		Check.Equal("F1: unknown mode ignored", (string?)null, SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("login", "admin", lastSignInFarmer: false));
+		Check.Equal("start page: '/' after a farmer sign-in shows the normal form (owner, 2026-12-01)", (string?)null, SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested(null));
+		Check.Equal("start page: ?mode=mobile is read", "mobile", SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("mobile"));
+		Check.Equal("F1: ?mode=signup is read", "signup", SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("signup"));
+		Check.Equal("F1: unknown mode ignored", (string?)null, SPIC.MauiBlazorApp.Shared.Services.LoginModes.Requested("admin"));
 		var page = Source("SPIC.MauiBlazorApp", "SPIC.MauiBlazorApp.Shared", "Pages", "Login.razor");
 		Check.That("F1: the login page never navigates to itself for the farmer view", !page.Contains("Nav.NavigateTo(SessionPersistence.FarmerLoginPath"));
+		Check.That("start page: the login page no longer opens the mobile view for 'last sign-in was a farmer'", !page.Contains("LastSignInWasFarmerAsync"));
 
 		// F4: the staff form never waits for the options call.
 		Check.That("F4: plain /login does not wait for the options", !SPIC.MauiBlazorApp.Shared.Services.LoginModes.WaitForOptions(null));

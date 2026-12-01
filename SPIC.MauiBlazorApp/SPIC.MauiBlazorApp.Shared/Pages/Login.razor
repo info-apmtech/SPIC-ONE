@@ -127,20 +127,10 @@
             // Fall through to the login form.
         }
 
-        // The view to open: ?mode=mobile|signup, or (recheck U5) the mobile view when "/" opens on a device whose last
-        // sign-in was a farmer. Applied here, never by navigating to this same page (final review F1: that reused
-        // this component past its first render and left the page blank).
-        string? requested = null;
-        try
-        {
-            requested = LoginModes.Requested(Nav.ToBaseRelativePath(Nav.Uri),
-                System.Web.HttpUtility.ParseQueryString(new Uri(Nav.Uri).Query)["mode"],
-                await SessionPersistence.LastSignInWasFarmerAsync(SessionStore));
-        }
-        catch
-        {
-            // Keep the form.
-        }
+        // The view to open: ?mode=mobile|signup only; "/" and "/login" always show the normal form (owner, 2026-12-01).
+        // Applied here, never by navigating to this same page (final review F1: that reused this component past its
+        // first render and left the page blank).
+        var requested = LoginModes.Requested(System.Web.HttpUtility.ParseQueryString(new Uri(Nav.Uri).Query)["mode"]);
 
         // The staff form never waits for the farmer options (final review F4); only a farmer view does.
         if (!LoginModes.WaitForOptions(requested))
