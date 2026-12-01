@@ -29,7 +29,13 @@ namespace SPIC.Core.Entities
         Delivered = 5, AcknowledgementPending = 6, ExceptionRaised = 7, ReInitiationInProgress = 8,
         TransferInProgress = 9, ExceptionResolved = 10, Completed = 11, Rejected = 12, TransferOrderReceived = 13, Returned = 14,
         // 2026-11-27: pairs with PublicityStage.ExcessVerification above - appended at the end, same reason.
-        ExcessVerificationPending = 15
+        ExcessVerificationPending = 15,
+        // 2026-11-30: final approval completed, but every approved product/line quantity is 0 - there
+        // is nothing to dispatch, so the request closes immediately instead of waiting in
+        // FinalApproved/Dispatch forever (CreateDispatch already rejects a zero quantity). Stage is
+        // set to Completed alongside this, exactly like a normal Completed request, so Stage-only
+        // checks (e.g. BuildHistory's "stage not reached yet" sequence) need no changes.
+        NoDispatchRequired = 16
     }
 
     public enum PublicityDispatchKind { Original = 0, ReInitiation = 1, Transfer = 2 }

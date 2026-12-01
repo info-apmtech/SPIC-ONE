@@ -318,7 +318,7 @@ namespace SpicAPI.Controllers
                 FinalApproved = rows.Count(r => r.Status == PublicityStatus.FinalApproved),
                 InDispatch = rows.Count(r => r.Status is PublicityStatus.InDispatch or PublicityStatus.ReInitiationInProgress or PublicityStatus.TransferInProgress),
                 AckPending = rows.Count(r => r.Status == PublicityStatus.AcknowledgementPending),
-                Completed = rows.Count(r => r.Status is PublicityStatus.Completed or PublicityStatus.ExceptionResolved),
+                Completed = rows.Count(r => r.Status is PublicityStatus.Completed or PublicityStatus.ExceptionResolved or PublicityStatus.NoDispatchRequired),
                 // ExcessVerificationPending still needs ADMIN-MD-CS action (Verify Excess Stock), so it
                 // counts as an open/actionable item here too - never silently dropped from both buckets.
                 Exception = rows.Count(r => r.Status is PublicityStatus.ExceptionRaised or PublicityStatus.ExcessVerificationPending),
@@ -1249,15 +1249,47 @@ namespace SpicAPI.Controllers
                 }
                 else
                 {
-                    r.Stage = PublicityStage.Dispatch;
-                    r.Status = PublicityStatus.FinalApproved;
-                    await NotifyAsync(PublicityNotificationType.Approval, r, null, r.CreatedByUserId, null, null,
-                        $"Request {r.IndentNo} final approved", "Your publicity material request is approved and ready for dispatch.", null);
-                    await NotifyReadyForDispatchAsync(r);
+                    await CompleteFinalApprovalAsync(r, name);
                 }
             }
             r.UpdatedAt = DateTime.UtcNow;
             return null;
+        }
+
+        /// <summary>DGM - MD CS's final approval always lands here, from both the normal chain
+        /// (ReviewOneAsync above) and the chain-skip case in Submit() where the creator already
+        /// outranks every stage. 2026-11-30: whether a dispatch is actually required is now decided
+        /// from the FINAL APPROVED quantity, never the original requested quantity - an approver can
+        /// reduce a line to 0 during review (UpdateItems), and that must flow through here. r.Quantity
+        /// alone is enough even for a Specific Product (multi-item) request: UpdateItems/CreateBulk
+        /// always keep it in sync as the sum of every line's own Quantity, and every line's Quantity is
+        /// validated >= 0, so r.Quantity > 0 iff at least one line is still > 0 - this avoids depending
+        /// on r.Items being eager-loaded, which some callers of this method (e.g. the Review endpoint)
+        /// do not do. If every line is 0, there is nothing to ship: closing immediately here (instead of
+        /// routing through FinalApproved/Dispatch and relying on CreateDispatch's existing "nothing to
+        /// dispatch" guard) keeps the request from sitting forever in ADMIN-MD-CS's dispatch-pending
+        /// queue for something that can never actually be dispatched. A mixed Specific Product request
+        /// (some lines > 0, some = 0) still goes through the normal dispatch path unchanged -
+        /// CreateDispatch already excludes zero-quantity lines from the dispatch it creates.</summary>
+        private async Task CompleteFinalApprovalAsync(PublicityRequest r, string name)
+        {
+            var dispatchRequired = r.Quantity > 0;
+            if (dispatchRequired)
+            {
+                r.Stage = PublicityStage.Dispatch;
+                r.Status = PublicityStatus.FinalApproved;
+                await NotifyAsync(PublicityNotificationType.Approval, r, null, r.CreatedByUserId, null, null,
+                    $"Request {r.IndentNo} final approved", "Your publicity material request is approved and ready for dispatch.", null);
+                await NotifyReadyForDispatchAsync(r);
+            }
+            else
+            {
+                r.Stage = PublicityStage.Completed;
+                r.Status = PublicityStatus.NoDispatchRequired;
+                await AddEvent(r, PublicityStage.Completed, "Completed", name, "No dispatch required - the approved quantity is zero.");
+                await NotifyAsync(PublicityNotificationType.Approval, r, null, r.CreatedByUserId, null, null,
+                    $"Request {r.IndentNo} completed", "Your publicity material request is approved. No dispatch is required because the approved quantity is zero.", null);
+            }
         }
 
         // ================================================================ dispatch (admin)
@@ -2001,8 +2033,13 @@ namespace SpicAPI.Controllers
                 var explicitItemIds = (await _db.PublicityDispatchItems.AsNoTracking()
                         .Where(x => x.DispatchId == d.Id && x.RequestItemId != null).Select(x => x.RequestItemId!.Value).ToListAsync())
                     .ToHashSet();
+                // 2026-11-30 fix: a 0-approved line (mixed Specific Product request) never gets a
+                // dispatch row at all (CreateDispatch skips it) and never needs receiving - the first
+                // dispatch must not demand an acknowledgement entry for a product that was never
+                // actually sent. Mirrors the non-first-dispatch branch below, which already only
+                // requires an item once its own outstanding-after-damage is still > 0.
                 applicableItemIds = explicitItemIds.Count > 0 ? explicitItemIds
-                    : isFirstDispatch ? r.Items.Select(i => i.Id).ToHashSet()
+                    : isFirstDispatch ? r.Items.Where(i => i.Quantity > 0).Select(i => i.Id).ToHashSet()
                     : r.Items.Where(i => Math.Max(0, i.Quantity - priorReceivedByItemForValidation.GetValueOrDefault(i.Id)) > 0)
                         .Select(i => i.Id).ToHashSet();
             }
@@ -3524,9 +3561,14 @@ namespace SpicAPI.Controllers
             var approved = r.Stage >= PublicityStage.Dispatch;
             var dispatched = incoming.Count > 0;
             var anyAck = incoming.Any(d => d.Status == PublicityDispatchStatus.Acknowledged);
+            // 2026-11-30: a zero-quantity request closes straight from final approval to Completed/
+            // NoDispatchRequired with no dispatch ever created - "done" must include it here too (so
+            // the Completion step shows done, not stuck on "Pending"), and the Dispatch/Acknowledgement
+            // steps below must read "Not Required" instead of implying a dispatch is still expected.
+            var noDispatchRequired = r.Status == PublicityStatus.NoDispatchRequired;
             // ExceptionResolved counts as done here too - shortage/damage is fully resolved, only a
             // leftover excess-stock transfer-out remains (see RecomputeAsync/Stats' Completed KPI).
-            var done = r.Status is PublicityStatus.Completed or PublicityStatus.ExceptionResolved;
+            var done = r.Status is PublicityStatus.Completed or PublicityStatus.ExceptionResolved or PublicityStatus.NoDispatchRequired;
             var isPartiallyResolved = r.Status == PublicityStatus.ExceptionRaised && incoming.Any(d => d.Kind != PublicityDispatchKind.Original && d.Acknowledgement is { IsDraft: false });
             var isExcessPending = r.Status == PublicityStatus.ExcessVerificationPending;
             var openTransfers = incoming.Any(d => d.Kind == PublicityDispatchKind.Transfer && d.Status != PublicityDispatchStatus.Acknowledged);
@@ -3534,16 +3576,18 @@ namespace SpicAPI.Controllers
             steps.Add(new PubStepDto
             {
                 Label = "Dispatch",
-                Pill = !dispatched ? (approved ? "Pending Dispatch" : "Pending")
+                Pill = noDispatchRequired ? "Not Required"
+                    : !dispatched ? (approved ? "Pending Dispatch" : "Pending")
                     : (openTransfers && openReInits) ? "Resolution In Progress"
                     : incoming.All(d => d.Status >= PublicityDispatchStatus.Delivered) ? "Delivered"
                     : incoming.Any(d => d.Status >= PublicityDispatchStatus.InTransit) ? "In Transit" : "Dispatched",
-                At = incoming.FirstOrDefault()?.CreatedAt, State = dispatched ? 2 : approved ? 1 : 0
+                At = incoming.FirstOrDefault()?.CreatedAt, State = noDispatchRequired ? 2 : dispatched ? 2 : approved ? 1 : 0
             });
             steps.Add(new PubStepDto
             {
                 Label = "Acknowledgement",
-                Pill = anyAck
+                Pill = noDispatchRequired ? "Not Required"
+                    : anyAck
                     ? ((openTransfers && openReInits) ? "Resolution In Progress"
                         : (openTransfers || openReInits) ? "Awaiting Receipt"
                         : isPartiallyResolved ? "Partially Resolved"
@@ -3551,12 +3595,12 @@ namespace SpicAPI.Controllers
                         : isExcessPending ? "Excess Reported" : "Completed")
                     : dispatched ? "Pending" : "Pending",
                 At = Last(PublicityStage.Acknowledgement)?.At,
-                State = anyAck ? (r.Status is PublicityStatus.ExceptionRaised ? ((isPartiallyResolved || openTransfers || openReInits) ? 1 : 3) : 2) : dispatched ? 1 : 0
+                State = noDispatchRequired ? 2 : anyAck ? (r.Status is PublicityStatus.ExceptionRaised ? ((isPartiallyResolved || openTransfers || openReInits) ? 1 : 3) : 2) : dispatched ? 1 : 0
             });
             steps.Add(new PubStepDto
             {
                 Label = "Completion",
-                Pill = done ? (r.Status == PublicityStatus.ExceptionResolved ? "Exception Resolved" : "Completed") : isExcessPending ? "Excess Verification Pending" : "Pending",
+                Pill = done ? (r.Status == PublicityStatus.ExceptionResolved ? "Exception Resolved" : noDispatchRequired ? "No Dispatch Required" : "Completed") : isExcessPending ? "Excess Verification Pending" : "Pending",
                 At = done ? Last(PublicityStage.Completed)?.At ?? r.UpdatedAt : null,
                 State = done ? 2 : (isExcessPending || (anyAck && !done)) ? 1 : 0
             });
@@ -3828,11 +3872,7 @@ namespace SpicAPI.Controllers
             else
             {
                 // The creator IS the last rung (DGM - MD CS): nothing left to approve.
-                r.Stage = PublicityStage.Dispatch;
-                r.Status = PublicityStatus.FinalApproved;
-                await NotifyAsync(PublicityNotificationType.Approval, r, null, r.CreatedByUserId, null, null,
-                    $"Request {r.IndentNo} final approved", "Your publicity material request is approved and ready for dispatch.", null);
-                await NotifyReadyForDispatchAsync(r);
+                await CompleteFinalApprovalAsync(r, name);
             }
             r.SubmittedAt = DateTime.UtcNow;
             await AddEvent(r, PublicityStage.IndentCreation, "Submitted", name, remarks);

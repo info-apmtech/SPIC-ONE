@@ -203,6 +203,7 @@ public static class PubText
         PublicityStatus.TransferOrderReceived => "Transfer Order Received",
         PublicityStatus.Returned => "Returned",
         PublicityStatus.ExcessVerificationPending => "Excess Verification Pending",
+        PublicityStatus.NoDispatchRequired => "No Dispatch Required",
         _ => s.ToString()
     };
 
@@ -220,7 +221,7 @@ public static class PubText
         PublicityStatus.Draft => "grey",
         PublicityStatus.PendingApproval or PublicityStatus.PendingFinalApproval or PublicityStatus.AcknowledgementPending
             or PublicityStatus.ExcessVerificationPending => "amber",
-        PublicityStatus.FinalApproved or PublicityStatus.Completed or PublicityStatus.ExceptionResolved or PublicityStatus.Delivered => "green",
+        PublicityStatus.FinalApproved or PublicityStatus.Completed or PublicityStatus.ExceptionResolved or PublicityStatus.Delivered or PublicityStatus.NoDispatchRequired => "green",
         PublicityStatus.InDispatch => "cyan",
         PublicityStatus.ExceptionRaised or PublicityStatus.Rejected or PublicityStatus.Returned => "red",
         PublicityStatus.ReInitiationInProgress => "orange",

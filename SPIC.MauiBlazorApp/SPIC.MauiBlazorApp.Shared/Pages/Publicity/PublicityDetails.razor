@@ -61,6 +61,13 @@
                 </PubOverview>
 
                 @if (d.Dispatches.Count > 0) { <PubSummary S="d.Summary" Title="Final Quantity Summary" /> }
+                else if (d.Status == PublicityStatus.NoDispatchRequired)
+                {
+                    <div class="pub-banner pub-banner--green">
+                        <span class="pub-banner__icon"><i class="bi bi-patch-check-fill"></i></span>
+                        <div><h3>No Dispatch Required</h3><p>No dispatch required because the approved quantity is zero.</p></div>
+                    </div>
+                }
 
                 @if (Review && d.Stage <= PublicityStage.Dispatch)
                 {
@@ -145,7 +152,11 @@
                 <h2 class="pub-h2">Tracking &amp; Delivery <small>(View Only)</small></h2>
                 <p class="pub-muted">Track the dispatch details, courier / transport information and delivery status</p>
 
-                @if (d.Dispatches.Count == 0 && d.OutgoingTransfers.Count == 0)
+                @if (d.Dispatches.Count == 0 && d.OutgoingTransfers.Count == 0 && d.Status == PublicityStatus.NoDispatchRequired)
+                {
+                    <EmptyState Icon="bi-patch-check" Title="No Dispatch Required" Message="No dispatch required because the approved quantity is zero." />
+                }
+                else if (d.Dispatches.Count == 0 && d.OutgoingTransfers.Count == 0)
                 {
                     <EmptyState Icon="bi-truck" Title="Not dispatched yet" Message="Dispatch details appear here once the material is dispatched.">
                         @if (d.CanDispatch) { <a class="pub-btn pub-btn--primary" href="@($"/PublicityReview/{d.Id}/dispatch")">Create Dispatch</a> }
