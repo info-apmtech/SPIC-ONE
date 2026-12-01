@@ -16,7 +16,7 @@ using SpicAPI.Controllers;
 namespace SPIC.RegressionHarness;
 
 /// <summary>
-/// The My Bookings / Booking Details payment badge. An Employee Stay (Complimentary) booking is stored
+/// The My Bookings / Booking Details payment badge. A historical Employee Stay (Complimentary) booking is stored
 /// Confirmed + Paid (Check-Out, billing and invoices depend on that) but displays "Booked" through Confirmed / CheckedIn / Completed and "Paid" only once its bill is generated; everything else
 /// keeps its stored PaymentStatus text. Runs the REAL GuestHouseBookingController list / details endpoints
 /// and the same GuestHousePaymentBadge rule the two pages call.

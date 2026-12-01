@@ -35,17 +35,17 @@ public enum GuestHousePaymentMethod
 	Card = 2,         // Credit / Debit Card
 	NetBanking = 3,   // Net Banking
 	PayAfterStay = 4, // Pay at the guest house after the stay
-	Complimentary = 5 // Free ₹0 employee booking - no payment taken (see GuestHouseBookingPolicy)
+	Complimentary = 5 // Historical free ₹0 employee booking - no payment taken (see GuestHouseBookingPolicy)
 }
 
 /// <summary>
-/// Who books guest house rooms free of charge. Decided from the user's actual AppRole only
-/// (never page / designation permissions): company employees book free, while Admin, Dealer,
-/// SuperAdmin, Farmer and anyone without an authenticated role pay through Razorpay.
+/// Employee roles are decided from the user's actual AppRole only (never page / designation
+/// permissions). IsEmployeeFreeBooking is retained for historical records, booker identity and
+/// invoice GSTIN lookup; new employee bookings use IsEmployeePayAfterStayBooking instead.
 /// </summary>
 public static class GuestHouseBookingPolicy
 {
-	private static readonly HashSet<AppRole> EmployeeFreeRoles = new()
+	private static readonly HashSet<AppRole> EmployeeRoles = new()
 	{
 		AppRole.CorporateAdmin, AppRole.Director, AppRole.AVP, AppRole.SMD, AppRole.SMM,
 		AppRole.RM, AppRole.RMD, AppRole.MDO, AppRole.MO, AppRole.JMDO,
@@ -53,7 +53,10 @@ public static class GuestHouseBookingPolicy
 	};
 
 	public static bool IsEmployeeFreeBooking(AppRole? role) =>
-		role.HasValue && EmployeeFreeRoles.Contains(role.Value);
+		role.HasValue && EmployeeRoles.Contains(role.Value);
+
+	public static bool IsEmployeePayAfterStayBooking(AppRole? role) =>
+		role.HasValue && EmployeeRoles.Contains(role.Value);
 }
 
 /// <summary>

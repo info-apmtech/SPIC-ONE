@@ -19,6 +19,7 @@ internal static partial class GuestHouseLateCheckOutTests
 		Step("11. nearest-rupee round off (rule + examples)", RoundOffRule);
 		Step("12. advance comes only from verified payments", VerifiedAdvanceRule);
 		Step("13. generate bill: automatic round off + verified advance", GenerateRoundedBill);
+		Step("18. food bill uses booking GST", FoodBillGst);
 		Step("14. tampered advance / round off cannot change records", TamperedRequests);
 		Step("15. discount interaction and negative balance", DiscountRules);
 		Step("16. saved values, page and PDF agree; history unchanged", PdfAndHistory);
@@ -155,6 +156,33 @@ internal static partial class GuestHouseLateCheckOutTests
 		Check.Equal("payment records untouched", 50m, (await fx.Db.GuestHouseBookingPayments.SingleAsync()).Amount);
 	}
 
+	private static async Task FoodBillGst()
+	{
+		using var fx = new Fx();
+		var b = await CompletedWithAdvance(fx, 50m);
+		var request = new GenerateBillRequest
+		{
+			BookingId = b.Id,
+			LineItems = new() { new() { Description = "Food Bill", Quantity = 2, Rate = 100m, CgstPercent = 0m, SgstPercent = 0m } },
+			AdvancePayment = 50m,
+			PaymentReceived = true,
+			PaymentMethod = (int)GuestHousePaymentMethod.UPI
+		};
+
+		var r = await fx.FrontOffice(DateTime.Now).GenerateBill(request);
+		Check.Equal("food bill generated", 200, Status(r));
+		var bill = await fx.Db.GuestHouseBills.Include(x => x.LineItems).SingleAsync();
+		var food = bill.LineItems.Single(x => x.Description == "Food Bill");
+		Check.Equal("food subtotal remains untaxed", 200m, bill.Subtotal);
+		Check.Equal("food CGST uses booking rate", 2.5m, food.CgstPercent);
+		Check.Equal("food SGST uses booking rate", 2.5m, food.SgstPercent);
+		Check.Equal("food CGST included in bill total", 5m, bill.CgstAmount);
+		Check.Equal("food SGST included in bill total", 5m, bill.SgstAmount);
+		Check.Equal("gross total includes food GST", 210m, bill.TotalAmount);
+		Check.Equal("grand total includes food GST", 210m, bill.TotalAmount - bill.Discount + bill.RoundOff);
+		Check.Equal("balance includes food GST", 160m, bill.BalanceAmount);
+	}
+
 	private static async Task TamperedRequests()
 	{
 		using var fx = new Fx();
@@ -249,6 +277,23 @@ internal static partial class GuestHouseLateCheckOutTests
 		Check.That("no editable binding left for advance", !page.Contains("@bind=\"_advance\""));
 		Check.That("no editable binding left for round off", !page.Contains("@bind=\"_roundOff\""));
 		Check.That("page sends the calculated round off, not a typed one", page.Contains("RoundOff = EffectiveRoundOff"));
+		var foodStart = page.IndexOf("Category = BillItemCategory.Food,", StringComparison.Ordinal);
+		Check.That("Generate Bill page creates a Food Bill row", foodStart >= 0);
+		if (foodStart < 0) return Task.CompletedTask;
+		var foodEnd = page.IndexOf("});", foodStart, StringComparison.Ordinal);
+		Check.That("Food Bill row initializer is complete", foodEnd > foodStart);
+		if (foodEnd < 0) return Task.CompletedTask;
+		var foodRow = page.Substring(foodStart, foodEnd - foodStart);
+		Check.That("Food Bill starts with booking CGST", foodRow.Contains("CgstPercent = billingCgstPercent"));
+		Check.That("Food Bill starts with booking SGST", foodRow.Contains("SgstPercent = billingSgstPercent"));
+		Check.That("Food Bill GST remains read-only", foodRow.Contains("IsGstEditable = false"));
+		Check.That("Food Bill amount follows quantity and rate", page.Contains("public decimal Amount => Math.Round(Quantity * Rate, 2, MidpointRounding.AwayFromZero);"));
+		Check.That("Food Bill CGST follows amount and percentage", page.Contains("public decimal CgstAmount => Math.Round(Amount * (CgstPercent / 100m), 2, MidpointRounding.AwayFromZero);"));
+		Check.That("Food Bill SGST follows amount and percentage", page.Contains("public decimal SgstAmount => Math.Round(Amount * (SgstPercent / 100m), 2, MidpointRounding.AwayFromZero);"));
+		Check.That("Food Bill line total includes computed tax", page.Contains("public decimal LineTotal => Amount + CgstAmount + SgstAmount;"));
+		Check.That("bill totals sum computed per-line GST once", page.Contains("private decimal CgstTotal => _billItems.Sum(l => l.CgstAmount);") && page.Contains("private decimal SgstTotal => _billItems.Sum(l => l.SgstAmount);"));
+		var frontOffice = File.ReadAllText(RepoFile("SPIC.MauiBlazorApp", "SPIC.MauiBlazorApp.Shared", "Pages", "FrontOffice.razor"));
+		Check.That("check-in shows the ₹250 per night extra bed rate", frontOffice.Contains("Number of Extra Beds (₹250 per night)"));
 		return Task.CompletedTask;
 	}
 }

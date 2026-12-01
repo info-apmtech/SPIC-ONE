@@ -34,6 +34,8 @@ internal static class GuestHouseFrontOfficeBookingListTests
 		Step("4. room grid (GetRooms) unchanged by future bookings", RoomGridUnchanged);
 		Step("5. check-in / check-out / Generate Bill flow preserved", Workflow);
 		Step("6. India business date", IndiaDate);
+		Step("7. extra beds at check-in and one bill line", ExtraBedsAtCheckInAndBill);
+		Step("8. extra bed bill quantity and rate", ExtraBedBillQuantityAndRate);
 	}
 
 	private static void Step(string name, Func<Task> body)
@@ -191,6 +193,136 @@ internal static class GuestHouseFrontOfficeBookingListTests
 		Check.Equal("IndiaToday is the IST calendar date", expected, actual);
 		Check.That("IndiaToday has no time component", actual.TimeOfDay == TimeSpan.Zero);
 		return Task.CompletedTask;
+	}
+
+	private static async Task ExtraBedsAtCheckInAndBill()
+	{
+		using var fx = new Fx();
+		var booking = fx.Add(GuestHouseBookingStatus.Confirmed, T, T.AddDays(2));
+		var c = fx.FrontOffice();
+
+		Check.Equal("extra beds check-in accepted", 200,
+			Status(await c.CheckIn(new CheckInRequest
+			{
+				BookingId = booking.Id,
+				NumberOfPersons = 2,
+				ExtraBeds = 2,
+				SelectedRoomNumbers = new List<string> { "103" }
+			})));
+
+		var after = await fx.Db.GuestHouseBookings.SingleAsync(x => x.Id == booking.Id);
+		Check.Equal("extra bed count saved on booking", 2, after.ExtraCotQuantity ?? -1);
+		Check.Equal("extra bed rate saved on booking", 250m, after.ExtraCotPrice ?? -1m);
+		Check.Equal("room subtotal plus 2 x 250 x 2 nights", 4000m, after.SubTotal ?? -1m);
+		Check.Equal("GST recalculated at 5%", 200m, after.TaxAmount ?? -1m);
+		Check.Equal("grand total recalculated", 4200m, after.TotalAmount ?? -1m);
+
+		var checkout = (CheckOutSummaryDto)((ObjectResult)await c.GetCheckOutSummary(booking.Id)).Value!;
+		Check.Equal("check-out total includes extra beds", 4200m, checkout.TotalAmount);
+		Check.Equal("final payable includes extra beds", 4200m, checkout.FinalPayableAmount);
+		Check.Equal("check-out completed", 200, Status(await c.CheckOut(new CheckOutRequest { BookingId = booking.Id })));
+
+		var draft = (BillDraftDto)((ObjectResult)await c.GetBillDraft(booking.Id)).Value!;
+		var draftBeds = draft.LineItems.Where(x => (x.Description ?? "").Contains("Additional Beds")).ToList();
+		Check.Equal("draft has one additional bed line", 1, draftBeds.Count);
+		Check.Equal("draft bed quantity is final extra bed count", 2m, draftBeds[0].Quantity);
+		Check.Equal("draft bed rate includes 2 nights", 500m, draftBeds[0].Rate);
+		Check.Equal("draft bed amount is 2 x 250 x 2 nights", 1000m, draftBeds[0].Quantity * draftBeds[0].Rate);
+		Check.That("draft bed line is locked", !draftBeds[0].IsEditable);
+
+		var billRequest = new GenerateBillRequest
+		{
+			BookingId = booking.Id,
+			LineItems =
+			{
+				new BillLineItemDto { Description = "Room Charge", Quantity = 2, Rate = 1500m },
+				new BillLineItemDto { Description = "Additional Beds", Quantity = 999m, Rate = 1m },
+				new BillLineItemDto { Description = "Additional Beds", Quantity = 999m, Rate = 1m }
+			},
+			PaymentMethod = (int)GuestHousePaymentMethod.Razorpay
+		};
+
+		Check.Equal("bill generated once", 200, Status(await c.GenerateBill(billRequest)));
+		var bill = await fx.Db.GuestHouseBills.Include(x => x.LineItems).SingleAsync();
+		var bedLines = bill.LineItems.Where(x => x.Description.Contains("Additional Beds")).ToList();
+		Check.Equal("only one additional bed line persisted", 1, bedLines.Count);
+		Check.Equal("bed line quantity is final extra bed count", 2m, bedLines[0].Quantity);
+		Check.Equal("bed line rate includes 2 nights", 500m, bedLines[0].Rate);
+		Check.Equal("bed line amount is 2 x 250 x 2 nights", 1000m, bedLines[0].Amount);
+		Check.Equal("bed line CGST at 2.5%", 25m, bedLines[0].CgstAmount);
+		Check.Equal("bed line SGST at 2.5%", 25m, bedLines[0].SgstAmount);
+		Check.Equal("bed line total includes GST", 1050m, bedLines[0].LineTotal);
+		Check.Equal("bill extra bed count snapshot", 2, bill.ExtraBeds ?? -1);
+		Check.Equal("bill subtotal includes extra beds", 4000m, bill.Subtotal);
+		Check.Equal("bill GST recalculated at 5%", 200m, bill.CgstAmount + bill.SgstAmount);
+		Check.Equal("bill grand total includes extra beds once", 4200m, bill.TotalAmount);
+
+		Check.Equal("second bill refused", 400, Status(await c.GenerateBill(billRequest)));
+		Check.Equal("still one bill", 1, await fx.Db.GuestHouseBills.CountAsync());
+		Check.Equal("still one bed line", 1, await fx.Db.GuestHouseBillLineItems.CountAsync(x => x.Description.Contains("Additional Beds")));
+	}
+
+	private static async Task ExtraBedBillQuantityAndRate()
+	{
+		using var fx = new Fx();
+		var booking = fx.Add(GuestHouseBookingStatus.Confirmed, T, T.AddDays(3));
+		var c = fx.FrontOffice();
+
+		Check.Equal("extra beds check-in accepted", 200,
+			Status(await c.CheckIn(new CheckInRequest
+			{
+				BookingId = booking.Id,
+				NumberOfPersons = 2,
+				ExtraBeds = 2,
+				SelectedRoomNumbers = new List<string> { "103" }
+			})));
+
+		var after = await fx.Db.GuestHouseBookings.SingleAsync(x => x.Id == booking.Id);
+		Check.Equal("extra bed count saved on booking", 2, after.ExtraCotQuantity ?? -1);
+		Check.Equal("extra bed rate saved on booking", 250m, after.ExtraCotPrice ?? -1m);
+		Check.Equal("room subtotal plus 2 x 250 x 3 nights", 6000m, after.SubTotal ?? -1m);
+		Check.Equal("GST recalculated at 5%", 300m, after.TaxAmount ?? -1m);
+		Check.Equal("grand total recalculated", 6300m, after.TotalAmount ?? -1m);
+
+		Check.Equal("check-out completed", 200, Status(await c.CheckOut(new CheckOutRequest { BookingId = booking.Id })));
+
+		var draft = (BillDraftDto)((ObjectResult)await c.GetBillDraft(booking.Id)).Value!;
+		var draftBeds = draft.LineItems.Where(x => (x.Description ?? "").Contains("Additional Beds")).ToList();
+		Check.Equal("draft has one additional bed line", 1, draftBeds.Count);
+		Check.Equal("draft bed quantity is final extra bed count", 2m, draftBeds[0].Quantity);
+		Check.Equal("draft bed rate includes 3 nights", 750m, draftBeds[0].Rate);
+		Check.Equal("draft bed amount is 2 x 250 x 3 nights", 1500m, draftBeds[0].Quantity * draftBeds[0].Rate);
+
+		var billRequest = new GenerateBillRequest
+		{
+			BookingId = booking.Id,
+			LineItems =
+			{
+				new BillLineItemDto { Description = "Room Charge", Quantity = 3, Rate = 1500m },
+				new BillLineItemDto { Description = "Additional Beds", Quantity = 999m, Rate = 1m },
+				new BillLineItemDto { Description = "Extra Cot", Quantity = 999m, Rate = 1m }
+			},
+			PaymentMethod = (int)GuestHousePaymentMethod.Razorpay
+		};
+
+		Check.Equal("bill generated once", 200, Status(await c.GenerateBill(billRequest)));
+		var bill = await fx.Db.GuestHouseBills.Include(x => x.LineItems).SingleAsync();
+		var bedLines = bill.LineItems.Where(x => x.Description.Contains("Additional Beds")).ToList();
+		Check.Equal("only one additional bed line persisted", 1, bedLines.Count);
+		Check.Equal("bed line quantity is final extra bed count", 2m, bedLines[0].Quantity);
+		Check.Equal("bed line rate includes 3 nights", 750m, bedLines[0].Rate);
+		Check.Equal("bed line amount is 2 x 250 x 3 nights", 1500m, bedLines[0].Amount);
+		Check.Equal("bed line CGST at 2.5%", 37.5m, bedLines[0].CgstAmount);
+		Check.Equal("bed line SGST at 2.5%", 37.5m, bedLines[0].SgstAmount);
+		Check.Equal("bed line total includes GST", 1575m, bedLines[0].LineTotal);
+		Check.Equal("bill extra bed count snapshot", 2, bill.ExtraBeds ?? -1);
+		Check.Equal("bill subtotal includes extra beds", 6000m, bill.Subtotal);
+		Check.Equal("bill GST recalculated at 5%", 300m, bill.CgstAmount + bill.SgstAmount);
+		Check.Equal("bill grand total includes extra beds once", 6300m, bill.TotalAmount);
+
+		Check.Equal("second bill refused", 400, Status(await c.GenerateBill(billRequest)));
+		Check.Equal("still one bill", 1, await fx.Db.GuestHouseBills.CountAsync());
+		Check.Equal("still one bed line", 1, await fx.Db.GuestHouseBillLineItems.CountAsync(x => x.Description.Contains("Additional Beds")));
 	}
 
 	// ---- fixture ---------------------------------------------------------------------------------------

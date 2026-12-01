@@ -51,6 +51,8 @@ namespace SpicAPI.Controllers
 		private readonly AppDbContext _db;
 		private readonly GuestHouseBookingOptions _bookingOptions;
 		private readonly ILogger<GuestHouseFrontOfficeController> _logger;
+		private const decimal ExtraBedRatePerNight = 250m;
+		private const string ExtraBedBillLineDescription = "Additional Beds / Extra Cot";
 
 		public GuestHouseFrontOfficeController(
 			AppDbContext db,
@@ -579,6 +581,8 @@ namespace SpicAPI.Controllers
 			{
 				var extraBeds = Math.Max(0, request.ExtraBeds.Value);
 				booking.ExtraCotQuantity = extraBeds;
+				booking.ExtraCotPrice = ExtraBedRatePerNight;
+				RecalculateStayCharges(booking);
 			}
 
 			booking.BookingStatus = GuestHouseBookingStatus.CheckedIn;
@@ -1427,11 +1431,16 @@ namespace SpicAPI.Controllers
 			// The Late Check-Out line is system-owned: any client-supplied one is discarded and the
 			// server-calculated line (if a late charge was assessed at check-out) is used instead.
 			var requestLines = request.LineItems
-				.Where(i => !(i.Description ?? "").Contains("Late Check-Out", StringComparison.OrdinalIgnoreCase))
+				.Where(i => !(i.Description ?? "").Contains("Late Check-Out", StringComparison.OrdinalIgnoreCase) && !IsExtraBedLine(i.Description))
 				.ToList();
+			var serverExtraBedLine = BuildExtraBedLine(booking, bookingCgstPercent, bookingSgstPercent);
+			if (serverExtraBedLine != null)
+				requestLines.Add(serverExtraBedLine);
 			var serverLateLine = BuildLateChargeLine(booking, bookingCgstPercent, bookingSgstPercent);
 			if (serverLateLine != null)
 				requestLines.Add(serverLateLine);
+			if (requestLines.Count == 0)
+				return BadRequest(new { Success = false, Message = "At least one billing line item is required." });
 
 			foreach (var li in requestLines)
 			{
@@ -1447,18 +1456,17 @@ namespace SpicAPI.Controllers
 					cgstPercent = bookingCgstPercent;
 					sgstPercent = bookingSgstPercent;
 				}
-				else if (desc.Contains("Additional Beds", StringComparison.OrdinalIgnoreCase)
-					|| desc.Contains("Extra Cot", StringComparison.OrdinalIgnoreCase))
+				else if (IsExtraBedLine(desc))
 				{
-					description = "Additional Beds / Extra Cot";
+					description = ExtraBedBillLineDescription;
 					cgstPercent = bookingCgstPercent;
 					sgstPercent = bookingSgstPercent;
 				}
 				else if (desc.Equals("Food Bill", StringComparison.OrdinalIgnoreCase))
 				{
 					description = "Food Bill";
-					cgstPercent = 0m;
-					sgstPercent = 0m;
+					cgstPercent = bookingCgstPercent;
+					sgstPercent = bookingSgstPercent;
 				}
 				else if (desc.Equals("Laundry / Others", StringComparison.OrdinalIgnoreCase))
 				{
@@ -1653,7 +1661,7 @@ namespace SpicAPI.Controllers
 				.AsNoTracking()
 				.FirstOrDefaultAsync(b => b.GuestHouseBookingId == booking.Id);
 
-			var nights = booking.NumberOfNights ?? Math.Max(1, (int)((booking.CheckOutDate?.Date ?? booking.CheckInDate?.Date ?? DateTime.Today) - (booking.CheckInDate?.Date ?? DateTime.Today)).TotalDays);
+			var nights = Nights(booking);
 			var numberOfRooms = booking.NumberOfRooms ?? 1;
 			var extraBeds = booking.ExtraCotQuantity ?? 0;
 
@@ -1683,18 +1691,9 @@ namespace SpicAPI.Controllers
 
 			var lines = new List<BillLineItemDto> { roomLine };
 
-			if (extraBeds > 0 && (booking.ExtraCotPrice ?? 0) > 0)
-			{
-				lines.Add(new BillLineItemDto
-				{
-					Description = "Additional Beds / Extra Cot",
-					Quantity = extraBeds * nights,
-					Rate = booking.ExtraCotPrice ?? 0,
-					CgstPercent = cgstPercent,
-					SgstPercent = sgstPercent,
-					IsEditable = false
-				});
-			}
+			var extraBedLine = BuildExtraBedLine(booking, cgstPercent, sgstPercent);
+			if (extraBedLine != null)
+				lines.Add(extraBedLine);
 
 			// Late check-out charge: only for stays on which it was actually assessed and collected at
 			// check-out (settlement row present). Older completed bookings never get one retroactively.
@@ -1737,6 +1736,44 @@ namespace SpicAPI.Controllers
 		// harness can pin the time; production always uses the server's DateTime.Now (same clock the
 		// rest of this controller stamps), never anything sent by the client.
 		public Func<DateTime> Clock { get; set; } = () => DateTime.Now;
+
+		private static int Nights(GuestHouseBooking booking) =>
+			booking.NumberOfNights ?? Math.Max(1, (int)((booking.CheckOutDate?.Date ?? booking.CheckInDate?.Date ?? DateTime.Today) - (booking.CheckInDate?.Date ?? DateTime.Today)).TotalDays);
+
+		private static void RecalculateStayCharges(GuestHouseBooking booking)
+		{
+			var nights = Nights(booking);
+			var rooms = Math.Max(1, booking.NumberOfRooms ?? 1);
+			var extraBeds = Math.Max(0, booking.ExtraCotQuantity ?? 0);
+			var extraBedRate = booking.ExtraCotPrice ?? 0m;
+			var subtotal = booking.RoomPrice * rooms * nights + extraBedRate * extraBeds * nights;
+			var tax = Math.Round(subtotal * 0.05m, 2, MidpointRounding.AwayFromZero);
+			booking.SubTotal = subtotal;
+			booking.TaxAmount = tax;
+			booking.TotalAmount = subtotal + tax;
+		}
+
+		private static bool IsExtraBedLine(string? description) =>
+			(description ?? "").Contains("Additional Beds", StringComparison.OrdinalIgnoreCase)
+			|| (description ?? "").Contains("Extra Cot", StringComparison.OrdinalIgnoreCase);
+
+		private static BillLineItemDto? BuildExtraBedLine(GuestHouseBooking booking, decimal cgstPercent, decimal sgstPercent)
+		{
+			var nights = Nights(booking);
+			var extraBeds = Math.Max(0, booking.ExtraCotQuantity ?? 0);
+			var rate = booking.ExtraCotPrice ?? 0m;
+			if (extraBeds == 0 || rate <= 0m)
+				return null;
+			return new BillLineItemDto
+			{
+				Description = ExtraBedBillLineDescription,
+				Quantity = extraBeds,
+				Rate = rate * nights,
+				CgstPercent = cgstPercent,
+				SgstPercent = sgstPercent,
+				IsEditable = false
+			};
+		}
 
 		// The server-calculated "Late Check-Out Charge" bill line (rooms x extra days at the booking's
 		// snapshotted room rate, booking GST), or null when none was assessed at check-out.
