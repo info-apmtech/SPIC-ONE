@@ -26,6 +26,26 @@ internal static class FarmerPortalSignupTests
 		LoginPage();
 		ClientIpForSignup();
 		FinalReviewFixes();
+		PhoneBox();
+	}
+
+	private static void PhoneBox()
+	{
+		// The +91 is shown beside the box, so the box itself holds at most the 10 digits.
+		Check.Equal("phone box: an 11th typed digit is dropped", "9876543210", FarmerPhone.InputDigits("98765432101"));
+		Check.Equal("phone box: a pasted +91 number keeps its 10 digits", "9876543210", FarmerPhone.InputDigits("+91 98765 43210"));
+		Check.Equal("phone box: a pasted 0091 number too", "9876543210", FarmerPhone.InputDigits("0091 98765 43210"));
+		Check.Equal("phone box: a leading 0 is dropped", "9876543210", FarmerPhone.InputDigits("09876543210"));
+		Check.Equal("phone box: spaces, dashes and letters are dropped", "98765432", FarmerPhone.InputDigits("98765-43a2"));
+		Check.Equal("phone box: Tamil digits are dropped (ASCII only)", "9", FarmerPhone.InputDigits("9௮௭"));
+		Check.Equal("phone box: empty stays empty", "", FarmerPhone.InputDigits(null));
+		Check.Equal("phone box: a partly typed number is kept", "98765", FarmerPhone.InputDigits("98765"));
+
+		foreach (var file in new[] { "FarmerSignUp.razor", "FarmerMobileSignIn.razor" })
+		{
+			var src = Source("SPIC.MauiBlazorApp", "SPIC.MauiBlazorApp.Shared", "Components", "FarmerPortal", file);
+			Check.That($"phone box: {file} keeps at most 10 digits as you type", src.Contains("FarmerPhone.InputDigits("));
+		}
 	}
 
 	private static void FinalReviewFixes()

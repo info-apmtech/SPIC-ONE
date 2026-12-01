@@ -28,7 +28,7 @@
                 <span class="fp-input-addon fpm-prefix" aria-hidden="true">+91</span>
                 <input id="fpm-phone" class="fp-input fpm-phone-input" type="tel" inputmode="numeric"
                        autocomplete="tel-national" maxlength="20" placeholder="98765 43210"
-                       value="@_phoneInput" @oninput="e => _phoneInput = e.Value?.ToString() ?? string.Empty"
+                       value="@_phoneInput" @oninput="OnPhone"
                        aria-invalid="@(_error is not null ? "true" : "false")" aria-describedby="fpm-error" />
             </div>
 
@@ -163,6 +163,23 @@
             _focusCode = false;
             await _otp.FocusAsync();
         }
+    }
+
+    private Task OnPhone(ChangeEventArgs e) => OnPhoneInput(e, () => _phoneInput, v => _phoneInput = v);
+
+    // At most 10 digits (FarmerPhone.InputDigits). When the cleaned text equals what is already shown, Blazor would not
+    // touch the box and the extra character would stay visible, so the typed text is rendered once first.
+    private async Task OnPhoneInput(ChangeEventArgs e, Func<string> get, Action<string> set)
+    {
+        var raw = e.Value?.ToString() ?? string.Empty;
+        var clean = FarmerPhone.InputDigits(raw);
+        if (clean != raw && clean == get())
+        {
+            set(raw);
+            StateHasChanged();
+            await Task.Yield();
+        }
+        set(clean);
     }
 
     private async Task SendCodeAsync()
