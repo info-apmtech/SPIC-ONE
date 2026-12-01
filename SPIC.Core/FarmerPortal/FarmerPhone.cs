@@ -31,6 +31,16 @@ public static partial class FarmerPhone
         return s;
     }
 
+    /// <summary>
+    /// What a phone box beside a "+91" label may hold while the farmer types or pastes: the number's digits only
+    /// (ASCII), with a pasted +91 / 0091 / 91 / 0 prefix taken off, and never more than 10.
+    /// </summary>
+    public static string InputDigits(string? input)
+    {
+        var digits = new string(Normalise(input).Where(char.IsAsciiDigit).ToArray());
+        return digits.Length > 10 ? digits[..10] : digits;
+    }
+
     public static bool IsValid(string? normalised) =>
         !string.IsNullOrEmpty(normalised) && ValidPattern().IsMatch(normalised);
 
