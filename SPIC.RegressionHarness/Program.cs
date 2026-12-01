@@ -114,6 +114,7 @@ internal static class Program
 		FarmerPortalYieldTests.Run();
 		FarmerPortalHardeningTests.Run();
 		FarmerPortalRecheckTests.Run();
+		FarmerPortalSignupTests.Run();
 
 		return Check.Report("Total");
 	}

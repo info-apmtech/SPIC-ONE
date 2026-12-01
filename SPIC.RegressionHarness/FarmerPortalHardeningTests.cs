@@ -327,6 +327,8 @@ internal static class FarmerPortalHardeningTests
 		"POST api/Authentication/refresh",   // AuthHttpMessageHandler / SessionExpiryDialog, expired token attached
 		"POST api/FarmerAuth/otp/request",   // farmer sign-in (FarmerApi)
 		"POST api/FarmerAuth/otp/verify",
+		"POST api/FarmerAuth/signup",        // farmer username/password sign-up on the login page
+		"GET api/FarmerAuth/options",        // is the mobile code available (SMS set up)
 		"POST api/Telemetry/batch",          // ClientTelemetry page views / errors (rate limited for farmers, R3)
 	};
 

@@ -46,10 +46,12 @@ namespace SpicAPI.Controllers
         private readonly IConfiguration _config;
         private readonly IHostEnvironment _env;
         private readonly ILogger<FarmerAuthController> _logger;
+        private readonly FarmerSignupLimiter _signupLimiter;
 
         public FarmerAuthController(AppDbContext db, UserManager<UserInfo> userManager, ITokenIssuer tokens, ISmsSender sms,
-            IConfiguration config, IHostEnvironment env, ILogger<FarmerAuthController> logger)
+            IConfiguration config, IHostEnvironment env, ILogger<FarmerAuthController> logger, FarmerSignupLimiter signupLimiter)
         {
+            _signupLimiter = signupLimiter;
             _db = db;
             _userManager = userManager;
             _tokens = tokens;
@@ -73,12 +75,7 @@ namespace SpicAPI.Controllers
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, Error("SMS is not set up yet. Please try later."));
 
             var now = DateTime.UtcNow;
-            var ip = FarmerOtpRules.ClientIp(
-                Request.Headers[FarmerOtpRules.ClientIpHeader].ToString(),
-                Request.Headers[FarmerOtpRules.ClientKeyHeader].ToString(),
-                _config["FarmerPortal:TrustedClientKey"],
-                Request.Headers["X-Forwarded-For"].ToString(),
-                HttpContext.Connection.RemoteIpAddress?.ToString());
+            var ip = ClientIp();
             var limits = OtpLimits.From(_config["FarmerPortal:OtpPerIpHourlyCap"], _config["FarmerPortal:OtpGlobalHourlyCap"]);
 
             // Old challenges no longer count for any limit; drop them so phone numbers are not kept.
@@ -255,7 +252,124 @@ namespace SpicAPI.Controllers
             return Ok(FarmerOtpVerifyResponse.From(login, profileComplete, isNewUser));
         }
 
+        // GET api/FarmerAuth/options
+        /// <summary>Which farmer sign-in ways work right now: the login page shows the mobile code only when SMS really goes out.</summary>
+        [HttpGet("options")]
+        public ActionResult<FarmerAuthOptionsDto> Options() =>
+            Ok(new FarmerAuthOptionsDto
+            {
+                MobileCodeAvailable = !(_env.IsProduction() && !_sms.DeliversRealSms),
+                SignupAvailable = SignupOpen()
+            });
+
+        private bool SignupOpen() =>
+            FarmerSignupRules.SignupAvailable(_env.IsProduction(), !string.IsNullOrEmpty(_config["FarmerPortal:TrustedClientKey"]));
+
+        // POST api/FarmerAuth/signup
+        /// <summary>
+        /// A farmer account with a user name and password (docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md).
+        /// The mobile number is stored unverified: no SAS record is linked and SAS reads ignore it until an OTP
+        /// sign-in confirms it (FarmerSignupRules.TrustedSasPhone). Signs the farmer in straight away.
+        /// </summary>
+        [HttpPost("signup")]
+        public async Task<IActionResult> Signup([FromBody] FarmerSignupDto? dto)
+        {
+            if (!SignupOpen())
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, Error("Farmer sign-up is not open yet. Please try later."));
+
+            var userName = FarmerSignupRules.NormaliseUserName(dto?.UserName);
+            if (FarmerSignupRules.UserNameError(userName) is { } nameError)
+                return BadRequest(FieldError(nameError, "userName"));
+            if (FarmerSignupRules.PasswordError(dto?.Password) is { } passwordError)
+                return BadRequest(FieldError(passwordError, "password"));
+            var phone = FarmerPhone.Normalise(dto?.Phone);
+            if (!FarmerPhone.IsValid(phone))
+                return BadRequest(FieldError(InvalidPhoneMessage, "phone"));
+
+            var limits = SignupLimits.From(_config["FarmerPortal:SignupPerIpHourlyCap"], _config["FarmerPortal:SignupGlobalHourlyCap"]);
+            var limiterIp = FarmerSignupRules.LimiterIp(ClientIp(), !string.IsNullOrEmpty(_config["FarmerPortal:TrustedClientKey"]));
+            var decision = _signupLimiter.TryAcquire(limiterIp, DateTime.UtcNow, limits);
+            if (decision.Outcome != SignupOutcome.Allowed)
+            {
+                _logger.LogInformation("Farmer sign-up refused: {Outcome}", decision.Outcome);
+                Response.Headers.RetryAfter = decision.RetryAfterSeconds.ToString();
+                return StatusCode(StatusCodes.Status429TooManyRequests, new FarmerAuthError
+                {
+                    Message = decision.Outcome == SignupOutcome.GlobalHourLimit
+                        ? "Many farmers are signing up right now. Please try again in a little while."
+                        : "Too many accounts were created from this network. Please try again later.",
+                    RetryAfterSeconds = decision.RetryAfterSeconds
+                });
+            }
+
+            if (await BelongsToNonFarmerAsync(phone))
+                return Conflict(FieldError(StaffNumberMessage, "phone"));
+
+            var otpUserName = FarmerPhone.UserNameFor(phone);
+            var variants = FarmerPhone.StoredVariants(phone);
+            if (await _db.Users.AsNoTracking().AnyAsync(u => u.Role == AppRole.Farmer &&
+                    (u.UserName == otpUserName || (u.PhoneNumber != null && variants.Contains(u.PhoneNumber)))))
+                return Conflict(FieldError(TakenNumberMessage, "phone"));
+
+            if (await _userManager.FindByNameAsync(userName) is not null)
+                return Conflict(FieldError(TakenUserNameMessage, "userName"));
+
+            var now = DateTime.UtcNow;
+            var user = new UserInfo
+            {
+                UserName = userName,
+                Name = null,
+                PhoneNumber = phone,
+                PhoneNumberConfirmed = false,
+                Role = AppRole.Farmer,
+                IsActive = true,
+                // The legacy plaintext column stays empty: only the Identity hash holds the password.
+                Password = string.Empty,
+                CreatedAt = now,
+                CreatedBy = FarmerSignupRules.CreatedBy,
+                UpdatedAt = now,
+                UpdatedBy = FarmerSignupRules.CreatedBy
+            };
+
+            IdentityResult result;
+            try
+            {
+                result = await _userManager.CreateAsync(user, dto!.Password!);
+            }
+            catch (DbUpdateException)
+            {
+                // The unique user-name index caught a sign-up for the same name at the same moment.
+                return Conflict(FieldError(TakenUserNameMessage, "userName"));
+            }
+            if (!result.Succeeded)
+            {
+                if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.DuplicateUserName)))
+                    return Conflict(FieldError(TakenUserNameMessage, "userName"));
+                _logger.LogError("Could not create the farmer sign-up account for {Phone}: {Errors}", FarmerPhone.Mask(phone),
+                    string.Join("; ", result.Errors.Select(e => e.Code)));
+                return StatusCode(StatusCodes.Status500InternalServerError, Error("We could not create your account. Please try again."));
+            }
+
+            var login = await _tokens.IssueLoginAsync(user);
+            _logger.LogInformation("Farmer {Phone} signed up with a password", FarmerPhone.Mask(phone));
+            return Ok(FarmerOtpVerifyResponse.From(login, profileComplete: false, isNewUser: true));
+        }
+
         // ---------------------------------------------------------------- helpers
+
+        private const string TakenNumberMessage =
+            "This number already has a farmer account. Sign in with your username, or with the mobile code.";
+        private const string TakenUserNameMessage = "This user name is taken. Please choose another.";
+
+        private static FarmerAuthError FieldError(string message, string field) => new() { Message = message, Field = field };
+
+        /// <summary>The client IP: the SPIC web host's X-Spic-Client-Ip when it carries the trusted key, else the proxy chain.</summary>
+        private string? ClientIp() => FarmerOtpRules.ClientIp(
+            Request.Headers[FarmerOtpRules.ClientIpHeader].ToString(),
+            Request.Headers[FarmerOtpRules.ClientKeyHeader].ToString(),
+            _config["FarmerPortal:TrustedClientKey"],
+            Request.Headers["X-Forwarded-For"].ToString(),
+            HttpContext.Connection.RemoteIpAddress?.ToString());
 
         private static FarmerAuthError Error(string message) => new() { Message = message };
 
@@ -307,8 +421,21 @@ namespace SpicAPI.Controllers
                         existing.PhoneNumber = phone;
                     }
                     existing.PhoneNumber ??= phone;
+                    // Final review F2: the number was typed at a password sign-up and is only now proved. The phone's
+                    // owner takes the account over: whoever chose that password (maybe not them) loses it and every
+                    // session (refresh tokens; the security stamp). They sign in by mobile code from now on.
+                    var takeOver = FarmerSignupRules.OtpResetsPassword(existing.CreatedBy, existing.PhoneNumberConfirmed);
                     existing.PhoneNumberConfirmed = true;
                     await _db.SaveChangesAsync();
+                    if (takeOver)
+                    {
+                        await _userManager.RemovePasswordAsync(existing);
+                        await _userManager.AddPasswordAsync(existing, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+                        await _userManager.UpdateSecurityStampAsync(existing);
+                        await _db.RefreshTokens.Where(t => t.UserId == existing.Id && !t.IsRevoked)
+                            .ExecuteUpdateAsync(s => s.SetProperty(t => t.IsRevoked, true));
+                        _logger.LogInformation("Farmer {Phone}: number proved by OTP, password sign-up access reset", FarmerPhone.Mask(phone));
+                    }
                 }
                 return (existing, false);
             }

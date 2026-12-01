@@ -7,6 +7,8 @@ public class CSR2SaveDto
     public DateTime? ActualEventDate { get; set; }
     public TimeOnly? StartTime { get; set; }
     public TimeOnly? EndTime { get; set; }
+    public bool IsMultiDayEvent { get; set; }
+    public DateTime? EventEndDate { get; set; }
     public string? EventCoordinatorEmployeeId { get; set; }
     public string? ActualLocation { get; set; }
     public int? ExpectedParticipantsCount { get; set; }

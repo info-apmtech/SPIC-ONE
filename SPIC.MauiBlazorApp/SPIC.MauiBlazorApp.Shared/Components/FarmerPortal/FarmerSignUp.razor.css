@@ -1,0 +1,162 @@
+/* Farmer password sign-up inside the white login card (LoginCard.razor). */
+
+.fps-title {
+    margin: 0 0 4px;
+    font-size: 20px;
+    line-height: 26px;
+    font-weight: 700;
+    color: var(--fp-green-900);
+}
+
+.fps-sub {
+    margin: 0 0 14px;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--fp-ink-600);
+}
+
+.fps-gap {
+    margin-top: 10px;
+}
+
+/* Password and confirm side by side when the card is wide enough; stacked on a phone. */
+.fps-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 12px;
+}
+
+.fps-pair__col {
+    min-width: 0;
+}
+
+@media (max-width: 575.98px) {
+    .fps-pair {
+        grid-template-columns: 1fr;
+    }
+}
+
+.fps-hint,
+.fps-error {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    line-height: 17px;
+}
+
+.fps-hint {
+    color: var(--fp-ink-600);
+}
+
+.fps-phone-input {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .03em;
+}
+
+.fps-eye {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    min-height: 44px;
+    border: 0;
+    background: transparent;
+    color: var(--fp-ink-600);
+    font-size: 1.05rem;
+    cursor: pointer;
+}
+
+    .fps-eye:focus-visible {
+        outline: 3px solid var(--fp-green-500);
+        outline-offset: -3px;
+        border-radius: 10px;
+    }
+
+.fps-remember {
+    margin-top: 10px;
+}
+
+.fps-submit {
+    margin-top: 10px;
+}
+
+.fps-consent {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin: 6px 0 0;
+    color: var(--fp-ink-600);
+    font-size: 13px;
+    line-height: 18px;
+    text-align: center;
+}
+
+    .fps-consent i {
+        color: var(--fp-green-700);
+    }
+
+    .fps-consent a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-weight: 600;
+        color: var(--fp-green-700);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+
+.fps-back {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin: 0;
+    padding-top: 6px;
+    border-top: 1px solid var(--fp-line);
+    color: var(--fp-ink-600);
+    font-size: 14px;
+}
+
+/* Short desktop screens (the login page does not scroll there, Login.css): tighter so the whole form fits
+   between the top bar and the footer, for example a 1080p laptop at 125% (about 714 CSS px tall). */
+@media (min-width: 993px) and (min-height: 701px) and (max-height: 820px) {
+    .fps-sub {
+        display: none;
+    }
+
+    .fps-title {
+        margin-bottom: 8px;
+    }
+
+    .fps-gap {
+        margin-top: 6px;
+    }
+
+    .fps .fp-input {
+        min-height: 42px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+    }
+
+    .fps-eye {
+        min-height: 40px;
+    }
+
+    .fps-remember {
+        margin-top: 6px;
+    }
+
+    .fps-submit {
+        margin-top: 8px;
+    }
+
+    .fps-consent {
+        margin-top: 2px;
+    }
+
+    .fps-consent a {
+        min-height: 36px;
+    }
+}

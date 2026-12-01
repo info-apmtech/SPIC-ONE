@@ -88,6 +88,13 @@
                                 <a class="frq-call" href="@tel"><i class="bi bi-telephone-fill" aria-hidden="true"></i>
                                     <span>@FarmerContactLinks.Display(r.FarmerPhone)</span></a>
                             }
+                            @if (!r.FarmerPhoneVerified && !string.IsNullOrWhiteSpace(r.FarmerPhone))
+                            {
+                                @* Signed up with a password: the number has not been confirmed by SMS yet. *@
+                                <span class="frq-unverified" title="The farmer typed this number when signing up; it is not confirmed by SMS yet">
+                                    <i class="bi bi-exclamation-triangle" aria-hidden="true"></i> Not verified
+                                </span>
+                            }
                         </div>
 
                         <div class="frq-card__ask">

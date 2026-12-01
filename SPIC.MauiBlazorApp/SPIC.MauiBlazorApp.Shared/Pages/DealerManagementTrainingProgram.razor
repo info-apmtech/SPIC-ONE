@@ -162,6 +162,19 @@ else if (csr1Plan != null)
                 </div>
             }
 
+            @if (csr2WorkflowFailed)
+            {
+                <!-- Workflow permission metadata failed to load after one automatic retry - this is
+                     a load failure, not a legitimate read-only restriction, so it gets its own
+                     explicit warning + Retry rather than silently looking like the form is locked. -->
+                <div class="alert alert-warning d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+                    <span>Unable to load workflow permissions for this record. Some fields may appear disabled until this is retried.</span>
+                    <button type="button" class="btn btn-sm btn-outline-dark" disabled="@csr2WorkflowLoading" @onclick="RetryCSR2WorkflowModeAsync">
+                        @(csr2WorkflowLoading ? "Retrying..." : "Retry")
+                    </button>
+                </div>
+            }
+
             @if (currentStep == 1)
             {
                 <!-- Approved CSR-1 Plan -->
@@ -271,20 +284,36 @@ else if (csr1Plan != null)
 
                 <!-- Actual Event Date -->
                 <div class="dmtp-card">
-                    <h3 class="dmtp-card-title">Actual Event Date</h3>
+                    <div class="dmtp-list-header">
+                        <h3 class="dmtp-card-title dmtp-no-margin">Actual Event Date</h3>
+                        <div class="form-check dmtp-multiday-check">
+                            <input class="form-check-input" type="checkbox" id="dmtp-multiday" @bind="isMultiDayEvent" disabled="@(!CanEditCurrentCSR2)" />
+                            <label class="form-check-label dmtp-no-margin" for="dmtp-multiday">Multi-Day Event</label>
+                        </div>
+                    </div>
                     <div class="dmtp-event-grid">
                         <div class="dmtp-form-group">
-                            <label class="dmtp-form-label">Actual Event Date <span class="text-danger">*</span></label>
+                            <label class="dmtp-form-label">Actual Event Date @(isMultiDayEvent ? "(From Date)" : "") <span class="text-danger">*</span></label>
                             <input type="date" class="dmtp-form-control" @bind="actualEventDate" disabled="@(!CanEditCurrentCSR2)" />
                         </div>
-                        <div class="dmtp-form-group">
-                            <label class="dmtp-form-label">Start Time <span class="text-danger">*</span></label>
-                            <input type="time" class="dmtp-form-control" @bind="startTime" disabled="@(!CanEditCurrentCSR2)" />
-                        </div>
-                        <div class="dmtp-form-group">
-                            <label class="dmtp-form-label">End Time <span class="text-danger">*</span></label>
-                            <input type="time" class="dmtp-form-control" @bind="endTime" disabled="@(!CanEditCurrentCSR2)" />
-                        </div>
+                        @if (isMultiDayEvent)
+                        {
+                            <div class="dmtp-form-group">
+                                <label class="dmtp-form-label">Event End Date (To Date) <span class="text-danger">*</span></label>
+                                <input type="date" class="dmtp-form-control" @bind="eventEndDate" disabled="@(!CanEditCurrentCSR2)" />
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="dmtp-form-group">
+                                <label class="dmtp-form-label">Start Time <span class="text-danger">*</span></label>
+                                <input type="time" class="dmtp-form-control" @bind="startTime" disabled="@(!CanEditCurrentCSR2)" />
+                            </div>
+                            <div class="dmtp-form-group">
+                                <label class="dmtp-form-label">End Time <span class="text-danger">*</span></label>
+                                <input type="time" class="dmtp-form-control" @bind="endTime" disabled="@(!CanEditCurrentCSR2)" />
+                            </div>
+                        }
                         <div class="dmtp-form-group">
                             <label class="dmtp-form-label">
                                 Event Coordinator <span class="text-danger">*</span>
@@ -870,26 +899,40 @@ else if (csr1Plan != null)
                         }
                     </div>
                     <div class="dmtp-plan-grid dmtp-review-grid-5">
-                        <div class="dmtp-plan-item">
-                            <span class="dmtp-plan-label">Event Date</span>
-                            <span class="dmtp-plan-value">@(actualEventDate?.ToString("dd MMM yyyy") ?? "-")</span>
-                        </div>
-                        <div class="dmtp-plan-item">
-                            <span class="dmtp-plan-label">Venue</span>
-                            <span class="dmtp-plan-value">@Display(actualLocation)</span>
-                        </div>
-                        <div class="dmtp-plan-item">
-                            <span class="dmtp-plan-label">Start Time</span>
-                            <span class="dmtp-plan-value">@(startTime?.ToString("hh:mm tt", CultureInfo.InvariantCulture) ?? "-")</span>
-                        </div>
-                        <div class="dmtp-plan-item">
-                            <span class="dmtp-plan-label">End Time</span>
-                            <span class="dmtp-plan-value">@(endTime?.ToString("hh:mm tt", CultureInfo.InvariantCulture) ?? "-")</span>
-                        </div>
-                        <div class="dmtp-plan-item">
-                            <span class="dmtp-plan-label">Duration</span>
-                            <span class="dmtp-plan-value">@EventDurationText</span>
-                        </div>
+                        @if (isMultiDayEvent)
+                        {
+                            <div class="dmtp-plan-item">
+                                <span class="dmtp-plan-label">Event Dates (From - To)</span>
+                                <span class="dmtp-plan-value">@(actualEventDate?.ToString("dd MMM yyyy") ?? "-") - @(eventEndDate?.ToString("dd MMM yyyy") ?? "-")</span>
+                            </div>
+                            <div class="dmtp-plan-item">
+                                <span class="dmtp-plan-label">Venue</span>
+                                <span class="dmtp-plan-value">@Display(actualLocation)</span>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="dmtp-plan-item">
+                                <span class="dmtp-plan-label">Event Date</span>
+                                <span class="dmtp-plan-value">@(actualEventDate?.ToString("dd MMM yyyy") ?? "-")</span>
+                            </div>
+                            <div class="dmtp-plan-item">
+                                <span class="dmtp-plan-label">Venue</span>
+                                <span class="dmtp-plan-value">@Display(actualLocation)</span>
+                            </div>
+                            <div class="dmtp-plan-item">
+                                <span class="dmtp-plan-label">Start Time</span>
+                                <span class="dmtp-plan-value">@(startTime?.ToString("hh:mm tt", CultureInfo.InvariantCulture) ?? "-")</span>
+                            </div>
+                            <div class="dmtp-plan-item">
+                                <span class="dmtp-plan-label">End Time</span>
+                                <span class="dmtp-plan-value">@(endTime?.ToString("hh:mm tt", CultureInfo.InvariantCulture) ?? "-")</span>
+                            </div>
+                            <div class="dmtp-plan-item">
+                                <span class="dmtp-plan-label">Duration</span>
+                                <span class="dmtp-plan-value">@EventDurationText</span>
+                            </div>
+                        }
                     </div>
                 </div>
 
@@ -1947,36 +1990,95 @@ else if (csr1Plan != null)
     private bool csr2WorkflowCanApprove;
     private string csr2WorkflowActionLabel = "";
 
+    // 2026-12-01 fix: workflow-mode load tracking - csr2WorkflowFailed drives a visible
+    // warning+Retry instead of the previous silent swallow (which left RMM/MDADMIN/CSMDHOD/MDHOD
+    // approvers - the only roles with NO local-only fallback in CanApproveCurrentCSR2 - stuck with
+    // an inexplicably read-only form whenever this one fetch happened to fail). csr2WorkflowLoading
+    // guards against duplicate concurrent requests (OnParametersSetAsync's own call racing a
+    // user's Retry click).
+    private bool csr2WorkflowLoading;
+    private bool csr2WorkflowFailed;
+
+    private void ResetCSR2WorkflowState()
+    {
+        csr2WorkflowScope = "";
+        csr2WorkflowCanApply = false;
+        csr2WorkflowCanValidate = false;
+        csr2WorkflowCanApprove = false;
+        csr2WorkflowActionLabel = "";
+        csr2RequiresMultiLevelApproval = false;
+        csr2WorkflowFailed = false;
+    }
+
     private async Task LoadCSR2WorkflowModeAsync(int csr1Id)
     {
-        // Workflow metadata is optional for page rendering.
-        // Keep the old working page-load behavior if this endpoint is unavailable
-        // (for example during mixed-version deployment or authorization mismatch).
+        if (csr2WorkflowLoading) return; // avoid duplicate concurrent requests (e.g. a Retry double-click)
+        csr2WorkflowLoading = true;
         try
         {
-            using var response = await Http.GetAsync($"api/CSR2/workflow-mode/{csr1Id}");
-            if (!response.IsSuccessStatusCode)
-                return;
-
-            var mode = await response.Content.ReadFromJsonAsync<CSR2WorkflowModeDto>();
-            if (mode == null)
-                return;
-
-            csr2CutoffDay = mode.CSR2Day;
-            csr2RequiresMultiLevelApproval = mode.RequiresMultiLevelApproval;
-            csr2WorkflowScope = mode.Scope ?? "";
-            if (!string.IsNullOrWhiteSpace(mode.Status))
-                csr2Status = mode.Status;
-            csr2WorkflowCanApply = mode.CanApply;
-            csr2WorkflowCanValidate = mode.CanValidate;
-            csr2WorkflowCanApprove = mode.CanApprove;
-            csr2WorkflowActionLabel = mode.ActionLabel ?? "";
+            await LoadCSR2WorkflowModeCoreAsync(csr1Id);
         }
-        catch
+        finally
         {
-            // Do not fail CSR-2 page load only because workflow metadata could not be read.
-            // Existing local role/status fallbacks below continue to control the UI.
+            csr2WorkflowLoading = false;
         }
+    }
+
+    // One bounded automatic retry for transient failures (network blip, pooler reconnect on the
+    // DB proxy). A genuine "no metadata to apply" response (CSR-1 not approved/visible - the same
+    // 404 the endpoint already returns today) is NOT treated as a failure: it keeps the safe
+    // (false) defaults silently, exactly like before. Only transport-level failures (timeouts,
+    // 5xx, malformed response) set csr2WorkflowFailed, surfacing a Retry instead of silently
+    // defaulting every Can* flag to false forever. Those flags are NEVER set true here - a failed
+    // fetch can only ever end up MORE restrictive than reality, never less.
+    private async Task LoadCSR2WorkflowModeCoreAsync(int csr1Id)
+    {
+        for (var attempt = 1; attempt <= 2; attempt++)
+        {
+            try
+            {
+                using var response = await Http.GetAsync($"api/CSR2/workflow-mode/{csr1Id}");
+                if (response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden)
+                {
+                    csr2WorkflowFailed = false;
+                    return;
+                }
+                if (!response.IsSuccessStatusCode)
+                    throw new HttpRequestException($"workflow-mode HTTP {(int)response.StatusCode}");
+
+                var mode = await response.Content.ReadFromJsonAsync<CSR2WorkflowModeDto>();
+                if (mode == null)
+                    throw new HttpRequestException("workflow-mode returned no data");
+
+                csr2CutoffDay = mode.CSR2Day;
+                csr2RequiresMultiLevelApproval = mode.RequiresMultiLevelApproval;
+                csr2WorkflowScope = mode.Scope ?? "";
+                if (!string.IsNullOrWhiteSpace(mode.Status))
+                    csr2Status = mode.Status;
+                csr2WorkflowCanApply = mode.CanApply;
+                csr2WorkflowCanValidate = mode.CanValidate;
+                csr2WorkflowCanApprove = mode.CanApprove;
+                csr2WorkflowActionLabel = mode.ActionLabel ?? "";
+                csr2WorkflowFailed = false;
+                return;
+            }
+            catch
+            {
+                if (attempt == 1)
+                {
+                    await Task.Delay(400);
+                    continue;
+                }
+                csr2WorkflowFailed = true;
+            }
+        }
+    }
+
+    private async Task RetryCSR2WorkflowModeAsync()
+    {
+        if (CSR1Id is not int csr1Id || csr1Id <= 0) return;
+        await LoadCSR2WorkflowModeAsync(csr1Id);
+        StateHasChanged();
     }
 
     protected override async Task OnParametersSetAsync()
@@ -1986,6 +2088,9 @@ else if (csr1Plan != null)
         csr1Plan = null;
         csr1Error = "";
         loadedCsr1Id = null;
+        // Navigating to a different (or not-yet-loaded) CSR-1: never let the previous record's
+        // workflow permissions (or a stale failure banner) leak into the new one.
+        ResetCSR2WorkflowState();
         if (CSR1Id is null or <= 0)
         {
             csr1Error = "Missing or invalid csr1Id in the page URL.";
@@ -2233,6 +2338,8 @@ else if (csr1Plan != null)
     private DateTime? actualEventDate;
     private TimeOnly? startTime;
     private TimeOnly? endTime;
+    private bool isMultiDayEvent;
+    private DateTime? eventEndDate;
     private string eventCoordinatorId = "";
     private string actualLocation = "";
 
@@ -3325,8 +3432,12 @@ else if (csr1Plan != null)
             Id = csr2DbId,
             CSR1Id = CSR1Id ?? 0,
             ActualEventDate = actualEventDate,
-            StartTime = startTime,
-            EndTime = endTime,
+            IsMultiDayEvent = isMultiDayEvent,
+            // Ignore stale time/end-date values from the other mode - never send a leftover End Time
+            // for a now-multi-day event, or a leftover Event End Date for a now-single-day event.
+            EventEndDate = isMultiDayEvent ? eventEndDate : null,
+            StartTime = isMultiDayEvent ? null : startTime,
+            EndTime = isMultiDayEvent ? null : endTime,
             EventCoordinatorEmployeeId = string.IsNullOrWhiteSpace(eventCoordinatorId)
                 ? null
                 : eventCoordinatorId,
@@ -3407,7 +3518,13 @@ else if (csr1Plan != null)
         csr2DbId = saved.Id;
         csr2Status = saved.Status;
         expectedParticipantsCount = saved.ExpectedParticipantsCount;
-        actualEventDate = csr1Plan?.CSR1Date;
+        // 2026-11-30 fix: restore the actually-saved Actual Event Date when one exists - this used to
+        // unconditionally overwrite it with the CSR-1 planned date on every load, silently discarding
+        // whatever date the user had saved. The CSR-1 planned date remains the fallback only for a
+        // brand-new draft that has never had an Actual Event Date saved.
+        actualEventDate = saved.ActualEventDate ?? csr1Plan?.CSR1Date;
+        isMultiDayEvent = saved.IsMultiDayEvent;
+        eventEndDate = saved.EventEndDate;
         startTime = saved.StartTime;
         endTime = saved.EndTime;
         eventCoordinatorId = saved.EventCoordinatorEmployeeId
@@ -3896,12 +4013,16 @@ else if (csr1Plan != null)
     {
         string? message = null;
         if (!actualEventDate.HasValue)
-            message = "Please select Actual Event Date.";
-        else if (!startTime.HasValue)
+            message = isMultiDayEvent ? "Please select Actual Event Date (From Date)." : "Please select Actual Event Date.";
+        else if (isMultiDayEvent && !eventEndDate.HasValue)
+            message = "Please select Event End Date (To Date).";
+        else if (isMultiDayEvent && eventEndDate!.Value.Date <= actualEventDate.Value.Date)
+            message = "Event End Date must be later than Actual Event Date.";
+        else if (!isMultiDayEvent && !startTime.HasValue)
             message = "Please select Start Time.";
-        else if (!endTime.HasValue)
+        else if (!isMultiDayEvent && !endTime.HasValue)
             message = "Please select End Time.";
-        else if (endTime.Value <= startTime.Value)
+        else if (!isMultiDayEvent && endTime!.Value <= startTime!.Value)
             message = "End Time must be later than Start Time.";
         else if (string.IsNullOrWhiteSpace(eventCoordinatorId))
             message = "Please select Event Coordinator.";

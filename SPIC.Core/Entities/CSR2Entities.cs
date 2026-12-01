@@ -14,6 +14,12 @@ public class CSR2
     public DateTime? ActualEventDate { get; set; }
     public TimeOnly? StartTime { get; set; }
     public TimeOnly? EndTime { get; set; }
+    // Multi-day event support (2026-11-30): ActualEventDate above doubles as the From/Start date for
+    // a multi-day event; EventEndDate is only ever populated when IsMultiDayEvent is true. StartTime/
+    // EndTime are not required (and are cleared server-side on save) for multi-day events - a
+    // multi-day training program has no single start/end time, only a date range.
+    public bool IsMultiDayEvent { get; set; }
+    public DateTime? EventEndDate { get; set; }
     [MaxLength(100)] public string? EventCoordinatorEmployeeId { get; set; }
     [MaxLength(500)] public string? ActualLocation { get; set; }
     public int? ExpectedParticipantsCount { get; set; }

@@ -122,6 +122,10 @@ namespace SpicAPI.Controllers
                 .Where(p => farmerIds.Contains(p.UserId))
                 .Select(p => new { p.UserId, p.Name, p.Phone, p.Village, p.DistrictId, p.StateId })
                 .ToDictionaryAsync(p => p.UserId, ct);
+            // Self-sign-up numbers stay "not verified" until an OTP sign-in confirms them.
+            var unverified = (await _db.Users.AsNoTracking()
+                .Where(u => farmerIds.Contains(u.Id) && u.CreatedBy == FarmerSignupRules.CreatedBy && !u.PhoneNumberConfirmed)
+                .Select(u => u.Id).ToListAsync(ct)).ToHashSet();
             var districtIds = profiles.Values.Select(p => p.DistrictId).Distinct().ToList();
             var stateIds = profiles.Values.Select(p => p.StateId).Distinct().ToList();
             var districtNames = await _db.Districts.AsNoTracking().Where(d => districtIds.Contains(d.Id)).ToDictionaryAsync(d => d.Id, d => d.DistrictName, ct);
@@ -150,6 +154,7 @@ namespace SpicAPI.Controllers
                     // The farmer asked the addressed officer to call: only they get the full number.
                     FarmerPhone = FarmerContactRequestRules.PhoneForStaffView(p?.Phone, r.StaffUserId == callerId),
                     FarmerPhoneMasked = r.StaffUserId != callerId && !string.IsNullOrWhiteSpace(p?.Phone),
+                    FarmerPhoneVerified = !unverified.Contains(r.FarmerUserId),
                     Village = p?.Village,
                     DistrictName = p is not null && districtNames.TryGetValue(p.DistrictId, out var dn) ? dn : null,
                     StateName = p is not null && stateNames.TryGetValue(p.StateId, out var sn) ? sn : null,

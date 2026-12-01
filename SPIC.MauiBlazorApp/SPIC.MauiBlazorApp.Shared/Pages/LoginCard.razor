@@ -9,8 +9,22 @@
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
 @inject IJSRuntime JS
 
-<div class="login-card">
+<div class="login-card @(Mode is null ? null : "login-card--farmer")">
+	@if (Mode == MobileMode)
+	{
+		<FarmerMobileSignIn OnBack="() => SetModeAsync(null)" />
+	}
+	else if (Mode == SignUpMode)
+	{
+		<FarmerSignUp OnBack="() => SetModeAsync(null)" />
+	}
+	else
+	{
 	<h5>Login To Your Account</h5>
+	@if (!string.IsNullOrWhiteSpace(Notice))
+	{
+		<p class="login-farmer-note" role="note"><i class="bi bi-info-circle" aria-hidden="true"></i> @Notice</p>
+	}
 
 	<EditForm Model="_model" OnValidSubmit="HandleLogin" OnInvalidSubmit="HandleInvalidSubmit">
 		<DataAnnotationsValidator />
@@ -74,9 +88,24 @@
 		New to the platform?
 		<a href="/AccountSelector">Submit an Access Request</a>
 	</div>
+	}
 </div>
 
 @code {
+	/// <summary>Farmer views of this card (Login.razor switches them, no page change): null = the username /
+	/// password form (staff, dealers and farmers with a password), "mobile" = mobile + one-time code,
+	/// "signup" = create a farmer account.</summary>
+	[Parameter] public string? Mode { get; set; }
+	[Parameter] public EventCallback<string?> ModeChanged { get; set; }
+
+	/// <summary>One line shown under the form title (for example when the mobile code is not available).</summary>
+	[Parameter] public string? Notice { get; set; }
+
+	public const string MobileMode = LoginModes.Mobile;
+	public const string SignUpMode = LoginModes.SignUp;
+
+	private Task SetModeAsync(string? mode) => ModeChanged.InvokeAsync(mode);
+
 	private LoginModel _model = new();
 	private bool _showPassword;
 	private bool _isLoading;
@@ -117,6 +146,9 @@
 				Password = _model.Password ?? string.Empty
 			};
 
+			// A token left over from an earlier session must not ride along: the login itself is anonymous, and
+			// the API refuses a farmer token on non-farmer anonymous endpoints (FarmerDenyByDefaultFilter).
+			Http.DefaultRequestHeaders.Authorization = null;
 			LogToFile("Posting to api/Authentication/login...");
 			using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 			using var response = await Http.PostAsJsonAsync("api/Authentication/login", request, timeout.Token);
