@@ -1140,8 +1140,14 @@ namespace Spic.Infrastructure.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<DateTime?>("EventEndDate")
+                        .HasColumnType("timestamp without time zone");
+
                     b.Property<int?>("ExpectedParticipantsCount")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("IsMultiDayEvent")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Remarks")
                         .HasMaxLength(2000)

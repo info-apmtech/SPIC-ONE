@@ -1088,6 +1088,12 @@ namespace SpicAPI.Controllers
                 ActualEventDate =
                     report.ActualEventDate,
 
+                IsMultiDayEvent =
+                    report.IsMultiDayEvent,
+
+                EventEndDate =
+                    report.EventEndDate,
+
                 StartTime =
                     report.StartTime,
 
@@ -1191,8 +1197,18 @@ namespace SpicAPI.Controllers
             if (csr1 == null)
                 return NotFound("Approved CSR1 not available or access denied.");
 
-            if (dto.EndTime.HasValue && dto.StartTime.HasValue && dto.EndTime <= dto.StartTime)
+            // 2026-11-30: multi-day events use a date range (ActualEventDate=From, EventEndDate=To)
+            // instead of a single day's Start/End Time - the time fields are optional (and ignored
+            // below) for a multi-day draft, same as every other optional draft field.
+            if (dto.IsMultiDayEvent)
+            {
+                if (dto.EventEndDate.HasValue && dto.ActualEventDate.HasValue && dto.EventEndDate.Value.Date <= dto.ActualEventDate.Value.Date)
+                    return BadRequest("Event End Date must be later than Actual Event Date.");
+            }
+            else if (dto.EndTime.HasValue && dto.StartTime.HasValue && dto.EndTime <= dto.StartTime)
+            {
                 return BadRequest("Event end time must be later than start time.");
+            }
 
             if (string.IsNullOrWhiteSpace(dto.EventCoordinatorEmployeeId))
                 return BadRequest("Event Coordinator is required.");
@@ -1323,8 +1339,13 @@ namespace SpicAPI.Controllers
                 }
 
                 report.ActualEventDate = dto.ActualEventDate ?? csr1.CSR1Date;
-                report.StartTime = dto.StartTime;
-                report.EndTime = dto.EndTime;
+                report.IsMultiDayEvent = dto.IsMultiDayEvent;
+                // Server-side source of truth for which fields apply to which mode - never trust a
+                // stale time/end-date value the client happened to still be holding after a mode
+                // switch (e.g. End Date left over from a prior multi-day edit, now unchecked).
+                report.EventEndDate = dto.IsMultiDayEvent ? dto.EventEndDate : null;
+                report.StartTime = dto.IsMultiDayEvent ? null : dto.StartTime;
+                report.EndTime = dto.IsMultiDayEvent ? null : dto.EndTime;
                 report.EventCoordinatorEmployeeId = string.IsNullOrWhiteSpace(dto.EventCoordinatorEmployeeId)
                     ? null
                     : dto.EventCoordinatorEmployeeId.Trim();
@@ -1626,10 +1647,18 @@ namespace SpicAPI.Controllers
             if (report.Status != CSR2Status.Draft)
                 return Conflict("CSR-2 has already been applied.");
 
-            if (!report.ActualEventDate.HasValue ||
-                !report.StartTime.HasValue ||
-                !report.EndTime.HasValue ||
-                report.EndTime <= report.StartTime ||
+            // Multi-day events require a valid date range instead of Start/End Time; single-day
+            // events keep the original requirement unchanged.
+            var eventDetailsIncomplete = report.IsMultiDayEvent
+                ? !report.ActualEventDate.HasValue ||
+                  !report.EventEndDate.HasValue ||
+                  report.EventEndDate.Value.Date <= report.ActualEventDate.Value.Date
+                : !report.ActualEventDate.HasValue ||
+                  !report.StartTime.HasValue ||
+                  !report.EndTime.HasValue ||
+                  report.EndTime <= report.StartTime;
+
+            if (eventDetailsIncomplete ||
                 string.IsNullOrWhiteSpace(report.EventCoordinatorEmployeeId) ||
                 string.IsNullOrWhiteSpace(report.ActualLocation))
                 return BadRequest("Complete all mandatory actual event details before applying.");
@@ -2221,6 +2250,8 @@ namespace SpicAPI.Controllers
                     Status = x.CSR2.Status.ToString(),
                     StatusValue = (int)x.CSR2.Status,
                     x.CSR2.ActualEventDate,
+                    x.CSR2.IsMultiDayEvent,
+                    x.CSR2.EventEndDate,
                     x.CSR2.StartTime,
                     x.CSR2.EndTime,
                     x.CSR2.EventCoordinatorEmployeeId,
@@ -2334,8 +2365,18 @@ namespace SpicAPI.Controllers
 
                 var mandatoryComplete = 0;
                 if (x.ActualEventDate.HasValue) mandatoryComplete++;
-                if (x.StartTime.HasValue) mandatoryComplete++;
-                if (x.EndTime.HasValue) mandatoryComplete++;
+                // Multi-day events never have StartTime/EndTime (they use EventEndDate instead) -
+                // count EventEndDate in the same two "event timing" slots so completion can still
+                // reach 100% for a fully-filled multi-day record, same denominator as before (9).
+                if (x.IsMultiDayEvent)
+                {
+                    if (x.EventEndDate.HasValue) mandatoryComplete += 2;
+                }
+                else
+                {
+                    if (x.StartTime.HasValue) mandatoryComplete++;
+                    if (x.EndTime.HasValue) mandatoryComplete++;
+                }
                 if (!string.IsNullOrWhiteSpace(x.EventCoordinatorEmployeeId)) mandatoryComplete++;
                 if (!string.IsNullOrWhiteSpace(x.ActualLocation)) mandatoryComplete++;
                 if (photoCount > 0) mandatoryComplete++;
@@ -2425,6 +2466,8 @@ namespace SpicAPI.Controllers
                     x.Status,
                     x.StatusValue,
                     x.ActualEventDate,
+                    x.IsMultiDayEvent,
+                    x.EventEndDate,
                     x.StartTime,
                     x.EndTime,
                     x.EventCoordinatorEmployeeId,
