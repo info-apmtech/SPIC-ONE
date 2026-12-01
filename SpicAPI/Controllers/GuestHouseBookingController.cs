@@ -574,11 +574,11 @@ namespace SpicAPI.Controllers
             if (string.IsNullOrWhiteSpace(request.PhoneNumber))
                 return BadRequest(new { Success = false, Message = "Phone Number is required." });
 
-            // Employee ID / Dealer Code: for a Dealer and for the Complimentary employee roles the signed-in
+            // Employee ID / Dealer Code: for a Dealer and for the employee roles the signed-in
             // user's OWN code must still exist in the masters (otherwise the booking is refused, as before).
             // The Guest Details page pre-fills that code and lets the booker edit it for THIS booking's guest
             // only, so the guest row stores the submitted value (falling back to the own code when blank).
-            // It is a guest detail only: identity, ownership (CreatedBy), free-booking eligibility and
+            // It is a guest detail only: identity, ownership (CreatedBy), employee eligibility and
             // authorization all come from the authenticated user, never from this value, and the invoice
             // never resolves a Dealer-master GSTIN from an edited code (GuestHouseBillPdfHelper).
             var booker = await GuestHouseBookerIdentity.ResolveAsync(_db, User);
@@ -596,38 +596,30 @@ namespace SpicAPI.Controllers
             var tax = Math.Round(subtotal * 0.05m, 2, MidpointRounding.AwayFromZero);
             var total = subtotal + tax;
 
-            // Employee free booking: decided ONLY from the authenticated user's AppRole claim
-            // (signed JWT) - never from anything the client sends. Anonymous / no-role users
-            // and the paid roles (Admin, Dealer, SuperAdmin, Farmer) fall through unchanged.
-            // A free booking is stored as a ₹0 Confirmed + Paid booking so check-in, check-out,
-            // billing, invoice and cancellation keep working without special cases.
-            var isFreeBooking = User.Identity?.IsAuthenticated == true
+            // Employee bookings are decided ONLY from the authenticated user's AppRole claim
+            // (signed JWT) - never from anything the client sends. Employees are priced exactly
+            // like Dealers and book as Pay After Stay; anonymous / no-role users and the paid
+            // roles (Admin, Dealer, SuperAdmin, Farmer) keep the requested method.
+            var isEmployeePayAfterStay = User.Identity?.IsAuthenticated == true
                 && Enum.TryParse<AppRole>(User.FindFirstValue(ClaimTypes.Role), out var actorRole)
-                && GuestHouseBookingPolicy.IsEmployeeFreeBooking(actorRole);
-            if (isFreeBooking)
+                && GuestHouseBookingPolicy.IsEmployeePayAfterStayBooking(actorRole);
+
+            if (request.PaymentMethod == GuestHousePaymentMethod.Complimentary)
             {
-                roomPrice = 0m;
-                extraCotPrice = 0m;
-                subtotal = 0m;
-                tax = 0m;
-                total = 0m;
-            }
-            else if (request.PaymentMethod == GuestHousePaymentMethod.Complimentary)
-            {
-                // Complimentary is only ever assigned server-side - a client cannot request it.
+                // Complimentary is only ever assigned to historical bookings - a client cannot request it.
                 return BadRequest(new { Success = false, Message = "Invalid payment method." });
             }
 
             // Payment method & status.
-            var paymentMethod = isFreeBooking ? GuestHousePaymentMethod.Complimentary : request.PaymentMethod;
+            var paymentMethod = isEmployeePayAfterStay ? GuestHousePaymentMethod.PayAfterStay : request.PaymentMethod;
             var isPayAfterStay = paymentMethod == GuestHousePaymentMethod.PayAfterStay;
             // PayAfterStay is confirmed immediately (settled later at the Front Office).
             // Every online method is PendingPayment until Razorpay verification succeeds
             // (see POST bookings/{id}/payment/verify) - the room itself is already held
             // from this point on, since GetCommittedRoomsByRoomAsync counts every status
             // except Cancelled/Completed, so this does not change availability at all.
-            var bookingStatus = isFreeBooking || isPayAfterStay ? GuestHouseBookingStatus.Confirmed : GuestHouseBookingStatus.PendingPayment;
-            var paymentStatus = isFreeBooking ? GuestHousePaymentStatus.Paid : GuestHousePaymentStatus.Pending;
+            var bookingStatus = isPayAfterStay ? GuestHouseBookingStatus.Confirmed : GuestHouseBookingStatus.PendingPayment;
+            var paymentStatus = GuestHousePaymentStatus.Pending;
 
             // Duplicate-submit guard (double click / network retry): an identical booking by the same
             // user - same room, dates, guest, payment method - created moments ago is returned as-is
@@ -668,7 +660,7 @@ namespace SpicAPI.Controllers
                     PaymentMethod = paymentMethod,
                     PaymentStatus = recentDuplicate.PaymentStatus,
                     BookingStatus = recentDuplicate.BookingStatus,
-                    IsFreeBooking = isFreeBooking
+                    IsFreeBooking = false
                 });
             }
 
@@ -791,10 +783,9 @@ namespace SpicAPI.Controllers
                         // No payment has happened yet for ANY method at this point (PayAfterStay
                         // is settled later at the Front Office; online payment is settled by
                         // POST bookings/{id}/payment/verify). PaymentDate is only ever set when
-                        // a payment actually completes. A free employee booking is settled
-                        // (₹0) right here, so it gets a PaymentDate and a clear marker.
-                        PaymentDate = isFreeBooking ? DateTime.Now : null,
-                        TransactionId = isFreeBooking ? "EMPLOYEE-FREE" : null,
+                        // a payment actually completes.
+                        PaymentDate = null,
+                        TransactionId = null,
                         CreatedAt = DateTime.Now,
                         UpdatedAt = DateTime.Now
                     }
@@ -850,7 +841,7 @@ namespace SpicAPI.Controllers
                 PaymentMethod = paymentMethod,
                 PaymentStatus = paymentStatus,
                 BookingStatus = bookingStatus,
-                IsFreeBooking = isFreeBooking,
+                IsFreeBooking = false,
                 DocumentWarning = documentWarning
             });
         }
@@ -993,6 +984,101 @@ namespace SpicAPI.Controllers
             // once someone else has already taken the room, would double-book it.
             await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
 
+            // Handle race condition: Razorpay already captured payment before or during cancellation.
+            // If the booking was already cancelled, we verify the signature, record the payment as Paid,
+            // queue the captured amount for manual refund, but DO NOT revive the booking to Confirmed.
+            if (booking.BookingStatus == GuestHouseBookingStatus.Cancelled)
+            {
+                var verifiedCancelled = _razorpay.VerifySignature(request.RazorpayOrderId, request.RazorpayPaymentId, request.RazorpaySignature);
+                if (!verifiedCancelled)
+                {
+                    await transaction.RollbackAsync();
+                    _logger.LogWarning("Razorpay signature verification failed for cancelled booking {BookingId}, order {OrderId}.", booking.Id, request.RazorpayOrderId);
+                    return BadRequest(new { Success = false, Message = "Payment verification failed." });
+                }
+
+                payment.PaymentStatus = GuestHousePaymentStatus.Paid;
+                payment.TransactionId = request.RazorpayPaymentId;
+                payment.PaymentDate = DateTime.Now;
+                payment.GatewayResponse = JsonSerializer.Serialize(new
+                {
+                    verified = true,
+                    orderId = request.RazorpayOrderId,
+                    paymentId = request.RazorpayPaymentId,
+                    at = DateTime.Now,
+                    capturedAfterCancellation = true
+                });
+                payment.UpdatedAt = DateTime.Now;
+
+                booking.PaymentStatus = GuestHousePaymentStatus.Paid;
+                booking.UpdatedAt = DateTime.Now;
+                booking.UpdatedBy = actorId;
+
+                // Ensure captured payment is included in manual refund tracking
+                var existingCancellation = await _db.Set<GuestHouseBookingCancellation>()
+                    .FirstOrDefaultAsync(c => c.GuestHouseBookingId == booking.Id);
+                if (existingCancellation == null)
+                {
+                    existingCancellation = new GuestHouseBookingCancellation
+                    {
+                        CancellationReference = GenerateCancellationReference(),
+                        GuestHouseBookingId = booking.Id,
+                        CancellationReason = "Payment captured after/during cancellation",
+                        CancelledBy = actorId,
+                        CancelledAt = DateTime.Now,
+                        CancellationCharge = 0m,
+                        TaxAdjustment = 0m,
+                        RefundAmount = payment.Amount,
+                        RefundMethod = "Original Payment Method",
+                        RefundStatus = GuestHouseRefundStatus.Pending,
+                        ApprovalStatus = GuestHouseCancellationApprovalStatus.Approved,
+                        EstimatedRefundDate = GuestHouseRefundStatusSync.AddWorkingDays(DateTime.Now, 2),
+                        Remarks = $"Payment of Rs. {payment.Amount:0.00} captured on Razorpay for cancelled booking. Pending manual refund."
+                    };
+                    _db.Set<GuestHouseBookingCancellation>().Add(existingCancellation);
+                }
+                else
+                {
+                    existingCancellation.RefundAmount = payment.Amount;
+                    existingCancellation.RefundStatus = GuestHouseRefundStatus.Pending;
+                    existingCancellation.EstimatedRefundDate = GuestHouseRefundStatusSync.AddWorkingDays(DateTime.Now, 2);
+                    existingCancellation.Remarks = $"Payment of Rs. {payment.Amount:0.00} captured on Razorpay for cancelled booking. Pending manual refund.";
+                }
+
+                var existingRefund = await _db.Set<GuestHouseBookingRefund>()
+                    .FirstOrDefaultAsync(r => r.GuestHouseBookingId == booking.Id);
+                if (existingRefund == null)
+                {
+                    existingRefund = new GuestHouseBookingRefund
+                    {
+                        GuestHouseBookingId = booking.Id,
+                        GuestHouseBookingCancellation = existingCancellation,
+                        CreatedAt = DateTime.Now
+                    };
+                    _db.Set<GuestHouseBookingRefund>().Add(existingRefund);
+                }
+                existingRefund.OriginalAmount = payment.Amount;
+                existingRefund.CancellationCharge = existingCancellation.CancellationCharge ?? 0m;
+                existingRefund.TaxAdjustment = existingCancellation.TaxAdjustment ?? 0m;
+                existingRefund.RefundAmount = payment.Amount;
+                existingRefund.RefundMethod = "Manual (processed outside the application)";
+                existingRefund.RefundStatus = GuestHouseRefundStatus.Pending;
+                existingRefund.ProcessedAt = null;
+                existingRefund.UpdatedAt = DateTime.Now;
+
+                await _db.SaveChangesAsync();
+                await transaction.CommitAsync();
+
+                return Ok(new
+                {
+                    Success = true,
+                    AlreadyProcessed = false,
+                    BookingStatus = booking.BookingStatus,
+                    PaymentStatus = booking.PaymentStatus,
+                    Message = "Payment was captured by Razorpay, but this booking was cancelled. A manual refund of Rs. " + payment.Amount.ToString("0.00") + " has been queued."
+                });
+            }
+
             bool stillAvailable;
             try
             {
@@ -1053,15 +1139,9 @@ namespace SpicAPI.Controllers
             payment.UpdatedAt = DateTime.Now;
 
             booking.PaymentStatus = GuestHousePaymentStatus.Paid;
-            // Includes Cancelled: Razorpay Checkout can let a customer retry a different payment
-            // method after a payment.failed event without closing the modal, and we mark the
-            // booking Cancelled/Failed as soon as either that event or a dismiss fires (see
-            // MarkPaymentFailed). A server-verified success must always win regardless of what
-            // that interim signal set - the room-availability re-check above already guarantees
-            // this can't double-book (it fails first if someone else has since taken the room).
+            // Prevent reviving Cancelled bookings: only Draft or PendingPayment move to Confirmed
             if (booking.BookingStatus == GuestHouseBookingStatus.Draft
-                || booking.BookingStatus == GuestHouseBookingStatus.PendingPayment
-                || booking.BookingStatus == GuestHouseBookingStatus.Cancelled)
+                || booking.BookingStatus == GuestHouseBookingStatus.PendingPayment)
             {
                 booking.BookingStatus = GuestHouseBookingStatus.Confirmed;
             }
@@ -1584,19 +1664,15 @@ namespace SpicAPI.Controllers
 		public async Task<IActionResult> RequestCancellation(int id, [FromBody] CreateCancellationRequest? request)
 		{
 			var userName = User.Identity?.Name;
-			if (string.IsNullOrWhiteSpace(userName) || ActorId() is null)
+			var actorId = ActorId();
+			if (string.IsNullOrWhiteSpace(userName) || actorId is null)
 				return Unauthorized(new { Success = false, Message = "Authentication required." });
 
-			var booking = await _db.GuestHouseBookings.FirstOrDefaultAsync(b => b.Id == id);
+			var booking = await _db.GuestHouseBookings
+				.Include(b => b.Payments)
+				.FirstOrDefaultAsync(b => b.Id == id);
 			if (booking == null || !IsBookingOwner(booking.CreatedBy))
 				return NotFound(new { Success = false, Message = "Booking not found." });
-
-			if (booking.BookingStatus == GuestHouseBookingStatus.Cancelled)
-				return BadRequest(new { Success = false, Message = "This booking has already been cancelled." });
-			if (booking.BookingStatus == GuestHouseBookingStatus.Completed)
-				return BadRequest(new { Success = false, Message = "A completed stay cannot be cancelled." });
-			if (booking.BookingStatus == GuestHouseBookingStatus.CheckedIn)
-				return BadRequest(new { Success = false, Message = "This booking is already checked in and cannot be cancelled online. Please contact the Front Office." });
 
 			var existing = await _db.Set<GuestHouseBookingCancellation>()
 				.FirstOrDefaultAsync(c => c.GuestHouseBookingId == id);
@@ -1608,40 +1684,123 @@ namespace SpicAPI.Controllers
 					AlreadyRequested = true,
 					CancellationId = existing.Id,
 					CancellationReference = existing.CancellationReference,
-					ApprovalStatus = existing.ApprovalStatus.ToString()
+					ApprovalStatus = existing.ApprovalStatus.ToString(),
+					RefundStatus = existing.RefundStatus.ToString(),
+					RefundAmount = existing.RefundAmount ?? 0m
 				});
 			}
+
+			if (booking.BookingStatus == GuestHouseBookingStatus.Cancelled)
+				return BadRequest(new { Success = false, Message = "This booking has already been cancelled." });
+			if (booking.BookingStatus == GuestHouseBookingStatus.Completed)
+				return BadRequest(new { Success = false, Message = "A completed stay cannot be cancelled." });
+			if (booking.BookingStatus == GuestHouseBookingStatus.CheckedIn)
+				return BadRequest(new { Success = false, Message = "This booking is already checked in and cannot be cancelled online. Please contact the Front Office." });
 
 			if (string.IsNullOrWhiteSpace(request?.Reason))
 				return BadRequest(new { Success = false, Message = "Please select a reason for cancellation." });
 
-			var calc = await GuestHouseCancellationHelper.CalculateAsync(_db, booking);
+			await using var tx = await _db.Database.BeginTransactionAsync();
 
-			var cancellation = new GuestHouseBookingCancellation
+			var now = DateTime.Now;
+
+			// 1. Immediately cancel the booking and release physical allocations in the same transaction
+			booking.BookingStatus = GuestHouseBookingStatus.Cancelled;
+			booking.UpdatedAt = now;
+			booking.UpdatedBy = actorId;
+
+			var allocations = await _db.GuestHouseRoomAllocations
+				.Where(a => a.GuestHouseBookingId == booking.Id)
+				.ToListAsync();
+			if (allocations.Count > 0)
 			{
-				CancellationReference = GenerateCancellationReference(),
-				GuestHouseBookingId = booking.Id,
-				CancellationReason = request.Reason,
-				CancelledBy = ActorId(),
-				CancelledAt = DateTime.Now,
-				CancellationCharge = calc.CancellationCharge,
-				TaxAdjustment = calc.TaxAdjustment,
-				RefundAmount = calc.RefundAmount,
-				RefundMethod = "Original Payment Method",
-				RefundStatus = GuestHouseRefundStatus.Pending,
-				ApprovalStatus = GuestHouseCancellationApprovalStatus.PendingApproval,
-				// Set on Admin approval (2 working days from then) - unknown until approved.
-				EstimatedRefundDate = null
-			};
+				_db.GuestHouseRoomAllocations.RemoveRange(allocations);
+			}
 
-			_db.Set<GuestHouseBookingCancellation>().Add(cancellation);
+			// 2. Check actual payments received (do not rely solely on PaymentStatus)
+			var isEmployeeComplimentary = booking.Payments.Any(p => p.PaymentMethod == GuestHousePaymentMethod.Complimentary);
+			var successfulPayments = booking.Payments
+				.Where(p => p.PaymentStatus == GuestHousePaymentStatus.Paid)
+				.ToList();
+			var actualCollectedAmount = isEmployeeComplimentary ? 0m : successfulPayments.Sum(p => p.Amount);
+			var hasPaymentReceived = actualCollectedAmount > 0;
+
+			GuestHouseBookingCancellation cancellation;
+			if (hasPaymentReceived)
+			{
+				var calc = await GuestHouseCancellationHelper.CalculateAsync(_db, booking);
+				var refundAmount = Math.Min(Math.Max(0m, calc.RefundAmount), actualCollectedAmount);
+				var refundDue = refundAmount > 0;
+				var refundStatus = refundDue ? GuestHouseRefundStatus.Pending : GuestHouseRefundStatus.Completed;
+
+				cancellation = new GuestHouseBookingCancellation
+				{
+					CancellationReference = GenerateCancellationReference(),
+					GuestHouseBookingId = booking.Id,
+					CancellationReason = request.Reason,
+					CancelledBy = actorId,
+					CancelledAt = now,
+					CancellationCharge = calc.CancellationCharge,
+					TaxAdjustment = calc.TaxAdjustment,
+					RefundAmount = refundAmount,
+					RefundMethod = "Original Payment Method",
+					RefundStatus = refundStatus,
+					ApprovalStatus = GuestHouseCancellationApprovalStatus.Approved,
+					EstimatedRefundDate = refundDue ? GuestHouseRefundStatusSync.AddWorkingDays(now, 2) : null,
+					Remarks = refundDue
+						? $"Refund of Rs. {refundAmount:0.00} to be processed manually outside the application."
+						: "No refund due under the cancellation policy."
+				};
+				_db.Set<GuestHouseBookingCancellation>().Add(cancellation);
+
+				var refund = new GuestHouseBookingRefund
+				{
+					GuestHouseBookingId = booking.Id,
+					GuestHouseBookingCancellation = cancellation,
+					OriginalAmount = actualCollectedAmount,
+					CancellationCharge = calc.CancellationCharge,
+					TaxAdjustment = calc.TaxAdjustment,
+					RefundAmount = refundAmount,
+					RefundMethod = refundDue ? "Manual (processed outside the application)" : cancellation.RefundMethod,
+					RefundStatus = refundStatus,
+					ProcessedAt = refundStatus == GuestHouseRefundStatus.Completed ? now : null,
+					CreatedAt = now,
+					UpdatedAt = now
+				};
+				_db.Set<GuestHouseBookingRefund>().Add(refund);
+			}
+			else
+			{
+				// Bookings with no payment received: Employee Complimentary, Dealer Pay After Stay, or unpaid
+				cancellation = new GuestHouseBookingCancellation
+				{
+					CancellationReference = GenerateCancellationReference(),
+					GuestHouseBookingId = booking.Id,
+					CancellationReason = request.Reason,
+					CancelledBy = actorId,
+					CancelledAt = now,
+					CancellationCharge = 0m,
+					TaxAdjustment = 0m,
+					RefundAmount = 0m,
+					RefundMethod = "None",
+					RefundStatus = GuestHouseRefundStatus.Completed,
+					ApprovalStatus = GuestHouseCancellationApprovalStatus.Approved,
+					EstimatedRefundDate = null,
+					Remarks = isEmployeeComplimentary
+						? "Employee complimentary booking; no payment was captured."
+						: "No payment was captured for this booking; no refund due."
+				};
+				_db.Set<GuestHouseBookingCancellation>().Add(cancellation);
+			}
 
 			try
 			{
 				await _db.SaveChangesAsync();
+				await tx.CommitAsync();
 			}
 			catch (DbUpdateException)
 			{
+				await tx.RollbackAsync();
 				// Unique-index race: someone else's concurrent request won - return that one.
 				var raced = await _db.Set<GuestHouseBookingCancellation>()
 					.AsNoTracking()
@@ -1654,7 +1813,9 @@ namespace SpicAPI.Controllers
 					AlreadyRequested = true,
 					CancellationId = raced.Id,
 					CancellationReference = raced.CancellationReference,
-					ApprovalStatus = raced.ApprovalStatus.ToString()
+					ApprovalStatus = raced.ApprovalStatus.ToString(),
+					RefundStatus = raced.RefundStatus.ToString(),
+					RefundAmount = raced.RefundAmount ?? 0m
 				});
 			}
 
@@ -1664,7 +1825,12 @@ namespace SpicAPI.Controllers
 				AlreadyRequested = false,
 				CancellationId = cancellation.Id,
 				CancellationReference = cancellation.CancellationReference,
-				ApprovalStatus = cancellation.ApprovalStatus.ToString()
+				ApprovalStatus = cancellation.ApprovalStatus.ToString(),
+				RefundStatus = cancellation.RefundStatus.ToString(),
+				RefundAmount = cancellation.RefundAmount ?? 0m,
+				Message = cancellation.RefundStatus == GuestHouseRefundStatus.Pending
+					? "Booking cancelled immediately and room released. Refund will be processed manually."
+					: "Booking cancelled immediately and room released. No refund due."
 			});
 		}
 

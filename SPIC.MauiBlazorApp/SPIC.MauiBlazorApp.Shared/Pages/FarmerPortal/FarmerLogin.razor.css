@@ -1,0 +1,410 @@
+/* Farmer sign-in (/farmer/login). Tokens, buttons, inputs, steps and OTP boxes come from
+   wwwroot/css/farmer-portal.css; this file only lays out the page.
+   Desktop / tablet: brand panel left, card right. Phone: brand band on top, card overlapping it. */
+
+.fpl {
+    display: grid;
+    grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+    max-width: none;
+    min-height: 100vh;
+    min-height: 100dvh;
+    margin: 0;
+    padding: 0;
+    gap: 0;
+    background:
+        radial-gradient(900px 500px at 100% 0%, rgba(20, 147, 90, .07), transparent 60%),
+        var(--fp-bg);
+}
+
+/* ---- brand panel ---- */
+.fpl-brand {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 28px;
+    padding: 40px 56px 32px;
+    color: #fff;
+    background: var(--fp-hero-gradient);
+}
+
+    .fpl-brand::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background-image: var(--fp-hero-pattern);
+        background-size: 180px 180px;
+        opacity: .09;
+    }
+
+    .fpl-brand::after {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        right: -160px;
+        bottom: -160px;
+        width: 480px;
+        height: 480px;
+        border-radius: 50%;
+        background: radial-gradient(closest-side, rgba(232, 163, 23, .22), rgba(232, 163, 23, 0));
+    }
+
+.fpl-brand__mark {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.fpl-logo {
+    width: 56px;
+    height: 56px;
+    padding: 4px;
+    border-radius: 50%;
+    background: #fff;
+    object-fit: contain;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .18);
+}
+
+.fpl-wordmark {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.1;
+}
+
+.fpl-wordmark__name {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: .02em;
+}
+
+    .fpl-wordmark__name strong {
+        font-weight: 800;
+    }
+
+.fpl-wordmark__tag {
+    margin-top: 3px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: #f9d57a;
+}
+
+.fpl-brand__body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 460px;
+}
+
+.fpl-brand__title {
+    margin: 0;
+    font-size: 40px;
+    line-height: 46px;
+    font-weight: 700;
+    letter-spacing: -.01em;
+    color: #fff;
+}
+
+.fpl-brand__text {
+    margin: 0;
+    font-size: 16px;
+    line-height: 24px;
+    color: rgba(255, 255, 255, .86);
+}
+
+.fpl ::deep .fpl-art {
+    width: 176px;
+    height: 132px;
+    margin: 4px 0 2px -12px;
+    filter: drop-shadow(0 12px 24px rgba(0, 0, 0, .14));
+}
+
+    /* On the green panel the pale disc behind the field becomes a soft glass disc. */
+    .fpl ::deep .fpl-art .fp-art__bg {
+        fill: rgba(255, 255, 255, .12);
+    }
+
+.fpl-points {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin: 4px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+    .fpl-points li {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+    }
+
+        .fpl-points li strong {
+            display: block;
+            font-size: 15px;
+            line-height: 20px;
+        }
+
+        .fpl-points li small {
+            display: block;
+            font-size: 13px;
+            line-height: 18px;
+            color: rgba(255, 255, 255, .78);
+        }
+
+.fpl-points__icon {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 42px;
+    height: 42px;
+    border: 1px solid rgba(255, 255, 255, .22);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, .12);
+    font-size: 19px;
+}
+
+.fpl-brand__foot {
+    margin: 0;
+    font-size: 12px;
+    letter-spacing: .04em;
+    color: rgba(255, 255, 255, .62);
+}
+
+/* ---- sign-in card ---- */
+.fpl-main {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    padding: 40px 32px;
+}
+
+.fpl-card {
+    width: 100%;
+    max-width: 440px;
+    padding: 28px 32px 22px;
+    background: var(--fp-surface);
+    border: 1px solid var(--fp-line);
+    border-radius: 20px;
+    box-shadow: 0 18px 48px rgba(6, 61, 34, .12);
+}
+
+.fpl-card ::deep .fpl-steps {
+    margin: 0 0 24px;
+}
+
+.fpl-title {
+    margin: 0 0 6px;
+    font-size: 24px;
+    line-height: 30px;
+    font-weight: 700;
+    color: var(--fp-green-900);
+}
+
+.fpl-sub {
+    margin: 0 0 22px;
+    font-size: 15px;
+    line-height: 22px;
+    color: var(--fp-ink-600);
+}
+
+    .fpl-sub strong {
+        color: var(--fp-ink-900);
+        white-space: nowrap;
+    }
+
+.fpl-change {
+    margin-left: 6px;
+}
+
+.fpl-phone-input {
+    min-height: 56px;
+    font-size: 20px;
+    letter-spacing: .04em;
+    font-variant-numeric: tabular-nums;
+}
+
+.fpl-prefix {
+    font-size: 18px;
+    font-variant-numeric: tabular-nums;
+}
+
+.fpl-remember {
+    margin-top: 6px;
+}
+
+.fpl-submit {
+    margin-top: 14px;
+}
+
+.fpl-dev {
+    margin: 0 0 18px;
+}
+
+.fpl-error,
+.fpl-info {
+    margin-top: 10px;
+}
+
+.fpl-resend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    margin-top: 10px;
+    color: var(--fp-ink-600);
+    font-size: 14px;
+}
+
+    .fpl-resend strong {
+        color: var(--fp-ink-900);
+    }
+
+/* Privacy consent line (final fix wave): one line, the link is a 44 px tap target. */
+.fpl-consent {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin: 12px 0 0;
+    color: var(--fp-ink-600);
+    font-size: 13px;
+    line-height: 18px;
+    text-align: center;
+}
+
+    .fpl-consent i {
+        color: var(--fp-green-700);
+    }
+
+    .fpl-consent a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-weight: 600;
+        color: var(--fp-green-700);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+    }
+
+.fpl-staff {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin: 14px 0 0;
+    padding-top: 16px;
+    border-top: 1px solid var(--fp-line);
+    color: var(--fp-ink-600);
+    font-size: 14px;
+}
+
+    .fpl-staff a {
+        font-weight: 600;
+        color: var(--fp-green-700);
+    }
+
+/* ---- short desktop screens: drop the illustration first ---- */
+@media (min-width: 768px) and (max-height: 760px) {
+    .fpl ::deep .fpl-art {
+        display: none;
+    }
+}
+
+/* ---- tablet ---- */
+@media (min-width: 768px) and (max-width: 1199.98px) {
+    .fpl {
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    }
+
+    .fpl-brand {
+        padding: 36px 32px 28px;
+    }
+
+    .fpl-brand__title {
+        font-size: 32px;
+        line-height: 38px;
+    }
+
+    .fpl ::deep .fpl-art {
+        display: none;
+    }
+}
+
+/* ---- phone: brand band on top, card overlapping it ---- */
+@media (max-width: 767.98px) {
+    .fpl {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .fpl-brand {
+        flex: 0 0 auto;
+        gap: 14px;
+        padding: calc(20px + var(--safe-top, 0px)) 20px 60px;
+        border-radius: 0 0 28px 28px;
+    }
+
+    .fpl-logo {
+        width: 44px;
+        height: 44px;
+        padding: 3px;
+    }
+
+    .fpl-wordmark__name {
+        font-size: 19px;
+    }
+
+    .fpl-brand__body {
+        gap: 6px;
+    }
+
+    .fpl-brand__title {
+        font-size: 26px;
+        line-height: 32px;
+    }
+
+        .fpl-brand__title br {
+            display: none;
+        }
+
+    .fpl-brand__text {
+        font-size: 14px;
+        line-height: 20px;
+    }
+
+    .fpl ::deep .fpl-art,
+    .fpl-points,
+    .fpl-brand__foot {
+        display: none;
+    }
+
+    .fpl-main {
+        align-items: flex-start;
+        margin-top: -40px;
+        padding: 0 16px calc(24px + var(--safe-bottom, 0px));
+    }
+
+    .fpl-card {
+        padding: 22px 18px 16px;
+        border-radius: 20px;
+    }
+
+    .fpl-card ::deep .fpl-steps {
+        margin-bottom: 20px;
+    }
+
+    .fpl-title {
+        font-size: 22px;
+        line-height: 28px;
+    }
+}

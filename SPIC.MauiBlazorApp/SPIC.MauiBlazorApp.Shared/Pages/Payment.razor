@@ -472,7 +472,7 @@
                 </div>
                 <div class="payment-card-body">
 
-                    @if (ShowComplimentary)
+                    @if (IsEmployeeStay)
                     {
                     <div class="payment-option active">
                         <div class="pay-icon-box icon-paylater">
@@ -521,7 +521,7 @@
                 </div>
             </div>
 
-            @if (ShowComplimentary)
+            @if (IsEmployeeStay)
             {
                 <div class="payment-card">
                     <div class="payment-card-header">
@@ -641,8 +641,8 @@
                     <div class="summary-divider"></div>
 
                     <div class="kv-row mt-3">
-                        <span class="kv-label total-lbl">Total@(ShowComplimentary ? " (Pay After Stay)" : "")</span>
-                        <span class="kv-value total-val">@_money(DisplayTotal)</span>
+                        <span class="kv-label total-lbl">Total@(IsEmployeeStay ? " (Pay After Stay)" : "")</span>
+                        <span class="kv-value total-val">@_money(BookingState.Total)</span>
                     </div>
 
                 </div>
@@ -698,7 +698,7 @@
                 </div>
                 <div>
                     <div class="m-lbl mb-1 text-end">Payment Status</div>
-                    @if (_isFreeBooking)
+                    @if (IsEmployeeStay)
                     {
                         <span class="status-pill-confirmed">Employee Stay</span>
                     }
@@ -740,11 +740,11 @@
                 </div>
                 <div class="m-row">
                     <span class="m-lbl">Total Amount</span>
-                    <span class="m-val">@_money(DisplayTotal)</span>
+                    <span class="m-val">@_money(BookingState.Total)</span>
                 </div>
             </div>
 
-            @if (_isFreeBooking)
+            @if (IsEmployeeStay)
             {
                 <div class="modal-alert modal-alert-green">
                     <i class="bi bi-check-circle"></i>
@@ -803,13 +803,10 @@
     private string? _documentWarning;
     private bool IsPayAfterStay => selectedMethod == "PayAfterStay";
 
-    // Employee free booking. The SERVER decides (BookingResultDto.IsFreeBooking, from the
-    // authenticated AppRole); the role check here only drives the display before submitting.
-    // Once a paid booking exists (_pendingBookingId) the Razorpay UI is shown as before.
-    private bool _isFreeBooking;
-    private bool ShowComplimentary => _isFreeBooking
-        || (!_pendingBookingId.HasValue && SPIC.Core.Entities.GuestHouseBookingPolicy.IsEmployeeFreeBooking(LoginState.UserRole));
-    private decimal DisplayTotal => ShowComplimentary ? 0m : BookingState.Total;
+    // Employee bookings use the same rates as Dealer bookings and are confirmed as Pay After Stay.
+    // The role check here drives the display before submitting; no payment is taken in Razorpay.
+    private bool IsEmployeeStay => !_pendingBookingId.HasValue
+        && SPIC.Core.Entities.GuestHouseBookingPolicy.IsEmployeePayAfterStayBooking(LoginState.UserRole);
 
     // Set once the booking row exists (Draft/PendingPayment) so a page reload of the
     // Payment step, a dismissed Checkout, or a failed attempt never re-submits the
@@ -877,9 +874,9 @@
 
         try
         {
-            // Only two payment methods are offered on the page now: Pay After Stay, or
-            // Online Payment (GuestHousePaymentMethod.Razorpay = 0) via Razorpay Checkout.
-            var paymentMethod = IsPayAfterStay ? 4 : 0;
+            // Employee Stay and Pay After Stay use GuestHousePaymentMethod.PayAfterStay (4);
+            // Online Payment uses Razorpay (0) via Razorpay Checkout.
+            var paymentMethod = IsEmployeeStay || IsPayAfterStay ? 4 : 0;
 
             var request = new CreateBookingRequest
             {
@@ -919,15 +916,9 @@
                     _bookingReference = result.BookingReference;
                     _documentWarning = result.DocumentWarning;
 
-                    if (result.IsFreeBooking)
+                    if (IsEmployeeStay || result.PaymentMethod == 4)
                     {
-                        // Free employee booking: already Confirmed + Paid (₹0) server-side - never open Razorpay.
-                        _isFreeBooking = true;
-                        isBookingConfirmed = true;
-                    }
-                    else if (IsPayAfterStay)
-                    {
-                        // Unchanged: no online payment involved, booking is already Confirmed server-side.
+                        // Confirmed server-side; no online payment is taken for either pay-after-stay option.
                         isBookingConfirmed = true;
                     }
                     else

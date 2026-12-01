@@ -6,6 +6,7 @@
 @inject ISessionStore SessionStore
 @inject LoginState LoginState
 @inject NavigationManager Nav
+@inject HttpClient Http
 
 <div class="@(Platform.IsWeb ? "login-page web-bg" : "login-page app-bg")">
 
@@ -21,7 +22,10 @@
         {
             <header class="top-header">
                 <h1 class="brand-logo">SPIC</h1>
-                <button type="button" class="btn-contact">Contact Us</button>
+                <div class="top-header-actions">
+                    <a class="farmer-login-top" href="/farmer/login"><i class="bi bi-phone" aria-hidden="true"></i> Farmer sign in</a>
+                    <button type="button" class="btn-contact">Contact Us</button>
+                </div>
             </header>
         }
 
@@ -38,6 +42,16 @@
             </div>
 
             <LoginCard />
+
+            @* Farmer portal: farmers sign in with their mobile number and a one-time code. *@
+            <a class="farmer-login-entry" href="/farmer/login">
+                <span class="farmer-login-entry__icon" aria-hidden="true"><i class="bi bi-phone"></i></span>
+                <span class="farmer-login-entry__text">
+                    <span class="farmer-login-entry__ask">Farmer?</span>
+                    <strong>Sign in with mobile number</strong>
+                </span>
+                <span class="farmer-login-entry__go" aria-hidden="true"><i class="bi bi-arrow-right"></i></span>
+            </a>
         </main>
 
         @if (Platform.IsWeb)
@@ -76,27 +90,18 @@
         // on the login form. Anything invalid or expired falls through to the form.
         try
         {
-            if (!LoginState.IsLoggedIn)
-            {
-                var token = await SessionStore.GetAsync(SessionKeys.Token);
-                var expirationText = await SessionStore.GetAsync(SessionKeys.Expiration);
-                LoginState.Clock.Restore(await SessionStore.GetAsync(SessionKeys.ServerClockOffset));
-
-                if (!string.IsNullOrWhiteSpace(token)
-                    && DateTime.TryParse(expirationText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var expiration)
-                    && expiration.ToUniversalTime() > LoginState.Clock.UtcNow.AddMinutes(1))
-                {
-                    LoginState.Token = token;
-                    LoginState.Expiration = expiration;
-                    LoginState.RefreshToken = await SessionStore.GetAsync(SessionKeys.RefreshToken);
-                    LoginState.SetAllowedPages(await SessionStore.GetAsync(SessionKeys.RoleAccess));
-                    LoginState.SetDesignationName(await SessionStore.GetAsync(SessionKeys.DesignationName));
-                }
-            }
-
-            if (LoginState.IsLoggedIn && !LoginState.IsTokenExpired)
+            if (await SessionPersistence.TryRestoreAsync(SessionStore, LoginState, Http))
             {
                 Nav.NavigateTo(LoginState.LandingPage, replace: true);
+                return;
+            }
+
+            // Recheck U5: "/" (the app's start page) on a device whose last sign-in was a farmer opens the farmer
+            // sign-in. An explicit /login keeps the staff form.
+            if (Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].Length == 0
+                && await SessionPersistence.LastSignInWasFarmerAsync(SessionStore))
+            {
+                Nav.NavigateTo(SessionPersistence.FarmerLoginPath, replace: true);
                 return;
             }
         }

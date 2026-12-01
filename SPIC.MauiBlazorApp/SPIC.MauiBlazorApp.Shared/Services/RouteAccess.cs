@@ -65,6 +65,63 @@ namespace SPIC.MauiBlazorApp.Shared.Services
             "Community"
         };
 
+        internal const string FarmerSegment = "farmer";
+
+        /// <summary>Public /farmer/... pages (no sign-in, any role): the privacy notice and the account-deletion info.</summary>
+        internal static readonly HashSet<string> FarmerPublicPages = new(StringComparer.OrdinalIgnoreCase) { "privacy", "delete-account" };
+
+        internal const string CommunitySegment = "Community";
+
+        /// <summary>The staff page for farmer call-back requests (/farmer-requests).</summary>
+        public const string FarmerRequestsSegment = "farmer-requests";
+
+        // Pages a farmer WITHOUT a designation may still open outside /farmer: the sign-in plumbing
+        // and their own SAS samples / reports (the API scopes those to their linked farmer record).
+        private static readonly HashSet<string> FarmerInfraRoutes = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "", "login", "AccountSelector", "error", "notfound", "forbidden"
+        };
+
+        private static RouteDecision? FarmerRoute(LoginState login, string firstSegment, string secondSegment)
+        {
+            if (firstSegment.Equals(FarmerSegment, StringComparison.OrdinalIgnoreCase))
+            {
+                if (secondSegment.Equals("login", StringComparison.OrdinalIgnoreCase)) return Allow;
+                // The privacy notice and the account-deletion page are public (final fix wave): readable before
+                // sign-in and by anyone signed in (Google Play links the deletion page).
+                if (FarmerPublicPages.Contains(secondSegment)) return Allow;
+                return login.UserRole is AppRole.Farmer or AppRole.Admin ? Allow : Redirect(login.LandingPage);
+            }
+
+            if (login.UserRole != AppRole.Farmer) return null;
+
+            if (firstSegment.Equals("Sas", StringComparison.OrdinalIgnoreCase)
+                && (secondSegment.Equals("MySamples", StringComparison.OrdinalIgnoreCase)
+                    || secondSegment.Equals("MyReports", StringComparison.OrdinalIgnoreCase)))
+                return Allow;
+
+            // The Knowledge Community is open to every signed-in user (product decision 2026-09-20,
+            // PageAuthorization.OpenAccessPages); a farmer reaches it from "Community near me"
+            // (farmer portal Task 3): the list, a discussion, asking a question, the posted page.
+            if (firstSegment.Equals(CommunitySegment, StringComparison.OrdinalIgnoreCase))
+                return Allow;
+
+            // SPIC AI answers (farmer portal Task 5) link their Digital Library sources; published library
+            // content is readable by every signed-in user (the API checks it is published), so a farmer may
+            // open an item page. The rest of the library (lists, chat, add) keeps its rules.
+            if (firstSegment.Equals("DigitalLibrary", StringComparison.OrdinalIgnoreCase)
+                && secondSegment.Equals("view", StringComparison.OrdinalIgnoreCase))
+                return Allow;
+
+            // A farmer with no designation never sees the staff Welcome / dashboard pages: anything
+            // else goes to the farmer home. A farmer WITH a designation (older SAS accounts) keeps
+            // the normal rules below; their LandingPage is the farmer home too.
+            if (login.AllowedPages.Count == 0)
+                return FarmerInfraRoutes.Contains(firstSegment) ? Allow : Redirect(LoginState.FarmerLandingPath);
+
+            return null;
+        }
+
         /// <summary>True when the user may open <paramref name="url"/> (absolute or relative).</summary>
         public static bool CanOpen(LoginState login, string url, string? dataExplorerAuthorizedId) =>
             Decide(login, url, dataExplorerAuthorizedId).Allowed;
@@ -91,6 +148,13 @@ namespace SPIC.MauiBlazorApp.Shared.Services
 
             // SuperAdmin bypasses everything else.
             if (LoginState.UserRole == AppRole.SuperAdmin) return Allow;
+
+            // Farmer portal (docs/farmer-portal.md): gated by ROLE, not designation, so open sign-up
+            // works without any designation data. /farmer/login is the anonymous sign-in page (a
+            // signed-in user opening it is sent on by the page itself). Admin (and SuperAdmin above)
+            // may open the portal for support; every staff role is sent back to its own home.
+            var farmerRoute = FarmerRoute(LoginState, firstSegment, secondSegment);
+            if (farmerRoute is not null) return farmerRoute;
 
             // Data Explorer: SuperAdmin or authorized CorporateAdmin only. Admin is strictly denied.
             bool isDataExplorer = firstSegment.Equals("DataExplorer", StringComparison.OrdinalIgnoreCase);
@@ -171,6 +235,14 @@ namespace SPIC.MauiBlazorApp.Shared.Services
             }
 
             if (isDataExplorerAuthorized) return Allow;
+
+            // Farmer call-back requests (farmer portal Task 2): a ROLE-gated staff page for the people
+            // farmers can ask (JMDO / MDO / RM / RMD; Admin / SuperAdmin returned Allow above). No
+            // PagePermission: the API answers by role and scopes every row to the caller.
+            if (firstSegment.Equals(FarmerRequestsSegment, StringComparison.OrdinalIgnoreCase))
+                return SPIC.Core.FarmerPortal.FarmerContactRequestRules.CanUseStaffPage(LoginState.UserRole)
+                    ? Allow
+                    : Redirect(LoginState.LandingPage);
 
             if (AlwaysOpen.Contains(firstSegment)) return Allow;
             // Shell hubs and the read-only Digital Library are open to every signed-in user for the

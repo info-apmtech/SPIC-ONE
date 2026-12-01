@@ -51,6 +51,8 @@ namespace SpicAPI.Controllers
 		private readonly AppDbContext _db;
 		private readonly GuestHouseBookingOptions _bookingOptions;
 		private readonly ILogger<GuestHouseFrontOfficeController> _logger;
+		private const decimal ExtraBedRatePerNight = 250m;
+		private const string ExtraBedBillLineDescription = "Additional Beds / Extra Cot";
 
 		public GuestHouseFrontOfficeController(
 			AppDbContext db,
@@ -579,6 +581,8 @@ namespace SpicAPI.Controllers
 			{
 				var extraBeds = Math.Max(0, request.ExtraBeds.Value);
 				booking.ExtraCotQuantity = extraBeds;
+				booking.ExtraCotPrice = ExtraBedRatePerNight;
+				RecalculateStayCharges(booking);
 			}
 
 			booking.BookingStatus = GuestHouseBookingStatus.CheckedIn;
@@ -866,9 +870,17 @@ namespace SpicAPI.Controllers
 			if (scope != null)
 				query = query.Where(c => scope.Contains(c.GuestHouseBooking!.GuestHouseId));
 
-			if (string.IsNullOrWhiteSpace(status))
+			if (string.IsNullOrWhiteSpace(status) || string.Equals(status, "PendingRefund", StringComparison.OrdinalIgnoreCase))
+			{
+				query = query.Where(c => c.RefundStatus == GuestHouseRefundStatus.Pending);
+			}
+			else if (string.Equals(status, "PendingApproval", StringComparison.OrdinalIgnoreCase))
 			{
 				query = query.Where(c => c.ApprovalStatus == GuestHouseCancellationApprovalStatus.PendingApproval);
+			}
+			else if (string.Equals(status, "Completed", StringComparison.OrdinalIgnoreCase) || string.Equals(status, "CompletedRefund", StringComparison.OrdinalIgnoreCase))
+			{
+				query = query.Where(c => c.RefundStatus == GuestHouseRefundStatus.Completed);
 			}
 			else if (!string.Equals(status, "All", StringComparison.OrdinalIgnoreCase))
 			{
@@ -1078,6 +1090,123 @@ namespace SpicAPI.Controllers
 			if (existing.ApprovalStatus == GuestHouseCancellationApprovalStatus.Approved)
 				return BadRequest(new { Success = false, Message = "This request has already been approved and cannot be rejected." });
 			return Conflict(new { Success = false, Message = "A refund for this request is in progress or unconfirmed, so it cannot be rejected now." });
+		}
+
+		// POST /api/GuestHouseFrontOffice/cancellations/{id}/complete-refund
+		// Marks a manual refund as Completed with UTR / reference number and actual refund date.
+		// STRICT: Allowed ONLY for SDWA Admin.
+		[HttpPost("cancellations/{id:int}/complete-refund")]
+		public async Task<IActionResult> CompleteManualRefund(int id, [FromBody] CompleteManualRefundRequest? request)
+		{
+			var actorId = GuestHouseReceptionistScope.ActorId(User);
+			if (actorId is null)
+				return Unauthorized(new { Success = false, Message = "Authentication required." });
+
+			// Strict SDWA Admin authorization
+			var designation = await GuestHouseReceptionistScope.GetDesignationAsync(_db, User);
+			var isSdwaAdmin = designation != null && (
+				string.Equals(designation.Name, "SDWA_Admin", StringComparison.OrdinalIgnoreCase)
+				|| RoleAccessPermissions.HasPage(designation.RoleAccess, PagePermission.SDWAAdmin)
+			);
+
+			if (!isSdwaAdmin)
+			{
+				return StatusCode(StatusCodes.Status403Forbidden, new
+				{
+					Success = false,
+					Message = "Only SDWA Admin is permitted to complete manual refunds."
+				});
+			}
+
+			if (request == null || string.IsNullOrWhiteSpace(request.RefundReference))
+				return BadRequest(new { Success = false, Message = "Please provide a refund reference / UTR number." });
+
+			if (request.RefundDate > DateTime.Today.AddDays(1))
+				return BadRequest(new { Success = false, Message = "Refund date cannot be in the future." });
+
+			var refundDate = request.RefundDate == default ? DateTime.Now : request.RefundDate;
+
+			var cancellation = await _db.Set<GuestHouseBookingCancellation>()
+				.Include(c => c.GuestHouseBooking!)
+				.FirstOrDefaultAsync(c => c.Id == id);
+			if (cancellation == null || cancellation.GuestHouseBooking == null)
+				return NotFound(new { Success = false, Message = "Cancellation request not found." });
+
+			if (cancellation.RefundStatus == GuestHouseRefundStatus.Completed)
+			{
+				return Ok(new
+				{
+					Success = true,
+					AlreadyProcessed = true,
+					RefundStatus = GuestHouseRefundStatus.Completed.ToString(),
+					Message = "This refund has already been marked as Completed."
+				});
+			}
+
+			if (cancellation.RefundStatus != GuestHouseRefundStatus.Pending)
+			{
+				return BadRequest(new
+				{
+					Success = false,
+					Message = $"Cannot complete refund with status {cancellation.RefundStatus}."
+				});
+			}
+
+			if (cancellation.GuestHouseBooking.BookingStatus != GuestHouseBookingStatus.Cancelled)
+			{
+				return BadRequest(new
+				{
+					Success = false,
+					Message = "Only cancelled bookings can have refunds completed."
+				});
+			}
+
+			await using var tx = await _db.Database.BeginTransactionAsync();
+
+			var now = DateTime.Now;
+			cancellation.RefundStatus = GuestHouseRefundStatus.Completed;
+			cancellation.AdminDecisionBy = actorId;
+			cancellation.AdminDecisionAt = now;
+			if (!string.IsNullOrWhiteSpace(request.Remarks))
+			{
+				cancellation.Remarks = request.Remarks;
+			}
+			else
+			{
+				cancellation.Remarks = $"Manual refund completed. Ref/UTR: {request.RefundReference}";
+			}
+
+			var refund = await _db.Set<GuestHouseBookingRefund>()
+				.FirstOrDefaultAsync(r => r.GuestHouseBookingId == cancellation.GuestHouseBookingId);
+			if (refund == null)
+			{
+				refund = new GuestHouseBookingRefund
+				{
+					GuestHouseBookingId = cancellation.GuestHouseBookingId,
+					GuestHouseBookingCancellationId = cancellation.Id,
+					OriginalAmount = cancellation.GuestHouseBooking.TotalAmount ?? cancellation.RefundAmount ?? 0m,
+					RefundAmount = cancellation.RefundAmount ?? 0m,
+					CreatedAt = now
+				};
+				_db.Set<GuestHouseBookingRefund>().Add(refund);
+			}
+			refund.RefundStatus = GuestHouseRefundStatus.Completed;
+			refund.RefundReference = request.RefundReference.Trim();
+			refund.ProcessedAt = refundDate;
+			refund.UpdatedAt = now;
+
+			await _db.SaveChangesAsync();
+			await tx.CommitAsync();
+
+			return Ok(new
+			{
+				Success = true,
+				AlreadyProcessed = false,
+				RefundStatus = GuestHouseRefundStatus.Completed.ToString(),
+				RefundReference = refund.RefundReference,
+				ProcessedAt = refundDate,
+				Message = "Manual refund marked as Completed successfully."
+			});
 		}
 
 		// =====================================================================
@@ -1302,11 +1431,16 @@ namespace SpicAPI.Controllers
 			// The Late Check-Out line is system-owned: any client-supplied one is discarded and the
 			// server-calculated line (if a late charge was assessed at check-out) is used instead.
 			var requestLines = request.LineItems
-				.Where(i => !(i.Description ?? "").Contains("Late Check-Out", StringComparison.OrdinalIgnoreCase))
+				.Where(i => !(i.Description ?? "").Contains("Late Check-Out", StringComparison.OrdinalIgnoreCase) && !IsExtraBedLine(i.Description))
 				.ToList();
+			var serverExtraBedLine = BuildExtraBedLine(booking, bookingCgstPercent, bookingSgstPercent);
+			if (serverExtraBedLine != null)
+				requestLines.Add(serverExtraBedLine);
 			var serverLateLine = BuildLateChargeLine(booking, bookingCgstPercent, bookingSgstPercent);
 			if (serverLateLine != null)
 				requestLines.Add(serverLateLine);
+			if (requestLines.Count == 0)
+				return BadRequest(new { Success = false, Message = "At least one billing line item is required." });
 
 			foreach (var li in requestLines)
 			{
@@ -1322,18 +1456,17 @@ namespace SpicAPI.Controllers
 					cgstPercent = bookingCgstPercent;
 					sgstPercent = bookingSgstPercent;
 				}
-				else if (desc.Contains("Additional Beds", StringComparison.OrdinalIgnoreCase)
-					|| desc.Contains("Extra Cot", StringComparison.OrdinalIgnoreCase))
+				else if (IsExtraBedLine(desc))
 				{
-					description = "Additional Beds / Extra Cot";
+					description = ExtraBedBillLineDescription;
 					cgstPercent = bookingCgstPercent;
 					sgstPercent = bookingSgstPercent;
 				}
 				else if (desc.Equals("Food Bill", StringComparison.OrdinalIgnoreCase))
 				{
 					description = "Food Bill";
-					cgstPercent = 0m;
-					sgstPercent = 0m;
+					cgstPercent = bookingCgstPercent;
+					sgstPercent = bookingSgstPercent;
 				}
 				else if (desc.Equals("Laundry / Others", StringComparison.OrdinalIgnoreCase))
 				{
@@ -1528,7 +1661,7 @@ namespace SpicAPI.Controllers
 				.AsNoTracking()
 				.FirstOrDefaultAsync(b => b.GuestHouseBookingId == booking.Id);
 
-			var nights = booking.NumberOfNights ?? Math.Max(1, (int)((booking.CheckOutDate?.Date ?? booking.CheckInDate?.Date ?? DateTime.Today) - (booking.CheckInDate?.Date ?? DateTime.Today)).TotalDays);
+			var nights = Nights(booking);
 			var numberOfRooms = booking.NumberOfRooms ?? 1;
 			var extraBeds = booking.ExtraCotQuantity ?? 0;
 
@@ -1558,18 +1691,9 @@ namespace SpicAPI.Controllers
 
 			var lines = new List<BillLineItemDto> { roomLine };
 
-			if (extraBeds > 0 && (booking.ExtraCotPrice ?? 0) > 0)
-			{
-				lines.Add(new BillLineItemDto
-				{
-					Description = "Additional Beds / Extra Cot",
-					Quantity = extraBeds * nights,
-					Rate = booking.ExtraCotPrice ?? 0,
-					CgstPercent = cgstPercent,
-					SgstPercent = sgstPercent,
-					IsEditable = false
-				});
-			}
+			var extraBedLine = BuildExtraBedLine(booking, cgstPercent, sgstPercent);
+			if (extraBedLine != null)
+				lines.Add(extraBedLine);
 
 			// Late check-out charge: only for stays on which it was actually assessed and collected at
 			// check-out (settlement row present). Older completed bookings never get one retroactively.
@@ -1612,6 +1736,44 @@ namespace SpicAPI.Controllers
 		// harness can pin the time; production always uses the server's DateTime.Now (same clock the
 		// rest of this controller stamps), never anything sent by the client.
 		public Func<DateTime> Clock { get; set; } = () => DateTime.Now;
+
+		private static int Nights(GuestHouseBooking booking) =>
+			booking.NumberOfNights ?? Math.Max(1, (int)((booking.CheckOutDate?.Date ?? booking.CheckInDate?.Date ?? DateTime.Today) - (booking.CheckInDate?.Date ?? DateTime.Today)).TotalDays);
+
+		private static void RecalculateStayCharges(GuestHouseBooking booking)
+		{
+			var nights = Nights(booking);
+			var rooms = Math.Max(1, booking.NumberOfRooms ?? 1);
+			var extraBeds = Math.Max(0, booking.ExtraCotQuantity ?? 0);
+			var extraBedRate = booking.ExtraCotPrice ?? 0m;
+			var subtotal = booking.RoomPrice * rooms * nights + extraBedRate * extraBeds * nights;
+			var tax = Math.Round(subtotal * 0.05m, 2, MidpointRounding.AwayFromZero);
+			booking.SubTotal = subtotal;
+			booking.TaxAmount = tax;
+			booking.TotalAmount = subtotal + tax;
+		}
+
+		private static bool IsExtraBedLine(string? description) =>
+			(description ?? "").Contains("Additional Beds", StringComparison.OrdinalIgnoreCase)
+			|| (description ?? "").Contains("Extra Cot", StringComparison.OrdinalIgnoreCase);
+
+		private static BillLineItemDto? BuildExtraBedLine(GuestHouseBooking booking, decimal cgstPercent, decimal sgstPercent)
+		{
+			var nights = Nights(booking);
+			var extraBeds = Math.Max(0, booking.ExtraCotQuantity ?? 0);
+			var rate = booking.ExtraCotPrice ?? 0m;
+			if (extraBeds == 0 || rate <= 0m)
+				return null;
+			return new BillLineItemDto
+			{
+				Description = ExtraBedBillLineDescription,
+				Quantity = extraBeds,
+				Rate = rate * nights,
+				CgstPercent = cgstPercent,
+				SgstPercent = sgstPercent,
+				IsEditable = false
+			};
+		}
 
 		// The server-calculated "Late Check-Out Charge" bill line (rooms x extra days at the booking's
 		// snapshotted room rate, booking GST), or null when none was assessed at check-out.
@@ -2105,6 +2267,13 @@ namespace SpicAPI.Controllers
 		public string? Reason { get; set; }
 	}
 
+	public class CompleteManualRefundRequest
+	{
+		public string RefundReference { get; set; } = string.Empty;
+		public DateTime RefundDate { get; set; }
+		public string? Remarks { get; set; }
+	}
+
 	public class CancellationRequestListItemDto
 	{
 		public int CancellationId { get; set; }
@@ -2163,6 +2332,23 @@ namespace SpicAPI.Controllers
 				return;
 			}
 
+			var path = context.HttpContext.Request.Path.Value ?? string.Empty;
+			if (path.EndsWith("/complete-refund", StringComparison.OrdinalIgnoreCase))
+			{
+				var dbCheck = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+				var desigCheck = await GuestHouseReceptionistScope.GetDesignationAsync(dbCheck, user);
+				var isSdwa = desigCheck != null && (
+					string.Equals(desigCheck.Name, "SDWA_Admin", StringComparison.OrdinalIgnoreCase)
+					|| RoleAccessPermissions.HasPage(desigCheck.RoleAccess, PagePermission.SDWAAdmin)
+				);
+				if (!isSdwa)
+				{
+					context.Result = Forbidden();
+					return;
+				}
+				return;
+			}
+
 			// Existing role rule, verbatim from [Authorize(Roles = "Admin,CorporateAdmin")].
 			// SuperAdmin is preserved alongside Admin/CorporateAdmin.
 			if (user.IsInRole(nameof(AppRole.Admin))
@@ -2175,7 +2361,7 @@ namespace SpicAPI.Controllers
 			// Generate Bill actions, which users with GHAdmin or SDWAAdmin page permission, or a Receptionist
 			// whose Designation grants that page, may perform.
 			var isGet = string.Equals(context.HttpContext.Request.Method, "GET", StringComparison.OrdinalIgnoreCase);
-			var path = context.HttpContext.Request.Path.Value ?? string.Empty;
+			path = context.HttpContext.Request.Path.Value ?? string.Empty;
 			var requiredPermission = isGet ? RequiredReadPermission(path) : RequiredActionPermission(path);
 			if (requiredPermission is null)
 			{
@@ -2222,7 +2408,7 @@ namespace SpicAPI.Controllers
 				|| path.EndsWith("/checkout", StringComparison.OrdinalIgnoreCase) ? PagePermission.FrontOffice
 			: path.EndsWith("/generate-bill", StringComparison.OrdinalIgnoreCase) ? PagePermission.GenerateBill
 			: (path.Contains("/cancellations/", StringComparison.OrdinalIgnoreCase)
-				&& (path.EndsWith("/approve", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/reject", StringComparison.OrdinalIgnoreCase)))
+				&& (path.EndsWith("/approve", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/reject", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/complete-refund", StringComparison.OrdinalIgnoreCase)))
 				? PagePermission.GuestHouseCancellations
 			: null;
 

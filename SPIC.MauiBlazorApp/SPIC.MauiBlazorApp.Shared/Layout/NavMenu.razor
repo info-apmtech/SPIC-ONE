@@ -156,7 +156,64 @@
             Payment History
         </NavLink>
     }
-    @if (loginState.UserRole == AppRole.Farmer && loginState.CanSeeMenu(nameof(PagePermission.SampleCollection)))
+    @* Farmer portal (docs/farmer-portal.md): ROLE-gated like the /farmer routes (RouteAccess), so a
+       self signed-up farmer with no designation sees them and staff never do. *@
+    @if (loginState.UserRole == AppRole.Farmer)
+    {
+        <NavLink class="@NavLinkClass("Farmer Home")" href="/farmer" Match="NavLinkMatch.All">
+            <i class="bi bi-house-door SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+            Home
+        </NavLink>
+        <NavLink class="@NavLinkClass("My Profile")" href="/farmer/profile">
+            <i class="bi bi-person-circle SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+            My Profile
+        </NavLink>
+        @* Farmer portal Task 4 (also in the More sheet: ShellNavigation FarmerFertilizer). *@
+        <NavLink class="@NavLinkClass("Fertilizer advice")" href="/farmer/fertilizer">
+            <i class="bi bi-flower2 SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+            Fertilizer advice
+        </NavLink>
+        @* Farmer portal Task 5 (also in the More sheet: ShellNavigation FarmerAssistant). *@
+        <NavLink class="@NavLinkClass("Ask SPIC AI")" href="/farmer/assistant">
+            <i class="bi bi-stars SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+            Ask SPIC AI
+        </NavLink>
+        @* Farmer portal Task 6 (also in the More sheet: ShellNavigation FarmerLeafCheck). *@
+        <NavLink class="@NavLinkClass("Leaf check")" href="/farmer/leaf-check">
+            <i class="bi bi-camera SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+            Leaf check
+        </NavLink>
+        @* Farmer portal Task 7 (also in the More sheet: ShellNavigation FarmerYield). *@
+        <NavLink class="@NavLinkClass("Harvest forecast")" href="/farmer/yield">
+            <i class="bi bi-graph-up-arrow SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+            Harvest forecast
+        </NavLink>
+        @* Farmer portal Task 2 (also in the More sheet: ShellNavigation FarmerDealers / FarmerTeam / FarmerMyRequests). *@
+        <NavLink class="@NavLinkClass("Dealers near me")" href="/farmer/dealers">
+            <i class="bi bi-shop SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+            Dealers near me
+        </NavLink>
+        <NavLink class="@NavLinkClass("My SPIC team")" href="/farmer/team">
+            <i class="bi bi-people-fill SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+            My SPIC team
+        </NavLink>
+        <NavLink class="@NavLinkClass("My requests")" href="/farmer/requests">
+            <i class="bi bi-clock-history SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+            My requests
+        </NavLink>
+        @* Farmer portal Task 3 (also in the More sheet: ShellNavigation FarmerTrends / FarmerCommunity). *@
+        <NavLink class="@NavLinkClass("Trends in my area")" href="/farmer/trends">
+            <i class="bi bi-cloud-sun SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+            Trends in my area
+        </NavLink>
+        <NavLink class="@NavLinkClass("Community near me")" href="/farmer/community">
+            <i class="bi bi-chat-square-text SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+            Community near me
+        </NavLink>
+    }
+    @* My Samples / My Reports: the designation grant, or a SAS farmer record linked to this account. *@
+    @if (loginState.UserRole == AppRole.Farmer
+         && (loginState.CanSeeMenu(nameof(PagePermission.SampleCollection)) || loginState.FarmerSasLinked))
     {
         <NavLink class="@NavLinkClass("My Samples")" href="/Sas/MySamples">
             <i class="bi bi-droplet-half SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
@@ -166,6 +223,9 @@
             <i class="bi bi-file-earmark-text SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
             My Reports
         </NavLink>
+    }
+    @if (loginState.UserRole == AppRole.Farmer && loginState.CanSeeMenu(nameof(PagePermission.SampleCollection)))
+    {
         <NavLink class="@NavLinkClass("Payments")" href="/Sas/Payments" Match="NavLinkMatch.All">
             <i class="bi bi-wallet2 SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
             Payments
@@ -1094,6 +1154,15 @@
         <NavLink class="@NavLinkClass("ContactUs")" href="/ContactUs">
             <img src="_content/SPIC.MauiBlazorApp.Shared/Images/LayoutImages/ProfileIcon.svg" class="SideBariconimg" />
             Contact Us
+        </NavLink>
+    }
+
+    @* Farmer call-back requests (farmer portal Task 2): JMDO / MDO / RM / RMD and Admin (ShellNavigation.ShowFarmerRequests). *@
+    @if (ShellNavigation.ShowFarmerRequests(loginState))
+    {
+        <NavLink class="@NavLinkClass("Farmer Call-backs")" href="/farmer-requests">
+            <i class="bi bi-telephone-inbound SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;" aria-hidden="true"></i>
+            Farmer Call-backs
         </NavLink>
     }
 

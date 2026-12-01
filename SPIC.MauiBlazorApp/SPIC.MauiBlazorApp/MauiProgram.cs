@@ -89,6 +89,15 @@ namespace SPIC.MauiBlazorApp
 			builder.Services.AddScoped<HelpPanelState>();
 			builder.Services.AddScoped<HelpApi>();
 			builder.Services.AddScoped<JmdoTrackingClientLoop>();
+			// Farmer portal (docs/farmer-portal.md): OTP sign-in + profile calls and the farmer's profile state.
+			builder.Services.AddScoped<FarmerApi>();
+			builder.Services.AddScoped<FarmerSession>();
+			builder.Services.AddScoped<FarmerConnectApi>();
+			builder.Services.AddScoped<FarmerAreaApi>();
+			builder.Services.AddScoped<FarmerFertilizerApi>();
+			builder.Services.AddScoped<FarmerAssistantApi>();
+			builder.Services.AddScoped<FarmerLeafCheckApi>();
+			builder.Services.AddScoped<FarmerYieldApi>();
 
 			// Usage + error telemetry (docs/metrics-telemetry-plan.md): the app / version header on
 			// every API call, page views and client errors, and anything the app logs at Error+.
@@ -106,6 +115,8 @@ namespace SPIC.MauiBlazorApp
             {
                 IsWeb = false
             });
+            // Leaf check "Take a photo": MediaPicker on Android, the file input elsewhere (recheck fix U2).
+            builder.Services.AddSingleton<INativeCamera, SPIC.MauiBlazorApp.Services.MauiCamera>();
             builder.Services.AddTransient<AuthHttpMessageHandler>();
             builder.Services.AddScoped(sp =>
             {
