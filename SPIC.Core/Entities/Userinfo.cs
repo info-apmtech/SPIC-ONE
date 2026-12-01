@@ -119,11 +119,17 @@ namespace SPIC.Core.Entities
         
         PlantDealerNatureMaster, ExpenseInformation, TeamTracking, CSRExceedingDaySetting, GpsSettings, BudgetAllocations, BudgetReallocations, productRateManagement, FifteenDaysEntry,
 
-        PublicityRequest, PublicityReview, PublicityDeliveryAddresses, PublicityMaterialMaster,
+        // Publicity Material Tracking (2026-11-08, docs/publicity-tracking-plan.md): RMDO raises and
+        // acknowledges (PublicityRequest); approvers and MD CS admins review, dispatch and resolve
+        // exceptions (PublicityReview). Appended at the END.
+        [PageModule("Publicity")] PublicityRequest,
+        [PageModule("Publicity")] PublicityReview,
+        PublicityDeliveryAddresses, PublicityMaterialMaster,
         ProductRateApprovals, FarmProductMaster, SalesTracking, InventorySummary, IncomeSummary, ExpenseSummary,
-        
+
         HelpTranslationReview,
-        UnavailabilityReasonMaster
+        UnavailabilityReasonMaster,
+        PlantDetection
     }
 }
                                                                                                                                                                                                                                                                                                                                                                                                                             

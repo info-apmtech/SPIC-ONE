@@ -165,8 +165,8 @@ namespace SpicAPI.Controllers
 
             // ── Existing rows, keyed canonically (tracked, so the loop can update them) ──
             //
-            // Nothing here creates a location master. Each sheet's own subject must already
-            // exist in master maintenance; this upload only updates the existing row. GroupBy
+            // Region upload may create its own subject; other types retain update-only behavior.
+            // Referenced parent masters must already exist. GroupBy
             // (...First() keeps an existing duplicate in the table from throwing.
             var zoneByName = (await _db.Zones.ToListAsync())
                 .GroupBy(z => MasterNormalizer.Normalize(z.ZoneName))
@@ -353,12 +353,9 @@ namespace SpicAPI.Controllers
                             var name = GetCellString(row, headerMap, "regionname");
                             if (MasterNormalizer.IsBlank(name)) break;
 
-                            if (TryResolveStateId(row, out var stateId, out var state))
-                            {
-                                if (!regionByKey.ContainsKey(MasterNormalizer.Scoped(name, stateId)))
-                                    missingMasters.Add("Region", name, row.RowNumber());
-                            }
-                            else
+                            // Region is the subject of this upload and may be created.
+                            // Its parent State must already exist.
+                            if (!TryResolveStateId(row, out _, out var state))
                             {
                                 missingMasters.Add("State", MasterNormalizer.IsBlank(state) ? BlankMarker : state, row.RowNumber());
                             }
@@ -445,6 +442,14 @@ namespace SpicAPI.Controllers
                                         AddGrouped("Zone not found in database", $"'{stateName}' (Row {row.RowNumber()})");
                                         break;
                                     }
+                                    // Optional StateCode: blank or missing cells preserve the existing code.
+                                    var stateCode = GetCellString(row, headerMap, "statecode");
+                                    if (stateCode.Length > 30)
+                                    {
+                                        AddGrouped("Invalid StateCode", $"'{stateName}' (Row {row.RowNumber()}): maximum 30 characters.");
+                                        break;
+                                    }
+                                    if (!string.IsNullOrEmpty(stateCode)) ent.StateCode = stateCode;
                                     ent.ZoneId = zoneId;
                                     ent.IsActive = ParseBoolCellByValue(GetCellString(row, headerMap, "isactive"));
                                     ent.UpdatedAt = now;
@@ -501,7 +506,27 @@ namespace SpicAPI.Controllers
                                     }
                                     var key = MasterNormalizer.Scoped(regionName, stateId);
                                     if (!batchKeys.Add(key)) { AddGrouped("Duplicated in this file", $"'{regionName}' (Row {row.RowNumber()})"); break; }
-                                    if (!regionByKey.TryGetValue(key, out var ent)) { AddGrouped("Region does not exist in master data", $"'{regionName}' (Row {row.RowNumber()})"); break; }
+                                    // Optional RegionCode: blank or missing cells preserve the existing code.
+                                    var regionCode = GetCellString(row, headerMap, "regioncode");
+                                    if (regionCode.Length > 30)
+                                    {
+                                        AddGrouped("Invalid RegionCode", $"'{regionName}' (Row {row.RowNumber()}): maximum 30 characters.");
+                                        break;
+                                    }
+                                    if (!regionByKey.TryGetValue(key, out var ent))
+                                    {
+                                        ent = new Region
+                                        {
+                                            RegionName = regionName,
+                                            StateId = stateId,
+                                            CreatedAt = now,
+                                            UpdatedBy = ""
+
+                                        };
+                                        _db.Regions.Add(ent);
+                                        regionByKey.Add(key, ent);
+                                    }
+                                    if (!string.IsNullOrEmpty(regionCode)) ent.RegionCode = regionCode;
                                     ent.IsActive = ParseBoolCellByValue(GetCellString(row, headerMap, "isactive"));
                                     ent.UpdatedAt = now;
                                     ent.UpdatedBy = "bulk-upload";
@@ -569,6 +594,7 @@ namespace SpicAPI.Controllers
                 "state" => new[]
                 {
             ("StateName", "Tamil Nadu"),
+            ("StateCode", "TN"),
             ("ZoneName", "South Zone"),
             ("IsActive", "TRUE")
         },
@@ -588,6 +614,7 @@ namespace SpicAPI.Controllers
                 "region" => new[]
                 {
             ("RegionName", "Chennai Region"),
+            ("RegionCode", "CHN"),
             ("StateName", "Tamil Nadu"),
             ("IsActive", "TRUE")
         },

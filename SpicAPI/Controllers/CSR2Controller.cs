@@ -1,3 +1,13 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.VisualBasic.FileIO;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -2547,6 +2557,214 @@ namespace SpicAPI.Controllers
                 responsiblePersonName = responsiblePersonName ?? "",
                 expenses = plannedExpenses
             });
+        }
+
+        // Historical CSV import only. Existing controller methods are unchanged.
+        private record ImportScope(int Level, string State, string StateCode, string Region, string HQ, int StateId, int RegionId, int HqId);
+        private record ParentPlan(int Id, string ProgramName, string ProgramType, bool Approved, bool AlreadyHasCSR2);
+        private record ImportMaster(int Id, string Name);
+        private record ImportLookups(IReadOnlyList<ImportMaster> Crops, IReadOnlyList<ImportMaster> Products, IReadOnlyList<ImportMaster> Expenses);
+        private record PreparedCSR2(CSR2SaveDto Data, Dictionary<string, string> Source);
+
+        private async Task<ImportScope?> ImportScopeAsync(CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(CurrentUserId)) return null;
+            var user = await _db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == CurrentUserId, ct);
+            if (user == null) return null;
+            string Canon(string s) => Key(s) switch { "SMDO" => "SMD", "RMDO" => "RMD", _ => Key(s) };
+            var role = Canon(user.Role.ToString());
+            if (!User.FindAll(ClaimTypes.Role).Any(x => Canon(x.Value) == role)) return null;
+            var level = role switch { "SMD" or "SMM" => 1, "RMD" or "RM" or "RMM" => 2, "MO" or "MDO" or "JMDO" => 3, _ => 0 };
+            if (level == 0) return null;
+            var logins = await _db.Set<Employeelogin>().AsNoTracking().Where(x => x.UserId == CurrentUserId && x.IsActive).ToListAsync(ct);
+            var assignments = logins.Where(x => Canon(x.Role.ToString()) == role).Select(x => new { x.StateId, x.RegionId, x.HeadquartersId }).Distinct().ToList();
+            if (assignments.Count != 1) return null;
+            var a = assignments[0];
+            int sid = Convert.ToInt32(a.StateId), rid = Convert.ToInt32(a.RegionId), hid = Convert.ToInt32(a.HeadquartersId);
+            if (sid <= 0 || (level >= 2 && rid <= 0) || (level == 3 && hid <= 0)) return null;
+            var state = await _db.States.AsNoTracking().SingleOrDefaultAsync(x => x.Id == sid, ct);
+            var region = await _db.Regions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == rid && x.StateId == sid, ct);
+            if (state == null || (level >= 2 && region == null)) return null;
+            string hq = "";
+            if (level == 3)
+            {
+                var rows = await ImportTableAsync("Headquarters", ct);
+                var h = rows.Where(x => ImportInt(x, "Id") == hid && ImportInt(x, "RegionId") == rid).ToList();
+                if (h.Count != 1) return null;
+                hq = ImportValue(h[0], "HeadquarterName");
+            }
+            var stateName = ImportValue(state, "StateName"); var code = ImportValue(state, "StateCode");
+            var regionName = region == null ? "" : ImportValue(region, "RegionName");
+            if (Key(stateName) == "" || (level == 1 && Key(code) == "") || (level >= 2 && Key(regionName) == "") || (level == 3 && Key(hq) == "")) return null;
+            return new ImportScope(level, stateName, code, regionName, hq, sid, rid, hid);
+        }
+        private static string ImportValue(object row, string name) => Convert.ToString(row.GetType().GetProperty(name)?.GetValue(row), CultureInfo.InvariantCulture) ?? "";
+        private static int ImportInt(object row, string name) => int.TryParse(ImportValue(row, name), out var i) ? i : 0;
+        // Resolve mapped master CLR types from EF metadata, without inventing entity class names.
+        private async Task<List<object>> ImportTableAsync(string table, CancellationToken ct)
+        {
+            var types = _db.Model.GetEntityTypes().Where(x => string.Equals(x.GetTableName(), table, StringComparison.OrdinalIgnoreCase) && !x.IsOwned()).Select(x => x.ClrType).Distinct().ToList();
+            if (types.Count != 1) throw new InvalidOperationException("Expected one mapped master table: " + table);
+            var method = typeof(CSR2Controller).GetMethod(nameof(ImportTableTypedAsync), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            return await (Task<List<object>>)method.MakeGenericMethod(types[0]).Invoke(this, new object[] { ct })!;
+        }
+        private async Task<List<object>> ImportTableTypedAsync<T>(CancellationToken ct) where T : class => (await _db.Set<T>().AsNoTracking().ToListAsync(ct)).Cast<object>().ToList();
+        private async Task<ImportLookups> ImportLookupsAsync(CancellationToken ct)
+        {
+            List<ImportMaster> ConvertRows(List<object> rows) => rows.Where(x => !string.Equals(ImportValue(x, "IsActive"), "False", StringComparison.OrdinalIgnoreCase)).Select(x => new ImportMaster(ImportInt(x, "Id"), ImportValue(x, "Name"))).ToList();
+            return new ImportLookups(ConvertRows(await ImportTableAsync("Crops", ct)), ConvertRows(await ImportTableAsync("Products", ct)), await _db.Set<ExpenseInformation>().AsNoTracking().Where(x => x.IsActive).Select(x => new ImportMaster(x.Id, x.Name)).ToListAsync(ct));
+        }
+        private async Task<IReadOnlyDictionary<string, ParentPlan[]>> ImportParentsAsync(ImportScope s, CancellationToken ct)
+        {
+            var creators = await _db.Set<Employeelogin>().AsNoTracking().Where(x => x.IsActive && x.StateId == s.StateId).ToListAsync(ct);
+            bool RoleMatches(string role) => s.Level switch { 1 => new[] { "SMD", "SMDO", "SMM" }.Contains(Key(role)), 2 => new[] { "RMD", "RMDO", "RM", "RMM" }.Contains(Key(role)), 3 => new[] { "MO", "MDO", "JMDO" }.Contains(Key(role)), _ => false };
+            var ids = creators.Where(x => RoleMatches(x.Role.ToString()) && (s.Level < 2 || x.RegionId == s.RegionId) && (s.Level < 3 || x.HeadquartersId == s.HqId)).Select(x => x.UserId).Distinct().ToArray();
+            var parents = await _db.Set<CSR1>().AsNoTracking().Where(x => x.IsActive && x.Status == CSR1Status.Approved && ids.Contains(x.CreatedBy) && x.SanctionNo != null).ToListAsync(ct);
+            // Legacy office rows carry explicit office scope in Remarks. Physical HQ rows require matching HQ FK.
+            parents = parents.Where(x => s.Level == 3 ? x.HeadquarterId == s.HqId :
+                (x.Remarks ?? "").Contains("; source " + s.State + "/" + (s.Level == 1 ? s.StateCode + " State MDO" : s.Region) + "/" + (s.Level == 1 ? "State MDO" : "Region MDO") + ";", StringComparison.OrdinalIgnoreCase) ||
+                (s.Level == 1 && (x.Remarks ?? "").Contains("; source " + s.State + "/" + s.StateCode + " State MD/State MDO;", StringComparison.OrdinalIgnoreCase))).ToList();
+            var parentIds = parents.Select(x => x.Id).ToArray();
+            var existing = (await _db.Set<CSR2>().AsNoTracking().Where(x => parentIds.Contains(x.CSR1Id)).Select(x => x.CSR1Id).ToListAsync(ct)).ToHashSet();
+            var programIds = parents.Select(x => x.ProgramId).Distinct().ToArray();
+            var masters = await _db.Set<ProgramMaster>().AsNoTracking().Where(x => programIds.Contains(x.Id)).Select(x => new { x.Id, x.Name, Type = x.ProgramType.Name }).ToDictionaryAsync(x => x.Id, ct);
+            return parents.Where(x => masters.ContainsKey(x.ProgramId)).GroupBy(x => Key(x.SanctionNo)).ToDictionary(g => g.Key, g => g.Select(x => new ParentPlan(x.Id, masters[x.ProgramId].Name, masters[x.ProgramId].Type, true, existing.Contains(x.Id))).ToArray());
+        }
+        private async Task<int> ImportSaveAsync(ImportScope scope, IReadOnlyList<PreparedCSR2> rows, CancellationToken ct)
+        {
+            // Called only inside the serializable import-confirm transaction.
+            var now = DateTime.UtcNow;
+            foreach (var row in rows)
+            {
+                var d = row.Data;
+                var report = new CSR2
+                {
+                    CSR1Id = d.CSR1Id,
+                    CreatedBy = CurrentUserId,
+                    CreatedAt = now,
+                    UpdatedBy = CurrentUserId,
+                    UpdatedAt = now,
+                    Status = CSR2Status.Approved,
+                    ActualEventDate = d.ActualEventDate,
+                    ActualLocation = string.IsNullOrWhiteSpace(d.ActualLocation) ? null : d.ActualLocation,
+                    ExpectedParticipantsCount = 0,
+                    Remarks = "Historical CSR-2 import; approval copied from reviewed source; original actors, attendance identities and proof files not verified. Source JSON: " + System.Text.Json.JsonSerializer.Serialize(row.Source)
+                };
+                _db.Set<CSR2>().Add(report);
+                void Focus(CSR2FocusGroupDto f, int group)
+                {
+                    if (f.CropId.Length == 0 && f.ProductId.Length == 0) return;
+                    if (group == 1) report.Products1.Add(new CSR2Products1 { CropId = f.CropId, ProductId = f.ProductId, IsActive = true });
+                    if (group == 2) report.Products2.Add(new CSR2Products2 { CropId = f.CropId, ProductId = f.ProductId, IsActive = true });
+                    if (group == 3) report.Products3.Add(new CSR2Products3 { CropId = f.CropId, ProductId = f.ProductId, IsActive = true });
+                }
+                Focus(d.Products1, 1); Focus(d.Products2, 2); Focus(d.Products3, 3);
+                foreach (var e in d.Expenses) report.Expenses.Add(new CSR2Expense { ExpenseInformationId = e.ExpenseInformationId, ActualAmount = e.ActualAmount, ExpenseDate = e.ExpenseDate, BillNo = e.BillNo });
+            }
+            await _db.SaveChangesAsync(ct);
+            return rows.Count;
+        }
+        private const long Limit = 20L * 1024 * 1024;
+
+        private static string Key(string? s) => Regex.Replace((s ?? "").Trim(), @"\s+", " ").ToUpperInvariant();
+        private static string ProductName(string s) => Regex.Replace(s.Trim(), @"^SPIC\s+", "", RegexOptions.IgnoreCase).Trim();
+        private static bool InScope(ImportScope s, string state, string region, string hq) =>
+            Key(state) == Key(s.State) && (s.Level switch
+            {
+                1 => Key(hq) == "STATE MDO" && !string.IsNullOrWhiteSpace(s.StateCode) && (Key(region) == Key(s.StateCode) + " STATE MDO" || Key(region) == Key(s.StateCode) + " STATE MD"),
+                2 => Key(region) == Key(s.Region) && Key(hq) == "REGION MDO",
+                3 => Key(region) == Key(s.Region) && Key(hq) == Key(s.HQ),
+                _ => false
+            });
+        private static Dictionary<string, int[]> Index(IEnumerable<ImportMaster> rows) => rows.Where(x => x.Id > 0 && Key(x.Name) != "").GroupBy(x => Key(x.Name)).ToDictionary(g => g.Key, g => g.Select(x => x.Id).Distinct().ToArray());
+        private static int Resolve(Dictionary<string, int[]> index, string value, string kind) => index.TryGetValue(Key(value), out var ids) && ids.Length == 1 ? ids[0] : throw new InvalidDataException($"{kind} is missing or ambiguous: {value}");
+        private static decimal Money(string s) => string.IsNullOrWhiteSpace(s) ? 0 : decimal.TryParse(s, NumberStyles.Number, CultureInfo.InvariantCulture, out var n) && n >= 0 ? n : throw new InvalidDataException($"Invalid amount: {s}");
+        private static int Count(string s) => string.IsNullOrWhiteSpace(s) ? 0 : int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n >= 0 ? n : throw new InvalidDataException($"Invalid count: {s}");
+        private static DateTime? Date(string s) => string.IsNullOrWhiteSpace(s) || s == "0000-00-00" ? null : DateTime.TryParseExact(s, new[] { "yyyy-MM-dd", "dd-MM-yy", "dd-MM-yyyy", "yyyy-MM-dd HH:mm:ss" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : throw new InvalidDataException($"Invalid date: {s}");
+        private static readonly (string Amount, string Bill, string Date, string Master)[] Categories = {
+            ("PrintingAndStationary","VNPrintingandStationary","VDPrintingandStationary","Printing And Stationary"),
+            ("PublicityMaterial","VNPublicityMaterial","VDPublicityMaterial","Publicity Material"),
+            ("StageArrangements","VNStageArrangements","VDStageArrangements","Stage Arrangements"),
+            ("Service Charges LCA","VNServiceCharges","VDServiceCharges","Service Charges LCA"),
+            ("Transport Rent","VNTransport","VDTransport","Transport Rent"),
+            ("Jeep Running Expenses","VNJeepRunningExpenses","VDJeepRunningExpenses","Jeep Running Expenses"),
+            ("Refreshments","VNRefreshments","VDRefreshments","Refreshments"),
+            ("Inputs","VNInputs","VDInputs","Inputs"),
+            ("Photography","VNPhotography","VDPhotography","Photography"),
+            ("Compliments","VNCompliements","VDCompliements","Compliments"),
+            ("OthersExpenses","VNOthers","VDOthers","Others"),
+            ("Others1Expenses","","","Others")
+        };
+        [HttpPost("import-preview")]
+        [HttpPost("import-confirm")]
+        [RequestSizeLimit(Limit + 65536)]
+        [RequestFormLimits(MultipartBodyLengthLimit = Limit)]
+        public async Task<IActionResult> Import([FromForm] IFormFile file, CancellationToken ct)
+        {
+            var confirm = Request.Path.Value?.TrimEnd('/').EndsWith("/import-confirm", StringComparison.OrdinalIgnoreCase) == true;
+            var scope = await ImportScopeAsync(ct);
+            if (scope == null || scope.Level < 1 || scope.Level > 3) return Forbid();
+            var provider = HttpContext.RequestServices.GetService(typeof(IAuthorizationPolicyProvider)) as IAuthorizationPolicyProvider;
+            var auth = HttpContext.RequestServices.GetService(typeof(IAuthorizationService)) as IAuthorizationService;
+            var policy = provider == null ? null : await provider.GetPolicyAsync("CSR2HistoricalImport");
+            var canWrite = auth != null && policy != null && (await auth.AuthorizeAsync(User, null, policy)).Succeeded;
+            if (confirm && !canWrite) return Forbid();
+            if (file == null || file.Length <= 0 || file.Length > Limit || !string.Equals(Path.GetExtension(file.FileName), ".csv", StringComparison.OrdinalIgnoreCase)) return BadRequest("Choose CSV UTF-8 up to 20 MB.");
+            using var buffer = new MemoryStream();
+            await file.CopyToAsync(buffer, ct);
+            var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(buffer.ToArray()));
+            if (digest != "589908E3BE2194FE04E8A28FBAC42848AF994830ADB3415B6D73E5406C302DE3")
+                return BadRequest("Only the supplied reviewed legacy export is enabled. A changed export requires review and digest update.");
+            buffer.Position = 0;
+            await using var tx = confirm ? await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct) : null;
+            var parents = await ImportParentsAsync(scope, ct);
+            var masters = await ImportLookupsAsync(ct);
+            var crops = Index(masters.Crops); var products = Index(masters.Products); var expenses = Index(masters.Expenses);
+            var prepared = new List<PreparedCSR2>(); var errors = new List<string>(); var warnings = new List<string>(); var matchedRows = new List<object>();
+            var seen = new HashSet<string>(); int total = 0, outside = 0, matched = 0, duplicate = 0, invalid = 0, imported = 0;
+            try
+            {
+                using var parser = new TextFieldParser(buffer, Encoding.UTF8, true);
+                parser.SetDelimiters(","); parser.HasFieldsEnclosedInQuotes = true; parser.TrimWhiteSpace = false;
+                var headers = parser.ReadFields()?.Select(x => x.Trim().TrimStart('\ufeff')).ToArray() ?? Array.Empty<string>();
+                var required = new[] { "SlNo", "State", "Region", "HQ", "Month", "SanctionNo", "ProgramType", "ProgramName", "ProgramStatus", "ProgramStartDate", "ProgramEndDate", "Location", "District", "NoOfFarmers", "NoOfDealers", "NoOfCompanyOfficials", "NoOfVillagesCovered", "RMApproval", "TotalExpense" }.Concat(Categories.SelectMany(x => new[] { x.Amount, x.Bill, x.Date }).Where(x => x != "")).Concat(Enumerable.Range(1, 3).Select(i => $"FocusedCrop{i}")).Concat(Enumerable.Range(1, 3).SelectMany(i => Enumerable.Range(1, 3).Select(j => $"FocusedProduct{i}{j}")));
+                if (headers.Distinct(StringComparer.OrdinalIgnoreCase).Count() != headers.Length || required.Any(x => !headers.Contains(x, StringComparer.OrdinalIgnoreCase))) return BadRequest("CSV header mismatch.");
+                while (!parser.EndOfData)
+                {
+                    ct.ThrowIfCancellationRequested(); var fields = parser.ReadFields(); if (++total > 50000) return BadRequest("Maximum 50,000 records.");
+                    if (fields == null || fields.Length != headers.Length) { invalid++; if (errors.Count < 100) errors.Add($"Record {total}: column count mismatch."); continue; }
+                    var source = headers.Select((h, i) => (h, v: fields[i] ?? "")).ToDictionary(x => x.h, x => x.v, StringComparer.OrdinalIgnoreCase);
+                    string V(string k) => source.TryGetValue(k, out var v) ? v.Trim() : "";
+                    if (!InScope(scope, V("State"), V("Region"), V("HQ"))) { outside++; continue; }
+                    matched++; var sl = V("SlNo"); var sanction = Key(V("SanctionNo"));
+                    if (matchedRows.Count < 100) matchedRows.Add(new { slNo = sl, month = V("Month"), program = V("ProgramName"), sanctionNo = V("SanctionNo"), expense = V("TotalExpense"), status = V("RMApproval") });
+                    try
+                    {
+                        if (sanction == "" || !parents.TryGetValue(sanction, out var plans) || plans.Length != 1) throw new InvalidDataException("No unique CSR1 in authorized scope for sanction.");
+                        var parent = plans[0]; if (!parent.Approved) throw new InvalidDataException("Linked CSR1 is not approved.");
+                        if (parent.AlreadyHasCSR2) { duplicate++; continue; }
+                        if (Key(V("RMApproval")) != "APPROVED") throw new InvalidDataException("Only source-approved rows are enabled for historical import; other statuses require review.");
+                        if (!seen.Add(sanction)) throw new InvalidDataException("Duplicate sanction in source file.");
+                        if (Key(parent.ProgramName) != Key(V("ProgramName")) || Key(parent.ProgramType) != Key(V("ProgramType"))) throw new InvalidDataException("Program differs from linked CSR1.");
+                        CSR2FocusGroupDto Focus(int i) => new CSR2FocusGroupDto { CropId = V($"FocusedCrop{i}") == "" ? Array.Empty<int>() : new[] { Resolve(crops, V($"FocusedCrop{i}"), "Crop") }, ProductId = Enumerable.Range(1, 3).Select(j => V($"FocusedProduct{i}{j}")).Where(x => x != "").Select(x => Resolve(products, ProductName(x), "Product")).Distinct().ToArray() };
+                        var start = Date(V("ProgramStartDate")); var end = Date(V("ProgramEndDate")); if (start.HasValue && end.HasValue && end < start) throw new InvalidDataException("Event end precedes start.");
+                        var dto = new CSR2SaveDto { CSR1Id = parent.Id, ActualEventDate = start, ActualLocation = V("Location"), ExpectedParticipantsCount = 0, Products1 = Focus(1), Products2 = Focus(2), Products3 = Focus(3), Participants = new List<CSR2ParticipantDto>(), Employees = new List<CSR2EmployeeDto>(), Expenses = new List<CSR2ExpenseDto>() };
+                        foreach (var cat in Categories) { var amount = Money(V(cat.Amount)); if (amount == 0) continue; dto.Expenses.Add(new CSR2ExpenseDto { ExpenseInformationId = Resolve(expenses, cat.Master, "Expense"), ExpenseName = cat.Master, ActualAmount = amount, BillNo = V(cat.Bill) == "" ? null : V(cat.Bill), ExpenseDate = Date(V(cat.Date)) }); }
+                        var sum = dto.Expenses.Sum(x => x.ActualAmount ?? 0m); if (sum != Money(V("TotalExpense")) && warnings.Count < 100) warnings.Add($"SlNo {sl}: expense detail sum {sum} differs from source total {V("TotalExpense")}; actual amounts retained.");
+                        if (warnings.Count < 100 && (!start.HasValue || Key(V("ProgramStatus")) == "" || Key(V("RMApproval")) != "APPROVED")) warnings.Add($"SlNo {sl}: missing date/status or non-approved source; preserve original values, do not invent approval.");
+                        prepared.Add(new PreparedCSR2(dto, source));
+                    }
+                    catch (Exception ex) when (ex is InvalidDataException || ex is OverflowException) { invalid++; if (errors.Count < 100) errors.Add($"SlNo {sl}: {ex.Message}"); }
+                }
+            }
+            catch (MalformedLineException) { return BadRequest("Malformed CSV; no records saved."); }
+            var canConfirm = canWrite && invalid == 0 && prepared.Count > 0;
+            if (confirm && canConfirm)
+            {
+                imported = await ImportSaveAsync(scope, prepared, ct);
+                await tx!.CommitAsync(ct);
+            }
+            return Ok(new { total, outside, matched, duplicate, invalid, eligible = prepared.Count, imported, canConfirm = !confirm && canConfirm, permissionMissing = !canWrite, matchedRows, errors, warnings });
         }
     }
 

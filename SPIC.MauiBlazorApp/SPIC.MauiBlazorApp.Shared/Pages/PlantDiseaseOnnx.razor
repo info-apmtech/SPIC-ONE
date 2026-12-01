@@ -1,0 +1,777 @@
+﻿@page "/PlantDiseaseOnnx"
+@using System.Net.Http.Headers
+@using System.Net.Http.Json
+@using Microsoft.AspNetCore.Components.Forms
+@inject HttpClient Http
+
+<PageTitle>SPIC Crop Health Scanner</PageTitle>
+<div class="container py-4 spic-scanner" style="max-width:1040px">
+    <h3 class="spic-headline">SPIC Crop Health Scanner</h3>
+    <p class="text-muted">Upload a clear crop photograph to get an evidence-based assessment and practical next steps.</p>
+    <label for="category" class="form-label">Image category</label>
+    <select disabled="@_busy" id="category" class="form-select mb-3" @bind="_category">
+        <option value="">Select category</option>
+        <option value="leaf">Leaf disease (38-class model, or existing leaf fallback)</option>
+        <option value="crop">Whole crop / plant (disease model if installed; else crop identification)</option>
+        <option value="fruit">Fruit disease (validated disease model if installed; else defect detector)</option>
+        <option value="pest">Cereal pest identification (26-class model)</option>
+        <option value="harvested">Harvested paddy / rice / wheat / seeds (dedicated model)</option>
+        <option value="auto">Automatic category (model not available)</option>
+        <option value="stem">Stem</option>
+        <option value="root">Root</option>
+        <option value="flower">Flower</option>
+        <option value="other">Other agricultural image (requires a trained disease model)</option>
+    </select>
+    <div class="alert alert-info small" role="note">
+        <strong>Model coverage:</strong> Each category needs its own trained model. A successful
+        classification is not necessarily a disease diagnosis. Click <strong>Check Downloaded Models</strong>
+        to see which categories are actually ready on this API server.
+    </div>
+    <label for="knownCrop" class="form-label mt-2">Known crop (user supplied, not identified by AI)</label>
+    <input disabled="@_busy" id="knownCrop" class="form-control mb-2" @bind="_knownCrop" @bind:event="oninput" maxlength="80"
+           list="cropSuggestions" placeholder="e.g. Mango, Tomato, Rice, Potato" />
+    <datalist id="cropSuggestions">
+        <option value="Mango"></option>
+        <option value="Banana"></option>
+        <option value="Brinjal"></option>
+        <option value="Guava"></option>
+        <option value="Papaya"></option>
+        <option value="Coconut"></option>
+        <option value="Sugarcane"></option>
+        <option value="Cotton"></option>
+        <option value="Groundnut"></option>
+        <option value="Turmeric"></option>
+        <option value="Chilli"></option>
+        <option value="Onion"></option>
+        <option value="Okra"></option>
+        <option value="Maize"></option>
+        <option value="Millet"></option>
+        <option value="Tea"></option>
+        <option value="Coffee"></option>
+        <option value="Grapes"></option>
+        <option value="Citrus"></option>
+        <option value="Soybean"></option>
+
+        <option value="Tomato"></option>
+        <option value="Potato"></option>
+        <option value="Bell Pepper"></option>
+        <option value="Strawberry"></option>
+        <option value="Rice"></option>
+        <option value="Wheat"></option>
+        <option value="Cabbage"></option>
+    </datalist>
+    @if (_category == "crop")
+    {
+        <label for="imageForm" class="form-label">What does the crop image show?</label>
+        <select disabled="@_busy" id="imageForm" class="form-select mb-2" @bind="_imageForm">
+            <option value="">Choose image subject</option>
+            <option value="whole">Whole crop / growing plant</option>
+            <option value="grain">Harvested paddy / seed / grain (dedicated model)</option>
+        </select>
+    }
+    @if (_category == "crop")
+    {
+        <p class="small text-warning">Crop identification predicts a tentative model class without requiring you to enter the crop. Disease analysis requires a compatible leaf disease model and a known crop.</p>
+    }
+    @if (_category == "harvested" || _category == "seed")
+    {
+        <p class="small text-warning">Harvested grains use a separately trained ONNX classifier. Enter the known crop. A disease result is only available when compatible validated weights are installed.</p>
+    }
+    @if (_category == "fruit")
+    {
+        <p class="small text-warning">Fruit defects are preliminary model predictions only. The model cannot establish the underlying disease. Decoder settings must be enabled in the API configuration.</p>
+    }
+    @if (_category == "leaf")
+    {
+        <p class="small text-muted">Mango and other crops can use a validated crop-specific disease model when installed. Otherwise unsupported crops receive no invented diagnosis.</p>
+    }
+    <p class="small text-muted">For correct disease routing choose the part actually visible in the image. This selector is user-provided, not automatic recognition. A model must be installed and validated for that part and crop. Results are preliminary.</p>
+    <label class="form-label fw-semibold mt-2">1. Close-up of the affected part</label>
+    <InputFile disabled="@_busy" OnChange="SelectFile" accept="image/jpeg,image/png" class="form-control mb-3" />
+    <p class="small text-muted">JPEG or PNG, up to 4 MB. The original photo remains visible even when no disease or defect is detected.</p>
+    @if (_preview is not null)
+    {
+        @if (_result?.Category == "fruit" && _result.ImageWidth > 0 && _result.ImageHeight > 0 && _result.FruitObservations?.Count > 0)
+        {
+            <div class="spic-fruit-overlay mb-3" style="display:inline-block;position:relative;line-height:0;max-width:100%;">
+                <img src="@_preview" alt="Uploaded fruit image with preliminary inspection regions" style="display:block;max-width:100%;max-height:350px;width:auto;height:auto;border-radius:12px;" />
+                <svg viewBox="@($"0 0 {_result.ImageWidth} {_result.ImageHeight}")" preserveAspectRatio="none" aria-label="Preliminary fruit region boxes" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible">
+                    @foreach (var box in _result.FruitObservations.Take(40))
+                    {
+                        if (box.BoundingBox?.Length == 4)
+                        {
+                            var b = box.BoundingBox;
+                            var isFresh = box.Label.Equals("fresh_fruit", StringComparison.OrdinalIgnoreCase);
+                            <rect x="@b[0]" y="@b[1]" width="@(b[2] - b[0])" height="@(b[3] - b[1])"
+                                  fill="none" stroke="@(isFresh ? "#3fbf79" : "#ffbb33")"
+                                  stroke-width="@Math.Max(2, _result.ImageWidth / 180)" />
+                        }
+                    }
+                </svg>
+            </div>
+        }
+        else
+        {
+            <div class="spic-image-stage mb-3">
+                <img src="@_preview" alt="Original uploaded agricultural photograph" class="spic-original-image" />
+                <div class="small text-muted mt-2">Original uploaded image — available even when the model has no accepted detections.</div>
+            </div>
+        }
+    }
+    <div class="spic-blue-note mb-3" role="note">
+        Check my crop uses the existing offline models. OpenAI uses the server-selected mode: demo mode returns sample data without transmission; live mode sends your photo and crop details to the configured external provider and may incur charges. Click OpenAI only if you consent to live transmission.
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+        <button class="btn btn-success" disabled="@(_selectedImageBytes is null || _busy || string.IsNullOrWhiteSpace(_category))" @onclick="AnalyzeAsync">@(_busy ? "Checking crop..." : "Check my crop")</button>
+        <button class="btn btn-dark" disabled="@(_selectedImageBytes is null || _busy || string.IsNullOrWhiteSpace(_category))" @onclick="AnalyzeOpenAiAsync">OpenAI</button>
+        <button class="btn btn-outline-secondary" disabled="@_busy" @onclick="CheckModelsAsync">Check Downloaded Models</button>
+    </div>
+    @if (_error is not null)
+    {
+        <div class="alert alert-danger mt-3" role="alert">@_error</div>
+    }
+    @if (_modelStatus is not null)
+    {
+        <div class="card mt-3">
+            <div class="card-body">
+                <h5>ONNX status</h5>
+                @if (_categoryCapabilities.Count > 0)
+                {
+                    <h6>Category availability</h6>
+                    <table class="table table-sm">
+                        <thead><tr><th>Category</th><th>Disease model</th><th>Other model</th><th>Explanation</th></tr></thead>
+                        <tbody>
+                            @foreach (var item in _categoryCapabilities)
+                            {
+                                <tr>
+                                    <td>@item.Category</td>
+                                    <td>@(item.DiseaseReady ? "Available*" : "Not available")</td>
+                                    <td>@(item.OtherModelReady ? "Loaded" : "Not loaded")</td>
+                                    <td>@item.Limitation</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    <p class="small text-muted">*Ready means a model is loaded; it does not prove clinical/agronomic accuracy or cover every crop.</p>
+                }
+                <pre class="small mb-0" style="white-space:pre-wrap;overflow-wrap:anywhere">@_modelStatus</pre>
+            </div>
+        </div>
+    }
+    @if (_result is not null)
+    {
+        var isVision = _isVisionResult;
+        var isMock = isVision && _result.DiseaseAssessmentStatus == "Mock demo (not analyzed)";
+        var isAccepted = IsPreliminaryDisease || isVision;
+        var displayCrop = string.IsNullOrWhiteSpace(_result.KnownCrop) ? "Crop" : _result.KnownCrop;
+        var healthy = !isVision && isAccepted && _result.AffectedDisease.Contains("healthy class", StringComparison.OrdinalIgnoreCase);
+        var conditionText = isMock ? "DEMO ONLY - simulated result" : isVision ? "AI visual assessment" : healthy ? "Healthy class predicted" : isAccepted ? "Needs attention — possible condition" : "Further assessment needed";
+        var hasDisease = isAccepted && !string.IsNullOrWhiteSpace(_result.AffectedDisease)
+            && (!isVision || _result.AffectedDisease != "Unable to determine disease from available model");
+        <section class="spic-report mt-4" aria-label="Crop health result">
+            <div class="spic-report-title">
+                <span class="spic-status-icon" aria-hidden="true">!</span>
+                <div>
+                    <strong>@displayCrop: @conditionText</strong>
+                    <p class="mb-0 text-muted small">@(isMock ? "Static sample report. Your image was not analyzed or sent to OpenAI." : isVision ? "External AI visual assessment; not confirmed by testing." : "Based on the available local model and supplied crop.")</p>
+                </div>
+            </div>
+            @if (isMock)
+            {
+                <div class="alert alert-warning mt-3" role="alert">DEMO ONLY: This report contains simulated data, not findings from the uploaded image. Do not use it for treatment decisions.</div>
+            }
+            @if (!isAccepted)
+            {
+                <div class="spic-notice mt-3" role="status">The installed model has not identified a reliable disease for this photo. The guidance below is general inspection advice, not a diagnosis.</div>
+            }
+            <div class="spic-disease-card mt-3">
+                <div class="d-flex gap-2 flex-wrap align-items-center mb-2">
+                    <strong>@(hasDisease ? _result.AffectedDisease : "Disease not reliably identified")</strong>
+                    <span class="spic-pill">@(isMock ? "Demo only" : isVision ? "AI hypothesis" : IsPreliminaryDisease ? "Preliminary" : "Unassessed")</span>
+                    @if (_result.ScoreAvailable && !isVision)
+                    {
+                        <span class="spic-pill neutral">Model score @_result.ModelScorePercent.ToString("0.##")%</span>
+                    }
+                </div>
+                <p class="mb-0">@(!string.IsNullOrWhiteSpace(_result.DiseaseDescription) ? _result.DiseaseDescription : _result.DiseaseAssessmentReason)</p>
+            </div>
+            @if (isVision)
+            {
+                @if (!string.IsNullOrWhiteSpace(_result.DiseaseSeverity))
+                {
+                    <p class="small mt-2"><strong>Estimated severity:</strong> @_result.DiseaseSeverity</p>
+                }
+                @if (!string.IsNullOrWhiteSpace(_result.DiagnosticConfidenceNote))
+                {
+                    <p class="small text-muted">@_result.DiagnosticConfidenceNote</p>
+                }
+            }
+            @if (!isVision && _result.Category == "fruit" && _result.DetectedDefect != "Not assessed" && !string.IsNullOrWhiteSpace(_result.DetectedDefect))
+            {
+                <div class="spic-blue-note mt-3"><strong>Visual defect detected:</strong> @_result.DetectedDefect. This is not the same as identifying the disease responsible.</div>
+            }
+            @if (!isVision && _result.Category == "fruit")
+            {
+                <div class="spic-advice-section">
+                    <h6>Local fruit detector findings</h6>
+                    @if (!string.IsNullOrWhiteSpace(_result.VisualInspectionSummary))
+                    {
+                        <p class="spic-blue-note">@_result.VisualInspectionSummary</p>
+                        @if (_result.FruitObservations?.Count > 0)
+                        {
+                            <p class="small text-muted">The boxes above show approximate detected regions. Yellow: non-fresh model label; green: fresh_fruit. This does not establish disease identity.</p>
+                        }
+                        else
+                        {
+                            <p class="small text-muted">The original photo remains visible. No bounding boxes were accepted by this model.</p>
+                        }
+                    }
+                    @if (_result.Detections?.Count > 0)
+                    {
+                        <p class="small text-muted">These are model predictions of visual defects, not confirmed diseases.</p>
+                        <table class="table table-sm">
+                            <thead><tr><th>Detected label</th><th>Model score</th></tr></thead>
+                            <tbody>
+                                @foreach (var d in _result.Detections.Take(10))
+                                {
+                                    <tr><td>@d.Label</td><td>@d.ScorePercent.ToString("0.##")%</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                    else
+                    {
+                        <p>No accepted fruit-defect boxes were returned by the installed detector. Inspect the decoder settings and server logs; this does not mean the fruit is healthy.</p>
+                    }
+                </div>
+            }
+            @if (!string.IsNullOrWhiteSpace(_result.Note))
+            {
+                <details class="spic-technical mt-3"><summary>Model limitations and analysis notes</summary><p class="small mt-2">@_result.Note</p></details>
+            }
+            @if (!string.IsNullOrWhiteSpace(_result.PossibleDiseaseCandidate) && !isAccepted)
+            {
+                <div class="spic-blue-note mt-3">
+                    <strong>Unconfirmed model candidate:</strong> @_result.PossibleDiseaseCandidate
+                    @if (_result.PossibleDiseaseCandidateScorePercent.HasValue)
+                    {
+                        <span>(@_result.PossibleDiseaseCandidateScorePercent.Value.ToString("0.##")% model score)</span>
+                    }
+                    — insufficient evidence for diagnosis.
+                </div>
+            }
+            @if (_result.PossibleCauses?.Length > 0)
+            {
+                <div class="spic-advice-section">
+                    <h6>Possible causes (not confirmed)</h6><ul>
+                    @foreach (var cause in _result.PossibleCauses)
+                    {
+                        <li>@cause</li>
+                    }
+                </ul>
+            </div>
+        }
+        @if (_result.ObservedSymptoms?.Length > 0)
+        {
+            <div class="spic-advice-section">
+                <h6>Symptoms to check</h6><ul>
+                @foreach (var item in _result.ObservedSymptoms)
+                {
+                    <li>@item</li>
+                }
+            </ul>
+        </div>
+    }
+    <div class="spic-advice-section">
+        <h6>What to do now</h6>
+        @if (_result.RecommendedActions?.Length > 0)
+        {
+            <ul>
+                @foreach (var item in _result.RecommendedActions)
+                {
+                    <li>@item</li>
+                }
+            </ul>
+        }
+        else
+        {
+
+            <p class="text-muted small">Take a close-up image, inspect multiple plants and consult a local crop expert before treatment.</p>
+        }
+    </div>
+    @if (_result.OrganicCulturalOptions?.Length > 0)
+    {
+        <div class="spic-advice-section">
+            <h6>Organic / cultural options</h6><ul>
+            @foreach (var item in _result.OrganicCulturalOptions)
+            {
+                <li>@item</li>
+            }
+        </ul>
+    </div>
+}
+@if (_result.TreatmentPrecautions?.Length > 0)
+{
+    <div class="spic-treatment">
+        <strong>If spraying or treatment is needed</strong><ul>
+        @foreach (var item in _result.TreatmentPrecautions)
+        {
+            <li>@item</li>
+        }
+    </ul>
+</div>
+            }
+            @if (_result.PreventionAdvice?.Length > 0)
+{
+    <div class="spic-advice-section">
+        <h6>Prevention</h6><ul>
+        @foreach (var item in _result.PreventionAdvice)
+        {
+            <li>@item</li>
+        }
+    </ul>
+</div>
+            }
+            @if (!string.IsNullOrWhiteSpace(_result.ExpertAdvice))
+{
+    <p class="spic-expert"><strong>See an expert:</strong> @_result.ExpertAdvice</p>
+}
+<p class="spic-disclaimer">Image-based assessments are preliminary and can be inaccurate. Verify the cause before applying pesticides or other crop treatments.</p>
+<details class="spic-technical mt-3">
+    <summary>Technical model details</summary>
+    <dl class="row small mt-3 mb-1">
+        <dt class="col-sm-4">Selected category</dt>
+        <dd class="col-sm-8">@_result.Category</dd>
+        <dt class="col-sm-4">Crop independently verified</dt>
+        <dd class="col-sm-8">@(_result.CropVerifiedByModel ? "Yes" : "No")</dd>
+        <dt class="col-sm-4">Predicted class</dt>
+        <dd class="col-sm-8">@_result.PredictedLabel</dd>
+        <dt class="col-sm-4">Assessment status</dt>
+        <dd class="col-sm-8">@_result.DiseaseAssessmentStatus</dd>
+        <dt class="col-sm-4">Assessment explanation</dt>
+        <dd class="col-sm-8">@_result.DiseaseAssessmentReason</dd>
+        <dt class="col-sm-4">Severity</dt>
+        <dd class="col-sm-8">@_result.DiseaseSeverity</dd>
+        <dt class="col-sm-4">Model</dt>
+        <dd class="col-sm-8">@_result.Model</dd>
+        <dt class="col-sm-4">API contract</dt>
+        <dd class="col-sm-8">@_result.IntegrationVersion</dd>
+    </dl>
+    @if (_result.TopCandidates?.Count > 0)
+    {
+        <h6>Model top candidates</h6>
+        <div class="table-responsive">
+            <table class="table table-sm">
+                <thead><tr><th>Class</th><th>Score</th><th>Crop match</th></tr></thead>
+                <tbody>
+                    @foreach (var item in _result.TopCandidates)
+                    {
+                        <tr><td>@item.Label</td><td>@item.ScorePercent.ToString("0.##")%</td><td>@(item.MatchesKnownCrop ? "Yes" : "No")</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    @if (_result.Detections?.Count > 0)
+    {
+        <h6>Object detections</h6>
+        <div class="table-responsive">
+            <table class="table table-sm">
+                <thead><tr><th>Defect</th><th>Score</th><th>Box</th></tr></thead>
+                <tbody>
+                    @foreach (var item in _result.Detections)
+                    {
+                        <tr><td>@item.Label</td><td>@item.ScorePercent.ToString("0.##")%</td><td>@string.Join(", ", item.BoundingBox)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    <p class="text-muted small">@_result.Note</p>
+</details>
+</section>
+    }
+
+</div>
+
+<style>
+    .spic-scanner {
+        font-family: inherit;
+        color: #163629
+    }
+
+    .spic-headline {
+        font-size: 1.7rem;
+        font-weight: 750;
+        color: #106a47;
+        letter-spacing: -.02em
+    }
+
+    .spic-image-stage {
+        max-width: 100%;
+    }
+
+    .spic-original-image {
+        display: block;
+        max-width: 100%;
+        max-height: 380px;
+        width: auto;
+        height: auto;
+        object-fit: contain;
+        border-radius: 12px;
+        border: 1px solid #dbe9e0
+    }
+
+    .spic-report {
+        background: #fff;
+        border-top: 1px solid #e4eee8;
+        padding: 18px 0 10px;
+        max-width: 820px
+    }
+
+    .spic-report-title {
+        display: flex;
+        gap: 12px;
+        align-items: start;
+        font-size: 1.08rem
+    }
+
+    .spic-status-icon {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        justify-content: center;
+        width: 23px;
+        height: 23px;
+        border: 2px solid #ca8623;
+        border-radius: 50%;
+        color: #a66a14;
+        font-weight: 800
+    }
+
+    .spic-disease-card {
+        border: 1px solid #dbe5df;
+        border-radius: 14px;
+        padding: 16px;
+        background: #fff;
+        box-shadow: 0 3px 16px rgba(15,60,37,.035)
+    }
+
+        .spic-disease-card p {
+            font-size: .92rem;
+            color: #41564a
+        }
+
+    .spic-pill {
+        margin-left: 2px;
+        display: inline-block;
+        border-radius: 16px;
+        background: #fff0d7;
+        color: #94600e;
+        padding: 3px 9px;
+        font-size: .73rem;
+        font-weight: 650
+    }
+
+        .spic-pill.neutral {
+            background: #eef4fa;
+            color: #496070
+        }
+
+    .spic-blue-note {
+        background: #edf7ff;
+        border-radius: 10px;
+        padding: 11px 14px;
+        color: #285b78;
+        font-size: .9rem
+    }
+
+    .spic-notice {
+        background: #fff8e8;
+        border: 1px solid #f1dca8;
+        padding: 12px 14px;
+        border-radius: 10px;
+        font-size: .9rem
+    }
+
+    .spic-advice-section {
+        margin-top: 19px
+    }
+
+        .spic-advice-section h6 {
+            font-weight: 750;
+            margin-bottom: 8px;
+            color: #174c35
+        }
+
+        .spic-advice-section ul, .spic-treatment ul {
+            padding-left: 19px;
+            margin-bottom: 0
+        }
+
+        .spic-advice-section li, .spic-treatment li {
+            margin-bottom: 6px;
+            line-height: 1.48;
+            font-size: .93rem
+        }
+
+    .spic-treatment {
+        margin-top: 18px;
+        background: #f0f7f2;
+        border-left: 3px solid #14834f;
+        border-radius: 7px;
+        padding: 13px 15px
+    }
+
+        .spic-treatment strong {
+            display: block;
+            margin-bottom: 7px
+        }
+
+    .spic-expert {
+        margin-top: 20px;
+        font-size: .92rem
+    }
+
+    .spic-disclaimer {
+        border-top: 1px solid #e4eee8;
+        padding-top: 12px;
+        margin-top: 13px;
+        color: #64786e;
+        font-size: .79rem
+    }
+
+    .spic-technical {
+        padding: 10px 13px;
+        border: 1px solid #e0e8e3;
+        border-radius: 9px;
+        color: #344a3d
+    }
+
+        .spic-technical summary {
+            cursor: pointer;
+            font-weight: 650
+        }
+
+    @@media (max-width: 600px) {
+        .spic-report {
+            padding: 14px 0
+        }
+
+        .spic-disease-card {
+            padding: 13px
+        }
+
+        .spic-headline {
+            font-size: 1.42rem
+        }
+    }
+</style>
+
+@code {
+    private const long MaxBytes = 4_000_000;
+    // Keep the uploaded bytes independently of the browser's file-input lifetime.
+    // Some Blazor renders recreate the file input, invalidating the IBrowserFile stream.
+    private byte[]? _selectedImageBytes;
+    private string _selectedFileName = "upload.jpg";
+    private string _selectedContentType = "image/jpeg";
+    private string? _preview, _error, _modelStatus;
+    private List<CategoryCapabilityDto> _categoryCapabilities = [];
+    private string _category = "";
+    private string _knownCrop = "";
+    private string _imageForm = "";
+    private bool _busy;
+    private bool _isVisionResult;
+    private PredictionDto? _result;
+
+    private async Task SelectFile(InputFileChangeEventArgs e)
+    {
+        _selectedImageBytes = null;
+        _preview = null;
+        _error = null;
+        _result = null;
+        _isVisionResult = false;
+        var file = e.File;
+        if (file.Size <= 0 || file.Size > MaxBytes)
+        {
+            _error = "Choose a JPEG or PNG file up to 4 MB.";
+            return;
+        }
+        try
+        {
+            await using var stream = file.OpenReadStream(MaxBytes);
+            using var memory = new MemoryStream();
+            await stream.CopyToAsync(memory);
+            var bytes = memory.ToArray();
+
+            // File.ContentType comes from the browser and may be missing/incorrect.
+            // Sniff JPEG/PNG signatures so preview and upload MIME always agree.
+            string? contentType = null;
+            if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+                contentType = "image/jpeg";
+            else if (bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 &&
+                     bytes[2] == 0x4E && bytes[3] == 0x47 && bytes[4] == 0x0D &&
+                     bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
+                contentType = "image/png";
+
+            if (contentType is null)
+            {
+                _error = "Unsupported image format. Upload a valid JPEG or PNG image up to 4 MB.";
+                return;
+            }
+
+            _selectedImageBytes = bytes;
+            _selectedContentType = contentType;
+            _selectedFileName = contentType == "image/png" ? "crop.png" : "crop.jpg";
+            _preview = $"data:{contentType};base64,{Convert.ToBase64String(bytes)}";
+        }
+        catch (Exception ex)
+        {
+            _error = "Cannot read uploaded image: " + ex.Message;
+        }
+    }
+
+    private async Task CheckModelsAsync()
+    {
+        _error = null; _modelStatus = null;
+        try
+        {
+            using var response = await Http.GetAsync("api/PlantDiseaseOnnx/status");
+            string json = await response.Content.ReadAsStringAsync();
+            if (!response.IsSuccessStatusCode) { _error = $"Status HTTP {(int)response.StatusCode}: {json[..Math.Min(400, json.Length)]}"; return; }
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            _modelStatus = System.Text.Json.JsonSerializer.Serialize(doc.RootElement,
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            _categoryCapabilities.Clear();
+            if (doc.RootElement.TryGetProperty("categoryCapabilities", out var capabilities) &&
+                capabilities.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                _categoryCapabilities = System.Text.Json.JsonSerializer.Deserialize<List<CategoryCapabilityDto>>(
+                    capabilities.GetRawText(),
+                    new System.Text.Json.JsonSerializerOptions
+                    { PropertyNameCaseInsensitive = true }) ?? [];
+            }
+        }
+        catch (Exception ex) { _error = "Could not read model status: " + ex.Message; }
+    }
+
+    private Task AnalyzeAsync() => AnalyzeCoreAsync(false);
+    private Task AnalyzeOpenAiAsync() => AnalyzeCoreAsync(true);
+
+    private async Task AnalyzeCoreAsync(bool useVision)
+    {
+        if (_selectedImageBytes is null || _busy || string.IsNullOrWhiteSpace(_category)) return;
+        _busy = true; _error = null; _result = null; _isVisionResult = false;
+        var submittedCrop = _knownCrop.Trim();
+        try
+        {
+            using var form = new MultipartFormDataContent();
+            using var content = new ByteArrayContent(_selectedImageBytes);
+            content.Headers.ContentType = new MediaTypeHeaderValue(_selectedContentType);
+            form.Add(content, "image", _selectedFileName);
+            form.Add(new StringContent(_category), "category");
+            form.Add(new StringContent(submittedCrop), "knownCrop");
+            form.Add(new StringContent(useVision ? "true" : "false"), "useVision");
+            if (_category == "crop")
+                form.Add(new StringContent(_imageForm), "imageForm");
+            using var response = await Http.PostAsync("api/PlantDiseaseOnnx/analyze", form);
+            if (!response.IsSuccessStatusCode)
+            {
+                var message = await response.Content.ReadAsStringAsync();
+                try
+                {
+                    using var errorJson = System.Text.Json.JsonDocument.Parse(message);
+                    var root = errorJson.RootElement;
+                    var detail = root.TryGetProperty("message", out var m) ? m.GetString() : null;
+                    var code = root.TryGetProperty("code", out var c) ? c.GetString() : null;
+                    _error = $"Analysis HTTP {(int)response.StatusCode}" +
+                        (string.IsNullOrWhiteSpace(code) ? "" : $" ({code})") +
+                        ": " + (string.IsNullOrWhiteSpace(detail) ? "No error details returned." : detail);
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    _error = $"Analysis HTTP {(int)response.StatusCode}: {message[..Math.Min(450, message.Length)]}";
+                }
+                return;
+            }
+            _result = await response.Content.ReadFromJsonAsync<PredictionDto>();
+            if (_result is null) _error = "Empty analysis response.";
+            else
+            {
+                // Preserve the actual submitted crop even if an older API instance omits it.
+                _result.KnownCrop = submittedCrop;
+                _isVisionResult = useVision;
+                const string requiredContract = "SPIC-ONNX-v24-20261124";
+                if (_result.IntegrationVersion != requiredContract)
+                    _error = $"UI/API version mismatch. Expected {requiredContract}, received " +
+                             $"{_result.IntegrationVersion}. Restart or redeploy the updated API.";
+            }
+        }
+        catch (Exception ex) { _error = "Analysis request failed: " + ex.Message; }
+        finally { _busy = false; }
+    }
+
+    private sealed class CategoryCapabilityDto
+    {
+        public string Category { get; set; } = "";
+        public bool DiseaseReady { get; set; }
+        public bool OtherModelReady { get; set; }
+        public string Assessment { get; set; } = "";
+        public string Limitation { get; set; } = "";
+    }
+
+    private bool IsPreliminaryDisease => _result?.DiseaseAssessmentStatus.Contains("Preliminary model prediction", StringComparison.OrdinalIgnoreCase) == true;
+
+    private sealed class PredictionDto
+    {
+        public string Category { get; set; } = "";
+        public string CategorySource { get; set; } = "";
+        public string Status { get; set; } = "";
+        public string PredictedLabel { get; set; } = "";
+        public string AffectedDisease { get; set; } = "Unable to determine disease from available model";
+        public string DiseaseAssessmentStatus { get; set; } = "Not assessed";
+        public string DiseaseAssessmentReason { get; set; } = "No accepted disease prediction is available.";
+        public string DiseaseDescription { get; set; } = "";
+        public string DiseaseSeverity { get; set; } = "";
+        public string DiagnosticConfidenceNote { get; set; } = "";
+        public string[] ObservedSymptoms { get; set; } = [];
+        public string[] PossibleCauses { get; set; } = [];
+        public string[] RecommendedActions { get; set; } = [];
+        public string[] PreventionAdvice { get; set; } = [];
+        public string[] OrganicCulturalOptions { get; set; } = [];
+        public string[] TreatmentPrecautions { get; set; } = [];
+        public string ExpertAdvice { get; set; } = "";
+
+        public string PossibleDiseaseCandidate { get; set; } = "";
+        public double? PossibleDiseaseCandidateScorePercent { get; set; }
+        public string DetectedDefect { get; set; } = "Not assessed";
+        public string CandidateLabel { get; set; } = "";
+        public bool ScoreAvailable { get; set; }
+        public double ModelScorePercent { get; set; }
+        public string Model { get; set; } = "";
+        public string Note { get; set; } = "";
+        public string KnownCrop { get; set; } = "";
+        public string IntegrationVersion { get; set; } = "";
+        public bool CropVerifiedByModel { get; set; }
+        public List<ClassCandidateDto> TopCandidates { get; set; } = [];
+        public List<DetectionDto> Detections { get; set; } = [];
+        public List<DetectionDto> FruitObservations { get; set; } = [];
+        public int FruitObservationCount { get; set; }
+        public int SuspectedDefectObservationCount { get; set; }
+        public int ImageWidth { get; set; }
+        public int ImageHeight { get; set; }
+        public string VisualInspectionSummary { get; set; } = "";
+    }
+    private sealed class ClassCandidateDto
+    {
+        public string Label { get; set; } = "";
+        public double ScorePercent { get; set; }
+        public bool MatchesKnownCrop { get; set; }
+    }
+    private sealed class DetectionDto
+    {
+        public string Label { get; set; } = "";
+        public double ScorePercent { get; set; }
+        public int[] BoundingBox { get; set; } = [];
+    }
+}

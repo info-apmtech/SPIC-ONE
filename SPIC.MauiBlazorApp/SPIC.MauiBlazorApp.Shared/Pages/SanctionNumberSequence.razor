@@ -1,10 +1,154 @@
 ﻿@page "/SanctionNumberSequence"
 @using System.Net.Http.Json
 @using SPIC.Core.DTOs
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.VisualBasic.FileIO
 @inject HttpClient Http
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
 
 <PageTitle>Sanction Number Sequence</PageTitle>
+
+<style>
+    .sns-import-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+    }
+
+        .sns-import-heading h4 {
+            margin: 0;
+        }
+
+    .sns-import-trigger {
+        border: 1px solid #94a3b8;
+        border-radius: 4px;
+        color: #334155;
+        background: #f8fafc;
+        font-size: .8rem;
+        padding: 7px 11px;
+    }
+
+    .sns-import-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 2000;
+        background: rgba(15,23,42,.48);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 12px;
+    }
+
+    .sns-import-dialog {
+        width: 640px;
+        max-width: 100%;
+        max-height: calc(100dvh - 24px);
+        overflow: auto;
+        background: #fff;
+        color: #1e293b;
+        border-radius: 12px;
+        padding: 22px;
+        box-shadow: 0 15px 48px rgba(0,0,0,.22);
+        font-size: .85rem;
+    }
+
+        .sns-import-dialog h4 {
+            font-size: 1rem;
+            font-weight: 700;
+        }
+
+        .sns-import-dialog p {
+            margin: 10px 0;
+        }
+
+    .sns-import-x {
+        border: 0;
+        background: none;
+        color: #808080;
+        font-size: 1.6rem;
+        line-height: 1;
+    }
+
+    .sns-import-info {
+        background: #f5f6f8;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        padding: 12px;
+        margin: 10px 0;
+        line-height: 1.6;
+        overflow-wrap: anywhere;
+    }
+
+    .sns-import-upload {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 9px;
+        background: #f0f9f5;
+        border: 1px dashed #53b98f;
+        border-radius: 6px;
+        padding: 26px 12px;
+        margin: 12px 0;
+    }
+
+        .sns-import-upload > i {
+            font-size: 25px;
+            color: #009b70;
+        }
+
+        .sns-import-upload input {
+            max-width: 100%;
+        }
+
+    .sns-import-actions {
+        display: flex;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding-top: 12px;
+    }
+
+        .sns-import-actions button {
+            border-radius: 5px;
+            padding: 10px 14px;
+            font-size: .8rem;
+        }
+
+    .sns-import-cancel {
+        background: #e5e7eb;
+        border: 1px solid #e5e7eb;
+        color: #1e293b;
+    }
+
+    .sns-import-check {
+        background: #fff;
+        border: 1px solid #059669;
+        color: #047857;
+    }
+
+    .sns-import-confirm {
+        background: #047857;
+        border: 1px solid #047857;
+        color: #fff;
+        font-weight: 600;
+    }
+
+    .sns-import-dialog button:disabled, .sns-import-trigger:disabled {
+        opacity: .5;
+        cursor: not-allowed;
+    }
+
+    .sns-import-dialog .sns-table thead th {
+        position: sticky;
+        top: 0;
+        background: #f5f6f8;
+    }
+</style>
+
+
 
 <div class="sns-page container-fluid">
     <header class="sns-heading">
@@ -20,7 +164,68 @@
     @if (CanEntry)
     {
         <section class="sns-panel">
-            <h4>Add Sanction Sequence</h4>
+            <div class="sns-import-heading">
+                <h4>Add Sanction Sequence</h4>
+                <button class="sns-import-trigger" type="button" disabled="@Busy" @onclick="OpenImport"><i class="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i> Import Sanction Sequence</button>
+            </div>
+            @if (ImportOpen)
+            {
+                <div class="sns-import-overlay">
+                    <div class="sns-import-dialog" role="dialog" aria-modal="true" aria-labelledby="sns-import-title">
+                        <div class="sns-import-heading">
+                            <h4 id="sns-import-title">Import Sanction Number Sequence</h4>
+                            <button type="button" class="sns-import-x" aria-label="Close import" disabled="@Busy" @onclick="CloseImport">&times;</button>
+                        </div>
+                        <p class="sns-muted">Upload the SAP CSV file to configure state-wise and region-wise starting values.</p>
+                        <div class="sns-import-info">
+                            <label for="sns-import-scope"><strong>Import Scope</strong></label>
+                            <select id="sns-import-scope" class="sns-control" value="@ImportScope" @onchange="OnImportScopeChanged" disabled="@Busy">
+                                <option value="Both">State and Region</option>
+                                <option value="State">State only (one record per State)</option>
+                                <option value="Region">Region only (one record per State and Region)</option>
+                            </select>
+                            <strong>Existing sequences:</strong> Preserved; counters are never overwritten.
+                        </div>
+                        <div class="sns-import-info"><strong>Required columns:</strong> @(ImportScope == "State" ? "State, SanctionNumberState" : ImportScope == "Region" ? "State, Region, SanctionNumber" : "State, Region, SanctionNumber, SanctionNumberState")</div>
+                        <div class="sns-import-upload">
+                            <i class="bi bi-file-earmark-excel" aria-hidden="true"></i>
+                            <strong>Choose CSV file</strong>
+                            <span>.csv, maximum 2 MB</span>
+                            <InputFile OnChange="SelectImportFile" accept=".csv" disabled="@Busy" />
+                        </div>
+                        <p>@ImportNote</p>
+                        @if (ImportIssues.Count > 0)
+                        {
+                            <div class="alert alert-warning" style="max-height:180px;overflow:auto;">
+                                @foreach (var issue in ImportIssues)
+                                {
+                                    <div>@issue</div>
+                                }
+                            </div>
+                        }
+                        @if (ImportRows.Count > 0)
+                        {
+                            <div class="sns-table-scroll" style="max-height:300px;overflow:auto;">
+                                <table class="sns-table">
+                                    <thead><tr><th>Scope</th><th>State</th><th>Region</th><th>SanctionNumber</th><th>SanctionNumberState</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var item in ImportRows)
+                                        {
+                                            <tr><td>@(item.Dto.RegionId.HasValue ? "Region" : "State")</td><td>@item.State</td><td>@item.Region</td><td>@(item.Dto.RegionId.HasValue ? item.Dto.SanctionNumber.ToString("D4") : "-")</td><td>@(!item.Dto.RegionId.HasValue ? item.Dto.SanctionNumberState.ToString("D4") : "-")</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                        <div class="sns-import-actions">
+                            <button class="sns-import-cancel" type="button" disabled="@Busy" @onclick="CloseImport">Cancel</button>
+                            <button class="sns-import-check" type="button" disabled="@(Busy || SelectedImportFile == null)" @onclick="CheckImportAsync">Check Import</button>
+                            <button class="sns-import-confirm" type="button" disabled="@(Busy || ImportRows.Count == 0 || ImportBlocked)" @onclick="ConfirmImportAsync">@(Busy ? "Processing..." : "Confirm Import")</button>
+                        </div>
+                    </div>
+                </div>
+            }
+
 
             <div class="sns-form-grid">
                 <div class="sns-field">
@@ -95,7 +300,7 @@
                 </span>
                 <div class="sns-buttons">
                     <button class="sns-btn sns-btn-light" type="button" @onclick="ClearForm" disabled="@Busy">Clear</button>
-                    <button class="sns-btn sns-btn-primary" type="button" @onclick="SaveAsync" disabled="@Busy">
+                    <button class="sns-btn sns-btn-primary" type="button" @onclick="SaveAsync" disabled="@(Busy || ImportOpen)">
                         @(Saving ? "Saving..." : "Save Sequence")
                     </button>
                 </div>
@@ -375,4 +580,186 @@
         catch (Exception ex) { Fail($"Unable to save sanction sequence: {ex.Message}"); }
         finally { Busy = false; Saving = false; }
     }
+    private bool ImportOpen, ImportBlocked;
+    private string ImportScope = "Both";
+    private void OnImportScopeChanged(ChangeEventArgs e)
+    {
+        if (Busy || !CanEntry) return;
+        ImportScope = e.Value?.ToString() switch { "State" => "State", "Region" => "Region", _ => "Both" };
+        ImportBlocked = true;
+        ImportRows.Clear(); ImportIssues.Clear();
+        ImportNote = "Click Check Import to validate the selected scope.";
+    }
+    private IBrowserFile? SelectedImportFile;
+    private void SelectImportFile(InputFileChangeEventArgs e)
+    {
+        if (Busy || !CanEntry) return;
+        SelectedImportFile = e.File;
+        ImportBlocked = true;
+        ImportRows.Clear(); ImportIssues.Clear();
+        ImportNote = "Click Check Import to validate the selected file.";
+    }
+    private async Task CheckImportAsync()
+    {
+        if (SelectedImportFile is not null) await ReadImportAsync(SelectedImportFile);
+    }
+    private string ImportNote = "";
+    private List<string> ImportIssues = new();
+    private sealed record ImportItem(string State, string Region, CreateSanctionNumberSequenceDto Dto);
+    private List<ImportItem> ImportRows = new();
+
+    private void OpenImport()
+    {
+        if (Busy || !CanEntry) return;
+        ImportOpen = true;
+        ImportScope = "Both";
+        SelectedImportFile = null;
+        ImportBlocked = true;
+        ImportRows.Clear(); ImportIssues.Clear();
+        ImportNote = "Choose the SAP CSV file.";
+    }
+    private void CloseImport()
+    {
+        if (Busy) return;
+        SelectedImportFile = null;
+        ImportOpen = false; ImportRows.Clear(); ImportIssues.Clear(); ImportNote = "";
+    }
+    private static bool SameName(string? a, string? b) =>
+        string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private async Task ReadImportAsync(IBrowserFile file)
+    {
+        if (Busy || !CanEntry) return;
+        Busy = true; ImportBlocked = true;
+        ImportRows.Clear(); ImportIssues.Clear(); ImportNote = "";
+        try
+        {
+            if (!file.Name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Select a CSV file.");
+            using var buffer = new MemoryStream();
+            await using (var input = file.OpenReadStream(2 * 1024 * 1024))
+                await input.CopyToAsync(buffer);
+            buffer.Position = 0;
+            using var parser = new TextFieldParser(buffer);
+            parser.SetDelimiters(","); parser.HasFieldsEnclosedInQuotes = true;
+            var headers = parser.ReadFields() ?? throw new InvalidOperationException("CSV is empty.");
+            int Col(string name)
+            {
+                var matches = headers.Select((h, i) => new { h, i }).Where(x => SameName(x.h, name)).ToList();
+                if (matches.Count != 1) throw new InvalidOperationException($"Expected exactly one {name} column.");
+                return matches[0].i;
+            }
+            bool includeState = ImportScope != "Region", includeRegion = ImportScope != "State";
+            int st = Col("State"), rg = includeRegion ? Col("Region") : -1,
+                sn = includeRegion ? Col("SanctionNumber") : -1,
+                ss = includeState ? Col("SanctionNumberState") : -1;
+            var states = await Http.GetFromJsonAsync<List<LookupItem>>($"{LookupApi}/states") ?? throw new InvalidOperationException("State lookup unavailable.");
+            var existing = await Http.GetFromJsonAsync<List<SanctionNumberSequenceDto>>(Api) ?? throw new InvalidOperationException("Sequence list unavailable.");
+            var regionCache = new Dictionary<int, List<LookupItem>>();
+            var candidates = new Dictionary<(int, int?), ImportItem>();
+            int errors = 0, skipped = 0, repeatedStates = 0, repeatedRegions = 0;
+            void Issue(string msg) { errors++; ImportIssues.Add(msg); }
+            void Add(LookupItem state, LookupItem? region, int count, long line)
+            {
+                var key = (state.Id, (int?)region?.Id);
+                if (candidates.TryGetValue(key, out var prior))
+                {
+                    int old = region == null ? prior.Dto.SanctionNumberState : prior.Dto.SanctionNumber;
+                    if (old != count) Issue($"Line {line}: conflicting counter for {state.Name} / {region?.Name ?? "State"}.");
+                    else if (region == null) repeatedStates++;
+                    else repeatedRegions++;
+                    return;
+                }
+                candidates.Add(key, new ImportItem(state.Name, region?.Name ?? "-", new CreateSanctionNumberSequenceDto
+                {
+                    StateId = state.Id,
+                    RegionId = region?.Id,
+                    SanctionNumber = region == null ? 0 : count,
+                    SanctionNumberState = region == null ? count : 0
+                }));
+            }
+            while (!parser.EndOfData)
+            {
+                var line = parser.LineNumber;
+                var f = parser.ReadFields();
+                if (f == null || f.All(string.IsNullOrWhiteSpace)) continue;
+                if (f.Length != headers.Length) { Issue($"Line {line}: invalid column count."); continue; }
+                var sm = states.Where(x => SameName(x.Name, f[st])).ToList();
+                if (sm.Count != 1) { Issue($"Line {line}: missing or ambiguous State '{f[st]}'."); continue; }
+                var state = sm[0];
+                if (string.IsNullOrWhiteSpace(state.Code)) { Issue($"Line {line}: State Code missing for {state.Name}."); continue; }
+                if (includeState)
+                {
+                    if (!int.TryParse(f[ss], out int stateCount) || stateCount < 0) Issue($"Line {line}: invalid SanctionNumberState.");
+                    else Add(state, null, stateCount, line);
+                }
+                if (!includeRegion) continue;
+                if (string.IsNullOrWhiteSpace(f[rg]))
+                {
+                    if (!string.IsNullOrWhiteSpace(f[sn])) Issue($"Line {line}: Region missing for SanctionNumber.");
+                    continue;
+                }
+                if (!regionCache.TryGetValue(state.Id, out var regions))
+                {
+                    regions = await Http.GetFromJsonAsync<List<LookupItem>>($"{LookupApi}/regions/{state.Id}") ?? throw new InvalidOperationException("Region lookup unavailable.");
+                    regionCache[state.Id] = regions;
+                }
+                var rm = regions.Where(x => SameName(x.Name, f[rg])).ToList();
+                if (rm.Count != 1) { Issue($"Line {line}: missing or ambiguous Region '{f[rg]}' under {state.Name}."); continue; }
+                if (string.IsNullOrWhiteSpace(rm[0].Code)) { Issue($"Line {line}: Region Code missing for {rm[0].Name}."); continue; }
+                if (!int.TryParse(f[sn], out int regionCount) || regionCount < 0) { Issue($"Line {line}: invalid SanctionNumber."); continue; }
+                Add(state, rm[0], regionCount, line);
+            }
+            foreach (var item in candidates.Values.OrderBy(x => x.Dto.RegionId.HasValue).ThenBy(x => x.State).ThenBy(x => x.Region))
+            {
+                if (existing.Any(x => x.StateId == item.Dto.StateId && x.RegionId == item.Dto.RegionId))
+                { skipped++; continue; }
+                ImportRows.Add(item);
+            }
+            ImportBlocked = errors > 0;
+            ImportNote = $"{ImportRows.Count(x => !x.Dto.RegionId.HasValue)} new State sequences; " +
+                $"{ImportRows.Count(x => x.Dto.RegionId.HasValue)} new Region sequences; " +
+                $"{repeatedStates} repeated State rows and {repeatedRegions} repeated Region rows consolidated; " +
+                $"{skipped} existing skipped; {errors} validation issues. " +
+                (ImportBlocked ? "Correct the file or master data and select again." : "Confirm to save the selected scope.");
+        }
+        catch (Exception ex) { ImportRows.Clear(); ImportBlocked = true; ImportIssues.Add(ex.Message); ImportNote = "Import validation failed."; }
+        finally { Busy = false; }
+    }
+
+    private async Task ConfirmImportAsync()
+    {
+        if (Busy || !CanEntry || ImportBlocked || ImportRows.Count == 0) return;
+        Busy = true; ImportBlocked = true;
+        int saved = 0, skipped = 0;
+        try
+        {
+            var existing = await Http.GetFromJsonAsync<List<SanctionNumberSequenceDto>>(Api) ?? throw new InvalidOperationException("Sequence list unavailable.");
+            var savedKeys = existing.Select(x => (x.StateId, x.RegionId)).ToHashSet();
+            // Recheck unique keys before every POST, even if preview rows are repeated.
+            foreach (var item in ImportRows.OrderBy(x => x.Dto.RegionId.HasValue).ToList())
+            {
+                var key = (item.Dto.StateId, item.Dto.RegionId);
+                if (savedKeys.Contains(key)) { skipped++; continue; }
+                using var response = await Http.PostAsJsonAsync(Api, item.Dto);
+                if (!response.IsSuccessStatusCode)
+                {
+                    ImportIssues.Add($"{item.State} / {item.Region}: {await response.Content.ReadAsStringAsync()}");
+                    break;
+                }
+                savedKeys.Add(key);
+                saved++;
+            }
+        }
+        catch (Exception ex) { ImportIssues.Add($"Import interrupted: {ex.Message}. A request may have committed; refresh before retrying."); }
+        finally
+        {
+            ImportRows.Clear();
+            ImportNote = $"{saved} confirmed saved; {skipped} already existing. Click Check Import to validate any remaining records. Each sequence is saved separately.";
+            try { Rows = await Http.GetFromJsonAsync<List<SanctionNumberSequenceDto>>(Api) ?? Rows; CurrentPage = 1; }
+            catch { ImportIssues.Add("Unable to refresh list. Reload the page before retrying."); }
+            Busy = false;
+        }
+    }
+
 }

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace SPIC.Core.Entities
 {
@@ -30,5 +31,11 @@ namespace SPIC.Core.Entities
         public string? UpdatedBy { get; set; }
 
         public DateTime UpdatedAt { get; set; } = DateTime.Now;
+
+        [NotMapped]
+        public string? CreatedByName { get; set; }
+
+        [NotMapped]
+        public string? UpdatedByName { get; set; }
     }
 }
