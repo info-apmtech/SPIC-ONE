@@ -17,6 +17,7 @@ using Spic.Infrastructure.Services.Telemetry;
 using Microsoft.AspNetCore.Routing;
 using SPIC.Core.Entities;
 using SPIC.Core.Interfaces;
+using SPIC.WhatsApp.Extensions;
 using SpicAPI.Services;
 using System.Security.Claims;
 using System.Text;
@@ -104,6 +105,8 @@ builder.Services.AddSingleton<SpicAPI.Services.FarmerSignupLimiter>();
 builder.Services.AddSingleton<SpicAPI.Services.FarmerLoginThrottle>();
 // Farmer portal OTP SMS (docs/farmer-portal.md): Sms:Provider = Log (default) | Msg91.
 builder.Services.AddSpicSms(builder.Configuration);
+// WhatsApp Cloud API: webhook verification / events and message sending (SPIC.WhatsApp, "WhatsApp" section).
+builder.Services.AddWhatsAppIntegration(builder.Configuration);
 // Farmer portal Task 3 (docs/farmer-portal.md): Open-Meteo forecast (8 s timeout, cached 1 h per
 // 0.1-degree point), area trends cache (1 h per district) and the Community "near me" author lookup.
 builder.Services.AddMemoryCache();
