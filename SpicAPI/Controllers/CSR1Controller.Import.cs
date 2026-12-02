@@ -72,7 +72,7 @@ namespace SpicAPI.Controllers
         [HttpPost("import-preview")]
         [HttpPost("import-confirm")]
         [RequestSizeLimit(ImportLimit + 1024 * 1024)]
-        public async Task<IActionResult> ImportHistoricalCSR1([FromForm] IFormFile file, CancellationToken ct)
+        public async Task<IActionResult> ImportHistoricalCSR1(IFormFile file, CancellationToken ct)
         {
             var confirm = Request.Path.Value?.EndsWith("/import-confirm", StringComparison.OrdinalIgnoreCase) == true;
             var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
