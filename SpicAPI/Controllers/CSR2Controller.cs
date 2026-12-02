@@ -2742,7 +2742,7 @@ namespace SpicAPI.Controllers
         [HttpPost("import-confirm")]
         [RequestSizeLimit(Limit + 65536)]
         [RequestFormLimits(MultipartBodyLengthLimit = Limit)]
-        public async Task<IActionResult> Import([FromForm] IFormFile file, CancellationToken ct)
+        public async Task<IActionResult> Import(IFormFile file, CancellationToken ct)
         {
             var confirm = Request.Path.Value?.TrimEnd('/').EndsWith("/import-confirm", StringComparison.OrdinalIgnoreCase) == true;
             var scope = await ImportScopeAsync(ct);

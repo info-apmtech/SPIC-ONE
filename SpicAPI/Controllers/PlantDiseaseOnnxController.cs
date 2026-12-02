@@ -112,7 +112,7 @@ public sealed class PlantDiseaseOnnxController : ControllerBase
     [HttpPost("analyze")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(5_000_000)]
-    public async Task<IActionResult> Analyze([FromForm] IFormFile? image,
+    public async Task<IActionResult> Analyze(IFormFile? image,
         [FromForm] string? category, [FromForm] string? knownCrop,
         [FromForm] string? imageForm, [FromForm] bool useVision, CancellationToken cancellationToken)
     {

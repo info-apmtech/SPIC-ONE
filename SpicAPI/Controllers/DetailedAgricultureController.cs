@@ -8,7 +8,7 @@ namespace SpicAPI.Controllers;
 
 [ApiController]
 [Authorize]
-[Route("api/PlantDetection")]
+[Route("api/DetailedAgriculture")]
 public sealed class DetailedAgricultureController : ControllerBase
 {
     private const int MaxImageBytes = 4_000_000;
@@ -26,9 +26,9 @@ public sealed class DetailedAgricultureController : ControllerBase
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(11_000_000)]
     public async Task<ActionResult<DetailedAgricultureResult>> AnalyzeDetailed(
-        [FromForm] IFormFile? image, [FromForm] string mode = "auto",
+        IFormFile? image, [FromForm] string mode = "auto",
         [FromForm] string? knownCrop = null,
-        [FromForm] IFormFile? redBandCsv = null, [FromForm] IFormFile? nirBandCsv = null,
+        IFormFile? redBandCsv = null, IFormFile? nirBandCsv = null,
         CancellationToken cancellationToken = default)
     {
         if (!DetailedAgricultureAnalysisService.IsValidMode(mode))

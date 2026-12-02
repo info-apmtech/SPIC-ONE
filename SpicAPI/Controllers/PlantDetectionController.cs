@@ -43,7 +43,7 @@ public sealed class PlantDetectionController : ControllerBase
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(5_000_000)]
     public async Task<ActionResult<PlantAnalysisResultDto>> Analyze(
-        [FromForm] IFormFile image, [FromForm] string? imageCategory,
+        IFormFile image, [FromForm] string? imageCategory,
         [FromForm] string? cropName, CancellationToken cancellationToken)
     {
         if (image is null || image.Length is <= 0 or > MaxImageBytes)
@@ -246,11 +246,11 @@ public sealed class PlantDetectionController : ControllerBase
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(12_000_000)]
     public async Task<ActionResult<DetailedAgricultureResult>> AnalyzeDetailed(
-        [FromForm] IFormFile? image,
+        IFormFile? image,
         [FromForm] string mode = "auto",
         [FromForm] string? knownCrop = null,
-        [FromForm] IFormFile? redBandCsv = null,
-        [FromForm] IFormFile? nirBandCsv = null,
+        IFormFile? redBandCsv = null,
+        IFormFile? nirBandCsv = null,
         CancellationToken cancellationToken = default)
     {
         var acceptedModes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
