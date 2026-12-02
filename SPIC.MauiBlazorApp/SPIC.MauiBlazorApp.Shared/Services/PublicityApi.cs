@@ -52,10 +52,17 @@ public sealed class PublicityApi : ApiClientBase, IDisposable
     /// Designation the new permission via Designation Management - matches
     /// PublicityController.CanManageMaterialMasterAsync()'s exact two bypasses + grid check.</summary>
     public bool CanManageMaterials => Role == AppRole.MDAdmin || Login.CanAccess(PagePermission.PublicityMaterialMaster);
-    /// <summary>Delivery Address Management (ADMIN-MD CS only, same gate/exclusions as
-    /// CanManageMaterials) - matches PublicityController's delivery-addresses/admin + PUT/DELETE
-    /// endpoints' IsAdminMdCsAsync()/IsSuper() check exactly.</summary>
-    public bool CanManageDeliveryAddresses => IsAdminMdCs || Role is AppRole.Admin or AppRole.SuperAdmin;
+    /// <summary>Delivery Address Management (2026-12-02 authorization fix, tightened 2026-12-02): a
+    /// normal Designation-grid permission (PagePermission.PublicityDeliveryAddresses) - deliberately
+    /// NOT IsAdminMdCs (that's a hardcoded CommonRole + Designation-NAME match, invisible to and
+    /// unmanageable from Designation Management) and, unlike CanManageMaterials above, deliberately
+    /// NO AppRole.MDAdmin bypass either - access here depends only on the signed-in user's
+    /// Designation's saved permission, regardless of AppRole. Login.CanAccess still covers the
+    /// Admin/SuperAdmin bypass (PageAccessModel.RoleBypass, the one system-wide exception every page
+    /// already grants those two roles) and the CommonRole -> Designation.RoleAccess grant
+    /// (PageAccessModel.DesignationOnly) on its own - matches
+    /// PublicityController.CanManageDeliveryAddressesAsync()'s exact bypass + grid check.</summary>
+    public bool CanManageDeliveryAddresses => Login.CanAccess(PagePermission.PublicityDeliveryAddresses);
     public bool IsApprover => Role is AppRole.RM or AppRole.SMD or AppRole.SMM or AppRole.Admin or AppRole.SuperAdmin || IsAdminMdCs || IsDgmMdCs;
     /// <summary>Route root of the signed-in user's pages (also the PageGuard key).</summary>
     public string Home => Login.CanAccess(nameof(PagePermission.PublicityReview)) && (IsApprover || IsDispatcher) ? "/PublicityReview" : "/PublicityRequest";

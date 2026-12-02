@@ -4,12 +4,13 @@
 @inject PublicityApi Api
 @inject ToastService Toast
 
-@* Delivery Address Management (2026-11-26, ADMIN-MD CS only). Manages the same PublicityDeliveryAddress
-   rows/table the dispatch page's "Delivery Address" dropdown + "Add Address" popup already read/write -
-   no new table, no duplicate entity. Access is gated the same way on both ends: Api.CanManageDeliveryAddresses
+@* Delivery Address Management (2026-12-02: gated on the PublicityDeliveryAddresses Designation-grid
+   permission, not a hardcoded designation name). Manages the same PublicityDeliveryAddress rows/table
+   the dispatch page's "Delivery Address" dropdown + "Add Address" popup already read/write - no new
+   table, no duplicate entity. Access is gated the same way on both ends: Api.CanManageDeliveryAddresses
    decides whether this page's content renders at all (menu visibility is a separate, identical check in
    NavMenu.razor), and every delivery-addresses/admin + PUT/DELETE endpoint independently re-checks
-   IsAdminMdCsAsync()/IsSuper() server side - this page redirecting away never WAS the real guard. *@
+   CanManageDeliveryAddressesAsync() server side - this page redirecting away never WAS the real guard. *@
 
 <div class="pub-page">
     <PageHeader Title="Delivery Address Management" Subtitle="Manage saved delivery addresses used when creating dispatches.">
@@ -23,7 +24,7 @@
 
     @if (!Api.CanManageDeliveryAddresses)
     {
-        <EmptyState Icon="bi-shield-lock" Title="Not available" Message="Only ADMIN-MD CS can manage delivery addresses." />
+        <EmptyState Icon="bi-shield-lock" Title="Not available" Message="You do not have permission to manage delivery addresses." />
     }
     else if (_loadError is not null)
     {
