@@ -596,8 +596,37 @@
             items.Add(completedFallback ? ApprovedFallback(title) : Pending(title));
         }
 
-        AddStageActions("RM", h => Matches(h, "RM"));
-        AddStageActions("SM", h => Matches(h, "SM", "SMM", "SMD"));
+        // Only completed stages and the single currently-active stage are shown; future
+        // stages stay hidden until the previous stage has approved.
+        var rmCards = history.Where(h => Matches(h, "RM")).ToList();
+        var smCards = history.Where(h => Matches(h, "SM", "SMM", "SMD")).ToList();
+
+        if (rmCards.Count > 0)
+            foreach (var h in rmCards) items.Add(FromHistory("RM", h));
+        var lastRm = rmCards.LastOrDefault();
+        var rmDone = lastRm != null ? lastRm.IsApproved : _dealer.RMApproved == true;
+        if (rmCards.Count == 0)
+            items.Add(rmDone ? ApprovedFallback("RM") : Pending("RM"));
+        if (!rmDone)
+        {
+            // RM pending or RM sent back: SM / AVP stay hidden.
+            TimelineItems = items;
+            return;
+        }
+
+        if (smCards.Count > 0)
+            foreach (var h in smCards) items.Add(FromHistory("SM", h));
+        var lastSm = smCards.LastOrDefault();
+        var smDone = lastSm != null ? lastSm.IsApproved : _dealer.SMApproved == true;
+        if (smCards.Count == 0)
+            items.Add(smDone ? ApprovedFallback("SM") : Pending("SM"));
+        else if (!smDone && lastRm != null && lastRm.ApprovedAt > lastSm!.ApprovedAt)
+            items.Add(Pending("SM")); // SM sent back, RM re-approved: SM is active again.
+        if (!smDone)
+        {
+            TimelineItems = items;
+            return;
+        }
 
         if (isNewDealerTimeline)
         {
@@ -621,9 +650,12 @@
                     items.Add(ApprovedFallback("AVP"));
             }
 
-            if (!IsAvpOfficeSubmitted && !avpStageMatches.Any(h => Matches(h, "AVP Office")))
+            // AVP Office sits between SM and final AVP: the final AVP stage is only
+            // shown as Pending once AVP Office has submitted.
+            var avpOfficePending = !IsAvpOfficeSubmitted && !avpStageMatches.Any(h => Matches(h, "AVP Office"));
+            if (avpOfficePending)
                 items.Add(Pending("AVP Office"));
-            if (!IsFinalAvpApproved && !avpStageMatches.Any(h => Matches(h, "Final AVP") || (Matches(h, "AVP") && h.IsApproved && IsFinalAvpApproved && !HasAvpOfficeHistory)))
+            if (!avpOfficePending && !IsFinalAvpApproved &&!avpStageMatches.Any(h => Matches(h, "Final AVP") || (Matches(h, "AVP") && h.IsApproved && IsFinalAvpApproved && !HasAvpOfficeHistory)))
                 items.Add(Pending("AVP"));
         }
         else
