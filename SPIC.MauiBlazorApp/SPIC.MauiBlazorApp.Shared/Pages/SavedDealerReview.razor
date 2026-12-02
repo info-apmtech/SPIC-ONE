@@ -1,4 +1,4 @@
-@page "/SavedDealerReview"
+﻿@page "/SavedDealerReview"
 @using System.Net.Http.Json
 @using Microsoft.AspNetCore.Components
 @using DR = SPIC.Core.Entities
@@ -557,7 +557,7 @@
             var userName = !string.IsNullOrEmpty(h.ApprovedBy) && _userNames.TryGetValue(h.ApprovedBy, out var un)
                 ? un
                 : (h.ApprovedBy ?? "-");
-            var dateText = h.ApprovedAt.ToString("dd-MMM-yyyy hh:mm tt");
+            var dateText = HasTimestamp(h) ? h.ApprovedAt.ToString("dd-MMM-yyyy hh:mm tt") : "-";
             var approved = h.IsApproved;
             return new TimelineItem(
                 title,
@@ -577,36 +577,43 @@
         bool Matches(DR.DealerApprovalHistory h, params string[] roles) =>
             roles.Any(r => string.Equals(h.Role, r, StringComparison.OrdinalIgnoreCase));
 
-        void AddStageActions(string title, Func<DR.DealerApprovalHistory, bool> match, bool completedFallback = false, DR.DealerApprovalHistory? fallback = null)
+        // ---- Cards: one per real history action, in actual chronological order (never grouped
+        // by role). Rows are ordered by their action timestamp, then by Id (insertion order). If
+        // any row has no usable timestamp, none is invented: the whole set falls back to Id order,
+        // which is the order the rows were recorded in.
+        string? StageTitle(DR.DealerApprovalHistory h)
         {
-            var matches = history.Where(match).OrderBy(h => h.ApprovedAt).ToList();
-            if (matches.Count > 0)
-            {
-                foreach (var h in matches)
-                    items.Add(FromHistory(title, h));
-                return;
-            }
-
-            if (fallback != null)
-            {
-                items.Add(FromHistory(title, fallback));
-                return;
-            }
-
-            items.Add(completedFallback ? ApprovedFallback(title) : Pending(title));
+            if (Matches(h, "RM")) return "RM";
+            if (Matches(h, "SM", "SMM", "SMD")) return "SM";
+            if (Matches(h, "AVP", "Final AVP")) return "AVP";
+            if (isNewDealerTimeline && Matches(h, "AVP Office")) return "AVP Office";
+            return null;
         }
 
-        // Only completed stages and the single currently-active stage are shown; future
-        // stages stay hidden until the previous stage has approved.
-        var rmCards = history.Where(h => Matches(h, "RM")).ToList();
-        var smCards = history.Where(h => Matches(h, "SM", "SMM", "SMD")).ToList();
+        var stageEvents = history.Where(h => StageTitle(h) != null).ToList();
+        var allTimestamped = stageEvents.All(h => HasTimestamp(h));
+        var ordered = (allTimestamped
+                ? stageEvents.OrderBy(h => h.ApprovedAt).ThenBy(h => h.Id)
+                : stageEvents.OrderBy(h => h.Id))
+            .ToList();
 
-        if (rmCards.Count > 0)
-            foreach (var h in rmCards) items.Add(FromHistory("RM", h));
-        var lastRm = rmCards.LastOrDefault();
+        foreach (var h in ordered)
+            items.Add(FromHistory(StageTitle(h)!, h));
+
+        var rmEvents = ordered.Where(h => StageTitle(h) == "RM").ToList();
+        var smEvents = ordered.Where(h => StageTitle(h) == "SM").ToList();
+        var avpEvents = ordered.Where(h => StageTitle(h) is "AVP" or "AVP Office").ToList();
+
+        // ---- Fallbacks / Pending: only completed stages and the single active stage are shown;
+        // future stages stay hidden until the previous stage has approved. Cards with no history
+        // row carry no timestamp, so they sit at their natural place instead of the end.
+        var lastRm = rmEvents.LastOrDefault();
         var rmDone = lastRm != null ? lastRm.IsApproved : _dealer.RMApproved == true;
-        if (rmCards.Count == 0)
-            items.Add(rmDone ? ApprovedFallback("RM") : Pending("RM"));
+        if (rmEvents.Count == 0)
+        {
+            if (rmDone) items.Insert(1, ApprovedFallback("RM"));
+            else items.Add(Pending("RM"));
+        }
         if (!rmDone)
         {
             // RM pending or RM sent back: SM / AVP stay hidden.
@@ -614,14 +621,19 @@
             return;
         }
 
-        if (smCards.Count > 0)
-            foreach (var h in smCards) items.Add(FromHistory("SM", h));
-        var lastSm = smCards.LastOrDefault();
+        var lastSm = smEvents.LastOrDefault();
         var smDone = lastSm != null ? lastSm.IsApproved : _dealer.SMApproved == true;
-        if (smCards.Count == 0)
-            items.Add(smDone ? ApprovedFallback("SM") : Pending("SM"));
-        else if (!smDone && lastRm != null && lastRm.ApprovedAt > lastSm!.ApprovedAt)
-            items.Add(Pending("SM")); // SM sent back, RM re-approved: SM is active again.
+        if (smEvents.Count == 0)
+        {
+            if (smDone)
+            {
+                var firstAvp = items.FindIndex(i => i.Title is "AVP" or "AVP Office");
+                items.Insert(firstAvp >= 0 ? firstAvp : items.Count, ApprovedFallback("SM"));
+            }
+            else items.Add(Pending("SM"));
+        }
+        else if (!smDone && lastRm != null && ordered.IndexOf(lastRm) > ordered.IndexOf(lastSm!))
+            items.Add(Pending("SM")); // SM sent back, RM re-approved afterwards: SM is active again.
         if (!smDone)
         {
             TimelineItems = items;
@@ -630,19 +642,7 @@
 
         if (isNewDealerTimeline)
         {
-            // New dealer AVP/AVP Office actions can interleave (initial AVP, AVP Office, final AVP).
-            // Emit all matching history actions chronologically to preserve every approval/rejection.
-            var avpStageMatches = history
-                .Where(h => Matches(h, "AVP Office", "AVP", "Final AVP"))
-                .OrderBy(h => h.ApprovedAt)
-                .ToList();
-
-            if (avpStageMatches.Count > 0)
-            {
-                foreach (var h in avpStageMatches)
-                    items.Add(FromHistory(Matches(h, "AVP Office") ? "AVP Office" : "AVP", h));
-            }
-            else
+            if (avpEvents.Count == 0)
             {
                 if (IsAvpOfficeSubmitted)
                     items.Add(ApprovedFallback("AVP Office"));
@@ -652,19 +652,24 @@
 
             // AVP Office sits between SM and final AVP: the final AVP stage is only
             // shown as Pending once AVP Office has submitted.
-            var avpOfficePending = !IsAvpOfficeSubmitted && !avpStageMatches.Any(h => Matches(h, "AVP Office"));
+            var avpOfficePending = !IsAvpOfficeSubmitted && !avpEvents.Any(h => Matches(h, "AVP Office"));
             if (avpOfficePending)
                 items.Add(Pending("AVP Office"));
-            if (!avpOfficePending && !IsFinalAvpApproved &&!avpStageMatches.Any(h => Matches(h, "Final AVP") || (Matches(h, "AVP") && h.IsApproved && IsFinalAvpApproved && !HasAvpOfficeHistory)))
+            if (!avpOfficePending && !IsFinalAvpApproved && !avpEvents.Any(h => Matches(h, "Final AVP") || (Matches(h, "AVP") && h.IsApproved && IsFinalAvpApproved && !HasAvpOfficeHistory)))
                 items.Add(Pending("AVP"));
         }
-        else
+        else if (avpEvents.Count == 0
+                 || (!avpEvents[^1].IsApproved && ordered.IndexOf(lastSm!) > ordered.IndexOf(avpEvents[^1])))
         {
-            AddStageActions("AVP", h => Matches(h, "AVP", "Final AVP"));
+            // No AVP action yet, or AVP sent it back and SM has since approved again: AVP is active.
+            items.Add(Pending("AVP"));
         }
 
         TimelineItems = items;
     }
+
+    // A real action timestamp (rows saved without one deserialize to DateTime.MinValue).
+    private static bool HasTimestamp(DR.DealerApprovalHistory h) => h.ApprovedAt.Year > 2000;
 
     // ------------- SEND BACK POPUP LOGIC -------------
     private bool IsSendBackPopupVisible { get; set; }
