@@ -1732,7 +1732,7 @@ namespace SpicAPI.Controllers
         [HttpGet("delivery-addresses/admin")]
         public async Task<IActionResult> DeliveryAddressesAdmin()
         {
-            if (!await IsAdminMdCsAsync() && !IsSuper()) return Forbid();
+            if (!await CanManageDeliveryAddressesAsync()) return Forbid();
             var rows = await _db.PublicityDeliveryAddresses.AsNoTracking()
                 .OrderBy(a => a.AddressLabel).ToListAsync();
             return Ok(await ToDeliveryAddressDtosAsync(rows));
@@ -1777,7 +1777,7 @@ namespace SpicAPI.Controllers
         [HttpPut("delivery-addresses/{id:int}")]
         public async Task<IActionResult> UpdateDeliveryAddress(int id, [FromBody] PubDeliveryAddressUpdateDto dto)
         {
-            if (!await IsAdminMdCsAsync() && !IsSuper()) return Forbid();
+            if (!await CanManageDeliveryAddressesAsync()) return Forbid();
             var a = await _db.PublicityDeliveryAddresses.FirstOrDefaultAsync(x => x.Id == id);
             if (a is null) return NotFound();
             var error = await ValidateDeliveryAddressAsync(dto.AddressLabel, dto.RecipientName, dto.ContactPerson, dto.MobileNumber,
@@ -1799,7 +1799,7 @@ namespace SpicAPI.Controllers
         [HttpDelete("delivery-addresses/{id:int}")]
         public async Task<IActionResult> DeleteDeliveryAddress(int id)
         {
-            if (!await IsAdminMdCsAsync() && !IsSuper()) return Forbid();
+            if (!await CanManageDeliveryAddressesAsync()) return Forbid();
             var a = await _db.PublicityDeliveryAddresses.FirstOrDefaultAsync(x => x.Id == id);
             if (a is null) return NotFound();
 
@@ -4246,6 +4246,25 @@ namespace SpicAPI.Controllers
             if (MyRole() == AppRole.MDAdmin) return true;
             var roleAccess = await MyDesignationRoleAccessAsync();
             return RoleAccessPermissions.HasPage(roleAccess, PagePermission.PublicityMaterialMaster);
+        }
+
+        // Delivery Address Management (2026-12-02 authorization fix, tightened 2026-12-02): same
+        // pattern as CanManageMaterialMasterAsync above - a normal Designation-grid permission
+        // (PagePermission.PublicityDeliveryAddresses), replacing IsAdminMdCsAsync()'s hardcoded
+        // Designation-NAME match ("ADMIN MD CS"/"ADMIN-MD CS" only) for the admin management
+        // surface. That hardcoded match is unchanged everywhere else in this controller (stage/
+        // notification/review logic, and the dispatch page's own read/create endpoints below) -
+        // only the three admin-only delivery-address endpoints (list/update/delete) move to this.
+        // Deliberately NO AppRole.MDAdmin bypass (unlike CanManageMaterialMasterAsync): access here
+        // is driven exclusively by the Designation's saved RoleAccess grid, regardless of AppRole.
+        // IsSuper() (Admin/SuperAdmin) is kept - that is PageAccessModel.RoleBypass, the one
+        // system-wide bypass Login.CanAccess already grants those two roles on every page; removing
+        // it here only would desync client (still shows the menu) from server (would 403 them).
+        private async Task<bool> CanManageDeliveryAddressesAsync()
+        {
+            if (IsSuper()) return true;
+            var roleAccess = await MyDesignationRoleAccessAsync();
+            return RoleAccessPermissions.HasPage(roleAccess, PagePermission.PublicityDeliveryAddresses);
         }
 
         // ADMIN-MD CS and DGM-MD CS are CommonRole users identified by Designation name, not a

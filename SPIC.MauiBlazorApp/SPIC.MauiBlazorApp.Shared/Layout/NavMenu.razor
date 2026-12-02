@@ -2047,15 +2047,17 @@
     private bool CanManagePublicityMaterials =>
         loginState.UserRole == AppRole.MDAdmin || loginState.CanSeeMenu(PagePermission.PublicityMaterialMaster);
 
-    // Delivery Address Management (2026-11-26): UNCHANGED by the 2026-11-27 Material Master
-    // authorization fix above - split into its own property (previously shared CanManagePublicityMaterials)
-    // specifically so that fix could not silently change this menu's visibility too. Still the same
-    // hardcoded CommonRole + Designation-name check as before; its own inconsistency with Designation
-    // Management is tracked as a separate follow-up, not addressed here.
-    private bool CanManageDeliveryAddresses =>
-        loginState.UserRole is AppRole.Admin or AppRole.SuperAdmin ||
-        loginState.UserRole == AppRole.MDAdmin ||
-        (loginState.UserRole == AppRole.CommonRole && loginState.DesignationName is "ADMIN MD CS" or "ADMIN-MD CS");
+    // Delivery Address Management (2026-12-02 authorization fix, tightened 2026-12-02): the follow-up
+    // tracked separately by the 2026-11-27 Material Master fix above - now the same normal
+    // Designation-grid permission (PagePermission.PublicityDeliveryAddresses), replacing the hardcoded
+    // CommonRole + Designation-NAME check (invisible to and unmanageable from Designation Management,
+    // and the reason a live designation granted this permission but named differently from the
+    // hardcoded strings never saw the menu). Unlike CanManagePublicityMaterials above, deliberately NO
+    // AppRole.MDAdmin bypass - menu visibility here depends only on the Designation's saved permission,
+    // regardless of AppRole. CanSeeMenu still covers the Admin/SuperAdmin role-bypass (the one
+    // system-wide exception every menu already grants those two roles) and the CommonRole -> Designation
+    // grant on its own, matching PublicityApi.CanManageDeliveryAddresses exactly.
+    private bool CanManageDeliveryAddresses => loginState.CanSeeMenu(PagePermission.PublicityDeliveryAddresses);
 
     private RenderFragment PublicityMenuItems =>
     @<text>
