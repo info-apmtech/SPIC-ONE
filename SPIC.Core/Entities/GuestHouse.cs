@@ -562,3 +562,43 @@ public class GuestHouseRoomAllocation
 	public string? AssignedBy { get; set; }                              // Front Office user who assigned the room
 	public DateTime AssignedAt { get; set; } = DateTime.Now;             // When the room was assigned
 }
+
+/// <summary>Which Guest House WhatsApp notification a <see cref="GuestHouseWhatsAppNotification"/> row is for.</summary>
+public enum GuestHouseWhatsAppNotificationType
+{
+	BookingConfirmation = 0,   // Guest: "room_booking_confirmation", once per booking
+	CancellationAdminAlert = 1, // SDWA Admin: "room_cancellation_tirupathi" / "room_cancellation_tnagar", once per booking
+	CheckOutThankYou = 2        // Guest: "checkout_room" after Front Office Check-Out, once per booking
+}
+
+/// <summary>Delivery state of a Guest House WhatsApp notification.</summary>
+public enum GuestHouseWhatsAppNotificationStatus
+{
+	Sending = 0,  // Claimed by exactly one request; the Meta call is in flight (or the process died mid-call - never auto-resent)
+	Sent = 1,     // Meta accepted the message; MessageId is recorded
+	Failed = 2    // Not sent; ErrorMessage says why. Only a Failed row can be claimed again for a retry.
+}
+
+/// <summary>
+/// Persisted once-only marker + audit log for the Guest House WhatsApp notifications. The unique
+/// index on (GuestHouseBookingId, NotificationType) is the atomic claim: whichever concurrent request
+/// inserts the row first is the only one that sends, so a duplicate callback / double click / retry can
+/// never send a second message. A WhatsApp failure only ever changes this row, never the booking.
+/// </summary>
+public class GuestHouseWhatsAppNotification
+{
+	public int Id { get; set; }                                          // Primary key
+	public int GuestHouseBookingId { get; set; }                         // FK to the booking the notification is about
+	public GuestHouseBooking? GuestHouseBooking { get; set; }            // Navigation to the booking
+	public GuestHouseWhatsAppNotificationType NotificationType { get; set; } // Which notification (unique per booking)
+	public string? TemplateName { get; set; }                            // Registered Meta template used
+	public string? Recipient { get; set; }                               // Number the message was addressed to (as stored / configured)
+	public GuestHouseWhatsAppNotificationStatus Status { get; set; }     // Sending / Sent / Failed
+	public string? MessageId { get; set; }                               // Meta message id (wamid...) once accepted
+	public string? ErrorMessage { get; set; }                            // Why it failed (never contains a token)
+	public int? ErrorCode { get; set; }                                  // Meta error code, if any
+	public int AttemptCount { get; set; }                                // Number of times a send was attempted
+	public DateTime CreatedAt { get; set; } = DateTime.Now;              // When the claim was made
+	public DateTime UpdatedAt { get; set; } = DateTime.Now;              // Last status change
+	public DateTime? SentAt { get; set; }                                // When Meta accepted the message
+}

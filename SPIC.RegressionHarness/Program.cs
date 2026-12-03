@@ -62,6 +62,11 @@ internal static class Program
 		GuestHouseInstantCancellationAndRefundTests.Run();
 		Console.WriteLine();
 
+		// SDWA Guest House WhatsApp notifications: booking confirmation (Pay After Stay + Razorpay verify) and
+		// Tirupathi / T-Nagar cancellation alerts to the SDWA Admin; once-only, failure-safe.
+		GuestHouseWhatsAppNotificationTests.Run();
+		Console.WriteLine();
+
 		// Late check-out grace period + extra-day charge, payment gate, invoice line, overdue-room protection.
 		GuestHouseLateCheckOutTests.Run();
 		Console.WriteLine();
