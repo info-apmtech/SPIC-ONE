@@ -107,6 +107,11 @@ builder.Services.AddSingleton<SpicAPI.Services.FarmerLoginThrottle>();
 builder.Services.AddSpicSms(builder.Configuration);
 // WhatsApp Cloud API: webhook verification / events and message sending (SPIC.WhatsApp, "WhatsApp" section).
 builder.Services.AddWhatsAppIntegration(builder.Configuration);
+// SDWA Guest House WhatsApp notifications (booking confirmation + Admin cancellation alerts) over the
+// registered Meta templates; "GuestHouseWhatsApp" section (template languages).
+builder.Services.Configure<SpicAPI.Services.GuestHouseWhatsAppOptions>(
+    builder.Configuration.GetSection(SpicAPI.Services.GuestHouseWhatsAppOptions.SectionName));
+builder.Services.AddScoped<SpicAPI.Services.IGuestHouseWhatsAppNotifier, SpicAPI.Services.GuestHouseWhatsAppNotifier>();
 // Farmer portal Task 3 (docs/farmer-portal.md): Open-Meteo forecast (8 s timeout, cached 1 h per
 // 0.1-degree point), area trends cache (1 h per district) and the Community "near me" author lookup.
 builder.Services.AddMemoryCache();

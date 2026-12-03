@@ -8268,6 +8268,62 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("GuestHouseRoomTypes");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.GuestHouseWhatsAppNotification", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("ErrorCode")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("GuestHouseBookingId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MessageId")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("NotificationType")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Recipient")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTime?>("SentAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TemplateName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GuestHouseBookingId", "NotificationType")
+                        .IsUnique();
+
+                    b.ToTable("GuestHouseWhatsAppNotifications");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.Headquarter", b =>
                 {
                     b.Property<int>("Id")
@@ -17459,6 +17515,17 @@ namespace Spic.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("GuestHouseRoom");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.GuestHouseWhatsAppNotification", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.GuestHouseBooking", "GuestHouseBooking")
+                        .WithMany()
+                        .HasForeignKey("GuestHouseBookingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("GuestHouseBooking");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.Headquarter", b =>

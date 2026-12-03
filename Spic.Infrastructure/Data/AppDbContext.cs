@@ -76,6 +76,22 @@ namespace Spic.Infrastructure.Data
                 entity.HasIndex(a => new { a.GuestHouseRoomId, a.RoomNumber });
             });
 
+            // Once-only Guest House WhatsApp notifications. The unique index is the atomic claim that
+            // stops a duplicate callback / concurrent request from sending the same message twice.
+            builder.Entity<GuestHouseWhatsAppNotification>(entity =>
+            {
+                entity.HasKey(n => n.Id);
+                entity.HasOne(n => n.GuestHouseBooking)
+                    .WithMany()
+                    .HasForeignKey(n => n.GuestHouseBookingId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                entity.Property(n => n.TemplateName).HasMaxLength(100);
+                entity.Property(n => n.Recipient).HasMaxLength(40);
+                entity.Property(n => n.MessageId).HasMaxLength(200);
+                entity.Property(n => n.ErrorMessage).HasMaxLength(1000);
+                entity.HasIndex(n => new { n.GuestHouseBookingId, n.NotificationType }).IsUnique();
+            });
+
             builder.Entity<GuestHouseRoomType>(entity =>
             {
                 entity.HasKey(rt => rt.Id);
@@ -1264,6 +1280,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<GuestHouseBill> GuestHouseBills { get; set; }
         public DbSet<GuestHouseBillLineItem> GuestHouseBillLineItems { get; set; }
         public DbSet<GuestHouseRoomAllocation> GuestHouseRoomAllocations { get; set; }
+        public DbSet<GuestHouseWhatsAppNotification> GuestHouseWhatsAppNotifications { get; set; }
 
         //// SDWA Company Details Master
         public DbSet<SdwaCompany> SdwaCompanies { get; set; }
