@@ -868,14 +868,7 @@ namespace SpicAPI.Controllers
                 dealer.GSTFilePath,
                 dealer.PANFilePath,
                 dealer.AadhaarFilePath,
-                docs?.FY1ITReturnFilePath,
-                docs?.FY2ITReturnFilePath,
             };
-
-            if (dealer.InSpic)
-                required.Add(docs?.SpecimanFilePath);
-            if (dealer.InGreenStar)
-                required.Add(docs?.GreenstarSpecimanFilePath);
 
             var hasWholesaleLicense = !string.IsNullOrEmpty(dealer.WholeSaleFertilizerLicenseNumber);
             var hasRetailLicense = !string.IsNullOrEmpty(dealer.RetailFertilizerLicenseNumber);
@@ -2316,10 +2309,16 @@ namespace SpicAPI.Controllers
             var sapSpicByState = sapCounts.Where(d => d.InSpic).GroupBy(d => d.StateId).ToDictionary(g => g.Key, g => g.Count());
             var sapGflByState = sapCounts.Where(d => d.InGreenStar).GroupBy(d => d.StateId).ToDictionary(g => g.Key, g => g.Count());
             var allStateIds = sapCounts.Select(d => d.StateId).Distinct().ToList();
+            var spicOnlyCount = sapCounts.Count(d => d.InSpic && !d.InGreenStar);
+            var gflOnlyCount = sapCounts.Count(d => !d.InSpic && d.InGreenStar);
+            var bothSpicAndGflCount = sapCounts.Count(d => d.InSpic && d.InGreenStar);
 
             return Ok(new
             {
                 TotalDealers = sapCounts.Count,
+                SpicOnlyCount = spicOnlyCount,
+                GflOnlyCount = gflOnlyCount,
+                BothSpicAndGflCount = bothSpicAndGflCount,
                 SpicByState = sapSpicByState,
                 GflByState = sapGflByState,
                 AllStateIds = allStateIds

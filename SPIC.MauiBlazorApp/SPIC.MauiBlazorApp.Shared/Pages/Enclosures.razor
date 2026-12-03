@@ -1053,7 +1053,7 @@
 							</div>
 						</div>
 						<div class="badge-group">
-							<span class="badge-req">Required</span>
+							<span class="badge-opt">Optional</span>
 							@if (!string.IsNullOrEmpty(_docs.FY1ITReturnFilePath))
 							{
 								<span class="badge-up"><i class="bi bi-check2"></i> Uploaded</span>
@@ -1135,7 +1135,7 @@
 							</div>
 						</div>
 						<div class="badge-group">
-							<span class="badge-req">Required</span>
+							<span class="badge-opt">Optional</span>
 							@if (!string.IsNullOrEmpty(_docs.FY2ITReturnFilePath))
 							{
 								<span class="badge-up"><i class="bi bi-check2"></i> Uploaded</span>
@@ -2209,7 +2209,7 @@
 @if (_dealer.InSpic)
 {
 	<div class="main-card">
-		<h3 class="section-title mb-3">Spic Specimen Signature</h3>
+		<h3 class="section-title mb-3">Spic Specimen Signature <span class="badge-opt ms-2">Optional</span></h3>
 		<div class="row g-4">
 			<div class="col-md-6">
 				<div class="dl-box">
@@ -2269,7 +2269,7 @@
 @if (_dealer.InGreenStar)
 {
 	<div class="main-card">
-		<h3 class="section-title mb-3">Greenstar Specimen Signature</h3>
+		<h3 class="section-title mb-3">Greenstar Specimen Signature <span class="badge-opt ms-2">Optional</span></h3>
 		<div class="row g-4">
 			<div class="col-md-6">
 				<div class="dl-box">
@@ -2548,16 +2548,8 @@
 			_dealer.GSTFilePath,
 			_dealer.PANFilePath,
 			_dealer.AadhaarFilePath,
-			_docs.FY1ITReturnFilePath,
-			_docs.FY2ITReturnFilePath,
-			// _docs.RetailerListFilePath,
-				// _docs.DeedOfGuaranteeFilePath,
-			};
+		};
 
-		if (_dealer.InSpic)
-			requiredPaths.Add(_docs.SpecimanFilePath);
-		if (_dealer.InGreenStar)
-			requiredPaths.Add(_docs.GreenstarSpecimanFilePath);
 		if (IsNewDealerFlow)
 			requiredPaths.Add(_docs.RequestLetterFilePath);
 		if (_isDeedOfGuaranteeRequired)

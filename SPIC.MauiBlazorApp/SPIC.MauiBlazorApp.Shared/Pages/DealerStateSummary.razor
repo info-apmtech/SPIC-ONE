@@ -80,6 +80,32 @@
         margin-bottom: 18px;
     }
 
+    .state-summary-company-kpis {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(180px, 1fr));
+        gap: 12px;
+        margin-bottom: 18px;
+    }
+
+    .state-summary-kpi--compact {
+        padding: 12px 16px;
+    }
+
+        .state-summary-kpi--compact .state-summary-kpi-value {
+            font-size: 1.25rem;
+        }
+
+        .state-summary-kpi--compact .state-summary-kpi-icon {
+            width: 36px;
+            height: 36px;
+            font-size: 1rem;
+        }
+
+    .state-summary-kpi-indigo {
+        background: #EEF2FF;
+        color: #4F46E5;
+    }
+
     .state-summary-kpi {
         background: #fff;
         border: 1px solid #E5E7EB;
@@ -311,7 +337,8 @@
             padding-top: 16px;
         }
 
-        .state-summary-kpis {
+        .state-summary-kpis,
+        .state-summary-company-kpis {
             grid-template-columns: 1fr;
         }
 
@@ -396,7 +423,7 @@
             <div class="state-summary-kpis">
                 <div class="state-summary-kpi">
                     <div>
-                        <div class="state-summary-kpi-label">TOTAL DEALERS</div>
+                        <div class="state-summary-kpi-label">TOTAL UNIQUE DEALERS</div>
                         <div class="state-summary-kpi-value">@_trueTotalDealerCount</div>
                     </div>
                     <div class="state-summary-kpi-icon state-summary-kpi-blue">
@@ -406,11 +433,43 @@
 
                 <div class="state-summary-kpi">
                     <div>
-                        <div class="state-summary-kpi-label">COMPLETED</div>
+                        <div class="state-summary-kpi-label">COMPLETED UNIQUE DEALERS</div>
                         <div class="state-summary-kpi-value">@_allDealers.Count(d => d.AVPApproved == true)</div>
                     </div>
                     <div class="state-summary-kpi-icon state-summary-kpi-green">
                         <i class="bi bi-check-circle-fill"></i>
+                    </div>
+                </div>
+            </div>
+
+            <div class="state-summary-company-kpis">
+                <div class="state-summary-kpi state-summary-kpi--compact">
+                    <div>
+                        <div class="state-summary-kpi-label">SPIC ONLY</div>
+                        <div class="state-summary-kpi-value">@_sapCounts.SpicOnlyCount</div>
+                    </div>
+                    <div class="state-summary-kpi-icon state-summary-kpi-blue">
+                        <i class="bi bi-building"></i>
+                    </div>
+                </div>
+
+                <div class="state-summary-kpi state-summary-kpi--compact">
+                    <div>
+                        <div class="state-summary-kpi-label">GFL ONLY</div>
+                        <div class="state-summary-kpi-value">@_sapCounts.GflOnlyCount</div>
+                    </div>
+                    <div class="state-summary-kpi-icon state-summary-kpi-green">
+                        <i class="bi bi-star-fill"></i>
+                    </div>
+                </div>
+
+                <div class="state-summary-kpi state-summary-kpi--compact">
+                    <div>
+                        <div class="state-summary-kpi-label">BOTH SPIC &amp; GFL</div>
+                        <div class="state-summary-kpi-value">@_sapCounts.BothSpicAndGflCount</div>
+                    </div>
+                    <div class="state-summary-kpi-icon state-summary-kpi-indigo">
+                        <i class="bi bi-diagram-3-fill"></i>
                     </div>
                 </div>
             </div>
@@ -423,7 +482,12 @@
             {
                 <div class="state-summary-card">
                     <div class="state-summary-card-head">
-                        <h2 class="state-summary-card-title">Dealer Summary</h2>
+                        <div>
+                            <h2 class="state-summary-card-title">Dealer Summary</h2>
+                            <p class="state-summary-card-note mb-0 mt-1">
+                                Dealers belonging to both SPIC and GFL are counted in both company columns, but only once in the unique dealer totals.
+                            </p>
+                        </div>
                        @*  <div class="state-summary-card-note">
                             Click any column heading to sort. Scroll horizontally to view all SPIC / GFL columns.
                         </div> *@
@@ -832,6 +896,9 @@
     public class SapCountsResponse
     {
         public int TotalDealers { get; set; }
+        public int SpicOnlyCount { get; set; }
+        public int GflOnlyCount { get; set; }
+        public int BothSpicAndGflCount { get; set; }
         public Dictionary<int, int> SpicByState { get; set; } = new();
         public Dictionary<int, int> GflByState { get; set; } = new();
         public List<int> AllStateIds { get; set; } = new();
