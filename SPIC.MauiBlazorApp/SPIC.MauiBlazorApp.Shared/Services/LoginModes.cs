@@ -11,7 +11,13 @@ public static class LoginModes
 {
     public const string Mobile = "mobile";
     public const string SignUp = "signup";
-    public const string FarmerNote = "Farmers: sign in with your username and password.";
+
+    /// <summary>Mobile code requested but not confirmed available (false, or unknown - options still loading,
+    /// or the options call failed/timed out/404'd): never assumed open (2026-12-03 message correction).</summary>
+    public const string MobileUnavailableNote = "Mobile OTP sign-in is currently unavailable. Please try again later.";
+
+    /// <summary>Sign-up requested but not confirmed available, same "unknown = unavailable" rule as above.</summary>
+    public const string SignUpUnavailableNote = "Farmer account creation is currently unavailable. Please try again later.";
 
     /// <summary>
     /// The view asked for: ?mode=mobile|signup only. The start page always shows the normal form, also on a device
@@ -22,12 +28,16 @@ public static class LoginModes
     /// <summary>Only a farmer view waits for api/FarmerAuth/options; the staff form shows at once.</summary>
     public static bool WaitForOptions(string? requested) => requested is Mobile or SignUp;
 
-    /// <summary>The view to show and the note under the form title, once the options are known (null = unknown).</summary>
+    /// <summary>The view to show and the note under the form title, once the options are known (null = unknown).
+    /// A previous generic "sign in with your username and password" note was misleading for a new farmer with no
+    /// account yet; the note is now specific to which action was requested, whether it was confirmed unavailable
+    /// or simply not yet confirmed (options null/errored/timed out) - both are "not open" until proven otherwise.</summary>
     public static (string? Mode, string? Notice) Resolve(string? requested, FarmerAuthOptionsDto? options) => requested switch
     {
         Mobile when options?.MobileCodeAvailable == true => (Mobile, null),
         SignUp when options?.SignupAvailable == true => (SignUp, null),
-        Mobile or SignUp => (null, FarmerNote),
+        Mobile => (null, MobileUnavailableNote),
+        SignUp => (null, SignUpUnavailableNote),
         _ => (null, null)
     };
 }

@@ -102,11 +102,11 @@ internal static class FarmerPortalSignupTests
 		var both = new SPIC.Core.DTOs.FarmerAuthOptionsDto { MobileCodeAvailable = true, SignupAvailable = true };
 		var none = new SPIC.Core.DTOs.FarmerAuthOptionsDto();
 		Check.Equal("F4: mobile view when SMS works", ("mobile", (string?)null), SPIC.MauiBlazorApp.Shared.Services.LoginModes.Resolve("mobile", both));
-		Check.Equal("F4: no SMS -> password form with the farmer note", ((string?)null, (string?)"Farmers: sign in with your username and password."),
+		Check.Equal("F4: no SMS -> password form with the mobile-unavailable note", ((string?)null, (string?)SPIC.MauiBlazorApp.Shared.Services.LoginModes.MobileUnavailableNote),
 			SPIC.MauiBlazorApp.Shared.Services.LoginModes.Resolve("mobile", none));
-		Check.Equal("F3: sign-up closed -> password form with the farmer note", ((string?)null, (string?)"Farmers: sign in with your username and password."),
+		Check.Equal("F3: sign-up closed -> password form with the signup-unavailable note", ((string?)null, (string?)SPIC.MauiBlazorApp.Shared.Services.LoginModes.SignUpUnavailableNote),
 			SPIC.MauiBlazorApp.Shared.Services.LoginModes.Resolve("signup", none));
-		Check.Equal("F4: options unknown -> password form with the note", ((string?)null, (string?)"Farmers: sign in with your username and password."),
+		Check.Equal("F4: options unknown -> password form with the signup-unavailable note", ((string?)null, (string?)SPIC.MauiBlazorApp.Shared.Services.LoginModes.SignUpUnavailableNote),
 			SPIC.MauiBlazorApp.Shared.Services.LoginModes.Resolve("signup", null));
 
 		// F3: public sign-up stays shut in Production until the web host can pass the browser IP (per-IP cap).
@@ -175,8 +175,10 @@ internal static class FarmerPortalSignupTests
 		Check.That("login page: farmer links switch the card, no page change",
 			page.Contains("Sign in with mobile code") && page.Contains("Create account <i class=\"bi bi-arrow-right\"") && !page.Contains("href=\"/farmer/login\""));
 		Check.That("login page: mobile code shown only when the server can send SMS", page.Contains("OptionsAsync("));
-		Check.Equal("login page: farmer note when the mobile code is off", "Farmers: sign in with your username and password.",
-			SPIC.MauiBlazorApp.Shared.Services.LoginModes.FarmerNote);
+		Check.Equal("login page: mobile-code note when unavailable", "Mobile OTP sign-in is currently unavailable. Please try again later.",
+			SPIC.MauiBlazorApp.Shared.Services.LoginModes.MobileUnavailableNote);
+		Check.Equal("login page: sign-up note when unavailable", "Farmer account creation is currently unavailable. Please try again later.",
+			SPIC.MauiBlazorApp.Shared.Services.LoginModes.SignUpUnavailableNote);
 
 		var signUp = Shared("Components", "FarmerPortal", "FarmerSignUp.razor");
 		Check.That("sign-up form: calls the sign-up API and goes to onboarding",
