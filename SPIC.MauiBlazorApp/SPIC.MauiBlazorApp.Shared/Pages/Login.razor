@@ -49,26 +49,30 @@
             <LoginCard Mode="@_mode" ModeChanged="SetMode" Notice="@_notice" />
 
             @* Farmer portal (docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md): farmers sign in on
-               the form above with a user name and password, or here switch the card to the mobile code (only when
-               the server can send SMS) or to creating an account. No page change. *@
-            @if (_mode is null && (_mobileCode || _signup))
+               the form above with a user name and password, or here switch the card to the mobile code or to
+               creating an account. No page change.
+               2026-12-03: always rendered once the staff card is showing - no longer conditional on
+               _mobileCode/_signup. Availability still gates FUNCTIONALITY only: OpenMobile/OpenSignUp always call
+               SetMode, which runs the exact same LoginModes.Resolve used everywhere else in this file; when the
+               server hasn't confirmed the capability (false, or _options still null/unknown while the 5 s options
+               fetch is in flight or failed), Resolve already falls back to (mode: null, notice: an action-specific
+               "currently unavailable" message) - the password form stays up with a note instead of opening
+               FarmerMobileSignIn/FarmerSignUp, so no
+               OTP/signup request is ever sent for a disabled or unconfirmed feature. *@
+            @if (_mode is null)
             {
                 <div class="farmer-login-entry" role="group" aria-label="Farmer sign in">
                     <span class="farmer-login-entry__icon" aria-hidden="true"><i class="bi bi-flower1"></i></span>
                     <span class="farmer-login-entry__ask">Farmer?</span>
                     <span class="farmer-login-entry__actions">
-                        @if (_mobileCode)
-                        {
-                            <button type="button" class="farmer-login-entry__link" @onclick="OpenMobile">
-                                <i class="bi bi-phone" aria-hidden="true"></i> Sign in with mobile code
-                            </button>
-                        }
-                        @if (_signup)
-                        {
-                            <button type="button" class="farmer-login-entry__link farmer-login-entry__link--strong" @onclick="OpenSignUp">
-                                Create account <i class="bi bi-arrow-right" aria-hidden="true"></i>
-                            </button>
-                        }
+                        <button type="button" class="farmer-login-entry__link" @onclick="OpenMobile">
+                            <i class="bi bi-phone" aria-hidden="true"></i>
+                            <span class="farmer-login-entry__label-full">Sign in with mobile code</span>
+                            <span class="farmer-login-entry__label-short">Mobile code</span>
+                        </button>
+                        <button type="button" class="farmer-login-entry__link farmer-login-entry__link--strong" @onclick="OpenSignUp">
+                            Create account <i class="bi bi-arrow-right" aria-hidden="true"></i>
+                        </button>
                     </span>
                 </div>
             }

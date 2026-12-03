@@ -77,8 +77,12 @@
 
   <ItemGroup>
 
-    <!-- App Icon -->
-    <MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.png" ForegroundScale="0.6" Color="#F7DB04" />
+    <!-- App Icon. ForegroundScale 0.72 ~ Android's documented adaptive-icon safe zone (the inner ~66-72%
+         of the canvas that survives every launcher mask shape): appiconfg.png is itself a full circular
+         badge with no transparent margin, so 0.6 left a wide flat-color ring around a small badge; 0.72
+         keeps the badge almost full-size while still staying inside the safe zone (owner, 2026-12-03).
+         Color now matches the badge's own yellow exactly (see appicon.svg) so no seam/ring shows either way. -->
+    <MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.png" ForegroundScale="0.72" Color="#FEED01" />
 
     <!-- Splash Screen -->
     <MauiSplashScreen Include="Resources\Splash\splash.png" Color="#0b6b3a" BaseSize="160,160" />
