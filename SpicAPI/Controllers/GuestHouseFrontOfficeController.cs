@@ -1040,12 +1040,8 @@ namespace SpicAPI.Controllers
 				});
 			}
 
-			// This call finalised the approval and the cancellation is committed (an AlreadyFinalized call returned
-			// above). Alert the SDWA Admin once; the notifier re-checks the booking is really Cancelled (a guest
-			// checked in meanwhile is not) and can never fail or undo the cancellation.
-			if (_whatsAppNotifier != null)
-				await _whatsAppNotifier.NotifyBookingCancelledAsync(booking.Id);
-
+			// Admin approval of a (legacy) cancellation request deliberately sends NO WhatsApp message: the
+			// cancellation notification goes only to a customer who cancels through My Bookings.
 			var refundAmount = current.RefundAmount ?? 0m;
 			return Ok(new
 			{

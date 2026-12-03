@@ -1833,8 +1833,9 @@ namespace SpicAPI.Controllers
 				});
 			}
 
-			// The cancellation is committed. Alert the SDWA Admin (Tirupathi / T-Nagar template) - once per booking,
-			// and never able to fail or undo the cancellation (the notifier swallows and logs every error).
+			// The customer's cancellation (My Bookings -> Cancel Booking) is committed. Send the Tirupathi / T-Nagar
+			// cancellation message to the booking's guest phone - once per booking, and never able to fail or undo
+			// the cancellation (the notifier swallows and logs every error).
 			if (_whatsAppNotifier != null)
 				await _whatsAppNotifier.NotifyBookingCancelledAsync(booking.Id);
 

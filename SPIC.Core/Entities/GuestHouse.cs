@@ -567,7 +567,7 @@ public class GuestHouseRoomAllocation
 public enum GuestHouseWhatsAppNotificationType
 {
 	BookingConfirmation = 0,   // Guest: "room_booking_confirmation", once per booking
-	CancellationAdminAlert = 1, // SDWA Admin: "room_cancellation_tirupathi" / "room_cancellation_tnagar", once per booking
+	CancellationNotice = 1,     // Guest: "room_cancellation_tirupathi" / "room_cancellation_tnagar", once per booking (stored value unchanged)
 	CheckOutThankYou = 2        // Guest: "checkout_room" after Front Office Check-Out, once per booking
 }
 

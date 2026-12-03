@@ -11,8 +11,8 @@ using SPIC.WhatsApp.Models;
 namespace SpicAPI.Services;
 
 /// <summary>
-/// Guest House WhatsApp notifications (booking confirmation to the guest, cancellation alert to the
-/// SDWA Admin) over the shared SPIC.WhatsApp library and the already registered Meta templates.
+/// Guest House WhatsApp notifications (booking confirmation, cancellation and check-out, all to the
+/// guest's own phone) over the shared SPIC.WhatsApp library and the already registered Meta templates.
 ///
 /// Rules every method follows:
 ///  - call it only AFTER the booking / cancellation transaction has committed (it re-reads the committed
@@ -27,7 +27,7 @@ public interface IGuestHouseWhatsAppNotifier
 	/// <summary>Sends room_booking_confirmation for a booking that has just become Confirmed.</summary>
 	Task NotifyBookingConfirmedAsync(int bookingId);
 
-	/// <summary>Sends the Admin cancellation alert (Tirupathi / T-Nagar template) for a booking that was just Cancelled.</summary>
+	/// <summary>Sends the cancellation message (Tirupathi / T-Nagar template) to the guest phone of a booking the customer just cancelled.</summary>
 	Task NotifyBookingCancelledAsync(int bookingId);
 
 	/// <summary>Sends checkout_room (thank-you) to the guest for a booking whose Front Office Check-Out has just been committed.</summary>
@@ -105,7 +105,7 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 			// rejected or failed request).
 			if (b.BookingStatus != GuestHouseBookingStatus.Cancelled || b.CancellationApproval != GuestHouseCancellationApprovalStatus.Approved)
 			{
-				_logger.LogInformation("Guest House WhatsApp cancellation alert skipped for booking {BookingId}: not a successfully cancelled booking.", bookingId);
+				_logger.LogInformation("Guest House WhatsApp cancellation message skipped for booking {BookingId}: not a successfully cancelled booking.", bookingId);
 				return;
 			}
 
@@ -118,13 +118,15 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 
 			var template = kind == GuestHouseKind.Tirupathi ? options.CancellationTirupathi : options.CancellationTNagar;
 			if (!IsConfigured(template, kind == GuestHouseKind.Tirupathi ? "CancellationTirupathi" : "CancellationTNagar", bookingId)) return;
-			if (string.IsNullOrWhiteSpace(options.AdminWhatsAppNumber))
+			// The recipient is the cancelling customer's registered guest phone (GuestHouseBookingGuest.PhoneNumber),
+			// never an admin number. Without one there is nobody to message: skip, the cancellation is unaffected.
+			if (string.IsNullOrWhiteSpace(b.GuestPhone))
 			{
-				_logger.LogWarning("Guest House WhatsApp cancellation alert skipped for booking {BookingId}: GuestHouseWhatsApp:AdminWhatsAppNumber is not configured.", bookingId);
+				_logger.LogWarning("Guest House WhatsApp cancellation message skipped for booking {BookingId}: the booking has no guest phone number.", bookingId);
 				return;
 			}
 
-			await SendOnceAsync(bookingId, GuestHouseWhatsAppNotificationType.CancellationAdminAlert, template, options.AdminWhatsAppNumber,
+			await SendOnceAsync(bookingId, GuestHouseWhatsAppNotificationType.CancellationNotice, template, b.GuestPhone,
 				new List<string> { CleanParameter(b.BookingReference, bookingId.ToString(CultureInfo.InvariantCulture)) }); // {{1}} booking id
 		}
 		catch (Exception ex)

@@ -13,16 +13,13 @@ public sealed class GuestHouseWhatsAppOptions
 	/// <summary>Master switch. False = no Guest House WhatsApp message is ever claimed or sent.</summary>
 	public bool Enabled { get; set; } = true;
 
-	/// <summary>SDWA Admin WhatsApp mobile number that receives the cancellation alerts. Empty = alerts are skipped.</summary>
-	public string AdminWhatsAppNumber { get; set; } = "";
-
 	/// <summary>Guest booking confirmation. Body (exactly two variables): {{1}} guest name, {{2}} check-in date dd-MM-yyyy.</summary>
 	public GuestHouseWhatsAppTemplate BookingConfirmation { get; set; } = new() { TemplateName = "room_booking_confirmation" };
 
-	/// <summary>Admin alert for a cancelled Tirupathi booking. Body: {{1}} booking id.</summary>
+	/// <summary>Cancellation message to the guest for a cancelled Tirupathi booking. Body: {{1}} booking reference.</summary>
 	public GuestHouseWhatsAppTemplate CancellationTirupathi { get; set; } = new() { TemplateName = "room_cancellation_tirupathi" };
 
-	/// <summary>Admin alert for a cancelled T-Nagar booking. Body: {{1}} booking id.</summary>
+	/// <summary>Cancellation message to the guest for a cancelled T-Nagar booking. Body: {{1}} booking reference.</summary>
 	public GuestHouseWhatsAppTemplate CancellationTNagar { get; set; } = new() { TemplateName = "room_cancellation_tnagar" };
 
 	/// <summary>Guest thank-you after Check-Out. Body: {{1}} guest name.</summary>

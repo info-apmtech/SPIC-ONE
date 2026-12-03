@@ -21,7 +21,7 @@ namespace SPIC.RegressionHarness;
 
 /// <summary>
 /// SDWA Guest House WhatsApp notifications: booking confirmation to the guest and cancellation alerts to
-/// the SDWA Admin (Tirupathi / T-Nagar), through the real controllers, the real notifier and (for the
+/// the guest (Tirupathi / T-Nagar cancellation, to the guest phone only), through the real controllers, the real notifier and (for the
 /// delivery-failure cases) the real SPIC.WhatsApp WhatsAppService - against an EF Core InMemory database,
 /// with a fake Meta transport. Nothing is ever sent to WhatsApp.
 ///
@@ -34,7 +34,9 @@ internal static class GuestHouseWhatsAppNotificationTests
 {
 	private static readonly DateTime CheckIn = new(2027, 5, 12);
 	private static readonly DateTime CheckOut = new(2027, 5, 14);
-	private const string AdminNumber = "9000000001";
+	// The only phone a booking in these tests carries; every message must go here and nowhere else.
+	private const string GuestPhone = "98765 43210";
+	private const string AdminLookalike = "9000000001"; // a number that must never receive anything
 
 	public static void Run()
 	{
@@ -43,12 +45,13 @@ internal static class GuestHouseWhatsAppNotificationTests
 		Step("1. Pay After Stay booking -> booking confirmation after the commit", PayAfterStayBooking);
 		Step("2. Razorpay: nothing while PendingPayment, one message after verified payment", RazorpayVerified);
 		Step("3. no message from failed / already-processed / cancelled-reconciliation / duplicate / invalid paths", NoSendPaths);
-		Step("4. Tirupathi cancellation -> room_cancellation_tirupathi to the Admin", TirupathiCancellation);
-		Step("5. T-Nagar cancellation -> room_cancellation_tnagar to the Admin", TNagarCancellation);
+		Step("4. Tirupathi cancellation (My Bookings) -> room_cancellation_tirupathi to the guest phone", TirupathiCancellation);
+		Step("5. T-Nagar cancellation (My Bookings) -> room_cancellation_tnagar to the guest phone", TNagarCancellation);
 		Step("6. duplicates: repeated calls send once", DuplicatesSendOnce);
 		Step("7. WhatsApp failures never undo the booking / cancellation", FailuresAreHarmless);
 		Step("8. invalid recipient and unconfigured WhatsApp (real WhatsAppService)", RealServiceFailures);
-		Step("9. missing template / Admin configuration is skipped, not guessed", MissingConfiguration);
+		Step("9. missing template / guest phone configuration is skipped, not guessed", MissingConfiguration);
+		Step("9b. admin approval of a cancellation request sends no WhatsApp", AdminApprovalSendsNothing);
 		Step("10. notifier refuses states that are not a real confirmation / cancellation", RefusesWrongStates);
 		Step("11. wiring (source checks)", Wiring);
 		Step("12. Check-Out -> checkout_room to the guest, once, failure-safe", CheckOutNotification);
@@ -111,7 +114,6 @@ internal static class GuestHouseWhatsAppNotificationTests
 	private static GuestHouseWhatsAppOptions FullOptions() => new()
 	{
 		Enabled = true,
-		AdminWhatsAppNumber = AdminNumber,
 		BookingConfirmation = new GuestHouseWhatsAppTemplate { TemplateName = "room_booking_confirmation", LanguageCode = "en" },
 		CancellationTirupathi = new GuestHouseWhatsAppTemplate { TemplateName = "room_cancellation_tirupathi", LanguageCode = "en" },
 		CancellationTNagar = new GuestHouseWhatsAppTemplate { TemplateName = "room_cancellation_tnagar", LanguageCode = "en" },
@@ -137,8 +139,8 @@ internal static class GuestHouseWhatsAppNotificationTests
 
 		private void Seed()
 		{
-			Db.GuestHouses.Add(new GuestHouse { Id = 1, Name = "Tirupathi Guest House", IsActive = true });
-			Db.GuestHouses.Add(new GuestHouse { Id = 2, Name = "T-Nagar Guest House", IsActive = true });
+			Db.GuestHouses.Add(new GuestHouse { Id = 1, Name = "Tirupathi", IsActive = true });
+			Db.GuestHouses.Add(new GuestHouse { Id = 2, Name = "T nagar", IsActive = true });
 			Db.GuestHouses.Add(new GuestHouse { Id = 3, Name = "Madurai Guest House", IsActive = true });
 			Db.GuestHouseRooms.Add(new GuestHouseRoom { Id = 1, GuestHouseId = 1, RoomType = "AC Deluxe", RoomNumber = "101", PricePerNight = 1000m, Capacity = 2, NumberOfAdults = 2, AvailableQuantity = 3, IsActive = true });
 			Db.GuestHouseRooms.Add(new GuestHouseRoom { Id = 2, GuestHouseId = 2, RoomType = "AC Deluxe", RoomNumber = "201", PricePerNight = 1000m, Capacity = 2, NumberOfAdults = 2, AvailableQuantity = 3, IsActive = true });
@@ -332,7 +334,7 @@ internal static class GuestHouseWhatsAppNotificationTests
 	{
 		using var fx = new Fx();
 		var c = fx.Booking();
-		var b = await fx.SeedBookingAsync(houseId, GuestHouseBookingStatus.Confirmed, reference, method: GuestHousePaymentMethod.PayAfterStay);
+		var b = await fx.SeedBookingAsync(houseId, GuestHouseBookingStatus.Confirmed, reference, phone: GuestPhone, method: GuestHousePaymentMethod.PayAfterStay);
 
 		string? statusSeenAtSend = null;
 		fx.Meta.OnSend = async () => statusSeenAtSend = (await fx.Db.GuestHouseBookings.AsNoTracking().SingleAsync(x => x.Id == b.Id)).BookingStatus.ToString();
@@ -342,12 +344,13 @@ internal static class GuestHouseWhatsAppNotificationTests
 		Check.Equal("one message", 1, fx.Meta.Sent.Count);
 		var m = fx.Meta.Sent[0];
 		Check.Equal($"template is {expectedTemplate}", expectedTemplate, m.TemplateName);
-		Check.Equal("recipient is the configured SDWA Admin number", AdminNumber, m.To);
+		Check.Equal("recipient is the booking's guest phone", GuestPhone, m.To);
+		Check.That("the admin-style number is never used", fx.Meta.Sent.All(s => s.To != AdminLookalike));
 		Check.That("single parameter is the booking id", m.BodyParameters.SequenceEqual(new[] { reference }), string.Join("|", m.BodyParameters));
 		Check.Equal("sent only after the cancellation was committed", "Cancelled", statusSeenAtSend ?? "(not sent)");
 
 		var row = (await fx.Rows()).Single();
-		Check.Equal("row type", GuestHouseWhatsAppNotificationType.CancellationAdminAlert, row.NotificationType);
+		Check.Equal("row type", GuestHouseWhatsAppNotificationType.CancellationNotice, row.NotificationType);
 		Check.Equal("row Sent with message id", GuestHouseWhatsAppNotificationStatus.Sent, row.Status);
 
 		// Same cancellation requested again: idempotent, no second alert.
@@ -480,13 +483,14 @@ internal static class GuestHouseWhatsAppNotificationTests
 		Check.Equal("no language code: nothing sent", 0, fx.Meta.Sent.Count);
 		Check.Equal("no language code: no claim row (a later fix can still send)", 0, (await fx.Rows()).Count);
 
-		var noAdmin = FullOptions();
-		noAdmin.AdminWhatsAppNumber = "";
-		using var fx2 = new Fx(noAdmin);
-		var b2 = await fx2.SeedBookingAsync(1, GuestHouseBookingStatus.Confirmed, "BK-NOADMIN", method: GuestHousePaymentMethod.PayAfterStay);
+		// No guest phone on the booking: nobody to message - skipped, the cancellation itself is unaffected.
+		using var fx2 = new Fx();
+		var b2 = await fx2.SeedBookingAsync(1, GuestHouseBookingStatus.Confirmed, "BK-NOPHONE", phone: "", method: GuestHousePaymentMethod.PayAfterStay);
 		var cancel = await fx2.Booking().RequestCancellation(b2.Id, new CreateCancellationRequest { Reason = "x" });
-		Check.Equal("no Admin number: cancellation still succeeds", 200, Status(cancel));
-		Check.Equal("no Admin number: nothing sent (no invented number)", 0, fx2.Meta.Sent.Count);
+		Check.Equal("no guest phone: cancellation still succeeds", 200, Status(cancel));
+		Check.Equal("no guest phone: booking is Cancelled", GuestHouseBookingStatus.Cancelled, (await fx2.Db.GuestHouseBookings.AsNoTracking().SingleAsync(x => x.Id == b2.Id)).BookingStatus);
+		Check.Equal("no guest phone: nothing sent", 0, fx2.Meta.Sent.Count);
+		Check.Equal("no guest phone: no notification row", 0, (await fx2.Rows()).Count);
 
 		var noTn = FullOptions();
 		noTn.CancellationTNagar.LanguageCode = "";
@@ -505,7 +509,29 @@ internal static class GuestHouseWhatsAppNotificationTests
 		using var fx5 = new Fx();
 		var other = await fx5.SeedBookingAsync(3, GuestHouseBookingStatus.Confirmed, "BK-OTHER", method: GuestHousePaymentMethod.PayAfterStay);
 		await fx5.Booking().RequestCancellation(other.Id, new CreateCancellationRequest { Reason = "x" });
-		Check.Equal("a guest house that is neither Tirupathi nor T-Nagar sends no Admin alert", 0, fx5.Meta.Sent.Count);
+		Check.Equal("a guest house that is neither Tirupathi nor T-Nagar sends no cancellation message", 0, fx5.Meta.Sent.Count);
+	}
+
+	// ---- 9b ---------------------------------------------------------------------------------------
+
+	private static async Task AdminApprovalSendsNothing()
+	{
+		using var fx = new Fx();
+		var b = await fx.SeedBookingAsync(1, GuestHouseBookingStatus.Confirmed, "BK-LEGACY", phone: GuestPhone, method: GuestHousePaymentMethod.PayAfterStay);
+		var request = new GuestHouseBookingCancellation { GuestHouseBookingId = b.Id, ApprovalStatus = GuestHouseCancellationApprovalStatus.PendingApproval, CancellationReference = "C-LEGACY", CancelledAt = DateTime.Now };
+		fx.Db.Set<GuestHouseBookingCancellation>().Add(request);
+		await fx.Db.SaveChangesAsync();
+
+		// InMemory cannot run the conditional UPDATE the approval uses, so the call may answer 500 here; either way
+		// the approval path must not have sent anything.
+		try { await fx.FrontOffice().ApproveCancellation(request.Id); } catch { }
+		Check.Equal("admin approval sends no WhatsApp message", 0, fx.Meta.Sent.Count);
+		Check.Equal("admin approval leaves no notification row", 0, (await fx.Rows()).Count);
+
+		var front = File.ReadAllText(Path.Combine(FindRepoRoot(), "SpicAPI/Controllers/GuestHouseFrontOfficeController.cs"));
+		var start = front.IndexOf("public async Task<IActionResult> ApproveCancellation(", StringComparison.Ordinal);
+		var end = front.IndexOf("public async Task<IActionResult> RejectCancellation(", start, StringComparison.Ordinal);
+		Check.That("ApproveCancellation contains no notifier call", start > 0 && end > start && !front.Substring(start, end - start).Contains("Notify"));
 	}
 
 	// ---- 10 ---------------------------------------------------------------------------------------

@@ -108,7 +108,7 @@ builder.Services.AddSpicSms(builder.Configuration);
 // WhatsApp Cloud API: webhook verification / events and message sending (SPIC.WhatsApp, "WhatsApp" section).
 builder.Services.AddWhatsAppIntegration(builder.Configuration);
 // SDWA Guest House WhatsApp notifications (booking confirmation + Admin cancellation alerts) over the
-// registered Meta templates; "GuestHouseWhatsApp" section (template languages, Admin number).
+// registered Meta templates; "GuestHouseWhatsApp" section (template languages).
 builder.Services.Configure<SpicAPI.Services.GuestHouseWhatsAppOptions>(
     builder.Configuration.GetSection(SpicAPI.Services.GuestHouseWhatsAppOptions.SectionName));
 builder.Services.AddScoped<SpicAPI.Services.IGuestHouseWhatsAppNotifier, SpicAPI.Services.GuestHouseWhatsAppNotifier>();
