@@ -31,12 +31,14 @@ namespace SpicAPI.Controllers
         private readonly AppDbContext _db;
         private readonly IWebHostEnvironment _env;
         private readonly ILogger<WelfareSchemeApprovalController> _logger;
+        private readonly IWelfareWhatsAppNotifier _notifier;
 
-        public WelfareSchemeApprovalController(AppDbContext db, IWebHostEnvironment env, ILogger<WelfareSchemeApprovalController> logger)
+        public WelfareSchemeApprovalController(AppDbContext db, IWebHostEnvironment env, ILogger<WelfareSchemeApprovalController> logger, IWelfareWhatsAppNotifier notifier)
         {
             _db = db;
             _env = env;
             _logger = logger;
+            _notifier = notifier;
         }
 
         // =====================================================================
@@ -783,6 +785,12 @@ namespace SpicAPI.Controllers
             });
 
             await _db.SaveChangesAsync();
+
+            // The approval is committed. Notify the next stage's approvers (or, after the final SDWA Admin approval,
+            // the dealer). Never for a rejection / return. The notifier re-reads the committed status, never throws,
+            // and cannot undo or fail the approval.
+            if (isApproval)
+                await _notifier.NotifyApprovedAsync(application.Id, actingRole.Value);
 
             var responseMessage = isApproval
                 ? $"Application approved and moved to '{GetStatusDisplayName(application.Status)}'."
