@@ -35,6 +35,7 @@ namespace SpicAPI.Controllers
 		private readonly RazorpayOptions _razorpayOptions;
 		private readonly GuestHouseBookingOptions _bookingOptions;
 		private readonly ILogger<GuestHouseBookingController> _logger;
+		private readonly IGuestHouseWhatsAppNotifier? _whatsAppNotifier;
 
 		// One booking = one room = one bill (see CreateBooking).
 		private const int MaxRoomsPerBooking = 1;
@@ -47,13 +48,15 @@ namespace SpicAPI.Controllers
 			IRazorpayService razorpay,
 			IOptions<RazorpayOptions> razorpayOptions,
 			IOptions<GuestHouseBookingOptions> bookingOptions,
-			ILogger<GuestHouseBookingController> logger)
+			ILogger<GuestHouseBookingController> logger,
+			IGuestHouseWhatsAppNotifier? whatsAppNotifier = null)
 		{
 			_db = db;
 			_env = env;
 			_razorpay = razorpay;
 			_razorpayOptions = razorpayOptions.Value;
 			_bookingOptions = bookingOptions.Value;
+			_whatsAppNotifier = whatsAppNotifier;
 			_logger = logger;
 		}
 
@@ -813,6 +816,12 @@ namespace SpicAPI.Controllers
                 });
             }
 
+            // Pay After Stay is Confirmed immediately and is committed above: send the booking confirmation
+            // WhatsApp (once per booking; online-payment bookings are still PendingPayment here and wait for
+            // payment/verify). A WhatsApp failure can never affect the booking.
+            if (bookingStatus == GuestHouseBookingStatus.Confirmed && _whatsAppNotifier != null)
+                await _whatsAppNotifier.NotifyBookingConfirmedAsync(booking.Id);
+
             // Best-effort, additive: the booking itself is already fully committed above.
             // Linking the previously-uploaded ID Proof (if any) happens AFTER commit so a
             // problem here can never roll back or corrupt the booking that was just created.
@@ -1158,6 +1167,11 @@ namespace SpicAPI.Controllers
                 await transaction.RollbackAsync();
                 return Conflict(new { Success = false, Message = "Could not confirm this booking right now. Please try again." });
             }
+
+            // Payment verified and the Confirmed status is committed: send the booking confirmation WhatsApp
+            // (once per booking; a WhatsApp failure can never undo the confirmed booking or the payment).
+            if (_whatsAppNotifier != null)
+                await _whatsAppNotifier.NotifyBookingConfirmedAsync(booking.Id);
 
             return Ok(new
             {
@@ -1818,6 +1832,12 @@ namespace SpicAPI.Controllers
 					RefundAmount = raced.RefundAmount ?? 0m
 				});
 			}
+
+			// The customer's cancellation (My Bookings -> Cancel Booking) is committed. Send the Tirupathi / T-Nagar
+			// cancellation message to the booking's guest phone - once per booking, and never able to fail or undo
+			// the cancellation (the notifier swallows and logs every error).
+			if (_whatsAppNotifier != null)
+				await _whatsAppNotifier.NotifyBookingCancelledAsync(booking.Id);
 
 			return Ok(new
 			{

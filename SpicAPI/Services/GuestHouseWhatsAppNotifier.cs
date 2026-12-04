@@ -1,0 +1,334 @@
+﻿using System.Globalization;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Npgsql;
+using Spic.Infrastructure.Data;
+using SPIC.Core.Entities;
+using SPIC.WhatsApp.Interfaces;
+using SPIC.WhatsApp.Models;
+
+namespace SpicAPI.Services;
+
+/// <summary>
+/// Guest House WhatsApp notifications (booking confirmation, cancellation and check-out, all to the
+/// guest's own phone) over the shared SPIC.WhatsApp library and the already registered Meta templates.
+///
+/// Rules every method follows:
+///  - call it only AFTER the booking / cancellation transaction has committed (it re-reads the committed
+///    state and refuses to send unless the booking really is Confirmed / Cancelled);
+///  - once per booking and type: the unique row in GuestHouseWhatsAppNotifications is claimed first, so
+///    a concurrent or repeated call finds the claim and sends nothing;
+///  - it NEVER throws and never touches the booking, payment, allocation or refund data - a WhatsApp
+///    problem is only recorded on the notification row and logged.
+/// </summary>
+public interface IGuestHouseWhatsAppNotifier
+{
+	/// <summary>Sends room_booking_confirmation for a booking that has just become Confirmed.</summary>
+	Task NotifyBookingConfirmedAsync(int bookingId);
+
+	/// <summary>Sends the cancellation message (Tirupathi / T-Nagar template) to the guest phone of a booking the customer just cancelled.</summary>
+	Task NotifyBookingCancelledAsync(int bookingId);
+
+	/// <summary>Sends checkout_room (thank-you) to the guest for a booking whose Front Office Check-Out has just been committed.</summary>
+	Task NotifyCheckedOutAsync(int bookingId);
+}
+
+public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
+{
+	internal const string CheckInDateFormat = "dd-MM-yyyy";
+
+	private readonly AppDbContext _db;
+	private readonly IWhatsAppService _whatsApp;
+	private readonly IOptionsMonitor<GuestHouseWhatsAppOptions> _options;
+	private readonly ILogger<GuestHouseWhatsAppNotifier> _logger;
+
+	public GuestHouseWhatsAppNotifier(
+		AppDbContext db,
+		IWhatsAppService whatsApp,
+		IOptionsMonitor<GuestHouseWhatsAppOptions> options,
+		ILogger<GuestHouseWhatsAppNotifier> logger)
+	{
+		_db = db;
+		_whatsApp = whatsApp;
+		_options = options;
+		_logger = logger;
+	}
+
+	public async Task NotifyBookingConfirmedAsync(int bookingId)
+	{
+		try
+		{
+			var options = _options.CurrentValue;
+			if (!options.Enabled) return;
+
+			var b = await LoadAsync(bookingId);
+			if (b == null) return;
+			// Confirmation must have really happened (PendingPayment / Cancelled never notify).
+			if (b.BookingStatus != GuestHouseBookingStatus.Confirmed)
+			{
+				_logger.LogInformation("Guest House WhatsApp confirmation skipped for booking {BookingId}: status is {Status}.", bookingId, b.BookingStatus);
+				return;
+			}
+			if (b.CheckInDate == null)
+			{
+				_logger.LogWarning("Guest House WhatsApp confirmation skipped for booking {BookingId}: no check-in date.", bookingId);
+				return;
+			}
+
+			var template = options.BookingConfirmation;
+			if (!IsConfigured(template, "BookingConfirmation", bookingId)) return;
+
+			await SendOnceAsync(bookingId, GuestHouseWhatsAppNotificationType.BookingConfirmation, template, b.GuestPhone,
+				new List<string>
+				{
+					CleanParameter(b.GuestName, "Guest"),                                          // {{1}} guest name (exactly two variables: no room number)
+					b.CheckInDate.Value.ToString(CheckInDateFormat, CultureInfo.InvariantCulture)  // {{2}} check-in date
+				});
+		}
+		catch (Exception ex)
+		{
+			_logger.LogError(ex, "Guest House WhatsApp booking confirmation for booking {BookingId} failed unexpectedly; the booking is unaffected.", bookingId);
+		}
+	}
+
+	public async Task NotifyBookingCancelledAsync(int bookingId)
+	{
+		try
+		{
+			var options = _options.CurrentValue;
+			if (!options.Enabled) return;
+
+			var b = await LoadAsync(bookingId);
+			if (b == null) return;
+			// Only a booking that is really Cancelled with an approved cancellation record (never a pending,
+			// rejected or failed request).
+			if (b.BookingStatus != GuestHouseBookingStatus.Cancelled || b.CancellationApproval != GuestHouseCancellationApprovalStatus.Approved)
+			{
+				_logger.LogInformation("Guest House WhatsApp cancellation message skipped for booking {BookingId}: not a successfully cancelled booking.", bookingId);
+				return;
+			}
+
+			var kind = ClassifyGuestHouse(b.GuestHouseName);
+			if (kind == null)
+			{
+				_logger.LogWarning("Guest House WhatsApp cancellation alert skipped for booking {BookingId}: guest house {GuestHouse} is neither Tirupathi nor T-Nagar.", bookingId, b.GuestHouseName);
+				return;
+			}
+
+			var template = kind == GuestHouseKind.Tirupathi ? options.CancellationTirupathi : options.CancellationTNagar;
+			if (!IsConfigured(template, kind == GuestHouseKind.Tirupathi ? "CancellationTirupathi" : "CancellationTNagar", bookingId)) return;
+			// The recipient is the cancelling customer's registered guest phone (GuestHouseBookingGuest.PhoneNumber),
+			// never an admin number. Without one there is nobody to message: skip, the cancellation is unaffected.
+			if (string.IsNullOrWhiteSpace(b.GuestPhone))
+			{
+				_logger.LogWarning("Guest House WhatsApp cancellation message skipped for booking {BookingId}: the booking has no guest phone number.", bookingId);
+				return;
+			}
+
+			await SendOnceAsync(bookingId, GuestHouseWhatsAppNotificationType.CancellationNotice, template, b.GuestPhone,
+				new List<string> { CleanParameter(b.BookingReference, bookingId.ToString(CultureInfo.InvariantCulture)) }); // {{1}} booking id
+		}
+		catch (Exception ex)
+		{
+			_logger.LogError(ex, "Guest House WhatsApp cancellation alert for booking {BookingId} failed unexpectedly; the cancellation is unaffected.", bookingId);
+		}
+	}
+
+	public async Task NotifyCheckedOutAsync(int bookingId)
+	{
+		try
+		{
+			var options = _options.CurrentValue;
+			if (!options.Enabled) return;
+
+			var b = await LoadAsync(bookingId);
+			if (b == null) return;
+			// Check-Out must really be committed: only a Completed booking (never CheckedIn / Confirmed / Cancelled).
+			if (b.BookingStatus != GuestHouseBookingStatus.Completed)
+			{
+				_logger.LogInformation("Guest House WhatsApp checkout message skipped for booking {BookingId}: status is {Status}.", bookingId, b.BookingStatus);
+				return;
+			}
+
+			var template = options.CheckOutRoom;
+			if (!IsConfigured(template, "CheckOutRoom", bookingId)) return;
+
+			// Recipient is the guest's own PhoneNumber (GuestHouseBookingGuest), never the booker / admin.
+			await SendOnceAsync(bookingId, GuestHouseWhatsAppNotificationType.CheckOutThankYou, template, b.GuestPhone,
+				new List<string> { CleanParameter(b.GuestName, "Guest") }); // {{1}} guest name
+		}
+		catch (Exception ex)
+		{
+			_logger.LogError(ex, "Guest House WhatsApp checkout message for booking {BookingId} failed unexpectedly; the check-out is unaffected.", bookingId);
+		}
+	}
+
+	// ---- claim, send, record ---------------------------------------------------------------------
+
+	private async Task SendOnceAsync(int bookingId, GuestHouseWhatsAppNotificationType type, GuestHouseWhatsAppTemplate template, string? recipient, List<string> parameters)
+	{
+		var row = await ClaimAsync(bookingId, type, template.TemplateName, recipient);
+		if (row == null) return; // already sent / being sent by someone else
+
+		WhatsAppMessageResponse result;
+		try
+		{
+			// CancellationToken.None on purpose: a client disconnect must not abandon a claimed send half-way.
+			result = await _whatsApp.SendTemplateAsync(new WhatsAppTemplateMessageRequest
+			{
+				To = recipient ?? "",
+				TemplateName = template.TemplateName,
+				LanguageCode = template.LanguageCode,
+				BodyParameters = parameters
+			}, CancellationToken.None);
+		}
+		catch (Exception ex)
+		{
+			_logger.LogError(ex, "Guest House WhatsApp {Type} send for booking {BookingId} threw.", type, bookingId);
+			result = WhatsAppMessageResponse.Fail("The WhatsApp send failed unexpectedly.");
+		}
+
+		row.AttemptCount += 1;
+		row.UpdatedAt = DateTime.Now;
+		if (result.Success)
+		{
+			row.Status = GuestHouseWhatsAppNotificationStatus.Sent;
+			row.MessageId = result.MessageId;
+			row.SentAt = DateTime.Now;
+			row.ErrorMessage = null;
+			row.ErrorCode = null;
+		}
+		else
+		{
+			row.Status = GuestHouseWhatsAppNotificationStatus.Failed;
+			row.ErrorMessage = Truncate(result.ErrorMessage ?? "WhatsApp send failed.", 1000);
+			row.ErrorCode = result.ErrorCode;
+			_logger.LogWarning("Guest House WhatsApp {Type} for booking {BookingId} was not sent: {Error}", type, bookingId, row.ErrorMessage);
+		}
+
+		try
+		{
+			await _db.SaveChangesAsync();
+		}
+		catch (Exception ex)
+		{
+			// The message may already be with Meta; the row stays Sending (never auto-resent) rather than risking a duplicate.
+			_logger.LogError(ex, "Could not record the outcome of Guest House WhatsApp {Type} for booking {BookingId}.", type, bookingId);
+		}
+		finally
+		{
+			_db.Entry(row).State = EntityState.Detached;
+		}
+	}
+
+	/// <summary>
+	/// Claims the right to send. Returns the (tracked, Sending) row for the single winner, or null for everyone
+	/// else. The unique (booking, type) index makes the INSERT the atomic claim; a Failed row is re-claimed with
+	/// a single conditional UPDATE so two retries cannot both win.
+	/// </summary>
+	private async Task<GuestHouseWhatsAppNotification?> ClaimAsync(int bookingId, GuestHouseWhatsAppNotificationType type, string templateName, string? recipient)
+	{
+		var existing = await _db.GuestHouseWhatsAppNotifications.AsNoTracking()
+			.Where(n => n.GuestHouseBookingId == bookingId && n.NotificationType == type)
+			.Select(n => new { n.Id, n.Status })
+			.FirstOrDefaultAsync();
+
+		if (existing != null)
+		{
+			if (existing.Status != GuestHouseWhatsAppNotificationStatus.Failed)
+				return null; // Sent, or another request is sending it right now
+
+			var won = await _db.GuestHouseWhatsAppNotifications
+				.Where(n => n.Id == existing.Id && n.Status == GuestHouseWhatsAppNotificationStatus.Failed)
+				.ExecuteUpdateAsync(s => s
+					.SetProperty(n => n.Status, GuestHouseWhatsAppNotificationStatus.Sending)
+					.SetProperty(n => n.TemplateName, templateName)
+					.SetProperty(n => n.Recipient, Truncate(recipient, 40))
+					.SetProperty(n => n.UpdatedAt, DateTime.Now));
+			return won == 1 ? await _db.GuestHouseWhatsAppNotifications.FirstAsync(n => n.Id == existing.Id) : null;
+		}
+
+		var row = new GuestHouseWhatsAppNotification
+		{
+			GuestHouseBookingId = bookingId,
+			NotificationType = type,
+			TemplateName = templateName,
+			Recipient = Truncate(recipient, 40),
+			Status = GuestHouseWhatsAppNotificationStatus.Sending,
+			CreatedAt = DateTime.Now,
+			UpdatedAt = DateTime.Now
+		};
+		_db.GuestHouseWhatsAppNotifications.Add(row);
+		try
+		{
+			await _db.SaveChangesAsync();
+			return row;
+		}
+		catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+		{
+			// A concurrent request claimed it between our check and insert.
+			_db.Entry(row).State = EntityState.Detached;
+			return null;
+		}
+		catch
+		{
+			_db.Entry(row).State = EntityState.Detached;
+			throw;
+		}
+	}
+
+	// ---- helpers ---------------------------------------------------------------------------------
+
+	private sealed record CommittedBooking(
+		GuestHouseBookingStatus BookingStatus, string? BookingReference, DateTime? CheckInDate, string? GuestName, string? GuestPhone,
+		string GuestHouseName, GuestHouseCancellationApprovalStatus? CancellationApproval);
+
+	// Re-read the committed state (no tracking, so nothing the controller has in memory can mislead it).
+	private async Task<CommittedBooking?> LoadAsync(int bookingId)
+	{
+		var b = await _db.GuestHouseBookings.AsNoTracking()
+			.Where(x => x.Id == bookingId)
+			.Select(x => new CommittedBooking(
+				x.BookingStatus,
+				x.BookingReference,
+				x.CheckInDate,
+				x.Guests.OrderBy(g => g.Id).Select(g => g.GuestName).FirstOrDefault(),
+				x.Guests.OrderBy(g => g.Id).Select(g => g.PhoneNumber).FirstOrDefault(),
+				x.GuestHouse != null ? x.GuestHouse.Name : "",
+				x.Cancellation != null ? x.Cancellation.ApprovalStatus : (GuestHouseCancellationApprovalStatus?)null))
+			.FirstOrDefaultAsync();
+		if (b == null)
+			_logger.LogWarning("Guest House WhatsApp notification skipped: booking {BookingId} not found.", bookingId);
+		return b;
+	}
+
+	private bool IsConfigured(GuestHouseWhatsAppTemplate template, string key, int bookingId)
+	{
+		if (!string.IsNullOrWhiteSpace(template.TemplateName) && !string.IsNullOrWhiteSpace(template.LanguageCode))
+			return true;
+		_logger.LogWarning("Guest House WhatsApp notification skipped for booking {BookingId}: GuestHouseWhatsApp:{Key} needs both TemplateName and the exact registered LanguageCode.", bookingId, key);
+		return false;
+	}
+
+	internal enum GuestHouseKind { Tirupathi, TNagar }
+
+	/// <summary>Guest house names are master data ("Tirupathi Guest House", "T-Nagar Guest House"); matched ignoring case and punctuation.</summary>
+	internal static GuestHouseKind? ClassifyGuestHouse(string? name)
+	{
+		var n = Regex.Replace((name ?? "").ToLowerInvariant(), "[^a-z0-9]", "");
+		if (n.Contains("tirupathi") || n.Contains("tirupati")) return GuestHouseKind.Tirupathi;
+		if (n.Contains("tnagar")) return GuestHouseKind.TNagar;
+		return null;
+	}
+
+	/// <summary>Meta rejects empty parameters and parameters with line breaks / tabs / runs of spaces.</summary>
+	internal static string CleanParameter(string? value, string fallback)
+	{
+		var cleaned = Regex.Replace(value ?? "", @"\s+", " ").Trim();
+		return cleaned.Length == 0 ? fallback : Truncate(cleaned, 100)!;
+	}
+
+	private static string? Truncate(string? value, int max) =>
+		value == null || value.Length <= max ? value : value.Substring(0, max);
+}

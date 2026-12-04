@@ -51,15 +51,18 @@ namespace SpicAPI.Controllers
 		private readonly AppDbContext _db;
 		private readonly GuestHouseBookingOptions _bookingOptions;
 		private readonly ILogger<GuestHouseFrontOfficeController> _logger;
+		private readonly IGuestHouseWhatsAppNotifier? _whatsAppNotifier;
 		private const decimal ExtraBedRatePerNight = 250m;
 		private const string ExtraBedBillLineDescription = "Additional Beds / Extra Cot";
 
 		public GuestHouseFrontOfficeController(
 			AppDbContext db,
 			IOptions<GuestHouseBookingOptions> bookingOptions,
-			ILogger<GuestHouseFrontOfficeController> logger)
+			ILogger<GuestHouseFrontOfficeController> logger,
+			IGuestHouseWhatsAppNotifier? whatsAppNotifier = null)
 		{
 			_db = db;
+			_whatsAppNotifier = whatsAppNotifier;
 			_bookingOptions = bookingOptions.Value;
 			_logger = logger;
 		}
@@ -833,6 +836,11 @@ namespace SpicAPI.Controllers
 				return Conflict(new { Success = false, Message = "This check-out was just processed. Please refresh." });
 			}
 
+			// Check-Out is committed (Completed). Thank the guest on WhatsApp once; a repeated request never reaches
+			// here (the CheckedIn guard above rejects it) and a WhatsApp problem can never undo the check-out.
+			if (_whatsAppNotifier != null)
+				await _whatsAppNotifier.NotifyCheckedOutAsync(booking.Id);
+
 			return Ok(new
 			{
 				Success = true,
@@ -1032,6 +1040,8 @@ namespace SpicAPI.Controllers
 				});
 			}
 
+			// Admin approval of a (legacy) cancellation request deliberately sends NO WhatsApp message: the
+			// cancellation notification goes only to a customer who cancels through My Bookings.
 			var refundAmount = current.RefundAmount ?? 0m;
 			return Ok(new
 			{

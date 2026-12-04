@@ -85,28 +85,63 @@
         outline-offset: 2px;
     }
 
-/* Phone: the two actions stack under "Farmer?", each a full 44 px tap target. */
+/* Only shown below 767.98px (see media query): a shorter label for "Sign in with mobile code" so the
+   bar stays one row on phone widths instead of wrapping/stacking (web keeps the full label). */
+.farmer-login-entry__label-short {
+    display: none;
+}
+
+/* Phone: same single-row layout as web, just tightened so "Farmer? / mobile code / Create account"
+   fits one line at normal phone widths (owner, 2026-12-03: was stacking into 2-3 rows and looking
+   unlike web; the row is kept, not replaced, and nothing here changes click targets/behaviour). */
 @media (max-width: 767.98px) {
     .farmer-login-entry {
-        flex-wrap: wrap;
-        padding: 9px 10px 9px 9px;
+        flex-wrap: nowrap;
+        gap: 6px;
+        padding: 6px 8px 6px 7px;
     }
 
     .farmer-login-entry__icon {
-        width: 38px;
-        height: 38px;
-        font-size: 1.15rem;
+        width: 28px;
+        height: 28px;
+        font-size: .95rem;
+    }
+
+    .farmer-login-entry__ask {
+        font-size: .8rem;
     }
 
     .farmer-login-entry__actions {
-        flex: 1 1 100%;
-        flex-direction: column;
-        align-items: stretch;
+        flex-wrap: nowrap;
+        gap: 4px;
+    }
+
+    .farmer-login-entry__label-full {
+        display: none;
+    }
+
+    .farmer-login-entry__label-short {
+        display: inline;
     }
 
     .farmer-login-entry__link {
         justify-content: center;
-        min-height: 44px;
+        min-height: 38px;
+        padding: 4px 8px;
+        font-size: .78rem;
+        white-space: nowrap;
+    }
+}
+
+/* Very narrow phones: drop the "Farmer?" label (icon stays) to keep the row from crowding. */
+@media (max-width: 360px) {
+    .farmer-login-entry__ask {
+        display: none;
+    }
+
+    .farmer-login-entry__link {
+        font-size: .74rem;
+        padding: 4px 6px;
     }
 }
 
