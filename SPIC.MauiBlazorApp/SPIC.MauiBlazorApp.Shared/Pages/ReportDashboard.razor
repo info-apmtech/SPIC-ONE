@@ -663,7 +663,7 @@
     private int PendingAtMo => Math.Max(0, TotalApplications - _approval.Stats.ValidatedByMO - RejectedApplications - ApprovedApplications);
     private int PendingAtRm => _pipeline.Count(a => a.Status == (int)WelfareApplicationStatus.RMReview);
     private int PendingAtSm => _pipeline.Count(a => a.Status == (int)WelfareApplicationStatus.SMReview);
-    private int PendingAtSdwa => _pipeline.Count(a => a.Status == (int)WelfareApplicationStatus.AVPReview);
+    private int PendingAtSdwa => _pipeline.Count(a => a.Status == (int)WelfareApplicationStatus.DGMMDCSReview);
 
     // ---- Dealer KPIs (real data from api/DealerRegistration/all) ----
     private int TotalDealers => _dealers.Count;

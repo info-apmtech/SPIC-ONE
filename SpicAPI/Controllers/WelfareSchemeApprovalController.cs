@@ -73,7 +73,7 @@ namespace SpicAPI.Controllers
             {
                 [AppRole.MO]  = WelfareApplicationStatus.RMReview,
                 [AppRole.RM]  = WelfareApplicationStatus.SMReview,
-                [AppRole.SMM] = WelfareApplicationStatus.AVPReview,
+                [AppRole.SMM] = WelfareApplicationStatus.DGMMDCSReview,
                 [AppRole.AVP] = WelfareApplicationStatus.SDWAAdminReview, // SDWA approves -> Pending SDWA Admin
                 [AppRole.RMD] = WelfareApplicationStatus.Approved         // SDWA Admin approves -> Approved (final)
             };
@@ -84,7 +84,7 @@ namespace SpicAPI.Controllers
         private static readonly IReadOnlyDictionary<AppRole, WelfareApplicationStatus> PreviousStage =
             new Dictionary<AppRole, WelfareApplicationStatus>
             {
-                [AppRole.RMD] = WelfareApplicationStatus.AVPReview, // SDWA Admin rejects -> back to Pending SDWA
+                [AppRole.RMD] = WelfareApplicationStatus.DGMMDCSReview, // SDWA Admin rejects -> back to Pending SDWA
                 [AppRole.AVP] = WelfareApplicationStatus.SMReview,
                 [AppRole.SMM] = WelfareApplicationStatus.RMReview,
                 [AppRole.RM]  = WelfareApplicationStatus.MOReview,
@@ -100,7 +100,7 @@ namespace SpicAPI.Controllers
             { AppRole.Admin, AppRole.CorporateAdmin, AppRole.Director };
 
         private static readonly WelfareApplicationStatus[] AllPendingStages =
-            { WelfareApplicationStatus.Submitted, WelfareApplicationStatus.MOReview, WelfareApplicationStatus.RMReview, WelfareApplicationStatus.SMReview, WelfareApplicationStatus.AVPReview, WelfareApplicationStatus.SDWAAdminReview };
+            { WelfareApplicationStatus.Submitted, WelfareApplicationStatus.MOReview, WelfareApplicationStatus.RMReview, WelfareApplicationStatus.SMReview, WelfareApplicationStatus.DGMMDCSReview, WelfareApplicationStatus.SDWAAdminReview };
 
         // =====================================================================
         //  Permission-based approver resolution (SDWA / SDWA Admin - no AppRole involved)
@@ -152,7 +152,7 @@ namespace SpicAPI.Controllers
             if (role.HasValue && StageStatuses.TryGetValue(role.Value, out var roleStatuses))
                 statuses.AddRange(roleStatuses);
             if (flags.IsSdwaApprover)
-                statuses.Add(WelfareApplicationStatus.AVPReview);
+                statuses.Add(WelfareApplicationStatus.DGMMDCSReview);
             if (flags.IsSdwaAdminApprover)
                 statuses.Add(WelfareApplicationStatus.SDWAAdminReview);
             return statuses.Distinct().ToArray();
@@ -171,7 +171,7 @@ namespace SpicAPI.Controllers
         {
             if (role.HasValue && StageStatuses.TryGetValue(role.Value, out var roleStatuses) && roleStatuses.Contains(status))
                 return role.Value;
-            if (flags.IsSdwaApprover && status == WelfareApplicationStatus.AVPReview)
+            if (flags.IsSdwaApprover && status == WelfareApplicationStatus.DGMMDCSReview)
                 return AppRole.AVP;
             if (flags.IsSdwaAdminApprover && status == WelfareApplicationStatus.SDWAAdminReview)
                 return AppRole.RMD;
@@ -1047,7 +1047,7 @@ namespace SpicAPI.Controllers
             WelfareApplicationStatus.MOReview => "Pending MO",
             WelfareApplicationStatus.RMReview => "Pending RM",
             WelfareApplicationStatus.SMReview => "Pending SM",
-            WelfareApplicationStatus.AVPReview => "Pending DGM - MD&CS",
+            WelfareApplicationStatus.DGMMDCSReview => "Pending DGM - MD&CS",
             WelfareApplicationStatus.SDWAAdminReview => "Pending SDWA Admin",
             WelfareApplicationStatus.Approved => "Approved",
             WelfareApplicationStatus.Rejected => "Rejected",
@@ -1059,7 +1059,7 @@ namespace SpicAPI.Controllers
         // Stage name for the status an application was returned to by the reverse rejection flow
         private static string GetStageDisplayFromStatus(WelfareApplicationStatus status) => status switch
         {
-            WelfareApplicationStatus.AVPReview => "SDWA",
+            WelfareApplicationStatus.DGMMDCSReview => "SDWA",
             WelfareApplicationStatus.SMReview => "SM",
             WelfareApplicationStatus.RMReview => "RM",
             WelfareApplicationStatus.MOReview or WelfareApplicationStatus.Submitted => "MO",
@@ -1095,9 +1095,9 @@ namespace SpicAPI.Controllers
                 // (labelled "Approved by <stage>"); apps back pending at their own stage
                 // after a reverse rejection are excluded so they remain actionable only.
                 "approvedbyme" => ClearedByApprover(app, role, flags),
-                "validatedmo" => app.Status is WelfareApplicationStatus.RMReview or WelfareApplicationStatus.SMReview or WelfareApplicationStatus.AVPReview or WelfareApplicationStatus.SDWAAdminReview,
-                "recommendedrm" => app.Status is WelfareApplicationStatus.SMReview or WelfareApplicationStatus.AVPReview or WelfareApplicationStatus.SDWAAdminReview,
-                "recommendedsm" => app.Status is WelfareApplicationStatus.AVPReview or WelfareApplicationStatus.SDWAAdminReview,
+                "validatedmo" => app.Status is WelfareApplicationStatus.RMReview or WelfareApplicationStatus.SMReview or WelfareApplicationStatus.DGMMDCSReview or WelfareApplicationStatus.SDWAAdminReview,
+                "recommendedrm" => app.Status is WelfareApplicationStatus.SMReview or WelfareApplicationStatus.DGMMDCSReview or WelfareApplicationStatus.SDWAAdminReview,
+                "recommendedsm" => app.Status is WelfareApplicationStatus.DGMMDCSReview or WelfareApplicationStatus.SDWAAdminReview,
                 "rejected" => app.Status == WelfareApplicationStatus.Rejected,
                 "completed" => app.Status == WelfareApplicationStatus.Approved,
                 _ => false
@@ -1112,7 +1112,7 @@ namespace SpicAPI.Controllers
                 app.Approvals.Any(ap => ap.ApprovalLevel == role.Value && ap.ApprovalStatus == WelfareApprovalStatus.Approved);
 
             bool clearedAsSdwa = flags.IsSdwaApprover &&
-                app.Status != WelfareApplicationStatus.AVPReview &&
+                app.Status != WelfareApplicationStatus.DGMMDCSReview &&
                 app.Approvals.Any(ap => ap.ApprovalLevel == AppRole.AVP && ap.ApprovalStatus == WelfareApprovalStatus.Approved);
 
             bool clearedAsSdwaAdmin = flags.IsSdwaAdminApprover &&
@@ -1132,7 +1132,7 @@ namespace SpicAPI.Controllers
                 PendingMyStage = IsApprover(role, flags)
                     ? countStages(GetActorStatuses(role, flags))
                     : countStages(AllPendingStages),
-                ValidatedByMO = countStages(new[] { WelfareApplicationStatus.RMReview, WelfareApplicationStatus.SMReview, WelfareApplicationStatus.AVPReview, WelfareApplicationStatus.SDWAAdminReview }),
+                ValidatedByMO = countStages(new[] { WelfareApplicationStatus.RMReview, WelfareApplicationStatus.SMReview, WelfareApplicationStatus.DGMMDCSReview, WelfareApplicationStatus.SDWAAdminReview }),
                 Rejected = apps.Count(a => a.Status == WelfareApplicationStatus.Rejected),
                 Completed = apps.Count(a => a.Status == WelfareApplicationStatus.Approved)
             };
@@ -1164,19 +1164,19 @@ namespace SpicAPI.Controllers
             {
                 Key = "validatedmo",
                 Label = "Validated by MO",
-                Count = apps.Count(a => a.Status is WelfareApplicationStatus.RMReview or WelfareApplicationStatus.SMReview or WelfareApplicationStatus.AVPReview or WelfareApplicationStatus.SDWAAdminReview)
+                Count = apps.Count(a => a.Status is WelfareApplicationStatus.RMReview or WelfareApplicationStatus.SMReview or WelfareApplicationStatus.DGMMDCSReview or WelfareApplicationStatus.SDWAAdminReview)
             });
             tabs.Add(new WelfareApprovalTabDto
             {
                 Key = "recommendedrm",
                 Label = "Recommended by RM",
-                Count = apps.Count(a => a.Status is WelfareApplicationStatus.SMReview or WelfareApplicationStatus.AVPReview or WelfareApplicationStatus.SDWAAdminReview)
+                Count = apps.Count(a => a.Status is WelfareApplicationStatus.SMReview or WelfareApplicationStatus.DGMMDCSReview or WelfareApplicationStatus.SDWAAdminReview)
             });
             tabs.Add(new WelfareApprovalTabDto
             {
                 Key = "recommendedsm",
                 Label = "Approved by SM",
-                Count = apps.Count(a => a.Status is WelfareApplicationStatus.AVPReview or WelfareApplicationStatus.SDWAAdminReview)
+                Count = apps.Count(a => a.Status is WelfareApplicationStatus.DGMMDCSReview or WelfareApplicationStatus.SDWAAdminReview)
             });
             tabs.Add(new WelfareApprovalTabDto { Key = "rejected", Label = "Rejected", Count = apps.Count(a => a.Status == WelfareApplicationStatus.Rejected) });
             tabs.Add(new WelfareApprovalTabDto { Key = "completed", Label = "Completed", Count = apps.Count(a => a.Status == WelfareApplicationStatus.Approved) });
