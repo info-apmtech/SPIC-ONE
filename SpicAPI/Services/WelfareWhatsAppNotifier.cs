@@ -44,6 +44,12 @@ public interface IWelfareWhatsAppNotifier
 	/// (MO / RM / SMM, AppRole.AVP = the DGM-MD&amp;CS stage marker, AppRole.RMD = the SDWA Admin stage marker).
 	/// </summary>
 	Task NotifyApprovedAsync(int applicationId, AppRole actingRole);
+
+	/// <summary>
+	/// Dealer: welfare_scheme_rejected, after a rejection by any level has been committed (same acting-role markers
+	/// as <see cref="NotifyApprovedAsync"/>). Once per rejection event; a rejection after resubmission is a new one.
+	/// </summary>
+	Task NotifyRejectedAsync(int applicationId, AppRole actingRole);
 }
 
 public sealed class WelfareWhatsAppNotifier : IWelfareWhatsAppNotifier
@@ -173,6 +179,62 @@ public sealed class WelfareWhatsAppNotifier : IWelfareWhatsAppNotifier
 		catch (Exception ex)
 		{
 			_logger.LogError(ex, "Welfare WhatsApp notification after approval by {Role} for application {ApplicationId} failed unexpectedly; the approval is unaffected.", actingRole, applicationId);
+		}
+	}
+
+	public async Task NotifyRejectedAsync(int applicationId, AppRole actingRole)
+	{
+		try
+		{
+			var options = _options.CurrentValue;
+			if (!options.Enabled) return;
+
+			var app = await LoadAsync(applicationId);
+			if (app == null) return;
+
+			// The status a rejection by this level leaves behind (WelfareSchemeApprovalController.PreviousStage).
+			WelfareApplicationStatus expected;
+			switch (actingRole)
+			{
+				case AppRole.MO: expected = WelfareApplicationStatus.ReturnedToDealer; break;
+				case AppRole.RM: expected = WelfareApplicationStatus.MOReview; break;
+				case AppRole.SMM: expected = WelfareApplicationStatus.RMReview; break;
+				case AppRole.AVP: expected = WelfareApplicationStatus.SMReview; break;      // DGM-MD&CS stage marker
+				case AppRole.RMD: expected = WelfareApplicationStatus.DGMMDCSReview; break; // SDWA Admin stage marker
+				default:
+					_logger.LogInformation("Welfare WhatsApp: no rejection notification is defined for {Role} (application {ApplicationId}).", actingRole, applicationId);
+					return;
+			}
+			if (app.Status != expected)
+			{
+				_logger.LogInformation("Welfare WhatsApp rejection message skipped for application {ApplicationId}: status is {Status}, expected {Expected}.", applicationId, app.Status, expected);
+				return;
+			}
+
+			// The newest audit entry must be that very rejection (never an approval, resubmission or save).
+			var last = await _db.WelfareApplicationActionLogs.AsNoTracking()
+				.Where(l => l.WelfareApplicationId == applicationId)
+				.OrderByDescending(l => l.Id)
+				.Select(l => new { l.Action, l.ActorLevel })
+				.FirstOrDefaultAsync();
+			if (last == null || last.Action != "Rejected" || last.ActorLevel != actingRole)
+			{
+				_logger.LogInformation("Welfare WhatsApp rejection message skipped for application {ApplicationId}: the latest action is not a rejection by {Role}.", applicationId, actingRole);
+				return;
+			}
+
+			var template = options.SchemeRejected;
+			if (!IsConfigured(template, "SchemeRejected", applicationId)) return;
+
+			// Each rejection adds a "Rejected" audit row, so the cycle is unique per rejection event and stable on repeats.
+			var cycle = await CycleAsync(applicationId);
+			await SendToAsync(applicationId, GuestHouseWhatsAppNotificationType.WelfareRejected, cycle, template,
+				new[] { await DealerRecipientAsync(app.DealerId) },
+				_ => new List<string> { CleanParameter(SchemeName(app.Scheme), "Welfare Scheme") }); // {{1}} scheme display name
+		}
+		catch (Exception ex)
+		{
+			_logger.LogError(ex, "Welfare WhatsApp rejection message after rejection by {Role} for application {ApplicationId} failed unexpectedly; the rejection is unaffected.", actingRole, applicationId);
 		}
 	}
 

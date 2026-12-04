@@ -787,10 +787,12 @@ namespace SpicAPI.Controllers
             await _db.SaveChangesAsync();
 
             // The approval is committed. Notify the next stage's approvers (or, after the final SDWA Admin approval,
-            // the dealer). Never for a rejection / return. The notifier re-reads the committed status, never throws,
+            // the dealer). A rejection / return notifies the dealer only. The notifier re-reads the committed status, never throws,
             // and cannot undo or fail the approval.
             if (isApproval)
                 await _notifier.NotifyApprovedAsync(application.Id, actingRole.Value);
+            else
+                await _notifier.NotifyRejectedAsync(application.Id, actingRole.Value); // dealer only; re-reads committed state, never throws
 
             var responseMessage = isApproval
                 ? $"Application approved and moved to '{GetStatusDisplayName(application.Status)}'."

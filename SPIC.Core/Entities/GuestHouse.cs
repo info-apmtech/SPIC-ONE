@@ -576,7 +576,8 @@ public enum GuestHouseWhatsAppNotificationType
 	WelfarePendingSmm = 12,       // SM/SMM: "welfare_pending_smm" after RM approval
 	WelfarePendingDgmMdcs = 13,   // DGM-MD&CS (SDWA permission holders): "welfare_pending_hod_mdcs" after SM approval
 	WelfarePendingSdwaAdmin = 14, // SDWA Admin: "welfare_scheme_approved_sdwa_admin" after DGM-MD&CS approval
-	WelfareApproved = 15          // Dealer: "welfare_scheme_approved" after the FINAL SDWA Admin approval only
+	WelfareApproved = 15,         // Dealer: "welfare_scheme_approved" after the FINAL SDWA Admin approval only
+	WelfareRejected = 16          // Dealer: "welfare_scheme_rejected" after a rejection by MO / RM / SM / DGM-MD&CS / SDWA Admin
 }
 
 /// <summary>Delivery state of a Guest House WhatsApp notification.</summary>

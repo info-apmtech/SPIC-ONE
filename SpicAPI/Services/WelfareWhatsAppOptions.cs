@@ -30,6 +30,9 @@ public sealed class WelfareWhatsAppOptions
 
 	/// <summary>Dealer WhatsApp number after the FINAL SDWA Admin approval only. Body: {{1}} scheme display name.</summary>
 	public WelfareWhatsAppTemplate SchemeApproved { get; set; } = new() { TemplateName = "welfare_scheme_approved" };
+
+	/// <summary>Dealer WhatsApp number after a rejection by any approval level. Body: {{1}} scheme display name.</summary>
+	public WelfareWhatsAppTemplate SchemeRejected { get; set; } = new() { TemplateName = "welfare_scheme_rejected" };
 }
 
 /// <summary>A registered Meta template. The language code must match the one registered in WhatsApp Manager exactly.</summary>

@@ -42,7 +42,8 @@ internal static class WelfareWhatsAppNotificationTests
 		Step("3. recipients: scope, active users, official number only, duplicate numbers", RecipientRules);
 		Step("4. missing / invalid phone numbers are skipped safely", MissingPhones);
 		Step("5. dealer approval message only after the FINAL SDWA Admin approval", DealerApprovedOnlyAtFinal);
-		Step("6. rejection / return sends nothing; a later re-approval is a new cycle, history kept", RejectionAndNewCycle);
+		Step("6. rejection / return sends no approver message; a later re-approval is a new cycle, history kept", RejectionAndNewCycle);
+		Step("11. rejection: dealer is told on every level's rejection (welfare_scheme_rejected)", RejectionDealerNotification);
 		Step("7. resubmission starts a new cycle and notifies the dealer again (same application)", Resubmission);
 		Step("8. duplicate prevention: repeated notifier calls send once", Duplicates);
 		Step("9. WhatsApp failures never undo the submission / approval and are recorded", Failures);
@@ -101,7 +102,8 @@ internal static class WelfareWhatsAppNotificationTests
 		PendingSmm = new WelfareWhatsAppTemplate { TemplateName = "welfare_pending_smm", LanguageCode = "en" },
 		PendingHodMdcs = new WelfareWhatsAppTemplate { TemplateName = "welfare_pending_hod_mdcs", LanguageCode = "en" },
 		ApprovedSdwaAdmin = new WelfareWhatsAppTemplate { TemplateName = "welfare_scheme_approved_sdwa_admin", LanguageCode = "en" },
-		SchemeApproved = new WelfareWhatsAppTemplate { TemplateName = "welfare_scheme_approved", LanguageCode = "en" }
+		SchemeApproved = new WelfareWhatsAppTemplate { TemplateName = "welfare_scheme_approved", LanguageCode = "en" },
+		SchemeRejected = new WelfareWhatsAppTemplate { TemplateName = "welfare_scheme_rejected", LanguageCode = "en" }
 	};
 
 	private sealed class Fx : IDisposable
@@ -455,7 +457,8 @@ internal static class WelfareWhatsAppNotificationTests
 
 		var before = fx.Meta.Sent.Count;
 		Check.Equal("RM rejection OK", 200, Code(await fx.RmReject(id)));
-		Check.Equal("rejection (back to MO) sends nothing", before, fx.Meta.Sent.Count);
+		Check.Equal("rejection (back to MO) sends only the dealer rejection message", before + 1, fx.Meta.Sent.Count);
+		Check.Equal("no approver message on rejection", 1, Of(fx, "welfare_pending_rm").Count());
 		Check.Equal("application returned to MO", WelfareApplicationStatus.MOReview, await fx.StatusOf(id));
 
 		Check.Equal("MO approves again", 200, Code(await fx.MoApprove(id)));
@@ -468,7 +471,126 @@ internal static class WelfareWhatsAppNotificationTests
 		var id2 = await fx.SubmitAsync();
 		var b2 = fx.Meta.Sent.Count;
 		Check.Equal("MO rejection OK", 200, Code(await fx.MoReject(id2)));
-		Check.Equal("a return to the dealer sends nothing", b2, fx.Meta.Sent.Count);
+		Check.Equal("a return to the dealer sends only the dealer rejection message", b2 + 1, fx.Meta.Sent.Count);
+	}
+
+	// ---- 11 (rejection) ---------------------------------------------------------------------------
+
+	private static Task<ActionResult<WelfareApprovalActionResponse>> RejectAs(Fx fx, string user, AppRole role, int id, int hq = 0, int region = 0, int state = 0) =>
+		fx.Approver(user, role, hq, region, state).Reject(id, new WelfareApprovalActionRequest { Remarks = "Not eligible as per documents" });
+
+	private static async Task RejectionDealerNotification()
+	{
+		using var fx = new Fx();
+		fx.AddStandardChain();
+		var id = await fx.SubmitAsync("Wedding");
+		string? statusAtSend = null;
+		fx.Meta.OnSend = async () => statusAtSend = (await fx.StatusOf(id)).ToString();
+
+		void AssertRejected(string level, int expectedCount, string expectedStatus)
+		{
+			var sent = Of(fx, "welfare_scheme_rejected").ToList();
+			Check.Equal($"{level}: rejection message count", expectedCount, sent.Count);
+			var m = sent.Last();
+			Check.Equal($"{level}: goes to the dealer WhatsApp number only", "919800011111", m.To);
+			Check.That($"{level}: {{{{1}}}} is the scheme display name", m.BodyParameters.SequenceEqual(new[] { "Wedding Gift" }), string.Join("|", m.BodyParameters));
+			Check.Equal($"{level}: language code from configuration", "en", m.LanguageCode);
+			Check.Equal($"{level}: sent after the rejection committed", expectedStatus, statusAtSend ?? "(not sent)");
+		}
+
+		// MO -> returned to dealer
+		Check.Equal("MO rejection OK", 200, Code(await RejectAs(fx, "u-mo", AppRole.MO, id, 5, 3, 2)));
+		AssertRejected("MO", 1, "ReturnedToDealer");
+		Check.Equal("MO rejection status transition unchanged", WelfareApplicationStatus.ReturnedToDealer, await fx.StatusOf(id));
+
+		// Resubmit, MO approves, RM rejects -> back to MO
+		Check.Equal("resubmission OK", 200, Status(await fx.Dealer().ResubmitApplication(id, new WelfareApplicationSubmitDto { SchemeName = "Wedding", IsDeclarationConfirmed = true }, new List<IFormFile>(), new List<string>(), null)));
+		await fx.MoApprove(id);
+		Check.Equal("RM rejection OK", 200, Code(await RejectAs(fx, "u-rm1", AppRole.RM, id, 0, 3, 2)));
+		AssertRejected("RM", 2, "MOReview");
+
+		// MO approves, RM approves, SM rejects -> back to RM
+		await fx.MoApprove(id); await fx.RmApprove(id);
+		Check.Equal("SM rejection OK", 200, Code(await RejectAs(fx, "u-smm1", AppRole.SMM, id, 0, 0, 2)));
+		AssertRejected("SM/SMM", 3, "RMReview");
+
+		// RM approves, SM approves, DGM-MD&CS rejects -> back to SM
+		await fx.RmApprove(id); await fx.SmmApprove(id);
+		Check.Equal("DGM-MD&CS rejection OK", 200, Code(await RejectAs(fx, "u-dgm1", AppRole.CommonRole, id)));
+		AssertRejected("HOD-MD&CS", 4, "SMReview");
+
+		// SM approves, DGM approves, SDWA Admin rejects -> back to DGM-MD&CS
+		await fx.SmmApprove(id); await fx.DgmApprove(id);
+		Check.Equal("SDWA Admin rejection OK", 200, Code(await RejectAs(fx, "u-adm1", AppRole.CommonRole, id)));
+		AssertRejected("SDWA Admin", 5, "DGMMDCSReview");
+
+		var rows = (await fx.Rows()).Where(r => r.NotificationType == GuestHouseWhatsAppNotificationType.WelfareRejected).ToList();
+		Check.Equal("new type value is 16 and existing values unchanged", 16, (int)GuestHouseWhatsAppNotificationType.WelfareRejected);
+		Check.Equal("one history row per rejection, in the shared table", 5, rows.Count);
+		Check.That("each rejection is its own cycle", rows.Select(r => r.CycleNo).Distinct().Count() == 5);
+		Check.That("rejection rows are dealer rows (no user id), Sent", rows.All(r => r.RecipientUserId == null && r.Status == GuestHouseWhatsAppNotificationStatus.Sent && r.Recipient == "919800011111"));
+		Check.That("never the official number, login phone or application snapshot",
+			!fx.Meta.Sent.Any(s => s.To.EndsWith("9444400000") || s.To.EndsWith("9555500000")));
+
+		// Duplicate: repeated post-commit calls for the same rejection send nothing more.
+		var count = fx.Meta.Sent.Count;
+		await fx.Notifier.NotifyRejectedAsync(id, AppRole.RMD);
+		await fx.Notifier.NotifyRejectedAsync(id, AppRole.RMD);
+		Check.Equal("repeated processing of the same rejection sends no duplicate", count, fx.Meta.Sent.Count);
+		// Wrong stage / non-rejection state never notifies.
+		await fx.Notifier.NotifyRejectedAsync(id, AppRole.MO);
+		await fx.Notifier.NotifyRejectedAsync(id, AppRole.RM);
+		Check.Equal("a rejection message for a level that did not just reject is refused", count, fx.Meta.Sent.Count);
+
+		// Approvals / drafts / saves send no rejection message.
+		Check.Equal("approvals sent no rejection message", 5, Of(fx, "welfare_scheme_rejected").Count());
+		using (var fxd = new Fx())
+		{
+			fxd.AddStandardChain();
+			await fxd.Dealer().SaveDraftApplication(new WelfareApplicationSubmitDto { SchemeName = "Wedding" }, new List<IFormFile>(), new List<string>());
+			var did = await fxd.Db.WelfareApplications.AsNoTracking().Select(a => a.Id).FirstAsync();
+			await fxd.Notifier.NotifyRejectedAsync(did, AppRole.MO);
+			Check.Equal("a draft never produces a rejection message", 0, fxd.Meta.Sent.Count);
+		}
+
+		// Missing / invalid dealer WhatsApp number: skipped, application unaffected, no fallback.
+		using (var fx2 = new Fx())
+		{
+			fx2.AddStandardChain();
+			var id2 = await fx2.SubmitAsync();
+			var dealer = await fx2.Db.DealerRegistrations.SingleAsync();
+			dealer.WhatsAppNumber = "";
+			await fx2.Db.SaveChangesAsync();
+			var before = fx2.Meta.Sent.Count;
+			Check.Equal("MO rejection OK with no dealer WhatsApp number", 200, Code(await fx2.MoReject(id2)));
+			Check.Equal("missing dealer WhatsApp number: nothing sent, no fallback", before, fx2.Meta.Sent.Count);
+			Check.Equal("and nothing recorded", 0, (await fx2.Rows()).Count(r => r.NotificationType == GuestHouseWhatsAppNotificationType.WelfareRejected));
+			Check.Equal("status transition unchanged", WelfareApplicationStatus.ReturnedToDealer, await fx2.StatusOf(id2));
+		}
+
+		// WhatsApp failure never affects the rejection workflow; transport exception too.
+		foreach (var mode in new[] { "fail", "throw" })
+		{
+			using var fx3 = new Fx();
+			fx3.AddStandardChain();
+			var id3 = await fx3.SubmitAsync();
+			await fx3.MoApprove(id3);
+			if (mode == "fail") fx3.Meta.Result = WhatsAppMessageResponse.Fail("Template does not exist", 404, 132001, "t");
+			else fx3.Meta.Throw = true;
+			Check.Equal($"RM rejection succeeds although WhatsApp {mode}ed", 200, Code(await fx3.RmReject(id3)));
+			Check.Equal($"status moved back to MO ({mode})", WelfareApplicationStatus.MOReview, await fx3.StatusOf(id3));
+			Check.That($"failure recorded on the row ({mode})",
+				(await fx3.Rows()).Any(r => r.NotificationType == GuestHouseWhatsAppNotificationType.WelfareRejected && r.Status == GuestHouseWhatsAppNotificationStatus.Failed));
+		}
+
+		// Wiring: the rejection notification sits after the ProcessAction commit, in the rejection branch only.
+		var approval = File.ReadAllText(Path.Combine(FindRepoRoot(), "SpicAPI", "Controllers", "WelfareSchemeApprovalController.cs"));
+		var at = approval.IndexOf("NotifyRejectedAsync", StringComparison.Ordinal);
+		var commit = approval.LastIndexOf("await _db.SaveChangesAsync();", at, StringComparison.Ordinal);
+		Check.That("rejection notification follows the commit and is the else of isApproval",
+			at > 0 && commit > 0 && approval.Substring(commit, at - commit).Contains("else"));
+		Check.Equal("only one rejection call site (director review is not a rejection of the workflow)", 1,
+			System.Text.RegularExpressions.Regex.Matches(approval, "NotifyRejectedAsync").Count);
 	}
 
 	// ---- 7 ----------------------------------------------------------------------------------------
