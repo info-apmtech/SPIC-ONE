@@ -396,6 +396,26 @@ namespace SPIC.Ifms.Automation.Portal
 			if (await IsLoggedInAsync(cancellationToken))
 				return new SubmitOutcome(true, false, null, "NotRequired");
 
+			// An expired password does not fail the login: the portal accepts it and
+			// the CAPTCHA, then shows a forced "Update Password" form. Its three empty
+			// password boxes used to be read as an ambiguous OTP page and the whole
+			// thing reported as a CAPTCHA failure, night after night (Greenstar from
+			// October). No CAPTCHA or OTP can get past it, so stop and say so.
+			if (await IsPasswordChangePageAsync())
+			{
+				await CaptureDiagnosticAsync("password-change-required", cancellationToken);
+
+				return new SubmitOutcome(
+					Success: false,
+					RetryWorthwhile: false,
+					FailureReason:
+						"The portal accepted the password and CAPTCHA but is demanding a password " +
+						"change (Update Password page): the portal password has expired. Sign in to " +
+						"the portal by hand, set a new password, then save it on the IFMS Logins page.",
+					OtpMethod: null,
+					CaptchaAccepted: true);
+			}
+
 			// The OTP page itself carries a red "OTP has been sent successfully"
 			// line that the error selector matches, so the OTP field must be
 			// looked for BEFORE any error is read.
@@ -974,6 +994,28 @@ namespace SPIC.Ifms.Automation.Portal
 			}
 			catch (TimeoutException)
 			{
+				return false;
+			}
+		}
+
+		private async Task<bool> IsPasswordChangePageAsync()
+		{
+			var selector = _options.Selectors.PasswordChangePage;
+			if (string.IsNullOrWhiteSpace(selector))
+				return false;
+
+			try
+			{
+				// The submit has already settled; this only looks, it never waits.
+				if (await Frame.Locator(selector).CountAsync() > 0)
+					return true;
+
+				return Frame != Page.MainFrame &&
+					await Page.Locator(selector).CountAsync() > 0;
+			}
+			catch (PlaywrightException ex)
+			{
+				_logger.LogDebug(ex, "Could not check for the password change page.");
 				return false;
 			}
 		}
