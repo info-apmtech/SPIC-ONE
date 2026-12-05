@@ -15,11 +15,13 @@ namespace SpicAPI.Controllers
     {
         private readonly AppDbContext _db;
         private readonly IWebHostEnvironment _env;
+        private readonly SpicAPI.Services.IWelfareWhatsAppNotifier _notifier;
 
-        public WelfareApplicationController(AppDbContext db, IWebHostEnvironment env)
+        public WelfareApplicationController(AppDbContext db, IWebHostEnvironment env, SpicAPI.Services.IWelfareWhatsAppNotifier notifier)
         {
             _db = db;
             _env = env;
+            _notifier = notifier;
         }
 
         [HttpPost("submit")]
@@ -128,6 +130,11 @@ namespace SpicAPI.Controllers
                 CreatedAt = DateTime.Now
             });
             await _db.SaveChangesAsync();
+
+            // The submission is committed (application, documents and audit log). Tell the dealer on WhatsApp;
+            // never for a draft, and a WhatsApp problem can never undo or fail the submission (the notifier never throws).
+            if (!isDraft)
+                await _notifier.NotifySubmittedAsync(app.Id);
 
             return Ok(new
             {
@@ -248,6 +255,9 @@ namespace SpicAPI.Controllers
                 CreatedAt = DateTime.Now
             });
             await _db.SaveChangesAsync();
+
+            // The resubmission is committed: a new notification cycle (the "Resubmitted" log row above starts it).
+            await _notifier.NotifySubmittedAsync(app.Id);
 
             return Ok(new
             {

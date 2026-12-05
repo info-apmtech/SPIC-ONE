@@ -8282,6 +8282,9 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<int?>("CycleNo")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("ErrorCode")
                         .HasColumnType("integer");
 
@@ -8289,7 +8292,7 @@ namespace Spic.Infrastructure.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
 
-                    b.Property<int>("GuestHouseBookingId")
+                    b.Property<int?>("GuestHouseBookingId")
                         .HasColumnType("integer");
 
                     b.Property<string>("MessageId")
@@ -8302,6 +8305,10 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<string>("Recipient")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");
+
+                    b.Property<string>("RecipientUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
 
                     b.Property<DateTime?>("SentAt")
                         .HasColumnType("timestamp without time zone");
@@ -8316,12 +8323,22 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<int?>("WelfareApplicationId")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("GuestHouseBookingId", "NotificationType")
                         .IsUnique();
 
-                    b.ToTable("GuestHouseWhatsAppNotifications");
+                    b.HasIndex("WelfareApplicationId", "NotificationType", "CycleNo", "Recipient")
+                        .IsUnique()
+                        .HasFilter("\"WelfareApplicationId\" IS NOT NULL");
+
+                    b.ToTable("GuestHouseWhatsAppNotifications", t =>
+                        {
+                            t.HasCheckConstraint("CK_GuestHouseWhatsAppNotifications_ExactlyOneModule", "(\"GuestHouseBookingId\" IS NOT NULL AND \"WelfareApplicationId\" IS NULL) OR (\"GuestHouseBookingId\" IS NULL AND \"WelfareApplicationId\" IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.Headquarter", b =>
@@ -17522,10 +17539,16 @@ namespace Spic.Infrastructure.Migrations
                     b.HasOne("SPIC.Core.Entities.GuestHouseBooking", "GuestHouseBooking")
                         .WithMany()
                         .HasForeignKey("GuestHouseBookingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("SPIC.Core.Entities.WelfareApplication", "WelfareApplication")
+                        .WithMany()
+                        .HasForeignKey("WelfareApplicationId")
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.Navigation("GuestHouseBooking");
+
+                    b.Navigation("WelfareApplication");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.Headquarter", b =>

@@ -563,12 +563,21 @@ public class GuestHouseRoomAllocation
 	public DateTime AssignedAt { get; set; } = DateTime.Now;             // When the room was assigned
 }
 
-/// <summary>Which Guest House WhatsApp notification a <see cref="GuestHouseWhatsAppNotification"/> row is for.</summary>
+/// <summary>Which WhatsApp notification (Guest House or SDWA Welfare Scheme) a <see cref="GuestHouseWhatsAppNotification"/> row is for. Stored as an integer: existing values must never change.</summary>
 public enum GuestHouseWhatsAppNotificationType
 {
 	BookingConfirmation = 0,   // Guest: "room_booking_confirmation", once per booking
 	CancellationNotice = 1,     // Guest: "room_cancellation_tirupathi" / "room_cancellation_tnagar", once per booking (stored value unchanged)
-	CheckOutThankYou = 2        // Guest: "checkout_room" after Front Office Check-Out, once per booking
+	CheckOutThankYou = 2,       // Guest: "checkout_room" after Front Office Check-Out, once per booking
+
+	// ---- SDWA Welfare Scheme notifications (rows with WelfareApplicationId set; same table, separate unique index) ----
+	WelfareSubmitted = 10,        // Dealer: "welfare_scheme_submitted" (new submission or resubmission)
+	WelfarePendingRm = 11,        // RM: "welfare_pending_rm" after MO approval
+	WelfarePendingSmm = 12,       // SM/SMM: "welfare_pending_smm" after RM approval
+	WelfarePendingDgmMdcs = 13,   // DGM-MD&CS (SDWA permission holders): "welfare_pending_hod_mdcs" after SM approval
+	WelfarePendingSdwaAdmin = 14, // SDWA Admin: "welfare_scheme_approved_sdwa_admin" after DGM-MD&CS approval
+	WelfareApproved = 15,         // Dealer: "welfare_scheme_approved" after the FINAL SDWA Admin approval only
+	WelfareRejected = 16          // Dealer: "welfare_scheme_rejected" after a rejection by MO / RM / SM / DGM-MD&CS / SDWA Admin
 }
 
 /// <summary>Delivery state of a Guest House WhatsApp notification.</summary>
@@ -588,8 +597,12 @@ public enum GuestHouseWhatsAppNotificationStatus
 public class GuestHouseWhatsAppNotification
 {
 	public int Id { get; set; }                                          // Primary key
-	public int GuestHouseBookingId { get; set; }                         // FK to the booking the notification is about
+	public int? GuestHouseBookingId { get; set; }                        // FK to the booking (Guest House rows); NULL for a Welfare row. Exactly one of this and WelfareApplicationId is set
 	public GuestHouseBooking? GuestHouseBooking { get; set; }            // Navigation to the booking
+	public int? WelfareApplicationId { get; set; }                       // FK to the Welfare application (Welfare rows); NULL for a Guest House row
+	public WelfareApplication? WelfareApplication { get; set; }          // Navigation to the Welfare application
+	public int? CycleNo { get; set; }                                    // Welfare only: submission / rejection cycle the message belongs to (NULL for Guest House)
+	public string? RecipientUserId { get; set; }                         // Welfare only: internal approver user id (NULL for the dealer and for Guest House)
 	public GuestHouseWhatsAppNotificationType NotificationType { get; set; } // Which notification (unique per booking)
 	public string? TemplateName { get; set; }                            // Registered Meta template used
 	public string? Recipient { get; set; }                               // Number the message was addressed to (as stored / configured)
