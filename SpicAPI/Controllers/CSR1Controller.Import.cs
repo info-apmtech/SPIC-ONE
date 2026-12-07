@@ -255,8 +255,8 @@ namespace SpicAPI.Controllers
                                 h.Region != null && ImportKey(ImportName(h.Region, "RegionName")) == ImportKey(V("Region"))).ToList();
                             if (matchingHqs.Count != 1) throw new InvalidOperationException("HQ/region is missing, ambiguous or outside your authorized location.");
                             targetHq = matchingHqs[0];
-                            if (V("Location") != "")
-                                locationId = UniqueMaster(zones.Where(z => ImportId(z, "HeadquarterId") == targetHq.Id || ImportId(z, "HeadquartersId") == targetHq.Id), z => z.ZoneName, z => z.Id, V("Location"), "Location within HQ");
+                            // Skip Location Master validation for historical CSR1 import.
+                            locationId = null;
                         }
                         // Office rows have no physical HQ. Keep original Location/District in Remarks.
                         // Do not fabricate a location FK or assign an unrelated HQ.
@@ -273,7 +273,7 @@ namespace SpicAPI.Controllers
                             {
                                 responsible = ResolveUser(responsibleSource, "Responsible person");
                             }
-                            catch (InvalidOperationException) when (officeImport)
+                            catch (InvalidOperationException)
                             {
                                 responsibleNote = $"Source responsible person '{responsibleSource}' does not uniquely match a current user; left unassigned.";
                             }
@@ -365,8 +365,20 @@ namespace SpicAPI.Controllers
                             if (!decimal.TryParse(V(key), NumberStyles.Number, CultureInfo.InvariantCulture, out var a) || a < 0) throw new InvalidOperationException("Invalid amount: " + key);
                             return a;
                         }
-                        var budgetAmount = Amount("BudgetPerProgram");
-                        if (budgetAmount <= 0 || budgetAmount != Amount("TotalBudget")) throw new InvalidOperationException("Budget per program and total budget must agree for one-row/one-program import.");
+                        var sourceBudgetPerProgram = Amount("BudgetPerProgram");
+                        var sourceTotalBudget = Amount("TotalBudget");
+                        // Reviewed historical office rows represent one source program.
+                        // Keep the existing strict HQ import rule unchanged.
+                        var budgetAmount = officeImport ? sourceTotalBudget : sourceBudgetPerProgram;
+                        if (officeImport)
+                        {
+                            if (budgetAmount <= 0)
+                                throw new InvalidOperationException("Total budget must be greater than zero.");
+                            if (sourceBudgetPerProgram != sourceTotalBudget && warnings.Count < 100)
+                                warnings.Add($"SlNo {sl}: BudgetPerProgram {sourceBudgetPerProgram:N2} differs from TotalBudget {sourceTotalBudget:N2}. TotalBudget used for historical office import.");
+                        }
+                        else if (budgetAmount <= 0 || budgetAmount != sourceTotalBudget)
+                            throw new InvalidOperationException("Budget per program and total budget must agree for one-row/one-program import.");
                         var ep = new List<CSR1Expenses>();
                         foreach (var col in expenseColumns)
                         {
@@ -388,17 +400,9 @@ namespace SpicAPI.Controllers
                         if (string.IsNullOrWhiteSpace(sanction)) throw new InvalidOperationException("Missing sanction number; no safe duplicate key.");
                         if (officeImport)
                         {
-                            // Approved status is a transcription of the reviewed legacy export, not a
-                            // new approval. Do not create approval details or invent original actors.
-                            // Historical bulk import only.
-                            // Preserve source approval status.
-                            // Do not reject records due to ApprovedRs mismatch.
-
-                            if (status != CSR1Status.Approved)
-                            {
-                                throw new InvalidOperationException(
-                                    "Historical approval status is not Approved.");
-                            }
+                            // Approved or Rejected is transcribed from the reviewed legacy export.
+                            // Do not create approval/rejection details or invent original actors.
+                            // ApprovedRs mismatches remain informational for historical office imports.
 
                             // Approved amount mismatch is informational only.
                             var sourceApprovedAmount = Amount("ApprovedRs");
@@ -428,7 +432,7 @@ namespace SpicAPI.Controllers
                                 ProgramMonth = month.Month,
                                 ProgramYear = programYear,
                                 SanctionNo = sanction,
-                                Status = CSR1Status.Approved,
+                                Status = status,
                                 IsActive = true,
                                 // This is the creation of the imported DB row, not the historical submission.
                                 CreatedBy = userId,
@@ -437,6 +441,8 @@ namespace SpicAPI.Controllers
                                 UpdatedAt = importedAt,
                                 Remarks = $"Historical office import; SlNo {sl}; {officeName}; source {V("State")}/{V("Region")}/{V("HQ")}; location {V("Location")}; district {V("District")}; source RMApproval {V("RMApproval")}; ApprovedRs {V("ApprovedRs")}; source SubmittedBy {V("SubmittedBy")}; MDEntry {V("MDEntry")}; RMEntry {V("RMEntry")}; original creator/approval actor and timestamps not verified; actual program date {(actualProgramDate.HasValue ? "provided" : periodPlaceholder ? "not recorded; stored date is month-start placeholder" : "not recorded")}."
                             };
+                            if (sourceBudgetPerProgram != sourceTotalBudget)
+                                officeEntity.Remarks += $" Source BudgetPerProgram {sourceBudgetPerProgram.ToString(CultureInfo.InvariantCulture)}; TotalBudget {sourceTotalBudget.ToString(CultureInfo.InvariantCulture)} used as Budget.";
                             if (responsibleNote.Length > 0)
                                 officeEntity.Remarks += " " + responsibleNote;
                             budgetProperty.SetValue(officeEntity, budget == null ? null : (object)budget.Id);
@@ -448,7 +454,7 @@ namespace SpicAPI.Controllers
                             typeof(CSR1).GetProperty(nameof(CSR1.CSR1Date))!.SetValue(officeEntity,
                                 actualProgramDate ?? (periodPlaceholder ? periodReference : (DateTime?)null));
                             if (warnings.Count < 100)
-                                warnings.Add($"SlNo {sl}: historical Approved status copied from reviewed CSV; original approver not recorded. " +
+                                warnings.Add($"SlNo {sl}: historical {status} status copied from reviewed CSV; original approval/rejection actor not recorded. " +
                                     (periodPlaceholder ? $"CSR1Date = {periodReference:yyyy-MM-dd} (month-start placeholder, not actual date). " : "") +
                                     (string.IsNullOrEmpty(responsible) ? "Responsible person not recorded. " : "") +
                                     "Original location retained in Remarks; no physical HQ/location FK assigned.");
@@ -559,5 +565,6 @@ namespace SpicAPI.Controllers
             catch (Exception ex) when (ex is DbUpdateException || ex is System.Data.Common.DbException)
             { await tx.RollbackAsync(CancellationToken.None); return Conflict(new { message = "Database rejected the import. Transaction rolled back; check server logs and constraints." }); }
         }
+
     }
 }
