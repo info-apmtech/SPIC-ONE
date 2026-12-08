@@ -1189,6 +1189,122 @@ namespace SpicAPI.Controllers
         }
 
 
+        // CSR-1 Management list: location is derived from authenticated claims,
+        // never from a client-supplied state/region/HQ or the mine flag.
+        private async Task<List<CSR1>?> ApplyManagementLocationScopeAsync(List<CSR1> records)
+        {
+            var roles = User.FindAll(ClaimTypes.Role).Select(x => x.Value.Trim())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (roles.Count == 0) return null;
+            // Preserve the existing access of non-geographic roles on this endpoint.
+            // If multiple geographic roles are present, apply the narrowest scope.
+            int scope = roles.Overlaps(new[] { "MO", "MDO", "JMDO" }) ? 3 :
+                roles.Overlaps(new[] { "RMDO", "RMD", "RM", "RMM" }) ? 2 :
+                roles.Overlaps(new[] { "SMDO", "SMD", "SMM" }) ? 1 : 0;
+            if (scope == 0) return records;
+
+            int.TryParse(User.FindFirst("spic:state_id")?.Value, out int stateId);
+            int.TryParse(User.FindFirst("spic:region_id")?.Value, out int regionId);
+            int.TryParse(User.FindFirst("spic:hq_id")?.Value, out int hqId);
+            if (stateId <= 0 || (scope >= 2 && regionId <= 0) || (scope == 3 && hqId <= 0))
+                return null;
+
+            var states = await _db.States.AsNoTracking().ToListAsync();
+            var regions = await _db.Regions.AsNoTracking().ToListAsync();
+            var hqs = await _headquarterRepo.GetAll().AsNoTracking().ToListAsync();
+            if (!states.Any(s => s.Id == stateId) ||
+                (scope >= 2 && !regions.Any(r => r.Id == regionId && r.StateId == stateId)) ||
+                (scope == 3 && !hqs.Any(h => h.Id == hqId && h.RegionId == regionId)))
+                return null;
+
+            var regionMap = regions.ToDictionary(r => r.Id);
+            var hqMap = hqs.ToDictionary(h => h.Id);
+            // Existing historical import stores BudgetProgramId when a unique
+            // allocation exists. Some office imports have neither HQ nor budget.
+            var budgetIds = records.Where(c => c.BudgetProgramId > 0)
+                .Select(c => (int)c.BudgetProgramId!).Distinct().ToArray();
+            var parents = await _db.Set<BudgetProgramMains>().AsNoTracking()
+                .Where(p => p.Programs.Any(b => budgetIds.Contains(b.Id)))
+                .Include(p => p.Programs).ToListAsync();
+            var budgetMap = parents.SelectMany(p => p.Programs.Select(b => new { b.Id, Parent = p }))
+                .ToDictionary(x => x.Id, x => x.Parent);
+            // Office location columns may be nullable. Read the same parent
+            // properties used by the historical import without assuming nullability.
+            int ReadLocation(object row, string name)
+            {
+                var value = row.GetType().GetProperty(name)?.GetValue(row);
+                return value is int id && id > 0 ? id : 0;
+            }
+            var creators = await _db.Employeelogins.AsNoTracking().ToListAsync();
+            var creatorMap = creators.Where(e => !string.IsNullOrWhiteSpace(e.UserId))
+                .ToLookup(e => e.UserId, StringComparer.OrdinalIgnoreCase);
+
+            bool InScope(CSR1 record)
+            {
+                int s = 0, r = 0, h = 0;
+                // Explicit HQ takes precedence over mutable employee assignments.
+                if (record.HeadquarterId.GetValueOrDefault() > 0)
+                {
+                    h = record.HeadquarterId.Value;
+                    if (!hqMap.TryGetValue(h, out var headquarters) ||
+                        !regionMap.TryGetValue(headquarters.RegionId, out var region)) return false;
+                    r = region.Id; s = region.StateId;
+                }
+                // A linked allocation gives office rows their stored location.
+                if (record.BudgetProgramId > 0)
+                {
+                    if (!budgetMap.TryGetValue((int)record.BudgetProgramId!, out var parent)) return false;
+                    int bs = ReadLocation(parent, "StateId");
+                    int br = ReadLocation(parent, "RegionId");
+                    int bh = ReadLocation(parent, "HeadQuartersId");
+                    if (bs <= 0 || (s > 0 && s != bs) ||
+                        (r > 0 && br > 0 && r != br) || (h > 0 && bh > 0 && h != bh)) return false;
+                    s = bs; if (r == 0) r = br; if (h == 0) h = bh;
+                }
+                // Both current and historical sanctions encode state; regional
+                // sanctions also encode region. Never infer a physical HQ from a sanction.
+                if (!string.IsNullOrWhiteSpace(record.SanctionNo))
+                {
+                    var parts = record.SanctionNo.Trim().Split('/');
+                    if ((parts.Length == 4 || parts.Length == 5) &&
+                        System.Text.RegularExpressions.Regex.IsMatch(parts[0], @"^FY[0-9]{2}$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    {
+                        var sm = states.Where(x => string.Equals(x.StateCode?.Trim(), parts[1].Trim(), StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+                        if (sm.Count != 1 || (s > 0 && s != sm[0].Id)) return false;
+                        s = sm[0].Id;
+                        if (parts.Length == 5)
+                        {
+                            var rm = regions.Where(x => x.StateId == s && string.Equals(x.RegionCode?.Trim(), parts[2].Trim(), StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+                            if (rm.Count != 1 || (r > 0 && r != rm[0].Id)) return false;
+                            r = rm[0].Id;
+                        }
+                    }
+                    else if (s == 0) return false;
+                }
+                // Unsanctioned, unlinked office drafts: use only a unique creator
+                // assignment. Never use this fallback to override stored geography.
+                if (s == 0 && string.IsNullOrWhiteSpace(record.SanctionNo) &&
+                    !string.IsNullOrWhiteSpace(record.CreatedBy))
+                {
+                    var assignments = creatorMap[record.CreatedBy].Select(e =>
+                    {
+                        int es = ReadLocation(e, "StateId"), er = ReadLocation(e, "RegionId"), eh = ReadLocation(e, "HeadquartersId");
+                        if (eh > 0 && hqMap.TryGetValue(eh, out var eq) && regionMap.TryGetValue(eq.RegionId, out var eg))
+                        { if ((es > 0 && es != eg.StateId) || (er > 0 && er != eg.Id)) return (0, 0, 0); es = eg.StateId; er = eg.Id; }
+                        if (er > 0 && regionMap.TryGetValue(er, out var rg))
+                        { if (es > 0 && es != rg.StateId) return (0, 0, 0); es = rg.StateId; }
+                        return (es, er, eh);
+                    }).Distinct().Take(2).ToList();
+                    if (assignments.Count == 1) (s, r, h) = assignments[0];
+                }
+                if (s != stateId) return false;
+                if (r > 0 && (!regionMap.TryGetValue(r, out var resolvedRegion) || resolvedRegion.StateId != s)) return false;
+                if (h > 0 && (!hqMap.TryGetValue(h, out var resolvedHq) || resolvedHq.RegionId != r)) return false;
+                return (scope < 2 || r == regionId) && (scope < 3 || h == hqId);
+            }
+            return records.Where(InScope).ToList();
+        }
+
         [HttpGet("list")]
         public async Task<IActionResult> GetCSR1List([FromQuery] bool mine = false)
         {
@@ -1200,6 +1316,11 @@ namespace SpicAPI.Controllers
                     .GetAll()
                     .OrderByDescending(x => x.Id)
                     .ToListAsync();
+
+                var scopedRecords = await ApplyManagementLocationScopeAsync(csr1Records);
+                if (scopedRecords == null)
+                    return StatusCode(403, new { message = "Required CSR-1 login location is missing or invalid." });
+                csr1Records = scopedRecords;
 
                 // =========================================================
                 // mine=true
@@ -1226,16 +1347,21 @@ namespace SpicAPI.Controllers
                     .GetAll()
                     .ToListAsync();
 
+                var scopedIds = csr1Records.Select(x => x.Id).ToArray();
+
                 var products1 = await _csr1Products1Repo
                     .GetAll()
+                    .Where(x => scopedIds.Contains(x.CSR1Id))
                     .ToListAsync();
 
                 var products2 = await _csr1Products2Repo
                     .GetAll()
+                    .Where(x => scopedIds.Contains(x.CSR1Id))
                     .ToListAsync();
 
                 var products3 = await _csr1Products3Repo
                     .GetAll()
+                    .Where(x => scopedIds.Contains(x.CSR1Id))
                     .ToListAsync();
 
                 var employeeLogins = await _db.Employeelogins
