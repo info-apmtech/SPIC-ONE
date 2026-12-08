@@ -92,6 +92,9 @@ namespace SPIC.MauiBlazorApp
 			// Farmer portal (docs/farmer-portal.md): OTP sign-in + profile calls and the farmer's profile state.
 			builder.Services.AddScoped<FarmerApi>();
 			builder.Services.AddScoped<FarmerSession>();
+			// Pannai Seithi Receipt Management (2026-12-05): UI-only prototype state, in-memory per
+			// session - see PannaiSeithiMockState.cs header. No backend module exists for this yet.
+			builder.Services.AddScoped<PannaiSeithiMockState>();
 			builder.Services.AddScoped<FarmerConnectApi>();
 			builder.Services.AddScoped<FarmerAreaApi>();
 			builder.Services.AddScoped<FarmerFertilizerApi>();
