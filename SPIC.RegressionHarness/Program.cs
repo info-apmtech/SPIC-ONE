@@ -67,6 +67,11 @@ internal static class Program
 		GuestHouseWhatsAppNotificationTests.Run();
 		Console.WriteLine();
 
+		// SDWA Welfare Scheme WhatsApp notifications (shared notification table): submitted, pending RM / SM / DGM-MD&CS,
+		// SDWA Admin and the final dealer approval message; recipients, templates, cycles, duplicates and failures.
+		WelfareWhatsAppNotificationTests.Run();
+		Console.WriteLine();
+
 		// Late check-out grace period + extra-day charge, payment gate, invoice line, overdue-room protection.
 		GuestHouseLateCheckOutTests.Run();
 		Console.WriteLine();

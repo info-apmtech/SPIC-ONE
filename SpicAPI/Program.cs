@@ -112,6 +112,11 @@ builder.Services.AddWhatsAppIntegration(builder.Configuration);
 builder.Services.Configure<SpicAPI.Services.GuestHouseWhatsAppOptions>(
     builder.Configuration.GetSection(SpicAPI.Services.GuestHouseWhatsAppOptions.SectionName));
 builder.Services.AddScoped<SpicAPI.Services.IGuestHouseWhatsAppNotifier, SpicAPI.Services.GuestHouseWhatsAppNotifier>();
+// SDWA Welfare Scheme WhatsApp notifications (submitted / pending approver / final approval) over the registered
+// Meta templates; "WelfareWhatsApp" section (template languages). Separate from the Guest House notifier.
+builder.Services.Configure<SpicAPI.Services.WelfareWhatsAppOptions>(
+    builder.Configuration.GetSection(SpicAPI.Services.WelfareWhatsAppOptions.SectionName));
+builder.Services.AddScoped<SpicAPI.Services.IWelfareWhatsAppNotifier, SpicAPI.Services.WelfareWhatsAppNotifier>();
 // Farmer portal Task 3 (docs/farmer-portal.md): Open-Meteo forecast (8 s timeout, cached 1 h per
 // 0.1-degree point), area trends cache (1 h per district) and the Community "near me" author lookup.
 builder.Services.AddMemoryCache();

@@ -90,6 +90,21 @@ namespace Spic.Infrastructure.Data
                 entity.Property(n => n.MessageId).HasMaxLength(200);
                 entity.Property(n => n.ErrorMessage).HasMaxLength(1000);
                 entity.HasIndex(n => new { n.GuestHouseBookingId, n.NotificationType }).IsUnique();
+                // SDWA Welfare Scheme notifications share this table (WelfareApplicationId set, GuestHouseBookingId NULL).
+                // NULLs are distinct in the unique index above, so Welfare rows never collide with Guest House rows, and the
+                // Guest House once-per-booking key is untouched. The Welfare key is one message per application, type,
+                // submission/rejection cycle and recipient number.
+                entity.HasOne(n => n.WelfareApplication)
+                    .WithMany()
+                    .HasForeignKey(n => n.WelfareApplicationId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                entity.Property(n => n.RecipientUserId).HasMaxLength(450);
+                entity.HasIndex(n => new { n.WelfareApplicationId, n.NotificationType, n.CycleNo, n.Recipient })
+                    .IsUnique()
+                    .HasFilter("\"WelfareApplicationId\" IS NOT NULL");
+                entity.ToTable(t => t.HasCheckConstraint(
+                    "CK_GuestHouseWhatsAppNotifications_ExactlyOneModule",
+                    "(\"GuestHouseBookingId\" IS NOT NULL AND \"WelfareApplicationId\" IS NULL) OR (\"GuestHouseBookingId\" IS NULL AND \"WelfareApplicationId\" IS NOT NULL)"));
             });
 
             builder.Entity<GuestHouseRoomType>(entity =>
