@@ -1,0 +1,293 @@
+@page "/PannaiSeithiReceipts"
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiMockState State
+@inject NavigationManager Nav
+@inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
+
+@*
+    Pannai Seithi Receipt Management - Page 1: My Receipts - Allocation List.
+    UI PROTOTYPE (2026-12-05): there is no backend for this module anywhere in the solution yet
+    (confirmed by a solution-wide search before this page was added); by explicit product decision
+    this round is a UI-only scaffold. All data comes from PannaiSeithiMockState, an in-memory,
+    per-session service - nothing here is persisted or read from a real API. See that file's header
+    comment for what a real implementation still needs (entities, migration, API).
+*@
+
+<div class="pub-page">
+    <PageHeader Title="My Receipts - Allocation List" Subtitle="Receipt books allocated by RM and your sales & submission progress." BackHref="@LoginState.LandingPage">
+        <Actions>
+            <button type="button" class="pub-btn pub-btn--primary" @onclick="OpenPicker"><i class="bi bi-send"></i> Submit Sales & Courier Details</button>
+        </Actions>
+    </PageHeader>
+
+    <div class="pub-kpis pub-kpis--3">
+        <div class="pub-kpi">
+            <span class="pub-kpi__label">Total Allocated</span>
+            <span class="pub-kpi__value">@State.TotalAllocatedAcrossAll</span>
+            <span class="pub-kpi__hint">@State.TotalBooksAcrossAll Books (50 Receipts / Book)</span>
+            <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-journal-bookmark"></i></span>
+        </div>
+        <div class="pub-kpi">
+            <span class="pub-kpi__label">Sold & Submitted</span>
+            <span class="pub-kpi__value">@State.TotalSubmittedAcrossAll</span>
+            <span class="pub-kpi__hint">@SubmittedPercent% of allocated receipts</span>
+            <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span>
+        </div>
+        <div class="pub-kpi">
+            <span class="pub-kpi__label">Available Balance</span>
+            <span class="pub-kpi__value">@State.TotalAvailableAcrossAll</span>
+            <span class="pub-kpi__hint">@AvailableBooksLabel</span>
+            <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-split"></i></span>
+        </div>
+    </div>
+
+    <section class="pub-card pub-card--flush pub-filters">
+        <button type="button" class="pub-card__band pub-band--green pub-collapse" aria-expanded="@_filtersOpen" @onclick="() => _filtersOpen = !_filtersOpen">
+            <span class="pub-h3"><i class="bi bi-funnel"></i> Filters</span>
+            <i class="bi bi-chevron-@(_filtersOpen ? "up" : "down")"></i>
+        </button>
+        @if (_filtersOpen)
+        {
+            <div class="pub-card__body">
+                <div class="pub-form pub-form--4">
+                    <div class="pub-field">
+                        <label class="pub-label">Allocation Date Range</label>
+                        <input class="pub-input" type="text" placeholder="From - To" @bind="_dateRangeText" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label">Receipt Code</label>
+                        <select class="pub-input" @bind="_receiptCodeFilter">
+                            <option value="">All</option>
+                            @foreach (var a in State.Allocations)
+                            {
+                                <option value="@a.Id">@a.RangeLabel</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label">Allocation Period</label>
+                        <select class="pub-input" @bind="_periodFilter">
+                            <option value="">All</option>
+                            <option value="30">Last 30 days</option>
+                            <option value="90">Last 90 days</option>
+                        </select>
+                    </div>
+                    <div class="pub-field pub-field--actions">
+                        <button type="button" class="pub-btn pub-btn--line" @onclick="ClearFilters"><i class="bi bi-x-lg"></i> Clear All</button>
+                        <button type="button" class="pub-btn pub-btn--primary" @onclick="ApplyFilters"><i class="bi bi-funnel"></i> Apply Filters</button>
+                    </div>
+                </div>
+            </div>
+        }
+    </section>
+
+    <section class="pub-card">
+        <SpicDataTable TItem="PannaiSeithiAllocation"
+                       Items="_filtered"
+                       Title="My Receipt Allocation"
+                       FileName="PannaiSeithiAllocations"
+                       ExportColumns="GetExportColumns()"
+                       SearchText="@_q"
+                       InitialPageSize="10"
+                       PageSizeOptions="new[] { 10, 25, 50 }"
+                       ShowEntriesText="true"
+                       EmptyTitle="No allocations found"
+                       EmptyMessage="Nothing matches these filters.">
+            <FilterControls>
+                <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search zones..." @bind="_q" @bind:event="oninput" aria-label="Search allocations" /></div>
+            </FilterControls>
+
+            <TableHeader>
+                <th>Receipt Range (From - To)</th>
+                <th>No. of Books</th>
+                <th>Total Receipts Allocated</th>
+                <th>Sold & Submitted</th>
+                <th>Available Balance</th>
+                <th>Allocation By</th>
+                <th>Allocation On</th>
+                <th>Action</th>
+            </TableHeader>
+
+            <TableRow Context="a">
+                <td><b>@a.RangeLabel</b></td>
+                <td>@a.Books (50 / Book)</td>
+                <td>@a.TotalReceipts</td>
+                <td>@State.SubmittedQty(a.Id)</td>
+                <td><span class="pub-pill pub-pill--green">@State.AvailableBalance(a.Id)</span></td>
+                <td>@a.AllocatedByName</td>
+                <td>@a.AllocatedOn.ToString("dd MMM yyyy")</td>
+                <td class="pub-row-actions">
+                    <button type="button" class="pub-icon-btn" aria-label="View allocation @a.RangeLabel" title="View" @onclick="() => ViewAllocation(a.Id)"><i class="bi bi-eye"></i></button>
+                </td>
+            </TableRow>
+
+            <CardActions Context="a">
+                <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => ViewAllocation(a.Id)"><i class="bi bi-eye"></i> View</button>
+            </CardActions>
+        </SpicDataTable>
+    </section>
+
+    @if (_pickerOpen)
+    {
+        <div class="pub-modal" @onkeydown="@(e => { if (e.Key == "Escape") _pickerOpen = false; })">
+            <div class="pub-modal__backdrop" @onclick="() => _pickerOpen = false"></div>
+            <div class="pub-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="pss-picker-title">
+                <div class="pub-modal__header">
+                    <h2 class="pub-h2" id="pss-picker-title"><i class="bi bi-stack pub-tint--green"></i> Select Receipt Allocation</h2>
+                    <button type="button" class="pub-icon-btn" aria-label="Close" @onclick="() => _pickerOpen = false"><i class="bi bi-x-lg"></i></button>
+                </div>
+                <div class="pub-modal__body">
+                    <p class="pub-hint">Choose the receipt allocation for this sales submission.</p>
+
+                    @if (State.Allocations.Count > 0)
+                    {
+                        var first = State.Allocations[0];
+                        <div class="pub-strip pub-strip--compact">
+                            <div class="pub-strip__cell"><b>@LoginState.UserName</b></div>
+                            <div class="pub-strip__cell"><span class="pub-strip__cap">Region</span><b>@first.Region</b></div>
+                            <div class="pub-strip__cell"><span class="pub-strip__cap">FY</span><b>@first.FinancialYearLabel</b></div>
+                        </div>
+                    }
+
+                    <div class="pub-picker-list">
+                        @foreach (var a in State.Allocations)
+                        {
+                            var balance = State.AvailableBalance(a.Id);
+                            var status = State.AllocationStatus(a.Id);
+                            var selectable = balance > 0;
+                            <label class="pub-picker-item @(_pickerAllocationId == a.Id ? "is-selected" : "") @(selectable ? "" : "is-disabled")">
+                                <input type="radio" name="pannai-picker" disabled="@(!selectable)"
+                                       checked="@(_pickerAllocationId == a.Id)" @onchange="() => _pickerAllocationId = a.Id" />
+                                <span class="pub-picker-item__icon"><i class="bi bi-journal-bookmark"></i></span>
+                                <span class="pub-picker-item__body">
+                                    <b>@a.RangeLabel</b>
+                                    <span class="pub-picker-item__stats">
+                                        <span>Allocated<br /><b>@a.TotalReceipts</b></span>
+                                        <span>Submitted<br /><b>@State.SubmittedQty(a.Id)</b></span>
+                                        <span>Balance<br /><b>@balance</b></span>
+                                    </span>
+                                </span>
+                                <span class="pub-pill @StatusTone(status)">@StatusLabel(status)</span>
+                            </label>
+                        }
+                    </div>
+
+                    <div class="pub-note pub-note--blue pub-picker-note">
+                        <i class="bi bi-info-circle"></i>
+                        <div>
+                            <b>Note:</b>
+                            <ul>
+                                <li>Sales can be submitted only for allocations with available balance.</li>
+                                <li>The receipt number range you enter in the next step must be within the selected allocation and should not overlap with already submitted receipts.</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+                <div class="pub-modal__footer">
+                    <button type="button" class="pub-btn pub-btn--line" @onclick="() => _pickerOpen = false">Cancel</button>
+                    <button type="button" class="pub-btn pub-btn--primary" disabled="@(_pickerAllocationId is null)" @onclick="ContinueToForm">
+                        Continue to Sales & Courier Form <i class="bi bi-arrow-right"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private bool _filtersOpen;
+    private string _q = "";
+    private string _dateRangeText = "";
+    private string _receiptCodeFilter = "";
+    private string _periodFilter = "";
+
+    private bool _pickerOpen;
+    private int? _pickerAllocationId;
+
+    private List<PannaiSeithiAllocation> _filtered = new();
+
+    protected override void OnInitialized() => ApplyFilters();
+
+    private int SubmittedPercent => State.TotalAllocatedAcrossAll == 0
+        ? 0
+        : (int)Math.Round(State.TotalSubmittedAcrossAll * 100.0 / State.TotalAllocatedAcrossAll);
+
+    private string AvailableBooksLabel
+    {
+        get
+        {
+            var books = State.TotalAvailableAcrossAll / 50;
+            var remainder = State.TotalAvailableAcrossAll % 50;
+            return remainder == 0 ? $"{books} Books" : $"{books} Books + {remainder} Receipts";
+        }
+    }
+
+    private void ApplyFilters()
+    {
+        IEnumerable<PannaiSeithiAllocation> items = State.Allocations;
+
+        if (int.TryParse(_receiptCodeFilter, out var allocationId))
+            items = items.Where(a => a.Id == allocationId);
+
+        if (int.TryParse(_periodFilter, out var days))
+            items = items.Where(a => a.AllocatedOn >= DateTime.Today.AddDays(-days));
+
+        _filtered = items.OrderBy(a => a.ReceiptFrom).ToList();
+    }
+
+    private void ClearFilters()
+    {
+        _dateRangeText = "";
+        _receiptCodeFilter = "";
+        _periodFilter = "";
+        ApplyFilters();
+    }
+
+    private void ViewAllocation(int allocationId)
+    {
+        State.SelectedAllocationId = allocationId;
+        Nav.NavigateTo($"/PannaiSeithiSubmissions?allocationId={allocationId}");
+    }
+
+    private void OpenPicker()
+    {
+        // Pre-select the current context allocation if it still has balance, else the first one that does.
+        var preferred = State.SelectedAllocationId is int sel && State.AvailableBalance(sel) > 0 ? sel : (int?)null;
+        _pickerAllocationId = preferred ?? State.Allocations.FirstOrDefault(a => State.AvailableBalance(a.Id) > 0)?.Id;
+        _pickerOpen = true;
+    }
+
+    private void ContinueToForm()
+    {
+        if (_pickerAllocationId is not int allocationId) return;
+        _pickerOpen = false;
+        State.SelectedAllocationId = allocationId;
+        Nav.NavigateTo($"/PannaiSeithiSubmit?allocationId={allocationId}");
+    }
+
+    private static string StatusLabel(PannaiAllocationStatus s) => s switch
+    {
+        PannaiAllocationStatus.Completed => "Completed",
+        PannaiAllocationStatus.InProgress => "In Progress",
+        _ => "Not Started"
+    };
+
+    private static string StatusTone(PannaiAllocationStatus s) => s switch
+    {
+        PannaiAllocationStatus.Completed => "pub-pill--green",
+        PannaiAllocationStatus.InProgress => "pub-pill--amber",
+        _ => "pub-pill--blue"
+    };
+
+    private List<ExportColumn<PannaiSeithiAllocation>> GetExportColumns() => new()
+    {
+        new() { Header = "Receipt Range", ValueSelector = a => a.RangeLabel },
+        new() { Header = "No. of Books", ValueSelector = a => a.Books.ToString() },
+        new() { Header = "Total Receipts Allocated", ValueSelector = a => a.TotalReceipts.ToString() },
+        new() { Header = "Sold & Submitted", ValueSelector = a => State.SubmittedQty(a.Id).ToString() },
+        new() { Header = "Available Balance", ValueSelector = a => State.AvailableBalance(a.Id).ToString() },
+        new() { Header = "Allocation By", ValueSelector = a => a.AllocatedByName },
+        new() { Header = "Allocation On", ValueSelector = a => a.AllocatedOn.ToString("dd MMM yyyy") },
+    };
+}

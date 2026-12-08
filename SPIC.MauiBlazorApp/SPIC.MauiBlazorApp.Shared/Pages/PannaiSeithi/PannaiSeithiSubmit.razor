@@ -1,0 +1,485 @@
+@page "/PannaiSeithiSubmit"
+@using Microsoft.AspNetCore.Components.Forms
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Components.DataDisplay
+@using SPIC.MauiBlazorApp.Shared.Components.Publicity
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiMockState State
+@inject NavigationManager Nav
+@inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
+
+@*
+    Page 3: Submit Sales & Courier Details. UI PROTOTYPE (see PannaiSeithiMockState.cs header).
+    File inputs only capture a file NAME for display - nothing is uploaded/stored anywhere (there is
+    no backend endpoint for this module yet). No OCR/auto-extraction is wired in: the app does have
+    an OCR pipeline elsewhere (dealer-document registration), but it reads a different document type
+    for a different workflow, and the ticket for this page is explicit - integrate auto-extraction
+    only if it already exists for THIS use case, otherwise a plain upload only. It does not, so this
+    is a plain upload only; no "auto-extracted" claim is shown anywhere on this page.
+*@
+
+<div class="pub-page">
+    @if (_allocation is null)
+    {
+        <EmptyState Icon="bi-exclamation-circle" Title="Allocation not found" Message="Pick a receipt allocation from My Receipts first.">
+            <button type="button" class="pub-btn pub-btn--primary" @onclick="@(() => Nav.NavigateTo("/PannaiSeithiReceipts"))">Back to My Receipts</button>
+        </EmptyState>
+    }
+    else if (_submitted && _lastSubmission is not null)
+    {
+        <PageHeader Title="Submission Successful" Subtitle="Your sales, payment and courier details have been submitted to Office ID for verification." BackHref="@BackHref" BackLabel="Back to My Receipts">
+            <Actions>
+                <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => Nav.NavigateTo(BackHref))"><i class="bi bi-arrow-left"></i> Back to My Receipts</button>
+            </Actions>
+        </PageHeader>
+
+        <section class="pub-card pub-success-page">
+            <i class="bi bi-patch-check-fill pub-tint--green"></i>
+            <h2 class="pub-h2">Submission Completed Successfully!</h2>
+            <p class="pub-hint">Your sales, payment and courier details have been submitted to Office ID for verification.</p>
+
+            <div class="pub-kpis pub-kpis--3 pub-success-page__grid">
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Receipt Range</span>
+                    <span class="pub-kpi__value pub-kpi__value--text">@_lastSubmission.SoldRangeLabel</span>
+                    <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-journal-bookmark"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Receipt Submitted</span>
+                    <span class="pub-kpi__value">@_lastSubmission.SoldQty</span>
+                    <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Collection Amount</span>
+                    <span class="pub-kpi__value">₹@_lastSubmission.CollectionAmount.ToString("N0")</span>
+                    <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-cash-coin"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Courier Number</span>
+                    <span class="pub-kpi__value pub-kpi__value--text">@_lastSubmission.CourierNumber</span>
+                    <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-truck"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Submission Date & Time</span>
+                    <span class="pub-kpi__value pub-kpi__value--text">@_lastSubmission.SubmissionDate.ToString("dd MMM yyyy")</span>
+                    <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-calendar-event"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Office Verification</span>
+                    <span class="pub-kpi__value pub-kpi__value--text"><PubPill Text="Pending" Tone="amber" /></span>
+                    <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-split"></i></span>
+                </div>
+            </div>
+
+            <div class="pub-form-actions pub-form-actions--center">
+                <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiSubmissionDetails?submissionId={_lastSubmission.Id}"))"><i class="bi bi-eye"></i> View Submitted Report</button>
+                <button type="button" class="pub-btn pub-btn--primary" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiSubmissions?allocationId={_allocation.Id}"))">Go to Submissions <i class="bi bi-arrow-right"></i></button>
+            </div>
+        </section>
+    }
+    else
+    {
+        <PageHeader Title="Submit Sales & Courier Details" Subtitle="Enter sold receipt details, payment information and courier details to submit to Office ID." BackHref="@BackHref">
+            <Actions>
+                <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => Nav.NavigateTo(BackHref))"><i class="bi bi-arrow-left"></i> Back to My Request</button>
+            </Actions>
+        </PageHeader>
+
+        <section class="pub-card pub-strip">
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Assigned Receipt Range</span><b>@_allocation.RangeLabel</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Region</span><b>@_allocation.Region</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">HQ</span><b>@_allocation.Hq</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Marketing Officer (MO)</span><b>@_allocation.MarketingOfficerName</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Submission Date</span><b>@_form.SubmissionDate.ToString("dd MMM yyyy")</b></div>
+        </section>
+
+        <EditForm Model="_form" OnValidSubmit="OpenConfirm">
+            <DataAnnotationsValidator />
+
+            <section class="pub-card">
+                <div class="pub-section-head">
+                    <h3 class="pub-h3">Receipt & Sales Details</h3>
+                    <span class="pub-pill pub-pill--green">@SoldQty</span>
+                </div>
+                <div class="pub-form pub-form--4">
+                    <div class="pub-field">
+                        <label class="pub-label pub-req">No. of Books Collected</label>
+                        <input class="pub-input" type="number" min="1" @bind="_form.BooksCollected" />
+                        <span class="pub-hint">@(_form.BooksCollected) Book(s) ({@(_allocation.ReceiptsPerBook)} Receipts / Book)</span>
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req">From Sold Receipt No.</label>
+                        <input class="pub-input" type="number" @bind="_form.SoldFrom" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req">To Sold Receipt No.</label>
+                        <input class="pub-input" type="number" @bind="_form.SoldTo" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req">Collection Amount (₹)</label>
+                        <input class="pub-input" type="number" min="0" @bind="_form.CollectionAmount" />
+                    </div>
+                </div>
+                @if (_rangeError is not null)
+                {
+                    <p class="pub-error"><i class="bi bi-exclamation-circle"></i> @_rangeError</p>
+                }
+            </section>
+
+            <section class="pub-card">
+                <div class="pub-section-head">
+                    <h3 class="pub-h3">Payment Details</h3>
+                    <span class="pub-hint"><i class="bi bi-info-circle"></i> Select a payment method to enter the relevant details.</span>
+                </div>
+
+                <div class="pub-segment-row">
+                    <div class="pub-segment">
+                        <button type="button" class="pub-segment__btn @(_form.PaymentMethod == PannaiPaymentMethod.OnlineTransfer ? "is-selected" : "")" @onclick="() => _form.PaymentMethod = PannaiPaymentMethod.OnlineTransfer">Online Transfer</button>
+                        <button type="button" class="pub-segment__btn @(_form.PaymentMethod == PannaiPaymentMethod.Cheque ? "is-selected" : "")" @onclick="() => _form.PaymentMethod = PannaiPaymentMethod.Cheque">Cheque</button>
+                        <button type="button" class="pub-segment__btn @(_form.PaymentMethod == PannaiPaymentMethod.DemandDraft ? "is-selected" : "")" @onclick="() => _form.PaymentMethod = PannaiPaymentMethod.DemandDraft">Demand Draft (DD)</button>
+                    </div>
+                </div>
+
+                <PubDrop Compact="true" Multiple="false" Accept=".jpg,.jpeg,.png,.pdf" Formats="JPG, PNG, PDF"
+                         Title="@UploadLabel" Subtitle="" Files="_paymentFiles" FilesChanged="OnPaymentFilesChanged" />
+                @if (_fileError is not null)
+                {
+                    <p class="pub-error"><i class="bi bi-exclamation-circle"></i> @_fileError</p>
+                }
+
+                <div class="pub-form pub-form--3">
+                    <div class="pub-field">
+                        <label class="pub-label pub-req">Payment Date</label>
+                        <input class="pub-input" type="date" @bind="_form.PaymentDate" />
+                    </div>
+
+                    @if (_form.PaymentMethod == PannaiPaymentMethod.OnlineTransfer)
+                    {
+                        <div class="pub-field">
+                            <label class="pub-label pub-req">Transaction / UTR No.</label>
+                            <input class="pub-input" @bind="_form.ReferenceNumber" placeholder="TXN123456789" />
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label pub-req">Bank Name</label>
+                            <input class="pub-input" @bind="_form.BankName" />
+                        </div>
+                    }
+                    else if (_form.PaymentMethod == PannaiPaymentMethod.Cheque)
+                    {
+                        <div class="pub-field">
+                            <label class="pub-label pub-req">Cheque Number</label>
+                            <input class="pub-input" @bind="_form.ReferenceNumber" />
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label pub-req">Cheque Date</label>
+                            <input class="pub-input" type="date" @bind="_form.SecondaryDate" />
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label pub-req">Bank Name</label>
+                            <input class="pub-input" @bind="_form.BankName" />
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="pub-field">
+                            <label class="pub-label pub-req">DD Number</label>
+                            <input class="pub-input" @bind="_form.ReferenceNumber" />
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label pub-req">DD Date</label>
+                            <input class="pub-input" type="date" @bind="_form.SecondaryDate" />
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label pub-req">Issuing Bank</label>
+                            <input class="pub-input" @bind="_form.BankName" />
+                        </div>
+                    }
+
+                    <div class="pub-field">
+                        <label class="pub-label pub-req">Payment By (Account Holder Name)</label>
+                        <input class="pub-input" @bind="_form.PaymentByName" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req">Accounted In Favour Of</label>
+                        <input class="pub-input" @bind="_form.AccountedInFavourOf" placeholder="Select Vendor" />
+                    </div>
+                </div>
+            </section>
+
+            <section class="pub-card">
+                <h3 class="pub-h3">Courier Details</h3>
+                <PubDrop Compact="true" Multiple="false" Accept=".jpg,.jpeg,.png,.pdf" Formats="JPG, PNG, PDF"
+                         Title="Upload Courier Proof" Subtitle="" Files="_courierFiles" FilesChanged="OnCourierFilesChanged" />
+                @if (_courierFileError is not null)
+                {
+                    <p class="pub-error"><i class="bi bi-exclamation-circle"></i> @_courierFileError</p>
+                }
+
+                <div class="pub-form pub-form--3">
+                    <div class="pub-field">
+                        <label class="pub-label pub-req">Courier Service</label>
+                        <select class="pub-input" @bind="_form.CourierService">
+                            <option value="">Select</option>
+                            <option>DTDC</option>
+                            <option>Blue Dart</option>
+                            <option>India Post</option>
+                            <option>Professional Couriers</option>
+                        </select>
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req">Courier Number</label>
+                        <input class="pub-input" @bind="_form.CourierNumber" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req">Courier Date</label>
+                        <input class="pub-input" type="date" @bind="_form.CourierDate" />
+                    </div>
+                </div>
+            </section>
+
+            <section class="pub-card pub-card--muted">
+                <h3 class="pub-h3">Submission Summary</h3>
+                <p class="pub-hint">Please verify the details before submitting.</p>
+                <div class="pub-kpis pub-kpis--3">
+                    <div class="pub-kpi">
+                        <span class="pub-kpi__label">Receipt Number</span>
+                        <span class="pub-kpi__value pub-kpi__value--text">@SoldRangeLabel</span>
+                        <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-journal-bookmark"></i></span>
+                    </div>
+                    <div class="pub-kpi">
+                        <span class="pub-kpi__label">Total Sold Receipts</span>
+                        <span class="pub-kpi__value">@SoldQty</span>
+                        <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span>
+                    </div>
+                    <div class="pub-kpi">
+                        <span class="pub-kpi__label">Collection Amount</span>
+                        <span class="pub-kpi__value">₹@_form.CollectionAmount.ToString("N0")</span>
+                        <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-cash-coin"></i></span>
+                    </div>
+                </div>
+
+                @if (_submitError is not null)
+                {
+                    <p class="pub-error"><i class="bi bi-exclamation-circle"></i> @_submitError</p>
+                }
+
+                <div class="pub-form-actions">
+                    <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => Nav.NavigateTo("/PannaiSeithiReceipts"))">Back to List</button>
+                    <button type="button" class="pub-btn pub-btn--line" @onclick="Cancel">Cancel</button>
+                    <button type="submit" class="pub-btn pub-btn--primary" disabled="@_submitting">Submit to Office ID <i class="bi bi-chevron-double-right"></i></button>
+                </div>
+            </section>
+        </EditForm>
+
+        @if (_showConfirm)
+        {
+            <div class="pub-modal">
+                <div class="pub-modal__backdrop" @onclick="() => _showConfirm = false"></div>
+                <div class="pub-modal__dialog" role="dialog" aria-modal="true" aria-labelledby="pss-confirm-title">
+                    <div class="pub-modal__header">
+                        <h2 class="pub-h2" id="pss-confirm-title">Confirm Submission</h2>
+                        <button type="button" class="pub-icon-btn" aria-label="Close" @onclick="() => _showConfirm = false"><i class="bi bi-x-lg"></i></button>
+                    </div>
+                    <div class="pub-modal__body">
+                        <p>You are about to submit <b>@SoldQty</b> receipts (<b>@SoldRangeLabel</b>) and <b>₹@_form.CollectionAmount.ToString("N0")</b> collection to Office ID. This cannot be undone from here.</p>
+                        <p class="pub-hint">The request will be recorded as <b>Pending</b> office review - it is not marked Verified just because it was submitted.</p>
+                    </div>
+                    <div class="pub-modal__footer">
+                        <button type="button" class="pub-btn pub-btn--line" @onclick="() => _showConfirm = false">Go Back</button>
+                        <button type="button" class="pub-btn pub-btn--primary" disabled="@_submitting" @onclick="ConfirmSubmit">
+                            @(_submitting ? "Submitting..." : "Confirm & Submit")
+                        </button>
+                    </div>
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery] public int? AllocationId { get; set; }
+
+    private sealed class FormModel
+    {
+        public int BooksCollected { get; set; } = 1;
+        public int SoldFrom { get; set; }
+        public int SoldTo { get; set; }
+        public decimal CollectionAmount { get; set; }
+
+        public PannaiPaymentMethod PaymentMethod { get; set; } = PannaiPaymentMethod.OnlineTransfer;
+        public DateTime PaymentDate { get; set; } = DateTime.Today;
+        public DateTime SecondaryDate { get; set; } = DateTime.Today;
+        public string ReferenceNumber { get; set; } = "";
+        public string BankName { get; set; } = "";
+        public string PaymentByName { get; set; } = "";
+        public string AccountedInFavourOf { get; set; } = "";
+        public string? PaymentProofFileName { get; set; }
+
+        public string CourierService { get; set; } = "";
+        public string CourierNumber { get; set; } = "";
+        public DateTime CourierDate { get; set; } = DateTime.Today;
+        public string? CourierProofFileName { get; set; }
+
+        public DateTime SubmissionDate { get; } = DateTime.Today;
+    }
+
+    private PannaiSeithiAllocation? _allocation;
+    private FormModel _form = new();
+    private List<IBrowserFile> _paymentFiles = new();
+    private List<IBrowserFile> _courierFiles = new();
+    private string? _rangeError;
+    private string? _fileError;
+    private string? _courierFileError;
+    private string? _submitError;
+    private bool _showConfirm;
+    private bool _submitting;
+    private bool _submitted;
+    private PannaiSeithiSubmission? _lastSubmission;
+
+    private const long MaxFileBytes = 5 * 1024 * 1024;
+    private static readonly string[] AllowedExtensions = { ".jpg", ".jpeg", ".png", ".pdf" };
+
+    private string BackHref => _allocation is null ? "/PannaiSeithiReceipts" : $"/PannaiSeithiSubmissions?allocationId={_allocation.Id}";
+
+    protected override void OnParametersSet()
+    {
+        var id = AllocationId ?? State.SelectedAllocationId;
+        _allocation = id is int i ? State.GetAllocation(i) : null;
+        if (_allocation is null) return;
+
+        State.SelectedAllocationId = _allocation.Id;
+        _form.PaymentByName = string.IsNullOrWhiteSpace(_form.PaymentByName) ? (LoginState.UserName ?? _allocation.MarketingOfficerName) : _form.PaymentByName;
+        if (_form.SoldFrom == 0)
+        {
+            // Pre-fill the next free receipt number right after whatever is already submitted for this allocation.
+            _form.SoldFrom = _allocation.ReceiptFrom + State.SubmittedQty(_allocation.Id);
+            _form.SoldTo = _form.SoldFrom;
+        }
+    }
+
+    private int SoldQty => Math.Max(0, _form.SoldTo - _form.SoldFrom + 1);
+    private string SoldRangeLabel => $"{_form.SoldFrom} - {_form.SoldTo}";
+
+    private string UploadLabel => _form.PaymentMethod switch
+    {
+        PannaiPaymentMethod.OnlineTransfer => "Upload Payment Screenshot",
+        PannaiPaymentMethod.Cheque => "Upload Cheque Proof",
+        PannaiPaymentMethod.DemandDraft => "Upload DD Proof",
+        _ => "Upload Payment Proof"
+    };
+
+    // PubDrop already filters by its own 10MB cap (Toast) and the Accept filter; this ticket's
+    // stricter 5MB limit is enforced here on top, on the file it already picked.
+    private void OnPaymentFilesChanged(List<IBrowserFile> files)
+    {
+        var file = files.LastOrDefault();
+        _fileError = file is null ? null : ValidateFile(file);
+        if (_fileError is not null) { _paymentFiles = new(); _form.PaymentProofFileName = null; return; }
+        _paymentFiles = files;
+        _form.PaymentProofFileName = file?.Name;
+    }
+
+    private void OnCourierFilesChanged(List<IBrowserFile> files)
+    {
+        var file = files.LastOrDefault();
+        _courierFileError = file is null ? null : ValidateFile(file);
+        if (_courierFileError is not null) { _courierFiles = new(); _form.CourierProofFileName = null; return; }
+        _courierFiles = files;
+        _form.CourierProofFileName = file?.Name;
+    }
+
+    // Validates extension + size only; the prototype never reads/stores the file bytes (no backend
+    // endpoint exists yet to receive them - see this file's header comment).
+    private string? ValidateFile(IBrowserFile file)
+    {
+        var ext = System.IO.Path.GetExtension(file.Name).ToLowerInvariant();
+        if (!AllowedExtensions.Contains(ext))
+            return "Only JPG, PNG or PDF files are supported.";
+        if (file.Size > MaxFileBytes)
+            return "File is too large. Maximum size is 5MB.";
+        return null;
+    }
+
+    private void OpenConfirm()
+    {
+        _submitError = null;
+        _rangeError = null;
+
+        if (_allocation is null) return;
+
+        if (_form.SoldTo < _form.SoldFrom)
+        {
+            _rangeError = "\"To Sold Receipt No.\" cannot be before \"From Sold Receipt No.\".";
+            return;
+        }
+        if (_form.SoldFrom < _allocation.ReceiptFrom || _form.SoldTo > _allocation.ReceiptTo)
+        {
+            _rangeError = $"The sold receipt range must fall within the allocated range {_allocation.RangeLabel}.";
+            return;
+        }
+        if (SoldQty > State.AvailableBalance(_allocation.Id))
+        {
+            _rangeError = $"Only {State.AvailableBalance(_allocation.Id)} receipts are still available for this allocation.";
+            return;
+        }
+
+        _showConfirm = true;
+    }
+
+    private void Cancel()
+    {
+        _form = new();
+        Nav.NavigateTo(BackHref);
+    }
+
+    private async Task ConfirmSubmit()
+    {
+        // Prevent duplicate submissions / double-clicks: once _submitting is true the button is
+        // disabled, and this guard clause makes a second rapid invocation (e.g. a stray extra
+        // click event already queued) a safe no-op instead of a second record.
+        if (_submitting || _allocation is null) return;
+        _submitting = true;
+        try
+        {
+            var draft = new PannaiSeithiSubmission
+            {
+                AllocationId = _allocation.Id,
+                SubmissionDate = _form.SubmissionDate,
+                SoldFrom = _form.SoldFrom,
+                SoldTo = _form.SoldTo,
+                CollectionAmount = _form.CollectionAmount,
+                BooksCollected = _form.BooksCollected,
+                SubmittedByName = LoginState.UserName ?? _form.PaymentByName,
+                PaymentMethod = _form.PaymentMethod,
+                PaymentDate = _form.PaymentDate,
+                TransactionOrChequeOrDdNumber = _form.ReferenceNumber,
+                BankName = _form.BankName,
+                PaymentByName = _form.PaymentByName,
+                AccountedInFavourOf = _form.AccountedInFavourOf,
+                PaymentProofFileName = _form.PaymentProofFileName,
+                CourierService = _form.CourierService,
+                CourierNumber = _form.CourierNumber,
+                CourierDate = _form.CourierDate,
+                CourierProofFileName = _form.CourierProofFileName,
+                // Submitting is never the same as office-verified: the office still has to review it.
+                OfficeStatus = PannaiOfficeStatus.Pending
+            };
+
+            var (ok, error) = State.TrySubmit(draft);
+            if (!ok)
+            {
+                _submitError = error;
+                _showConfirm = false;
+                return;
+            }
+
+            _showConfirm = false;
+            _submitted = true;
+            _lastSubmission = draft;
+        }
+        finally
+        {
+            _submitting = false;
+        }
+    }
+}

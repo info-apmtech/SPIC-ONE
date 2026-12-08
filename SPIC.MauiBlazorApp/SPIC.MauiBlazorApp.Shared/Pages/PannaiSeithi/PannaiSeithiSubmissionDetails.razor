@@ -1,0 +1,223 @@
+@page "/PannaiSeithiSubmissionDetails"
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Components.DataDisplay
+@using SPIC.MauiBlazorApp.Shared.Components.Publicity
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiMockState State
+@inject NavigationManager Nav
+
+@*
+    Page 4: Submission Details - a read-only review of one submission, plus an Office-side
+    Verify & Confirm action. UI PROTOTYPE (see PannaiSeithiMockState.cs header) - "Verify & Confirm"
+    updates the in-memory PannaiSeithiSubmission only; there is no reviewer-role check here (this
+    round has no separate reviewer page/role), so a real implementation MUST re-check server-side
+    that the caller is actually authorized to verify before accepting this action.
+*@
+
+<div class="pub-page">
+    @if (_submission is null || _allocation is null)
+    {
+        <EmptyState Icon="bi-exclamation-circle" Title="Submission not found" Message="This submission could not be found.">
+            <button type="button" class="pub-btn pub-btn--primary" @onclick="@(() => Nav.NavigateTo("/PannaiSeithiReceipts"))">Back to My Receipts</button>
+        </EmptyState>
+    }
+    else
+    {
+        <PageHeader Title="Submission Details" Subtitle="View the sales, payment and courier details of the submitted receipt range." BackHref="@($"/PannaiSeithiSubmissions?allocationId={_allocation.Id}")">
+            <Actions>
+                <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => Nav.NavigateTo("/PannaiSeithiReceipts"))"><i class="bi bi-arrow-left"></i> Back to Dashboard</button>
+                <button type="button" class="pub-btn pub-btn--line" disabled="@(_previousId is null)" @onclick="ViewPrevious"><i class="bi bi-clock-history"></i> View Previous Submission</button>
+                <button type="button" class="pub-btn pub-btn--primary" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiSubmit?allocationId={_allocation.Id}"))">Submit Sales & Courier Details</button>
+            </Actions>
+        </PageHeader>
+
+        <section class="pub-card pub-strip">
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Submission ID</span><b>@_submission.SubmissionCode</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Submitted By</span><b>@_submission.SubmittedByName</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Region / HQ</span><b>@_allocation.Region / @_allocation.Hq</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Submission Date</span><b>@_submission.SubmissionDate.ToString("dd MMM yyyy")</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Receipt Year / Code</span><b>@_submission.SubmissionDate.Year / @_submission.SubmissionCode</b></div>
+        </section>
+
+        <div class="pub-kpis pub-kpis--4">
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Submitted Receipts</span>
+                <span class="pub-kpi__value">@_submission.SoldQty</span>
+                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Receipt Range</span>
+                <span class="pub-kpi__value pub-kpi__value--text">@_submission.SoldRangeLabel</span>
+                <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-journal-bookmark"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Collection Amount</span>
+                <span class="pub-kpi__value">₹@_submission.CollectionAmount.ToString("N0")</span>
+                <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-cash-coin"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Books Collected</span>
+                <span class="pub-kpi__value">@_submission.BooksCollected</span>
+                <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-stack"></i></span>
+            </div>
+        </div>
+
+        <section class="pub-card">
+            <div class="pub-section-head">
+                <h3 class="pub-h3">Sales Details</h3>
+                <PubPill Text="@(_submission.OfficeStatus == PannaiOfficeStatus.Verified ? "Verified" : "Pending Verification")"
+                         Tone="@(_submission.OfficeStatus == PannaiOfficeStatus.Verified ? "green" : "amber")" />
+            </div>
+            <div class="pub-form pub-form--5">
+                <div class="pub-field"><label class="pub-label">Allocated Receipts</label><div><b>@_allocation.TotalReceipts</b></div></div>
+                <div class="pub-field"><label class="pub-label">Total Sold (Till Date)</label><div><b>@State.SubmittedQty(_allocation.Id)</b></div></div>
+                <div class="pub-field"><label class="pub-label">Current Submission Qty</label><div><b>@_submission.SoldQty</b></div></div>
+                <div class="pub-field"><label class="pub-label">Submitted Receipt Range</label><div><b>@_submission.SoldRangeLabel</b></div></div>
+                <div class="pub-field"><label class="pub-label">Books Collected</label><div><b>@_submission.BooksCollected</b></div></div>
+            </div>
+        </section>
+
+        <div class="pub-details-grid">
+            <section class="pub-card">
+                <h3 class="pub-h3">Payment Details</h3>
+                <div class="pub-kv-table">
+                    <div><span>Payment Date</span><b>@_submission.PaymentDate.ToString("dd MMM yyyy")</b></div>
+                    <div><span>Payment Method</span><b>@PaymentLabel(_submission.PaymentMethod)</b></div>
+                    <div><span>Transaction / UTR No.</span><b>@_submission.TransactionOrChequeOrDdNumber</b></div>
+                    <div><span>Bank Name</span><b>@_submission.BankName</b></div>
+                    <div><span>Payment By</span><b>@_submission.PaymentByName</b></div>
+                </div>
+                <div class="pub-proof-box">
+                    <span class="pub-strip__cap">Payment Proof</span>
+                    <div class="pub-proof-box__thumb">
+                        @if (!string.IsNullOrWhiteSpace(_submission.PaymentProofFileName))
+                        {
+                            <i class="bi bi-file-earmark-check"></i><span>@_submission.PaymentProofFileName</span>
+                        }
+                        else
+                        {
+                            <span class="pub-muted">No proof on file</span>
+                        }
+                    </div>
+                </div>
+            </section>
+
+            <section class="pub-card">
+                <h3 class="pub-h3">Courier Details <span class="pub-muted">(Submitted by Employee)</span></h3>
+                <div class="pub-kv-table">
+                    <div><span>Courier Service</span><b>@_submission.CourierService</b></div>
+                    <div><span>Courier Number</span><b>@_submission.CourierNumber</b></div>
+                    <div><span>Courier Date</span><b>@_submission.CourierDate.ToString("dd MMM yyyy")</b></div>
+                    <div><span>Submitted Receipt Range</span><b>@_submission.SoldRangeLabel</b></div>
+                    <div><span>Submitted Quantity</span><b>@_submission.SoldQty</b></div>
+                </div>
+                <div class="pub-proof-box">
+                    <span class="pub-strip__cap">Courier Proof</span>
+                    <div class="pub-proof-box__thumb">
+                        @if (!string.IsNullOrWhiteSpace(_submission.CourierProofFileName))
+                        {
+                            <i class="bi bi-file-earmark-check"></i><span>@_submission.CourierProofFileName</span>
+                        }
+                        else
+                        {
+                            <span class="pub-muted">No proof on file</span>
+                        }
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <section class="pub-card">
+            <h3 class="pub-h3">Office Verification Details</h3>
+            <div class="pub-verify-timeline">
+                <div class="pub-verify-timeline__step is-done">
+                    <i class="bi bi-check-circle-fill"></i>
+                    <span><b>Submitted By MO</b><br />@_submission.SubmissionDate.ToString("dd MMM yyyy, hh:mm tt")</span>
+                </div>
+                <div class="pub-verify-timeline__line @(_submission.OfficeStatus == PannaiOfficeStatus.Verified ? "is-done" : "")"></div>
+                <div class="pub-verify-timeline__step @(_submission.OfficeStatus == PannaiOfficeStatus.Verified ? "is-done" : "is-pending")">
+                    <i class="bi @(_submission.OfficeStatus == PannaiOfficeStatus.Verified ? "bi-check-circle-fill" : "bi-hourglass-split")"></i>
+                    <span><b>Verified by Office ID</b><br />@(_submission.VerifiedAt?.ToString("dd MMM yyyy, hh:mm tt") ?? "Pending")</span>
+                </div>
+            </div>
+
+            <div class="pub-field" style="margin-top:14px;">
+                <label class="pub-label">Verified Remarks</label>
+                <textarea class="pub-input" rows="2" @bind="_remarks" placeholder="Add a remark before saving or verifying..."></textarea>
+            </div>
+        </section>
+
+        @if (_actionError is not null)
+        {
+            <p class="pub-error"><i class="bi bi-exclamation-circle"></i> @_actionError</p>
+        }
+
+        <div class="pub-form-actions">
+            <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiSubmissions?allocationId={_allocation.Id}"))"><i class="bi bi-arrow-left"></i> Back to List</button>
+            <button type="button" class="pub-btn pub-btn--line" disabled="@_busy" @onclick="SaveDraft">Save Draft</button>
+            <button type="button" class="pub-btn pub-btn--primary" disabled="@(_busy || _submission.OfficeStatus == PannaiOfficeStatus.Verified)" @onclick="VerifyAndConfirm">
+                Verify & Confirm <i class="bi bi-chevron-double-right"></i>
+            </button>
+        </div>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery] public int? SubmissionId { get; set; }
+
+    private PannaiSeithiSubmission? _submission;
+    private PannaiSeithiAllocation? _allocation;
+    private int? _previousId;
+    private string _remarks = "";
+    private bool _busy;
+    private string? _actionError;
+
+    protected override void OnParametersSet()
+    {
+        _actionError = null;
+        _submission = SubmissionId is int id ? State.GetSubmission(id) : null;
+        _allocation = _submission is not null ? State.GetAllocation(_submission.AllocationId) : null;
+        _remarks = _submission?.VerifiedRemarks ?? "";
+
+        _previousId = _submission is null ? null : State.SubmissionsFor(_submission.AllocationId)
+            .Where(s => s.SubmissionDate < _submission.SubmissionDate || (s.SubmissionDate == _submission.SubmissionDate && s.Id < _submission.Id))
+            .OrderByDescending(s => s.SubmissionDate).ThenByDescending(s => s.Id)
+            .Select(s => (int?)s.Id)
+            .FirstOrDefault();
+    }
+
+    private void ViewPrevious()
+    {
+        if (_previousId is int id) Nav.NavigateTo($"/PannaiSeithiSubmissionDetails?submissionId={id}");
+    }
+
+    private void SaveDraft()
+    {
+        if (_submission is null) return;
+        State.SaveDraftRemarks(_submission.Id, _remarks);
+    }
+
+    private void VerifyAndConfirm()
+    {
+        // Disabled attribute already blocks a double-click once _busy flips, mirroring the same
+        // guard used on Page 3's Confirm & Submit button.
+        if (_busy || _submission is null || _submission.OfficeStatus == PannaiOfficeStatus.Verified) return;
+        _busy = true;
+        try
+        {
+            State.VerifySubmission(_submission.Id, _remarks);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string PaymentLabel(PannaiPaymentMethod m) => m switch
+    {
+        PannaiPaymentMethod.OnlineTransfer => "Online Transfer",
+        PannaiPaymentMethod.Cheque => "Cheque",
+        PannaiPaymentMethod.DemandDraft => "Demand Draft (DD)",
+        _ => m.ToString()
+    };
+}

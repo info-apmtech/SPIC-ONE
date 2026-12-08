@@ -2934,3 +2934,262 @@ button.pub-kpi {
         margin-left: 0;
     }
 }
+
+/* Pannai Seithi Receipt Management (2026-12-05) - additive only, nothing above this line changed.
+   A handful of small generic classes this new module needed that nothing else used yet. */
+.pub-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.pub-section-head .pub-h3 {
+    margin: 0;
+}
+
+.pub-card--muted {
+    background: #f8fafc;
+}
+
+.pub-hint {
+    color: var(--pub-muted);
+    font-size: 12.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.pub-error {
+    color: #b42318;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 8px 0 0;
+}
+
+.pub-field--actions {
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 8px;
+    justify-content: flex-start;
+}
+
+.pub-form-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 16px;
+    flex-wrap: wrap;
+}
+
+.pub-kpi__value--text {
+    font-size: 16px;
+}
+
+.pub-success {
+    align-items: center;
+    text-align: center;
+    padding: 12px 8px 20px;
+}
+
+.pub-success i {
+    font-size: 40px;
+}
+
+@media (max-width: 767.98px) {
+    .pub-section-head {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+    .pub-form-actions {
+        flex-direction: column-reverse;
+    }
+    .pub-form-actions .pub-btn {
+        width: 100%;
+        justify-content: center;
+    }
+}
+
+/* Pannai Seithi follow-up pages (2026-12-06): allocation picker, richer success screen, submission
+   details review. Additive only, same rule as the 2026-12-05 block above. */
+.pub-strip--compact {
+    padding: 10px 16px;
+    gap: 10px 24px;
+}
+
+.pub-picker-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+}
+
+.pub-picker-note ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+}
+
+.pub-picker-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 14px 0;
+}
+
+.pub-picker-item {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 16px;
+    border: 1px solid var(--pub-line);
+    border-radius: 10px;
+    cursor: pointer;
+}
+
+.pub-picker-item.is-selected {
+    border-color: #0b6b3a;
+    background: #f1faf4;
+}
+
+.pub-picker-item.is-disabled {
+    cursor: not-allowed;
+    opacity: .6;
+}
+
+.pub-picker-item__icon {
+    font-size: 20px;
+    color: #0b6b3a;
+}
+
+.pub-picker-item__body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.pub-picker-item__stats {
+    display: flex;
+    gap: 24px;
+    font-size: 12.5px;
+    color: var(--pub-muted);
+}
+
+.pub-success-page {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 6px;
+    padding: 28px 20px;
+}
+
+.pub-success-page > i {
+    font-size: 44px;
+}
+
+.pub-success-page__grid {
+    width: 100%;
+    margin-top: 18px;
+}
+
+.pub-form-actions--center {
+    justify-content: center;
+}
+
+.pub-details-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+}
+
+.pub-kv-table {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.pub-kv-table > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+    padding: 6px 0;
+    border-bottom: 1px dashed var(--pub-line);
+}
+
+.pub-kv-table > div span {
+    color: var(--pub-muted);
+}
+
+.pub-proof-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pub-proof-box__thumb {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 60px;
+    border: 1px dashed var(--pub-line);
+    border-radius: 8px;
+    background: #f8fafc;
+    padding: 10px;
+    font-size: 12.5px;
+}
+
+.pub-verify-timeline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+}
+
+.pub-verify-timeline__step {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--pub-muted);
+}
+
+.pub-verify-timeline__step.is-done {
+    color: #0b6b3a;
+}
+
+.pub-verify-timeline__step.is-done i {
+    color: #0b6b3a;
+}
+
+.pub-verify-timeline__step.is-pending i {
+    color: #b25e00;
+}
+
+.pub-verify-timeline__line {
+    flex: 1 1 auto;
+    height: 2px;
+    background: var(--pub-line);
+    max-width: 120px;
+}
+
+.pub-verify-timeline__line.is-done {
+    background: #0b6b3a;
+}
+
+@media (max-width: 767.98px) {
+    .pub-details-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .pub-picker-item {
+        flex-wrap: wrap;
+    }
+    .pub-picker-item__stats {
+        gap: 16px;
+    }
+}
