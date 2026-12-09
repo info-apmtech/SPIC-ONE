@@ -95,8 +95,10 @@ namespace SpicAPI.Controllers
                 await LockAsync("farmer-otp:global");
 
                 var windowStart = now - FarmerOtpRules.LimitWindow;
+                // The last 24 hours: DecideSend applies the hourly AND the daily cap per number.
+                var dayStart = now - FarmerOtpRules.DayWindow;
                 var phoneSends = await _db.FarmerOtpChallenges.AsNoTracking()
-                    .Where(c => c.Phone == phone && c.CreatedAtUtc > windowStart)
+                    .Where(c => c.Phone == phone && c.CreatedAtUtc > dayStart)
                     .Select(c => c.CreatedAtUtc)
                     .ToListAsync();
                 // Staff-number probes (below) count for the IP limit, not for the global SMS count.
@@ -120,6 +122,7 @@ namespace SpicAPI.Controllers
                             OtpSendOutcome.Cooldown => $"Please wait {decision.RetryAfterSeconds} seconds before asking for a new code.",
                             OtpSendOutcome.PhoneHourLimit => $"Too many codes were sent to this number. Please try again in about {Math.Max(1, (decision.RetryAfterSeconds + 59) / 60)} minutes.",
                             OtpSendOutcome.GlobalHourLimit => "Many farmers are signing in right now. Please try again in a little while.",
+                            OtpSendOutcome.PhoneDayLimit => $"Too many codes were sent to this number today. Please try again in about {Math.Max(1, (decision.RetryAfterSeconds + 3599) / 3600)} hours.",
                             _ => "Too many sign-in codes were asked for from this network. Please try again later."
                         },
                         RetryAfterSeconds = decision.RetryAfterSeconds
