@@ -173,10 +173,16 @@ Design: `docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md`; pl
   `FarmerSignupRules.PasswordAccountOtpMessage` ("...sign in with your user name and password"): no session, the
   account is not changed (password, sessions, number, SAS links untouched) and no second account is created
   (`FarmerSignupRules.OtpBlockedByPasswordAccount`). Reason: the number was only typed at sign-up, so whoever
-  gets its SMS (a mistyped number's owner, a SIM swap) must not see that farmer's data. OTP- and staff-made
-  accounts still sign in by OTP as before. Known limits: a password farmer cannot switch to the mobile code
-  (no "verify my number" step yet), and someone who registered another person's number blocks that person's
-  OTP sign-in until support clears the number on the squatting account.
+  gets its SMS (a mistyped number's owner, a SIM swap) must not see that farmer's data.
+- **Ownership rule for every existing account (2026-12-09).** An OTP opens an existing farmer account only when
+  its number is already verified (`PhoneNumberConfirmed`; only the OTP sign-up sets it, or a trusted admin
+  process). An account staff created (admin create-user, user name `f` + 10 digits) or moved to the Farmer role
+  without a verified number is refused the same way with `FarmerSignupRules.UnverifiedAccountOtpMessage` and left
+  unchanged (`FarmerSignupRules.OtpRefusalForExisting`); OTP no longer confirms an existing account's number. A
+  number with no farmer account still gets a new OTP account, and returning OTP users open the same account.
+  Known limits: a password or staff-made farmer cannot switch to the mobile code (no "verify my number" step
+  yet), and someone who registered another person's number blocks that person's OTP sign-in until support
+  clears the number on the squatting account.
 - **Sign-up needs the trusted key on live.** In Production `signup` is closed (503, and the login page hides
   "Create account") until `FarmerPortal:TrustedClientKey` is set on the API and the web host; without it all web
   farmers share the web host's IP and there is no per-IP cap.

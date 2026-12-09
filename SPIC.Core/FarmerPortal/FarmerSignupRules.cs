@@ -93,6 +93,23 @@ public static class FarmerSignupRules
     public const string PasswordAccountOtpMessage =
         "This mobile number belongs to an account that signs in with a user name and password. Please sign in with your user name and password.";
 
+    /// <summary>The answer when an OTP sign-in finds an account made (or given the Farmer role) by staff whose number was never verified.</summary>
+    public const string UnverifiedAccountOtpMessage =
+        "This mobile number is linked to an account set up by SPIC staff and has not been verified. Please sign in with the user name and password you were given, or contact SPIC support.";
+
+    /// <summary>
+    /// Ownership rule for OTP sign-in (2026-12-09): an OTP opens an EXISTING farmer account only when that account's
+    /// number is already verified (<c>PhoneNumberConfirmed</c>, which only an OTP-created account or a trusted
+    /// process sets). Anything else (a password sign-up, an account staff created or moved to the Farmer role, any
+    /// account whose number was only typed in) is refused and left exactly as it is: the code proves the phone, not
+    /// the account. Returns the refusal message, or null when the OTP may open the account. A number with no account
+    /// still gets a new OTP account.
+    /// </summary>
+    public static string? OtpRefusalForExisting(string? createdBy, bool phoneConfirmed) =>
+        phoneConfirmed ? null
+        : OtpBlockedByPasswordAccount(createdBy, phoneConfirmed) ? PasswordAccountOtpMessage
+        : UnverifiedAccountOtpMessage;
+
     /// <summary>Whether one more sign-up may go ahead, given the attempts already made (UTC).</summary>
     public static (SignupOutcome Outcome, int RetryAfterSeconds) DecideSignup(DateTime nowUtc,
         IReadOnlyList<DateTime> ipAttemptsUtc, IReadOnlyList<DateTime> globalAttemptsUtc, SignupLimits limits)
