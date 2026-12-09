@@ -82,10 +82,16 @@ public static class FarmerSignupRules
     public static bool SignupAvailable(bool isProduction, bool trustedKeyConfigured) => !isProduction || trustedKeyConfigured;
 
     /// <summary>
-    /// An OTP sign-in that proves a number held, unverified, by a password sign-up takes that account over: the
-    /// phone's owner gets it, so the password (set by whoever typed the number) and its sessions must stop working.
+    /// An OTP for a number held, unverified, by a password sign-up does NOT open that account. The number was only
+    /// typed at sign-up, so receiving its SMS proves nothing about who owns the account: the person who knows the
+    /// password does. The OTP sign-in is refused (no session, no change to the account, no second account) and the
+    /// farmer is told to use the user name and password. Accounts made by OTP, or by staff, are not affected.
     /// </summary>
-    public static bool OtpResetsPassword(string? createdBy, bool phoneConfirmed) => createdBy == CreatedBy && !phoneConfirmed;
+    public static bool OtpBlockedByPasswordAccount(string? createdBy, bool phoneConfirmed) => createdBy == CreatedBy && !phoneConfirmed;
+
+    /// <summary>The answer when <see cref="OtpBlockedByPasswordAccount"/> refuses an OTP sign-in.</summary>
+    public const string PasswordAccountOtpMessage =
+        "This mobile number belongs to an account that signs in with a user name and password. Please sign in with your user name and password.";
 
     /// <summary>Whether one more sign-up may go ahead, given the attempts already made (UTC).</summary>
     public static (SignupOutcome Outcome, int RetryAfterSeconds) DecideSignup(DateTime nowUtc,

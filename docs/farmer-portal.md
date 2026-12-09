@@ -161,17 +161,22 @@ Design: `docs/superpowers/specs/2026-12-01-farmer-password-signup-design.md`; pl
 - **Unverified mobile.** A staff/dealer number is refused (409), so is a number that already has a farmer
   account. No `SasFarmers` row is linked, and every SAS match by phone (fertilizer, AI assistant, lab
   reports, SAS) uses `FarmerSignupRules.TrustedSasPhone`, which ignores an unconfirmed self-sign-up number.
-  Staff call-backs show "Not verified" (`StaffFarmerRequestDto.FarmerPhoneVerified`). When SMS works, an
-  OTP sign-in with the same number opens that account, confirms the number and links the SAS record.
+  Staff call-backs show "Not verified" (`StaffFarmerRequestDto.FarmerPhoneVerified`). An OTP sign-in with
+  the same number does not open that account (see "OTP never opens a password account" below).
 - **Lockout.** `api/Authentication/login` counts wrong passwords for Farmer accounts only: 5 wrong -> locked
   15 minutes ("Too many wrong attempts. Try again in 15 minutes."). Staff never lock (unchanged). An in-memory
   `SpicAPI/Services/FarmerLoginThrottle.cs` lets at most 5 farmer password checks start per user per 15 minutes,
   so parallel guesses cannot race the lockout count. Trade-off: anyone can keep a known farmer user name locked
   by sending wrong passwords; the farmer can still use the mobile code once SMS works.
-- **OTP takes over an unverified sign-up.** When an OTP sign-in proves a number held unverified by a password
-  sign-up, the phone's owner gets that account: the password is replaced by a random one, the security stamp
-  renewed and every refresh token revoked (`FarmerSignupRules.OtpResetsPassword`). A farmer who signed up with
-  their own number simply signs in by mobile code after that (no password reset page yet).
+- **OTP never opens a password account (2026-12-09, replaces the earlier take-over rule).** When the number
+  of an OTP sign-in is held unverified by a password sign-up, `otp/verify` answers 409 with
+  `FarmerSignupRules.PasswordAccountOtpMessage` ("...sign in with your user name and password"): no session, the
+  account is not changed (password, sessions, number, SAS links untouched) and no second account is created
+  (`FarmerSignupRules.OtpBlockedByPasswordAccount`). Reason: the number was only typed at sign-up, so whoever
+  gets its SMS (a mistyped number's owner, a SIM swap) must not see that farmer's data. OTP- and staff-made
+  accounts still sign in by OTP as before. Known limits: a password farmer cannot switch to the mobile code
+  (no "verify my number" step yet), and someone who registered another person's number blocks that person's
+  OTP sign-in until support clears the number on the squatting account.
 - **Sign-up needs the trusted key on live.** In Production `signup` is closed (503, and the login page hides
   "Create account") until `FarmerPortal:TrustedClientKey` is set on the API and the web host; without it all web
   farmers share the web host's IP and there is no per-IP cap.
