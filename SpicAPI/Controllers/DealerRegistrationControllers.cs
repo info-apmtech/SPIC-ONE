@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -42,6 +43,7 @@ namespace SpicAPI.Controllers
         private readonly RoleManager<IdentityRole> _roleManager;
         private readonly AppDbContext _db;
         private readonly IDealerInsightService _dealerInsightService;
+        private readonly IDataProtector? _creditLimitStepProtector;
         // Single constructor: optional repositories are injected when registered. Defaults to null to avoid breaking DI.
         public DealerRegistrationController(
             IGenericRepository<DealerRegistration> repo,
@@ -68,7 +70,8 @@ namespace SpicAPI.Controllers
             IGenericRepository<Designation>? designationRepo = null,
             IGenericRepository<PartnerFamilyDetails>? partnerRepo = null,
             IGenericRepository<PartnerOccupation>? occRepo = null,
-            IGenericRepository<DealerLoanLiabilities>? loanRepo = null
+            IGenericRepository<DealerLoanLiabilities>? loanRepo = null,
+            IDataProtectionProvider? dataProtectionProvider = null
             ) : base(repo)
         {
             _historyRepo = historyRepo;
@@ -77,6 +80,7 @@ namespace SpicAPI.Controllers
             _roleManager = roleManager;
             _db = db;
             _dealerInsightService = dealerInsightService;
+            _creditLimitStepProtector = dataProtectionProvider?.CreateProtector("SPIC.DealerRegistration.CreditLimitStep.v1");
             _expRepo = expRepo;
             _annualRepo = annualRepo;
             _whRepo = whRepo;
@@ -1352,10 +1356,313 @@ namespace SpicAPI.Controllers
         /// hidden/unavailable fields such as UserTableId and DealerCode from causing
         /// model-binding validation errors in the New Dealer flow.
         /// </summary>
+        public sealed class CreditLimitStepRequest
+        {
+            public string? ProposalSaveToken { get; set; }
+            public string? HistorySaveToken { get; set; }
+            public string? SpicStepToken { get; set; }
+        }
+
+        public sealed class CreditLimitSubmitRequest
+        {
+            public string? SpicStepToken { get; set; }
+            public string? GflStepToken { get; set; }
+        }
+
+        private sealed class CreditLimitStepTokenPayload
+        {
+            public int DealerId { get; set; }
+            public string UserId { get; set; } = string.Empty;
+            public string Company { get; set; } = string.Empty;
+            public long DealerVersionUs { get; set; }
+            public int ProposalId { get; set; }
+            public int HistoryId { get; set; }
+            public long ExpiresUtcTicks { get; set; }
+        }
+
+        private static bool IsCreditLimitRole(string role) =>
+            string.Equals(role, "Admin", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(role, "MO", StringComparison.OrdinalIgnoreCase);
+
+        private async Task<EffectivePagePermissions?> GetCurrentEffectivePermissionsAsync()
+        {
+            var roleText = User.FindFirst(ClaimTypes.Role)?.Value;
+            if (!Enum.TryParse<AppRole>(roleText, ignoreCase: true, out var appRole))
+                return null;
+
+            string? roleAccess = null;
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (!string.IsNullOrWhiteSpace(userId))
+            {
+                var user = await _userManager.FindByIdAsync(userId);
+                if (user == null || !user.IsActive)
+                    return null;
+
+                if (user.DesignationId is > 0)
+                {
+                    var designation = _designationRepo != null
+                        ? await _designationRepo.GetWhere(d => d.Id == user.DesignationId.Value && d.IsActive).FirstOrDefaultAsync()
+                        : await _db.Designations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == user.DesignationId.Value && d.IsActive);
+                    roleAccess = designation?.RoleAccess;
+                }
+            }
+
+            return PageAuthorization.GetEffectivePagePermissions(appRole, roleAccess);
+        }
+
+        private async Task<(bool CanSpic, bool CanGfl)> GetCurrentCreditLimitPermissionsAsync()
+        {
+            var roleText = User.FindFirst(ClaimTypes.Role)?.Value;
+            if (!Enum.TryParse<AppRole>(roleText, ignoreCase: true, out var appRole))
+                return (false, false);
+
+            var permissions = await GetCurrentEffectivePermissionsAsync();
+            if (permissions == null)
+                return (false, false);
+
+            bool canSpic =
+                PageAuthorization.CanPerformAction(permissions, appRole, "CreditLimit", "Entry") ||
+                PageAuthorization.CanPerformAction(permissions, appRole, "CreditLimit", "Update");
+
+            bool canGfl =
+                PageAuthorization.CanPerformAction(permissions, appRole, "CreditLimitForGreenStar", "Entry") ||
+                PageAuthorization.CanPerformAction(permissions, appRole, "CreditLimitForGreenStar", "Update");
+
+            return (canSpic, canGfl);
+        }
+
+        private string ProtectCreditLimitStepToken(CreditLimitStepTokenPayload payload)
+        {
+            var json = System.Text.Json.JsonSerializer.Serialize(payload);
+            if (_creditLimitStepProtector != null)
+                return _creditLimitStepProtector.Protect(json);
+            return Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json));
+        }
+
+        private bool TryValidateCreditLimitStepToken(
+            string? token,
+            int dealerId,
+            string userId,
+            string expectedCompany,
+            DateTime dealerUpdatedAt,
+            out int proposalId,
+            out int historyId)
+        {
+            proposalId = 0;
+            historyId = 0;
+            if (string.IsNullOrWhiteSpace(token))
+                return false;
+
+            try
+            {
+                string json;
+                if (_creditLimitStepProtector != null)
+                    json = _creditLimitStepProtector.Unprotect(token);
+                else
+                    json = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(token));
+
+                var payload = System.Text.Json.JsonSerializer.Deserialize<CreditLimitStepTokenPayload>(json);
+                if (payload == null)
+                    return false;
+
+                var expectedVersionUs = dealerUpdatedAt.Ticks / 10L;
+                if (payload.DealerId != dealerId ||
+                    !string.Equals(payload.UserId, userId, StringComparison.Ordinal) ||
+                    !string.Equals(payload.Company, expectedCompany, StringComparison.OrdinalIgnoreCase) ||
+                    payload.DealerVersionUs != expectedVersionUs ||
+                    payload.ExpiresUtcTicks < DateTime.UtcNow.Ticks ||
+                    payload.ProposalId <= 0 ||
+                    payload.HistoryId <= 0)
+                {
+                    return false;
+                }
+
+                proposalId = payload.ProposalId;
+                historyId = payload.HistoryId;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private async Task<(bool Eligible, int StatusCode, string Message, bool RedirectToSpic, bool HasCompletedMaintenance)> ValidateDashboardCreditLimitEligibilityAsync(
+            DealerRegistration dealer,
+            bool checkSpicStepToken = false,
+            string? spicStepToken = null)
+        {
+            var role = User.FindFirst(ClaimTypes.Role)?.Value ?? string.Empty;
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+
+            if (!IsCreditLimitRole(role))
+                return (false, StatusCodes.Status403Forbidden, "Only Admin or MO can submit standalone Credit Limit updates.", false, false);
+
+            if (!await HasUserLocationAccessAsync(dealer))
+                return (false, StatusCodes.Status403Forbidden, "You do not have location access to this dealer.", false, false);
+
+            if (dealer.Status != DealerStatus.Active)
+                return (false, StatusCodes.Status400BadRequest, "Credit Limit updates are allowed only for Active dealers.", false, false);
+
+            if (dealer.IsCreditLimitConsentGiven)
+                return (false, StatusCodes.Status400BadRequest, "Credit Limit is not applicable for consent dealers.", false, false);
+
+            if (string.IsNullOrWhiteSpace(dealer.DealerCode))
+                return (false, StatusCodes.Status400BadRequest, "A valid Dealer Code is required before standalone Credit Limit updates.", false, false);
+
+            if (!dealer.InSpic && !dealer.InGreenStar)
+                return (false, StatusCodes.Status400BadRequest, "Dealer has no registered company selected.", false, false);
+
+            if (dealer.IsSubmittedForReview != true ||
+                dealer.AVPApproved != true ||
+                dealer.RMApproved == false ||
+                dealer.SMApproved == false)
+            {
+                return (false, StatusCodes.Status409Conflict, "Credit Limit can only be submitted when the dealer is finally approved and has no pending review cycle.", false, false);
+            }
+
+            var avpReturnedIds = await GetAvpOfficeReturnedDealerIdsAsync();
+            if (avpReturnedIds.Contains(dealer.Id))
+                return (false, StatusCodes.Status409Conflict, "Dealer is currently in a pending return cycle.", false, false);
+
+            var isNewDealerIdentity = HasNewDealerRegistrationEvidence(dealer);
+            var completedMaintenanceIds = await GetMaintenanceCompletedDealerIdsAsync(new[] { dealer.Id });
+            var hasCompletedMaintenance = isNewDealerIdentity && completedMaintenanceIds.Contains(dealer.Id);
+            if (isNewDealerIdentity && !hasCompletedMaintenance)
+            {
+                return (false, StatusCodes.Status400BadRequest, "Initial New Dealers must complete and receive final AVP approval for Update Dealer maintenance before standalone Credit Limit updates.", false, false);
+            }
+
+            var (canSpic, canGfl) = await GetCurrentCreditLimitPermissionsAsync();
+            if ((dealer.InSpic && !canSpic) || (dealer.InGreenStar && !canGfl))
+                return (false, StatusCodes.Status403Forbidden, "Missing Credit Limit permission for one or more registered companies.", false, hasCompletedMaintenance);
+
+            if (checkSpicStepToken && dealer.InSpic)
+            {
+                if (!TryValidateCreditLimitStepToken(spicStepToken, dealer.Id, userId, "spic", dealer.UpdatedAt, out _, out _))
+                    return (false, StatusCodes.Status400BadRequest, "SPIC Credit Limit must be saved first before proceeding to GreenStar.", true, hasCompletedMaintenance);
+            }
+
+            return (true, StatusCodes.Status200OK, string.Empty, false, hasCompletedMaintenance);
+        }
+
+        [HttpGet("{id:int}/credit-limit-eligibility")]
+        public async Task<IActionResult> GetCreditLimitEligibility(
+            int id,
+            [FromQuery] bool checkSpicStep = false,
+            [FromQuery] string? spicToken = null)
+        {
+            var dealer = await _repo.GetByIdAsync(id);
+            if (dealer == null)
+                return NotFound(new { eligible = false, message = "Dealer registration was not found." });
+
+            var check = await ValidateDashboardCreditLimitEligibilityAsync(dealer, checkSpicStep, spicToken);
+            return Ok(new
+            {
+                eligible = check.Eligible,
+                statusCode = check.StatusCode,
+                message = check.Message,
+                redirectToSpic = check.RedirectToSpic,
+                requireSpic = dealer.InSpic,
+                requireGfl = dealer.InGreenStar,
+                hasCompletedExistingMaintenance = check.HasCompletedMaintenance
+            });
+        }
+
+        [HttpPost("{id:int}/credit-limit-step")]
+        public async Task<IActionResult> CompleteCreditLimitStep(
+            int id,
+            [FromQuery] string? company = null,
+            [FromBody] CreditLimitStepRequest? request = null)
+        {
+            var normalizedCompany = company?.Trim().ToLowerInvariant();
+            if (normalizedCompany != "spic" && normalizedCompany != "greenstar")
+                return BadRequest(new { message = "Company must be 'spic' or 'greenstar'." });
+
+            var dealer = await _repo.GetByIdAsync(id);
+            if (dealer == null)
+                return NotFound(new { message = "Dealer registration was not found." });
+
+            var check = await ValidateDashboardCreditLimitEligibilityAsync(
+                dealer,
+                checkSpicStepToken: normalizedCompany == "greenstar" && dealer.InSpic,
+                spicStepToken: request?.SpicStepToken);
+            if (!check.Eligible)
+                return StatusCode(check.StatusCode, new { message = check.Message });
+
+            if (normalizedCompany == "spic" && !dealer.InSpic)
+                return BadRequest(new { message = "SPIC Credit Limit is not enabled for this dealer." });
+            if (normalizedCompany == "greenstar" && !dealer.InGreenStar)
+                return BadRequest(new { message = "GreenStar Credit Limit is not enabled for this dealer." });
+
+            var proposal = _creditRepo != null
+                ? await _creditRepo.GetAll().AsNoTracking().FirstOrDefaultAsync(p => p.DealerId == id)
+                : await _db.DealerCreditLimitProposals.AsNoTracking().FirstOrDefaultAsync(p => p.DealerId == id);
+            if (proposal == null)
+                return BadRequest(new { message = "Credit Limit proposal details must be saved first." });
+
+            if (normalizedCompany == "spic" && (!proposal.SpicMonthlyAvgNetOverdues.HasValue || proposal.SpicMonthlyAvgNetOverdues.Value < 0))
+                return BadRequest(new { message = "SPIC Monthly Average Net Overdues must be saved (0 or greater)." });
+            if (normalizedCompany == "greenstar" && (!proposal.GreenstarMonthlyAvgNetOverdues.HasValue || proposal.GreenstarMonthlyAvgNetOverdues.Value < 0))
+                return BadRequest(new { message = "GreenStar Monthly Average Net Overdues must be saved (0 or greater)." });
+
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+            var expectedCreditType = normalizedCompany == "spic" ? (int)CreditType.SPIC : (int)CreditType.Greenstar;
+
+            if (!DealerCreditLimitSaveProofHelper.TryValidateSaveProof(
+                    _creditLimitStepProtector != null ? DealerCreditLimitSaveProofHelper.ResolveProtectorFromStepProtector(HttpContext.RequestServices) : null,
+                    request?.ProposalSaveToken,
+                    expectedKind: "proposal",
+                    dealer.Id,
+                    userId,
+                    dealer.UpdatedAt,
+                    out var savedProposalProof) ||
+                savedProposalProof.RecordId != proposal.Id ||
+                (normalizedCompany == "spic" && !savedProposalProof.HasValidSpicOverdues) ||
+                (normalizedCompany == "greenstar" && !savedProposalProof.HasValidGflOverdues))
+            {
+                return BadRequest(new { message = $"A fresh {normalizedCompany.ToUpperInvariant()} Credit Limit proposal save is required in this cycle." });
+            }
+
+            if (!DealerCreditLimitSaveProofHelper.TryValidateSaveProof(
+                    DealerCreditLimitSaveProofHelper.ResolveProtectorFromStepProtector(HttpContext.RequestServices),
+                    request?.HistorySaveToken,
+                    expectedKind: "history",
+                    dealer.Id,
+                    userId,
+                    dealer.UpdatedAt,
+                    out var savedHistoryProof) ||
+                savedHistoryProof.CreditType != expectedCreditType ||
+                savedHistoryProof.RecordId <= 0)
+            {
+                return BadRequest(new { message = $"A fresh {normalizedCompany.ToUpperInvariant()} Credit Limit history save is required in this cycle." });
+            }
+
+            var historyExists = await _db.CreditLimitHistories
+                .AsNoTracking()
+                .AnyAsync(h => h.Id == savedHistoryProof.RecordId && h.DealerId == dealer.Id && (int?)h.CreditType == expectedCreditType);
+            if (!historyExists)
+                return BadRequest(new { message = "Saved Credit Limit history record could not be verified." });
+
+            var token = ProtectCreditLimitStepToken(new CreditLimitStepTokenPayload
+            {
+                DealerId = dealer.Id,
+                UserId = userId,
+                Company = normalizedCompany,
+                DealerVersionUs = dealer.UpdatedAt.Ticks / 10L,
+                ProposalId = proposal.Id,
+                HistoryId = savedHistoryProof.RecordId,
+                ExpiresUtcTicks = DateTime.UtcNow.AddHours(2).Ticks
+            });
+
+            return Ok(new { stepToken = token, company = normalizedCompany });
+        }
+
         [HttpPost("{id:int}/submit-for-review")]
         public async Task<IActionResult> SubmitForReview(
             int id,
-            [FromQuery] string? flow = null)
+            [FromQuery] string? flow = null,
+            [FromBody] CreditLimitSubmitRequest? creditLimitRequest = null)
         {
             var role = User.FindFirst(ClaimTypes.Role)?.Value ?? string.Empty;
             if (!IsWriteRole(role))
@@ -1364,6 +1671,120 @@ namespace SpicAPI.Controllers
             var dealer = await _repo.GetByIdAsync(id);
             if (dealer == null)
                 return NotFound(new { message = "Dealer registration was not found." });
+
+            if (!await HasUserLocationAccessAsync(dealer))
+                return Forbid();
+
+            var isCreditLimitFlow = string.Equals(
+                flow,
+                "credit-limit",
+                StringComparison.OrdinalIgnoreCase);
+
+            if (isCreditLimitFlow)
+            {
+                var check = await ValidateDashboardCreditLimitEligibilityAsync(dealer);
+                if (!check.Eligible)
+                    return StatusCode(check.StatusCode, new { message = check.Message });
+
+                var userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "System";
+
+                int spicProposalId = 0, spicHistoryId = 0;
+                if (dealer.InSpic &&
+                    !TryValidateCreditLimitStepToken(creditLimitRequest?.SpicStepToken, dealer.Id, userId, "spic", dealer.UpdatedAt, out spicProposalId, out spicHistoryId))
+                {
+                    return BadRequest(new { message = "SPIC Credit Limit must be saved in this session before submitting." });
+                }
+
+                int gflProposalId = 0, gflHistoryId = 0;
+                if (dealer.InGreenStar &&
+                    !TryValidateCreditLimitStepToken(creditLimitRequest?.GflStepToken, dealer.Id, userId, "greenstar", dealer.UpdatedAt, out gflProposalId, out gflHistoryId))
+                {
+                    return BadRequest(new { message = "GreenStar Credit Limit must be saved in this session before submitting." });
+                }
+
+                await using var clTx = await _db.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.Serializable);
+                try
+                {
+                    var fresh = await _db.DealerRegistrations.FirstOrDefaultAsync(x => x.Id == id);
+                    if (fresh == null)
+                    {
+                        await clTx.RollbackAsync();
+                        return NotFound(new { message = "Dealer registration was not found." });
+                    }
+
+                    if (fresh.Status != DealerStatus.Active ||
+                        fresh.IsCreditLimitConsentGiven ||
+                        string.IsNullOrWhiteSpace(fresh.DealerCode) ||
+                        fresh.IsSubmittedForReview != true ||
+                        fresh.AVPApproved != true ||
+                        fresh.RMApproved == false ||
+                        fresh.SMApproved == false)
+                    {
+                        await clTx.RollbackAsync();
+                        return Conflict(new { message = "This Credit Limit cycle has already been submitted or the dealer is no longer eligible." });
+                    }
+
+                    var proposal = await _db.DealerCreditLimitProposals
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(p => p.DealerId == id);
+                    if (proposal == null ||
+                        (fresh.InSpic && (proposal.Id != spicProposalId || !proposal.SpicMonthlyAvgNetOverdues.HasValue || proposal.SpicMonthlyAvgNetOverdues.Value < 0)) ||
+                        (fresh.InGreenStar && (proposal.Id != gflProposalId || !proposal.GreenstarMonthlyAvgNetOverdues.HasValue || proposal.GreenstarMonthlyAvgNetOverdues.Value < 0)))
+                    {
+                        await clTx.RollbackAsync();
+                        return BadRequest(new { message = "All required company Credit Limit details must be saved before submitting." });
+                    }
+
+                    if (fresh.InSpic)
+                    {
+                        var hasSpicHistory = await _db.CreditLimitHistories
+                            .AsNoTracking()
+                            .AnyAsync(h => h.Id == spicHistoryId && h.DealerId == id && h.CreditType == CreditType.SPIC);
+                        if (!hasSpicHistory)
+                        {
+                            await clTx.RollbackAsync();
+                            return BadRequest(new { message = "SPIC Credit Limit history save must be completed before submitting." });
+                        }
+                    }
+
+                    if (fresh.InGreenStar)
+                    {
+                        var hasGflHistory = await _db.CreditLimitHistories
+                            .AsNoTracking()
+                            .AnyAsync(h => h.Id == gflHistoryId && h.DealerId == id && h.CreditType == CreditType.Greenstar);
+                        if (!hasGflHistory)
+                        {
+                            await clTx.RollbackAsync();
+                            return BadRequest(new { message = "GreenStar Credit Limit history save must be completed before submitting." });
+                        }
+                    }
+
+                    // Reuse the existing MO -> RM -> SMM -> AVP approval mechanism while
+                    // preserving DealerCode, company flags, registration type, deposits, and details.
+                    fresh.RMApproved = null;
+                    fresh.SMApproved = null;
+                    fresh.AVPApproved = null;
+                    fresh.IsSubmittedForReview = true;
+                    fresh.UpdatedBy = userId;
+                    fresh.UpdatedAt = DateTime.Now;
+
+                    await _db.SaveChangesAsync();
+                    await clTx.CommitAsync();
+
+                    return Ok(new
+                    {
+                        dealerId = fresh.Id,
+                        isSubmittedForReview = true,
+                        message = "Credit Limit submitted for approval."
+                    });
+                }
+                catch
+                {
+                    try { await clTx.RollbackAsync(); } catch { }
+                    return StatusCode(500, new { message = "Credit Limit submission failed and was rolled back. Please retry." });
+                }
+            }
 
             var maintenanceRequested = string.Equals(
                 flow,
@@ -2469,28 +2890,8 @@ namespace SpicAPI.Controllers
 
             // Dashboard needs to distinguish the FIRST New Dealer final approval from an
             // approved New Dealer that later completed the Existing Dealer maintenance cycle.
-            // Use existing data only; no new DB column is introduced.
-            var creditLimitDealerIds = _creditRepo == null
-                ? new List<int>()
-                : await _creditRepo.GetAll()
-                    .Select(x => x.DealerId)
-                    .Distinct()
-                    .ToListAsync();
-
-            var twiceFinalApprovedDealerIds = _historyRepo == null
-                ? new List<int>()
-                : await _historyRepo.GetAll()
-                    .Where(h =>
-                        h.IsApproved == true &&
-                        (h.Role == "AVP" ||
-                         h.Role == "Director" ||
-                         h.Role == "CorporateAdmin" ||
-                         h.Role == "Admin"))
-                    .GroupBy(h => h.DealerId)
-                    .Where(g => g.Count() >= 2)
-                    .Select(g => g.Key)
-                    .ToListAsync();
-
+            // Use existing chronological workflow evidence; no new DB column is introduced.
+            var completedMaintenanceIds = await GetMaintenanceCompletedDealerIdsAsync();
             var avpOfficeSubmittedDealerIds = await GetAvpOfficeSubmittedDealerIdsAsync();
             var finalAvpApprovedDealerIds = await GetFinalAvpApprovedDealerIdsAsync();
 
@@ -2530,12 +2931,8 @@ namespace SpicAPI.Controllers
                     IsAvpOfficeSubmitted = avpOfficeSubmittedDealerIds.Contains(x.Id),
                     IsFinalAvpApproved = finalAvpApprovedDealerIds.Contains(x.Id),
 
-                    // First New Dealer approval has no completed Existing Dealer maintenance cycle.
-                    // Maintenance is considered complete only after Credit Limit data exists AND
-                    // a second successful final-level approval has been recorded.
-                    HasCompletedExistingMaintenance =
-                        creditLimitDealerIds.Contains(x.Id) &&
-                        twiceFinalApprovedDealerIds.Contains(x.Id),
+                    HasCompletedExistingMaintenance = completedMaintenanceIds.Contains(x.Id),
+                    x.IsCreditLimitConsentGiven,
 
                     x.DealerCode,
                     x.CreatedBy,
@@ -2740,6 +3137,215 @@ namespace SpicAPI.Controllers
         /// Chronologically evaluates history so that AVP Send Back returns the dealer
         /// to AVP Office, allowing resubmission without deleting historical records.
         /// </summary>
+        private static bool IsAvpOfficeRoleName(string? role) =>
+            string.Equals(role, "AVP Office", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsFinalAvpRoleName(string? role) =>
+            string.Equals(role, "Final AVP", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsAvpStageRoleName(string? role) =>
+            IsFinalAvpRoleName(role) ||
+            string.Equals(role, "AVP", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(role, "Director", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(role, "CorporateAdmin", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(role, "Admin", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsRmStageRoleName(string? role) =>
+            string.Equals(role, "RM", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(role, "RMD", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsSmStageRoleName(string? role) =>
+            string.Equals(role, "SM", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(role, "SMM", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(role, "SMD", StringComparison.OrdinalIgnoreCase);
+
+        private sealed record HistoryStageRow(int Id, int DealerId, string Role, bool IsApproved, DateTime ApprovedAt);
+
+        private static List<HistoryStageRow> OrderStageHistoryChronologically(IEnumerable<HistoryStageRow> rows)
+        {
+            var stageRows = rows
+                .Where(h => IsAvpOfficeRoleName(h.Role)
+                         || IsAvpStageRoleName(h.Role)
+                         || IsRmStageRoleName(h.Role)
+                         || IsSmStageRoleName(h.Role))
+                .ToList();
+
+            var allTimestamped = stageRows.All(h => h.ApprovedAt.Year > 2000);
+            return (allTimestamped
+                    ? stageRows.OrderBy(h => h.ApprovedAt).ThenBy(h => h.Id)
+                    : stageRows.OrderBy(h => h.Id))
+                .ToList();
+        }
+
+        private static (bool HasInitialFinalAvpAnchor, bool HasCompletedPostInitialMaintenanceCycle) AnalyzeNewDealerHistoryLifecycle(
+            IEnumerable<HistoryStageRow> dealerHistory)
+        {
+            var ordered = OrderStageHistoryChronologically(dealerHistory);
+            if (ordered.Count == 0)
+                return (false, false);
+
+            var seenAvpOfficeApproved = false;
+            var anchorIndex = -1;
+
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                var h = ordered[i];
+                if (IsAvpOfficeRoleName(h.Role))
+                {
+                    seenAvpOfficeApproved = h.IsApproved;
+                    continue;
+                }
+
+                if (h.IsApproved &&
+                    (IsFinalAvpRoleName(h.Role) || (IsAvpStageRoleName(h.Role) && seenAvpOfficeApproved)))
+                {
+                    anchorIndex = i;
+                    break;
+                }
+            }
+
+            if (anchorIndex < 0)
+                return (false, false);
+
+            var seenRm = false;
+            var seenSm = false;
+            for (var i = anchorIndex + 1; i < ordered.Count; i++)
+            {
+                var h = ordered[i];
+                if (IsAvpOfficeRoleName(h.Role))
+                {
+                    seenRm = false;
+                    seenSm = false;
+                    continue;
+                }
+
+                if (IsRmStageRoleName(h.Role))
+                {
+                    if (h.IsApproved)
+                    {
+                        seenRm = true;
+                        seenSm = false;
+                    }
+                    else
+                    {
+                        seenRm = false;
+                        seenSm = false;
+                    }
+                    continue;
+                }
+
+                if (IsSmStageRoleName(h.Role))
+                {
+                    if (h.IsApproved && seenRm)
+                    {
+                        seenSm = true;
+                    }
+                    else if (!h.IsApproved)
+                    {
+                        seenRm = false;
+                        seenSm = false;
+                    }
+                    continue;
+                }
+
+                if (IsAvpStageRoleName(h.Role))
+                {
+                    if (h.IsApproved && seenRm && seenSm)
+                        return (true, true);
+
+                    if (!h.IsApproved)
+                        seenSm = false;
+                }
+            }
+
+            return (true, false);
+        }
+
+        private async Task<HashSet<int>> GetMaintenanceCompletedDealerIdsAsync(IEnumerable<int>? scopedDealerIds = null)
+        {
+            var idFilter = scopedDealerIds?.Distinct().ToList();
+            if (idFilter != null && idFilter.Count == 0)
+                return new HashSet<int>();
+
+            var dealerQuery = _db.DealerRegistrations
+                .AsNoTracking()
+                .Where(x => x.AVPApproved == true && x.DealerCode != null && x.DealerCode != "");
+
+            if (idFilter != null)
+                dealerQuery = dealerQuery.Where(x => idFilter.Contains(x.Id));
+
+            var candidateRows = await dealerQuery.ToListAsync();
+            var newDealerCandidateIds = candidateRows
+                .Where(IsNewDealerRegistrationFunc)
+                .Select(x => x.Id)
+                .ToList();
+
+            if (newDealerCandidateIds.Count == 0 || _historyRepo == null)
+                return new HashSet<int>();
+
+            var historyRows = await _historyRepo.GetAll()
+                .AsNoTracking()
+                .Where(h => newDealerCandidateIds.Contains(h.DealerId))
+                .Select(h => new HistoryStageRow(h.Id, h.DealerId, h.Role, h.IsApproved, h.ApprovedAt))
+                .ToListAsync();
+
+            var result = new HashSet<int>();
+            foreach (var group in historyRows.GroupBy(h => h.DealerId))
+            {
+                var (_, hasPostInitialCycle) = AnalyzeNewDealerHistoryLifecycle(group);
+                if (hasPostInitialCycle)
+                    result.Add(group.Key);
+            }
+
+            return result;
+        }
+
+        private async Task<List<int>> GetPreviouslyFinalApprovedNewDealerIdsAsync(IEnumerable<int>? scopedDealerIds = null)
+        {
+            var idFilter = scopedDealerIds?.Distinct().ToList();
+            if (idFilter != null && idFilter.Count == 0)
+                return new List<int>();
+
+            var codedNewDealersQuery = _db.DealerRegistrations
+                .AsNoTracking()
+                .Where(x => x.DealerCode != null && x.DealerCode != "")
+                .Where(IsNewDealerRegistrationExpr);
+
+            if (idFilter != null)
+                codedNewDealersQuery = codedNewDealersQuery.Where(x => idFilter.Contains(x.Id));
+
+            var codedNewDealers = await codedNewDealersQuery
+                .Select(x => new { x.Id, x.AVPApproved, x.FinalApprovalDate })
+                .ToListAsync();
+
+            if (codedNewDealers.Count == 0)
+                return new List<int>();
+
+            var result = codedNewDealers
+                .Where(x => x.AVPApproved == true || x.FinalApprovalDate.HasValue)
+                .Select(x => x.Id)
+                .ToHashSet();
+
+            if (_historyRepo != null)
+            {
+                var candidateIds = codedNewDealers.Select(x => x.Id).ToList();
+                var historyRows = await _historyRepo.GetAll()
+                    .AsNoTracking()
+                    .Where(h => candidateIds.Contains(h.DealerId))
+                    .Select(h => new HistoryStageRow(h.Id, h.DealerId, h.Role, h.IsApproved, h.ApprovedAt))
+                    .ToListAsync();
+
+                foreach (var group in historyRows.GroupBy(h => h.DealerId))
+                {
+                    var (hasAnchor, _) = AnalyzeNewDealerHistoryLifecycle(group);
+                    if (hasAnchor)
+                        result.Add(group.Key);
+                }
+            }
+
+            return result.ToList();
+        }
+
         private async Task<List<int>> GetAvpOfficeSubmittedDealerIdsAsync()
         {
             if (_historyRepo == null) return new List<int>();
@@ -2775,14 +3381,9 @@ namespace SpicAPI.Controllers
                 .Select(g => g.Key)
                 .ToList();
 
-            // Completed legacy records
-            var completedIds = await _db.DealerRegistrations
-                .AsNoTracking()
-                .Where(x => x.IsNewDealerRegistration
-                    && x.AVPApproved == true
-                    && x.DealerCode != null && x.DealerCode != "")
-                .Select(x => x.Id)
-                .ToListAsync();
+            // Genuinely previously final-approved New Dealers must skip initial AVP Office
+            // allocation during subsequent maintenance or Credit Limit approval cycles.
+            var completedIds = await GetPreviouslyFinalApprovedNewDealerIdsAsync();
 
             return submittedIds
                 .Concat(completedIds)
@@ -2885,49 +3486,12 @@ namespace SpicAPI.Controllers
 
         private async Task<bool> HasFinalAvpApprovalAsync(int dealerId)
         {
-            if (await HasApprovedHistoryRoleAsync(dealerId, "Final AVP"))
-                return true;
-
-            return await _db.DealerRegistrations
-                .AsNoTracking()
-                .AnyAsync(x => x.Id == dealerId
-                    && x.IsNewDealerRegistration
-                    && x.AVPApproved == true
-                    && x.DealerCode != null && x.DealerCode != "");
+            var previouslyApproved = await GetPreviouslyFinalApprovedNewDealerIdsAsync(new[] { dealerId });
+            return previouslyApproved.Contains(dealerId);
         }
 
-        private async Task<List<int>> GetFinalAvpApprovedDealerIdsAsync()
-        {
-            var finalRoleIds = _historyRepo == null
-                ? new List<int>()
-                : await _historyRepo.GetAll()
-                    .Where(h => h.IsApproved == true && h.Role == "Final AVP")
-                    .Select(h => h.DealerId)
-                    .Distinct()
-                    .ToListAsync();
-
-            var avpOfficeRoleIds = _historyRepo == null
-                ? new List<int>()
-                : await _historyRepo.GetAll()
-                    .Where(h => h.IsApproved == true && h.Role == "AVP Office")
-                    .Select(h => h.DealerId)
-                    .Distinct()
-                    .ToListAsync();
-
-            var legacyFinalIds = await _db.DealerRegistrations
-                .AsNoTracking()
-                .Where(x => x.IsNewDealerRegistration
-                    && x.AVPApproved == true
-                    && x.DealerCode != null && x.DealerCode != ""
-                    && !avpOfficeRoleIds.Contains(x.Id))
-                .Select(x => x.Id)
-                .ToListAsync();
-
-            return finalRoleIds
-                .Concat(legacyFinalIds)
-                .Distinct()
-                .ToList();
-        }
+        private async Task<List<int>> GetFinalAvpApprovedDealerIdsAsync() =>
+            await GetPreviouslyFinalApprovedNewDealerIdsAsync();
 
         private static Expression<Func<T, bool>> Not<T>(Expression<Func<T, bool>> expression) =>
             Expression.Lambda<Func<T, bool>>(Expression.Not(expression.Body), expression.Parameters);
@@ -3358,30 +3922,7 @@ namespace SpicAPI.Controllers
         {
             var ids = rows.Select(x => x.Id).ToList();
 
-            // Same evidence GET submitted uses, narrowed to this page.
-            var creditLimitDealerIds = _creditRepo == null || ids.Count == 0
-                ? new List<int>()
-                : await _creditRepo.GetAll()
-                    .Where(x => ids.Contains(x.DealerId))
-                    .Select(x => x.DealerId)
-                    .Distinct()
-                    .ToListAsync();
-
-            var twiceFinalApprovedDealerIds = _historyRepo == null || ids.Count == 0
-                ? new List<int>()
-                : await _historyRepo.GetAll()
-                    .Where(h => ids.Contains(h.DealerId))
-                    .Where(h =>
-                        h.IsApproved == true &&
-                        (h.Role == "AVP" ||
-                         h.Role == "Director" ||
-                         h.Role == "CorporateAdmin" ||
-                         h.Role == "Admin"))
-                    .GroupBy(h => h.DealerId)
-                    .Where(g => g.Count() >= 2)
-                    .Select(g => g.Key)
-                    .ToListAsync();
-
+            var completedMaintenanceIds = await GetMaintenanceCompletedDealerIdsAsync(ids);
             var avpOfficeSubmittedDealerIds = await GetAvpOfficeSubmittedDealerIdsAsync();
             var finalAvpApprovedDealerIds = await GetFinalAvpApprovedDealerIdsAsync();
             var avpOfficeReturnedDealerIds = await GetAvpOfficeReturnedDealerIdsAsync();
@@ -3398,8 +3939,8 @@ namespace SpicAPI.Controllers
                 IsAvpOfficeSubmitted = avpOfficeSubmittedDealerIds.Contains(x.Id),
                 IsAvpOfficeReturned = avpOfficeReturnedDealerIds.Contains(x.Id),
                 IsFinalAvpApproved = finalAvpApprovedDealerIds.Contains(x.Id),
-                HasCompletedExistingMaintenance =
-                    creditLimitDealerIds.Contains(x.Id) && twiceFinalApprovedDealerIds.Contains(x.Id),
+                HasCompletedExistingMaintenance = completedMaintenanceIds.Contains(x.Id),
+                IsCreditLimitConsentGiven = x.IsCreditLimitConsentGiven,
                 DealerCode = x.DealerCode,
                 CreatedBy = x.CreatedBy,
                 SPICCode = x.SPICCode,
@@ -3600,7 +4141,113 @@ namespace SpicAPI.Controllers
     public class DealerLoanLiabilitiesController(IGenericRepository<DealerLoanLiabilities> repo) : GenericCrudController<DealerLoanLiabilities>(repo);
 
     [Route("api/[controller]")]
-    public class DealerCreditLimitProposalController(IGenericRepository<DealerCreditLimitProposal> repo) : GenericCrudController<DealerCreditLimitProposal>(repo);
+    public class DealerCreditLimitProposalController(
+        IGenericRepository<DealerCreditLimitProposal> repo,
+        AppDbContext db,
+        IDataProtectionProvider? dataProtectionProvider = null) : GenericCrudController<DealerCreditLimitProposal>(repo)
+    {
+        public override async Task<IActionResult> GetByDealerId(int dealerId)
+        {
+            var dealer = await db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == dealerId);
+            if (dealer == null) return NotFound();
+            if (!await HasAccessAsync(dealer, forWrite: false)) return Forbid();
+            return await base.GetByDealerId(dealerId);
+        }
+
+        public override async Task<IActionResult> GetById(int id)
+        {
+            var item = await _repo.GetByIdAsync(id);
+            if (item == null) return NotFound();
+            var dealer = await db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == item.DealerId);
+            if (dealer == null || !await HasAccessAsync(dealer, forWrite: false)) return Forbid();
+            return Ok(item);
+        }
+
+        public override async Task<IActionResult> Create([FromBody] DealerCreditLimitProposal entity)
+        {
+            var role = User.FindFirst(ClaimTypes.Role)?.Value ?? string.Empty;
+            if (!IsStaffWriteRole(role)) return Forbid();
+
+            var dealer = await db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == entity.DealerId);
+            if (dealer == null) return NotFound(new { message = "Dealer registration was not found." });
+            if (!await HasAccessAsync(dealer, forWrite: true)) return Forbid();
+            if (dealer.IsCreditLimitConsentGiven)
+                return BadRequest(new { message = "Credit limit is not applicable for consent dealers." });
+
+            var result = await base.Create(entity);
+            if (result is OkObjectResult && entity.Id > 0)
+            {
+                var saved = await db.DealerCreditLimitProposals.AsNoTracking().FirstOrDefaultAsync(p => p.Id == entity.Id) ?? entity;
+                var userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+                var protector = DealerCreditLimitSaveProofHelper.CreateProtector(dataProtectionProvider);
+                Response.Headers[DealerCreditLimitSaveProofHelper.HeaderName] = DealerCreditLimitSaveProofHelper.ProtectSaveProof(
+                    protector,
+                    new CreditLimitSaveProofPayload
+                    {
+                        Kind = "proposal",
+                        DealerId = dealer.Id,
+                        UserId = userId,
+                        RecordId = saved.Id,
+                        DealerVersionUs = dealer.UpdatedAt.Ticks / 10L,
+                        HasValidSpicOverdues = saved.SpicMonthlyAvgNetOverdues is >= 0,
+                        HasValidGflOverdues = saved.GreenstarMonthlyAvgNetOverdues is >= 0,
+                        ExpiresUtcTicks = DateTime.UtcNow.AddHours(2).Ticks
+                    });
+            }
+
+            return result;
+        }
+
+        public override async Task<IActionResult> Update(int id, [FromBody] DealerCreditLimitProposal entity)
+        {
+            var role = User.FindFirst(ClaimTypes.Role)?.Value ?? string.Empty;
+            if (!IsStaffWriteRole(role)) return Forbid();
+
+            var existing = await db.DealerCreditLimitProposals.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id);
+            if (existing == null) return NotFound();
+            if (entity.DealerId > 0 && entity.DealerId != existing.DealerId)
+                return BadRequest(new { message = "DealerId cannot be changed." });
+            entity.DealerId = existing.DealerId;
+
+            var dealer = await db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == existing.DealerId);
+            if (dealer == null) return NotFound(new { message = "Dealer registration was not found." });
+            if (!await HasAccessAsync(dealer, forWrite: true)) return Forbid();
+            if (dealer.IsCreditLimitConsentGiven)
+                return BadRequest(new { message = "Credit limit is not applicable for consent dealers." });
+
+            var result = await base.Update(id, entity);
+            if (result is OkObjectResult)
+            {
+                var saved = await db.DealerCreditLimitProposals.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id);
+                if (saved != null)
+                {
+                    var userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+                    var protector = DealerCreditLimitSaveProofHelper.CreateProtector(dataProtectionProvider);
+                    Response.Headers[DealerCreditLimitSaveProofHelper.HeaderName] = DealerCreditLimitSaveProofHelper.ProtectSaveProof(
+                        protector,
+                        new CreditLimitSaveProofPayload
+                        {
+                            Kind = "proposal",
+                            DealerId = dealer.Id,
+                            UserId = userId,
+                            RecordId = saved.Id,
+                            DealerVersionUs = dealer.UpdatedAt.Ticks / 10L,
+                            HasValidSpicOverdues = saved.SpicMonthlyAvgNetOverdues is >= 0,
+                            HasValidGflOverdues = saved.GreenstarMonthlyAvgNetOverdues is >= 0,
+                            ExpiresUtcTicks = DateTime.UtcNow.AddHours(2).Ticks
+                        });
+                }
+            }
+
+            return result;
+        }
+
+        private Task<bool> HasAccessAsync(DealerRegistration dealer, bool forWrite) =>
+            DealerScopeAccessHelper.HasAccessAsync(db, User, dealer, allowDealerSelfRead: !forWrite, forWrite: forWrite);
+
+        private static bool IsStaffWriteRole(string role) =>
+            DealerScopeAccessHelper.IsWriteRole(role);
+    }
 
     [Route("api/[controller]")]
     public class DealerCreditLimitSalesPerformanceController(IGenericRepository<DealerCreditLimitSalesPerformance> repo) : GenericCrudController<DealerCreditLimitSalesPerformance>(repo);
@@ -3612,7 +4259,317 @@ namespace SpicAPI.Controllers
     public class DealerApprovalHistoryController(IGenericRepository<DealerApprovalHistory> repo) : GenericCrudController<DealerApprovalHistory>(repo);
 
     [Route("api/[controller]")]
-    public class CreditLimitHistoryController(IGenericRepository<CreditLimitHistory> repo) : GenericCrudController<CreditLimitHistory>(repo);
+    public class CreditLimitHistoryController(
+        IGenericRepository<CreditLimitHistory> repo,
+        AppDbContext db,
+        IDataProtectionProvider? dataProtectionProvider = null) : GenericCrudController<CreditLimitHistory>(repo)
+    {
+        public override async Task<IActionResult> GetByDealerId(int dealerId)
+        {
+            var dealer = await db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == dealerId);
+            if (dealer == null) return NotFound();
+            if (!await DealerScopeAccessHelper.HasAccessAsync(db, User, dealer, allowDealerSelfRead: true, forWrite: false)) return Forbid();
+            return await base.GetByDealerId(dealerId);
+        }
+
+        public override async Task<IActionResult> GetById(int id)
+        {
+            var item = await _repo.GetByIdAsync(id);
+            if (item == null) return NotFound();
+            var dealer = await db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == item.DealerId);
+            if (dealer == null || !await DealerScopeAccessHelper.HasAccessAsync(db, User, dealer, allowDealerSelfRead: true, forWrite: false)) return Forbid();
+            return Ok(item);
+        }
+
+        public override async Task<IActionResult> Create([FromBody] CreditLimitHistory entity)
+        {
+            var role = User.FindFirst(ClaimTypes.Role)?.Value ?? string.Empty;
+            if (!DealerScopeAccessHelper.IsWriteRole(role)) return Forbid();
+
+            var dealer = await db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == entity.DealerId);
+            if (dealer == null) return NotFound(new { message = "Dealer registration was not found." });
+            if (!await DealerScopeAccessHelper.HasAccessAsync(db, User, dealer, allowDealerSelfRead: false, forWrite: true)) return Forbid();
+            if (dealer.IsCreditLimitConsentGiven)
+                return BadRequest(new { message = "Credit limit is not applicable for consent dealers." });
+
+            var result = await base.Create(entity);
+            if (result is OkObjectResult && entity.Id > 0)
+            {
+                var userId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+                var protector = DealerCreditLimitSaveProofHelper.CreateProtector(dataProtectionProvider);
+                Response.Headers[DealerCreditLimitSaveProofHelper.HeaderName] = DealerCreditLimitSaveProofHelper.ProtectSaveProof(
+                    protector,
+                    new CreditLimitSaveProofPayload
+                    {
+                        Kind = "history",
+                        DealerId = dealer.Id,
+                        UserId = userId,
+                        RecordId = entity.Id,
+                        CreditType = (int?)entity.CreditType,
+                        DealerVersionUs = dealer.UpdatedAt.Ticks / 10L,
+                        ExpiresUtcTicks = DateTime.UtcNow.AddHours(2).Ticks
+                    });
+            }
+
+            return result;
+        }
+
+        public override async Task<IActionResult> Update(int id, [FromBody] CreditLimitHistory entity)
+        {
+            var role = User.FindFirst(ClaimTypes.Role)?.Value ?? string.Empty;
+            if (!DealerScopeAccessHelper.IsWriteRole(role)) return Forbid();
+
+            var existing = await db.CreditLimitHistories.AsNoTracking().FirstOrDefaultAsync(h => h.Id == id);
+            if (existing == null) return NotFound();
+            if (entity.DealerId > 0 && entity.DealerId != existing.DealerId)
+                return BadRequest(new { message = "DealerId cannot be changed." });
+            entity.DealerId = existing.DealerId;
+
+            var dealer = await db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == existing.DealerId);
+            if (dealer == null) return NotFound(new { message = "Dealer registration was not found." });
+            if (!await DealerScopeAccessHelper.HasAccessAsync(db, User, dealer, allowDealerSelfRead: false, forWrite: true)) return Forbid();
+            if (dealer.IsCreditLimitConsentGiven)
+                return BadRequest(new { message = "Credit limit is not applicable for consent dealers." });
+
+            return await base.Update(id, entity);
+        }
+    }
+
+    internal sealed class CreditLimitSaveProofPayload
+    {
+        public string Kind { get; set; } = string.Empty;
+        public int DealerId { get; set; }
+        public string UserId { get; set; } = string.Empty;
+        public int RecordId { get; set; }
+        public int? CreditType { get; set; }
+        public long DealerVersionUs { get; set; }
+        public bool HasValidSpicOverdues { get; set; }
+        public bool HasValidGflOverdues { get; set; }
+        public long ExpiresUtcTicks { get; set; }
+    }
+
+    internal static class DealerCreditLimitSaveProofHelper
+    {
+        public const string HeaderName = "X-CreditLimit-Save-Proof";
+        private const string Purpose = "SPIC.CreditLimit.SaveProof.v1";
+
+        public static IDataProtector? CreateProtector(IDataProtectionProvider? provider) =>
+            provider?.CreateProtector(Purpose);
+
+        public static IDataProtector? ResolveProtectorFromStepProtector(IServiceProvider? services) =>
+            (services?.GetService(typeof(IDataProtectionProvider)) as IDataProtectionProvider)?.CreateProtector(Purpose);
+
+        public static string ProtectSaveProof(IDataProtector? protector, CreditLimitSaveProofPayload payload)
+        {
+            var json = System.Text.Json.JsonSerializer.Serialize(payload);
+            if (protector != null)
+                return protector.Protect(json);
+            return Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json));
+        }
+
+        public static bool TryValidateSaveProof(
+            IDataProtector? protector,
+            string? token,
+            string expectedKind,
+            int dealerId,
+            string userId,
+            DateTime dealerUpdatedAt,
+            out CreditLimitSaveProofPayload payload)
+        {
+            payload = new CreditLimitSaveProofPayload();
+            if (string.IsNullOrWhiteSpace(token))
+                return false;
+
+            try
+            {
+                string json = protector != null
+                    ? protector.Unprotect(token)
+                    : System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(token));
+
+                var parsed = System.Text.Json.JsonSerializer.Deserialize<CreditLimitSaveProofPayload>(json);
+                if (parsed == null)
+                    return false;
+
+                var expectedVersionUs = dealerUpdatedAt.Ticks / 10L;
+                if (!string.Equals(parsed.Kind, expectedKind, StringComparison.Ordinal) ||
+                    parsed.DealerId != dealerId ||
+                    !string.Equals(parsed.UserId, userId, StringComparison.Ordinal) ||
+                    parsed.DealerVersionUs != expectedVersionUs ||
+                    parsed.ExpiresUtcTicks < DateTime.UtcNow.Ticks ||
+                    parsed.RecordId <= 0)
+                {
+                    return false;
+                }
+
+                payload = parsed;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    internal static class DealerScopeAccessHelper
+    {
+        private static readonly HashSet<string> _writeRoles = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Admin", "CorporateAdmin", "Director", "AVP", "SMD", "SMM", "RM", "RMD", "MDO", "JMDO", "MO"
+        };
+
+        public static bool IsWriteRole(string role) => _writeRoles.Contains(role);
+
+        private static int ClaimInt(ClaimsPrincipal user, string claimType)
+        {
+            var val = user.FindFirst(claimType)?.Value;
+            return int.TryParse(val, out var id) ? id : 0;
+        }
+
+        private static List<int>? ClaimIntList(ClaimsPrincipal user, string claimType)
+        {
+            var claim = user.FindFirst(claimType);
+            if (claim == null) return null;
+            if (string.IsNullOrWhiteSpace(claim.Value)) return new List<int>();
+            return claim.Value
+                .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => int.TryParse(s.Trim(), out var id) ? id : 0)
+                .Where(id => id > 0)
+                .ToList();
+        }
+
+        private static async Task<bool> IsAvpOfficeZoneAccessAsync(AppDbContext db, ClaimsPrincipal user, DealerRegistration dealer)
+        {
+            var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrWhiteSpace(userId) || dealer.StateId <= 0)
+                return false;
+
+            var userRow = await db.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == userId && u.IsActive);
+            if (userRow == null || userRow.DesignationId is null or <= 0)
+                return false;
+
+            var hasAvpOfficeDesig = await db.Designations
+                .AsNoTracking()
+                .AnyAsync(d =>
+                    d.Id == userRow.DesignationId.Value &&
+                    d.IsActive &&
+                    d.Name != null &&
+                    d.Name.Trim().ToLower() == "avp office");
+            if (!hasAvpOfficeDesig)
+                return false;
+
+            var login = await db.Employeelogins
+                .AsNoTracking()
+                .FirstOrDefaultAsync(l => l.UserId == userId && l.Role == AppRole.CommonRole && l.IsActive);
+            if (login == null || login.ZoneId <= 0)
+                return false;
+
+            var zoneActive = await db.Zones
+                .AsNoTracking()
+                .AnyAsync(z => z.Id == login.ZoneId && z.IsActive);
+            if (!zoneActive)
+                return false;
+
+            return await db.States
+                .AsNoTracking()
+                .AnyAsync(s => s.ZoneId == login.ZoneId && s.Id == dealer.StateId);
+        }
+
+        public static async Task<bool> HasAccessAsync(
+            AppDbContext db,
+            ClaimsPrincipal user,
+            DealerRegistration dealer,
+            bool allowDealerSelfRead,
+            bool forWrite = true)
+        {
+            var role = user.FindFirst(ClaimTypes.Role)?.Value ?? string.Empty;
+            var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (role.Equals("Admin", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("CorporateAdmin", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("Director", StringComparison.OrdinalIgnoreCase) ||
+                (!forWrite && role.Equals("SuperAdmin", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            if (!forWrite && role.Equals(nameof(AppRole.CommonRole), StringComparison.OrdinalIgnoreCase))
+            {
+                return await IsAvpOfficeZoneAccessAsync(db, user, dealer);
+            }
+
+            if (role.Equals("AVP", StringComparison.OrdinalIgnoreCase))
+            {
+                var zoneId = int.TryParse(user.FindFirst("spic:zone_id")?.Value, out var z) ? z : 0;
+                if (zoneId <= 0) return false;
+                return await db.States.AsNoTracking().AnyAsync(s => s.ZoneId == zoneId && s.Id == dealer.StateId);
+            }
+
+            if (SpecialAdminScope.IsSpecialAdmin(user))
+                return SpecialAdminScope.AssignedStateIds(user).Contains(dealer.StateId);
+
+            if (role.Equals("RM", StringComparison.OrdinalIgnoreCase) || role.Equals("RMD", StringComparison.OrdinalIgnoreCase))
+            {
+                var regionIds = ClaimIntList(user, "spic:region_ids");
+                if (regionIds != null) return regionIds.Count > 0 && regionIds.Contains(dealer.Region);
+                var regionId = ClaimInt(user, "spic:region_id");
+                return regionId > 0 && dealer.Region == regionId;
+            }
+
+            if (role.Equals("SMD", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("SMM", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("SM", StringComparison.OrdinalIgnoreCase))
+            {
+                var stateId = ClaimInt(user, "spic:state_id");
+                return stateId > 0 && dealer.StateId == stateId;
+            }
+
+            if (role.Equals("MO", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("MDO", StringComparison.OrdinalIgnoreCase) ||
+                role.Equals("JMDO", StringComparison.OrdinalIgnoreCase))
+            {
+                var userStateId = ClaimInt(user, "spic:state_id");
+                var hqIds = ClaimIntList(user, "spic:hq_ids");
+                var hqId = ClaimInt(user, "spic:hq_id");
+
+                // State-only Unknown Dealers (Region=0, HQ=0) may be viewed by an authorized MO within the same state.
+                if (!forWrite &&
+                    role.Equals("MO", StringComparison.OrdinalIgnoreCase) &&
+                    dealer.StateId > 0 &&
+                    dealer.Region == 0 &&
+                    dealer.HQ == 0 &&
+                    (dealer.Status == DealerStatus.InActive || dealer.InactiveProposal == FutureBusinessProposal.NotTraceable))
+                {
+                    var hasValidHqScope = (hqIds != null && hqIds.Count > 0) || (hqIds == null && hqId > 0);
+                    return userStateId > 0 && dealer.StateId == userStateId && hasValidHqScope;
+                }
+
+                if (dealer.StateId <= 0 || dealer.Region <= 0 || dealer.HQ <= 0) return false;
+                if (userStateId > 0 && dealer.StateId != userStateId) return false;
+                if (hqIds != null && hqIds.Count > 0) return hqIds.Contains(dealer.HQ);
+                if (hqIds == null && hqId > 0) return dealer.HQ == hqId;
+                if (hqIds != null && hqIds.Count == 0 && hqId > 0) return false;
+                if (role.Equals("MDO", StringComparison.OrdinalIgnoreCase))
+                {
+                    var rIds = ClaimIntList(user, "spic:region_ids");
+                    if (rIds != null) return userStateId > 0 && dealer.StateId == userStateId && rIds.Contains(dealer.Region);
+                    var rId = ClaimInt(user, "spic:region_id");
+                    return userStateId > 0 && dealer.StateId == userStateId && rId > 0 && dealer.Region == rId;
+                }
+                return false;
+            }
+
+            if (allowDealerSelfRead && !string.IsNullOrEmpty(userId))
+            {
+                return string.Equals(dealer.UserTableId, userId, StringComparison.Ordinal) ||
+                       string.Equals(dealer.CreatedBy, userId, StringComparison.Ordinal);
+            }
+
+            return !string.IsNullOrEmpty(userId) && string.Equals(dealer.CreatedBy, userId, StringComparison.Ordinal);
+        }
+    }
 
 
 }
