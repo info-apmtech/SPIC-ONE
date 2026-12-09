@@ -39,6 +39,7 @@ internal static class FarmerPortalRecheckTests
 		WeatherData();
 		WeatherCap();
 		CropGroups();
+		DistrictDropdownAndSave();
 	}
 
 	// ------------------------------------------------------------------ Group 3 UI (source)
@@ -608,6 +609,100 @@ internal static class FarmerPortalRecheckTests
 			FarmerPrivacyRules.KeptItems.Any(i => i.Contains("call-back", StringComparison.OrdinalIgnoreCase) && i.Contains("message")));
 		Check.That("B7: the deletion result counts the attachments",
 			typeof(FarmerDeletionResult).GetProperty(nameof(FarmerDeletionResult.CommunityAttachments)) is not null);
+	}
+
+	private static void DistrictDropdownAndSave()
+	{
+		using var db = NewDb();
+		db.States.AddRange(
+			new State { Id = 26, StateName = "Tamil Nadu", ZoneId = 1, IsActive = true, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow, UpdatedBy = "seed" },
+			new State { Id = 31, StateName = "Kerala", ZoneId = 1, IsActive = true, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow, UpdatedBy = "seed" });
+		db.Districts.AddRange(
+			new District { Id = 595, DistrictName = "Villupuram", StateId = 26, IsActive = false, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow, UpdatedBy = "bulk-upload" },
+			new District { Id = 561, DistrictName = "Chennai", StateId = 26, IsActive = false, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow, UpdatedBy = "bulk-upload" },
+			new District { Id = 410, DistrictName = "Ernakulam", StateId = 31, IsActive = false, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow, UpdatedBy = "bulk-upload" });
+		db.Users.Add(new UserInfo
+		{
+			Id = "f-tn",
+			Name = string.Empty,
+			UserName = "f9876543210",
+			PhoneNumber = "9876543210",
+			Role = AppRole.Farmer,
+			IsActive = true,
+			Password = string.Empty,
+			UpdatedBy = "seed"
+		});
+		db.SaveChanges();
+
+		var districtCtrl = new DistrictController(new Spic.Infrastructure.Services.GenericRepository<District>(db), db)
+		{
+			ControllerContext = Ctx(nameof(AppRole.Farmer), "f-tn")
+		};
+		var tnList = OkValue<List<District>>(districtCtrl.GetByState(26).GetAwaiter().GetResult());
+		Check.Equal("district dropdown: Tamil Nadu returns its bulk-uploaded districts (even when IsActive = false)", 2, tnList?.Count ?? -1);
+		Check.That("district dropdown: Tamil Nadu includes Villupuram", tnList?.Any(d => d.Id == 595 && d.DistrictName == "Villupuram") == true);
+
+		var klList = OkValue<List<District>>(districtCtrl.GetByState(31).GetAwaiter().GetResult());
+		Check.Equal("district dropdown: Kerala returns only Kerala's district", "410:Ernakulam",
+			klList is null ? null : string.Join(",", klList.Select(d => $"{d.Id}:{d.DistrictName}")));
+
+		var apiClient = new RefreshStub(() => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+		{
+			Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(tnList, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)))
+		});
+		var farmerApi = new FarmerApi(new HttpClient(apiClient) { BaseAddress = new Uri("http://localhost/") });
+		var options = farmerApi.DistrictsAsync(26).GetAwaiter().GetResult();
+		Check.Equal("district dropdown: FarmerApi deserializes camelCase districtName sorted", "Chennai,Villupuram",
+			options is null ? null : string.Join(",", options.Select(o => o.Name)));
+
+		using var userMgr = new Microsoft.AspNetCore.Identity.UserManager<UserInfo>(
+			new StubUserStore(db),
+			null!, new Microsoft.AspNetCore.Identity.PasswordHasher<UserInfo>(), null!, null!, null!, null!, null!, null!);
+		var deletion = new FarmerAccountDeletion(db, userMgr, new Env(Path.GetTempPath()), new ConfigurationBuilder().Build(), NullLogger<FarmerAccountDeletion>.Instance);
+		var profileCtrl = new FarmerProfileController(db, userMgr, deletion, NullLogger<FarmerProfileController>.Instance)
+		{
+			ControllerContext = Ctx(nameof(AppRole.Farmer), "f-tn")
+		};
+
+		var saved = OkValue<FarmerProfileDto>(profileCtrl.Put(new FarmerProfileUpsertDto
+		{
+			Name = "Murugan K",
+			StateId = 26,
+			DistrictId = 595,
+			Village = "Tiyagadrug",
+			Taluk = "Kallakurichi",
+			PinCode = "606206"
+		}).GetAwaiter().GetResult());
+		Check.That("district save: Tamil Nadu bulk-uploaded district saves successfully",
+			saved is not null && saved.StateId == 26 && saved.StateName == "Tamil Nadu" && saved.DistrictId == 595 && saved.DistrictName == "Villupuram");
+
+		var mismatch = profileCtrl.Put(new FarmerProfileUpsertDto
+		{
+			Name = "Murugan K",
+			StateId = 26,
+			DistrictId = 410,
+			Village = "Tiyagadrug",
+			PinCode = "606206"
+		}).GetAwaiter().GetResult();
+		Check.That("district save: district from another state is still rejected",
+			mismatch is BadRequestObjectResult bad && bad.Value is FarmerProfileErrorDto err && err.Errors.ContainsKey("districtId"));
+	}
+
+	private sealed class StubUserStore : Microsoft.AspNetCore.Identity.IUserStore<UserInfo>
+	{
+		private readonly AppDbContext _db;
+		public StubUserStore(AppDbContext db) => _db = db;
+		public Task<UserInfo?> FindByIdAsync(string userId, CancellationToken ct) => Task.FromResult(_db.Users.FirstOrDefault(u => u.Id == userId));
+		public Task<UserInfo?> FindByNameAsync(string normalizedUserName, CancellationToken ct) => Task.FromResult<UserInfo?>(null);
+		public Task<Microsoft.AspNetCore.Identity.IdentityResult> CreateAsync(UserInfo user, CancellationToken ct) => Task.FromResult(Microsoft.AspNetCore.Identity.IdentityResult.Success);
+		public Task<Microsoft.AspNetCore.Identity.IdentityResult> UpdateAsync(UserInfo user, CancellationToken ct) => Task.FromResult(Microsoft.AspNetCore.Identity.IdentityResult.Success);
+		public Task<Microsoft.AspNetCore.Identity.IdentityResult> DeleteAsync(UserInfo user, CancellationToken ct) => Task.FromResult(Microsoft.AspNetCore.Identity.IdentityResult.Success);
+		public Task<string> GetUserIdAsync(UserInfo user, CancellationToken ct) => Task.FromResult(user.Id);
+		public Task<string?> GetUserNameAsync(UserInfo user, CancellationToken ct) => Task.FromResult(user.UserName);
+		public Task SetUserNameAsync(UserInfo user, string? userName, CancellationToken ct) { user.UserName = userName; return Task.CompletedTask; }
+		public Task<string?> GetNormalizedUserNameAsync(UserInfo user, CancellationToken ct) => Task.FromResult(user.NormalizedUserName);
+		public Task SetNormalizedUserNameAsync(UserInfo user, string? normalizedName, CancellationToken ct) { user.NormalizedUserName = normalizedName; return Task.CompletedTask; }
+		public void Dispose() { }
 	}
 
 	// ------------------------------------------------------------------ helpers

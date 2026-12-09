@@ -83,7 +83,7 @@ namespace SpicAPI.Controllers
             if (!errors.ContainsKey("districtId") && !errors.ContainsKey("stateId"))
             {
                 var districtStateId = await _db.Districts.AsNoTracking()
-                    .Where(d => d.Id == dto.DistrictId && d.IsActive)
+                    .Where(d => d.Id == dto.DistrictId)
                     .Select(d => (int?)d.StateId)
                     .FirstOrDefaultAsync();
                 if (districtStateId is null)

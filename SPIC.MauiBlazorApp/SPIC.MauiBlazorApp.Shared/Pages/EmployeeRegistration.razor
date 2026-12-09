@@ -116,91 +116,8 @@
                 </div>
             }
 
-            @* RM, RMD → State (single) + Regions (multi-select) *@
-            @if (SelectedRole == "RM" || SelectedRole == "RMD")
-            {
-                <div class="col-md-3">
-                    <label class="form-lbl">State</label>
-                    <select class="form-inp" value="@vm.Login.StateId" @onchange="OnStateChanged">
-                        <option value="0">Select State</option>
-                        @foreach (var s in States)
-                        {
-                            <option value="@s.Id">@s.Name</option>
-                        }
-                    </select>
-                    @if (FieldError("StateId") is { Length: > 0 } stateError)
-                    {
-                        <div class="text-danger small mt-1">@stateError</div>
-                    }
-                </div>
-                <div class="col-md-5">
-                    <label class="form-lbl">Regions</label>
-                    <div class="samulti">
-                        <div class="samulti-box @(IsMultiRegionOpen ? "open" : "")" @onclick="ToggleMultiRegionDropdown">
-                            <div class="samulti-selected">
-                                @if (SelectedMultiRegions.Count == 0)
-                                {
-                                    <span class="samulti-placeholder">Select Regions</span>
-                                }
-                                else
-                                {
-                                    @foreach (var r in Regions.Where(x => SelectedMultiRegions.Contains(x.Id)))
-                                    {
-                                        <span class="samulti-tag">
-                                            @r.Name
-                                            <i class="bi bi-x" @onclick="() => ToggleMultiRegion(r.Id, false)" @onclick:stopPropagation="true"></i>
-                                        </span>
-                                    }
-                                }
-                            </div>
-                            <div class="samulti-actions">
-                                @if (SelectedMultiRegions.Count > 0)
-                                {
-                                    <i class="bi bi-x-circle-fill samulti-clear" title="Clear all regions"
-                                       @onclick="ClearMultiRegions" @onclick:stopPropagation="true"></i>
-                                }
-                                <i class="bi @(IsMultiRegionOpen ? "bi-chevron-up" : "bi-chevron-down") samulti-chevron"></i>
-                            </div>
-                        </div>
-                        @if (IsMultiRegionOpen)
-                        {
-                            <div class="samulti-overlay" @onclick="CloseMultiDropdowns"></div>
-                            <div class="samulti-panel" @onclick:stopPropagation="true">
-                                <div class="samulti-search">
-                                    <i class="bi bi-search samulti-search-icon"></i>
-                                    <input type="text" class="samulti-search-input" placeholder="Search regions..."
-                                           @bind="MultiRegionSearch" @bind:event="oninput" />
-                                </div>
-                                <div class="samulti-select-all" @onclick="SelectAllMultiRegions">Select All Regions</div>
-                                <div class="samulti-list">
-                                    @if (!FilteredMultiRegions.Any())
-                                    {
-                                        <div class="samulti-empty">No regions found</div>
-                                    }
-                                    else
-                                    {
-                                        @foreach (var r in FilteredMultiRegions)
-                                        {
-                                            var isSel = SelectedMultiRegions.Contains(r.Id);
-                                            <div class="samulti-option @(isSel ? "selected" : "")"
-                                                 @onclick="() => ToggleMultiRegion(r.Id, !isSel)">
-                                                <span>@r.Name</span>
-                                            </div>
-                                        }
-                                    }
-                                </div>
-                            </div>
-                        }
-                    </div>
-                    @if (FieldError("RegionId") is { Length: > 0 } regionError)
-                    {
-                        <div class="text-danger small mt-1">@regionError</div>
-                    }
-                </div>
-            }
-
-            @* MO, MDO, JMDO → State (single) + Region (single) + Headquarters (multi-select) *@
-            @if (SelectedRole == "MO" || SelectedRole == "MDO" || SelectedRole == "JMDO")
+            @* RM/RMD/MO/MDO/JMDO: single State and Region; RM no HQ, MO single HQ, others multi HQ. *@
+            @if (SelectedRole == "RM" || SelectedRole == "RMD" || SelectedRole == "MO" || SelectedRole == "MDO" || SelectedRole == "JMDO")
             {
                 <div class="col-md-3">
                     <label class="form-lbl">State</label>
@@ -220,7 +137,7 @@
                     <label class="form-lbl">Region</label>
                     <select class="form-inp" value="@vm.Login.RegionId" @onchange="OnRegionChanged">
                         <option value="0">Select Region</option>
-                        @foreach (var r in (vm.Login.StateId > 0 ? Regions.Where(x => x.StateId == vm.Login.StateId) : Regions))
+                        @foreach (var r in (vm.Login.StateId > 0 ? Regions.Where(x => x.StateId == vm.Login.StateId) : Enumerable.Empty<LocationItemDto>()))
                         {
                             <option value="@r.Id">@r.Name</option>
                         }
@@ -230,70 +147,90 @@
                         <div class="text-danger small mt-1">@regionError</div>
                     }
                 </div>
-                <div class="col-md-4">
-                    <label class="form-lbl">Headquarters</label>
-                    <div class="samulti">
-                        <div class="samulti-box @(IsMultiHqOpen ? "open" : "")" @onclick="ToggleMultiHqDropdown">
-                            <div class="samulti-selected">
-                                @if (SelectedMultiHeadquarters.Count == 0)
-                                {
-                                    <span class="samulti-placeholder">Select Headquarters</span>
-                                }
-                                else
-                                {
-                                    @foreach (var h in Headquarters.Where(x => SelectedMultiHeadquarters.Contains(x.Id)))
-                                    {
-                                        <span class="samulti-tag">
-                                            @h.Name
-                                            <i class="bi bi-x" @onclick="() => ToggleMultiHq(h.Id, false)" @onclick:stopPropagation="true"></i>
-                                        </span>
-                                    }
-                                }
-                            </div>
-                            <div class="samulti-actions">
-                                @if (SelectedMultiHeadquarters.Count > 0)
-                                {
-                                    <i class="bi bi-x-circle-fill samulti-clear" title="Clear all headquarters"
-                                       @onclick="ClearMultiHqs" @onclick:stopPropagation="true"></i>
-                                }
-                                <i class="bi @(IsMultiHqOpen ? "bi-chevron-up" : "bi-chevron-down") samulti-chevron"></i>
-                            </div>
-                        </div>
-                        @if (IsMultiHqOpen)
+                @if (SelectedRole == "MO")
+                {
+                    <div class="col-md-4">
+                        <label class="form-lbl">Headquarters</label>
+                        <select class="form-inp" value="@vm.Login.HeadquartersId" @onchange="OnSingleHqChanged" disabled="@(vm.Login.RegionId <= 0)">
+                            <option value="0">Select Headquarters</option>
+                            @foreach (var h in AvailableMultiHeadquarters)
+                            {
+                                <option value="@h.Id">@h.Name</option>
+                            }
+                        </select>
+                        @if (FieldError("HeadquartersId") is { Length: > 0 } hqError)
                         {
-                            <div class="samulti-overlay" @onclick="CloseMultiDropdowns"></div>
-                            <div class="samulti-panel" @onclick:stopPropagation="true">
-                                <div class="samulti-search">
-                                    <i class="bi bi-search samulti-search-icon"></i>
-                                    <input type="text" class="samulti-search-input" placeholder="Search headquarters..."
-                                           @bind="MultiHqSearch" @bind:event="oninput" />
-                                </div>
-                                <div class="samulti-select-all" @onclick="SelectAllMultiHqs">Select All Headquarters</div>
-                                <div class="samulti-list">
-                                    @if (!FilteredMultiHeadquarters.Any())
+                            <div class="text-danger small mt-1">@hqError</div>
+                        }
+                    </div>
+                }
+                else if (SelectedRole != "RM")
+                {
+                    <div class="col-md-4">
+                        <label class="form-lbl">Headquarters</label>
+                        <div class="samulti">
+                            <div class="samulti-box @(IsMultiHqOpen ? "open" : "")" @onclick="ToggleMultiHqDropdown">
+                                <div class="samulti-selected">
+                                    @if (SelectedMultiHeadquarters.Count == 0)
                                     {
-                                        <div class="samulti-empty">No headquarters found</div>
+                                        <span class="samulti-placeholder">Select Headquarters</span>
                                     }
                                     else
                                     {
-                                        @foreach (var h in FilteredMultiHeadquarters)
+                                        @foreach (var h in Headquarters.Where(x => SelectedMultiHeadquarters.Contains(x.Id)))
                                         {
-                                            var isSel = SelectedMultiHeadquarters.Contains(h.Id);
-                                            <div class="samulti-option @(isSel ? "selected" : "")"
-                                                 @onclick="() => ToggleMultiHq(h.Id, !isSel)">
-                                                <span>@h.Name</span>
-                                            </div>
+                                            <span class="samulti-tag">
+                                                @h.Name
+                                                <i class="bi bi-x" @onclick="() => ToggleMultiHq(h.Id, false)" @onclick:stopPropagation="true"></i>
+                                            </span>
                                         }
                                     }
                                 </div>
+                                <div class="samulti-actions">
+                                    @if (SelectedMultiHeadquarters.Count > 0)
+                                    {
+                                        <i class="bi bi-x-circle-fill samulti-clear" title="Clear all headquarters"
+                                           @onclick="ClearMultiHqs" @onclick:stopPropagation="true"></i>
+                                    }
+                                    <i class="bi @(IsMultiHqOpen ? "bi-chevron-up" : "bi-chevron-down") samulti-chevron"></i>
+                                </div>
                             </div>
+                            @if (IsMultiHqOpen)
+                            {
+                                <div class="samulti-overlay" @onclick="CloseMultiDropdowns"></div>
+                                <div class="samulti-panel" @onclick:stopPropagation="true">
+                                    <div class="samulti-search">
+                                        <i class="bi bi-search samulti-search-icon"></i>
+                                        <input type="text" class="samulti-search-input" placeholder="Search headquarters..."
+                                               @bind="MultiHqSearch" @bind:event="oninput" />
+                                    </div>
+                                    <div class="samulti-select-all" @onclick="SelectAllMultiHqs">Select All Headquarters</div>
+                                    <div class="samulti-list">
+                                        @if (!FilteredMultiHeadquarters.Any())
+                                        {
+                                            <div class="samulti-empty">No headquarters found</div>
+                                        }
+                                        else
+                                        {
+                                            @foreach (var h in FilteredMultiHeadquarters)
+                                            {
+                                                var isSel = SelectedMultiHeadquarters.Contains(h.Id);
+                                                <div class="samulti-option @(isSel ? "selected" : "")"
+                                                     @onclick="() => ToggleMultiHq(h.Id, !isSel)">
+                                                    <span>@h.Name</span>
+                                                </div>
+                                            }
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                        @if (FieldError("HeadquartersId") is { Length: > 0 } hqError)
+                        {
+                            <div class="text-danger small mt-1">@hqError</div>
                         }
                     </div>
-                    @if (FieldError("HeadquartersId") is { Length: > 0 } hqError)
-                    {
-                        <div class="text-danger small mt-1">@hqError</div>
-                    }
-                </div>
+                }
             }
 
             @* CommonRole → optional Zone + State + Region (multi) + HQ (multi) *@
@@ -512,8 +449,8 @@
                                         @foreach (var s in FilteredSpecialStates)
                                         {
                                             var isSel = SelectedSpecialStates.Contains(s.Id);
-                                                <div class="samulti-option @(isSel ? "selected" : "")"
-                                                     @onclick="() => ToggleState(s.Id, !isSel)">
+                                            <div class="samulti-option @(isSel ? "selected" : "")"
+                                                 @onclick="() => ToggleState(s.Id, !isSel)">
                                                 <span>@s.StateName</span>
                                             </div>
                                         }
@@ -581,8 +518,8 @@
                                                 var rSel = SelectedSpecialRegions.Contains(r.Id);
                                                 <div class="samulti-option @(rSel ? "selected" : "")"
                                                      @onclick="() => ToggleRegion(r.Id, !rSel)">
-                                                <span>@r.RegionName</span>
-                                            </div>
+                                                    <span>@r.RegionName</span>
+                                                </div>
                                             }
                                         }
                                     </div>
@@ -649,8 +586,8 @@
                                                 var hSel = SelectedSpecialHQs.Contains(h.Id);
                                                 <div class="samulti-option @(hSel ? "selected" : "")"
                                                      @onclick="() => ToggleHQ(h.Id, !hSel)">
-                                                <span>@h.HeadquarterName</span>
-                                            </div>
+                                                    <span>@h.HeadquarterName</span>
+                                                </div>
                                             }
                                         }
                                     </div>
@@ -678,7 +615,7 @@
         <div class="row g-4 align-items-end">
             <div class="col-md-4">
                 <label class="form-lbl">User Name</label>
-                <input type="text" class="form-inp @(!string.IsNullOrEmpty(UserNameError) ? "border-danger" : "")" 
+                <input type="text" class="form-inp @(!string.IsNullOrEmpty(UserNameError) ? "border-danger" : "")"
                        value="@vm.Account.UserName"
                        @oninput="OnUserNameInput"
                        placeholder="Enter User Name">
@@ -815,7 +752,7 @@
     private bool ValidateUserName()
     {
         UserNameError = string.Empty;
-        
+
         // Skip validation if editing and username is unchanged
         if (IsEditMode && vm.Account.UserName == OriginalUserName)
             return true;
@@ -866,17 +803,42 @@
                 break;
 
             case AppRole.RM:
-            case AppRole.RMD:
                 vm.Login.ZoneId = 0;
+                SelectedMultiRegions.Clear();
+                if (!Regions.Any(r => r.Id == vm.Login.RegionId && r.StateId == vm.Login.StateId))
+                    vm.Login.RegionId = 0;
                 vm.Login.HeadquartersId = 0;
                 SelectedMultiHeadquarters.Clear();
                 break;
 
+            case AppRole.RMD:
+                vm.Login.ZoneId = 0;
+                SelectedMultiRegions.Clear();
+                if (!Regions.Any(r => r.Id == vm.Login.RegionId && r.StateId == vm.Login.StateId))
+                    vm.Login.RegionId = 0;
+                SelectedMultiHeadquarters.RemoveWhere(h => !AvailableMultiHeadquarters.Any(x => x.Id == h));
+                vm.Login.HeadquartersId = SelectedMultiHeadquarters.FirstOrDefault();
+                break;
+
             case AppRole.MO:
+                vm.Login.ZoneId = 0;
+                SelectedMultiRegions.Clear();
+                if (!Regions.Any(r => r.Id == vm.Login.RegionId && r.StateId == vm.Login.StateId))
+                    vm.Login.RegionId = 0;
+                if (SelectedMultiHeadquarters.Count > 1 || !AvailableMultiHeadquarters.Any(h => h.Id == vm.Login.HeadquartersId))
+                    vm.Login.HeadquartersId = 0;
+                SelectedMultiHeadquarters.Clear();
+                if (vm.Login.HeadquartersId > 0) SelectedMultiHeadquarters.Add(vm.Login.HeadquartersId);
+                break;
+
             case AppRole.MDO:
             case AppRole.JMDO:
                 vm.Login.ZoneId = 0;
                 SelectedMultiRegions.Clear();
+                if (!Regions.Any(r => r.Id == vm.Login.RegionId && r.StateId == vm.Login.StateId))
+                    vm.Login.RegionId = 0;
+                SelectedMultiHeadquarters.RemoveWhere(h => !AvailableMultiHeadquarters.Any(x => x.Id == h));
+                vm.Login.HeadquartersId = SelectedMultiHeadquarters.FirstOrDefault();
                 break;
 
             case AppRole.CommonRole:
@@ -954,22 +916,40 @@
                 break;
 
             case AppRole.RM:
+                if (vm.Login.StateId <= 0)
+                    _fieldErrors["StateId"] = "State is required.";
+                if (vm.Login.RegionId <= 0 || !Regions.Any(r => r.Id == vm.Login.RegionId && r.StateId == vm.Login.StateId))
+                    _fieldErrors["RegionId"] = "Select one Region belonging to the selected State.";
+                break;
+
             case AppRole.RMD:
                 if (vm.Login.StateId <= 0)
                     _fieldErrors["StateId"] = "State is required.";
-                if (SelectedMultiRegions.Count == 0 && vm.Login.RegionId <= 0)
-                    _fieldErrors["RegionId"] = "Region is required.";
+                if (vm.Login.RegionId <= 0 || !Regions.Any(r => r.Id == vm.Login.RegionId && r.StateId == vm.Login.StateId))
+                    _fieldErrors["RegionId"] = "Select one Region belonging to the selected State.";
+                if (SelectedMultiHeadquarters.Count == 0)
+                    _fieldErrors["HeadquartersId"] = "Headquarters is required.";
+                else if (SelectedMultiHeadquarters.Any(h => !AvailableMultiHeadquarters.Any(x => x.Id == h)))
+                    _fieldErrors["HeadquartersId"] = "Selected Headquarters must belong to the selected Region.";
                 break;
 
             case AppRole.MO:
+                if (vm.Login.StateId <= 0)
+                    _fieldErrors["StateId"] = "State is required.";
+                if (vm.Login.RegionId <= 0 || !Regions.Any(r => r.Id == vm.Login.RegionId && r.StateId == vm.Login.StateId))
+                    _fieldErrors["RegionId"] = "Select one Region belonging to the selected State.";
+                if (vm.Login.HeadquartersId <= 0 || !AvailableMultiHeadquarters.Any(h => h.Id == vm.Login.HeadquartersId))
+                    _fieldErrors["HeadquartersId"] = "Select one Headquarters belonging to the selected Region.";
+                break;
+
             case AppRole.MDO:
             case AppRole.JMDO:
                 if (vm.Login.StateId <= 0)
                     _fieldErrors["StateId"] = "State is required.";
-                if (vm.Login.RegionId <= 0)
-                    _fieldErrors["RegionId"] = "Region is required.";
-                if (SelectedMultiHeadquarters.Count == 0 && vm.Login.HeadquartersId <= 0)
-                    _fieldErrors["HeadquartersId"] = "Headquarters is required.";
+                if (vm.Login.RegionId <= 0 || !Regions.Any(r => r.Id == vm.Login.RegionId && r.StateId == vm.Login.StateId))
+                    _fieldErrors["RegionId"] = "Select one Region belonging to the selected State.";
+                if (SelectedMultiHeadquarters.Count == 0 || SelectedMultiHeadquarters.Any(h => !AvailableMultiHeadquarters.Any(x => x.Id == h)))
+                    _fieldErrors["HeadquartersId"] = "Select Headquarters belonging to the selected Region.";
                 break;
 
             case AppRole.CommonRole:
@@ -1108,7 +1088,7 @@
     {
         get
         {
-            if (SelectedRole is "RM" or "RMD")
+            if (SelectedRole == "RM")
                 return vm.Login.StateId > 0 ? Regions.Where(r => r.StateId == vm.Login.StateId) : Regions;
             if (SelectedRole == "CommonRole")
             {
@@ -1134,8 +1114,10 @@
     {
         get
         {
-            if (SelectedRole is "MO" or "MDO" or "JMDO")
-                return vm.Login.RegionId > 0 ? Headquarters.Where(h => h.RegionId == vm.Login.RegionId) : Headquarters;
+            if (SelectedRole is "RMD" or "MO" or "MDO" or "JMDO")
+                return vm.Login.StateId > 0 && vm.Login.RegionId > 0 && Regions.Any(r => r.Id == vm.Login.RegionId && r.StateId == vm.Login.StateId)
+                    ? Headquarters.Where(h => h.RegionId == vm.Login.RegionId)
+                    : Enumerable.Empty<LocationItemDto>();
             if (SelectedRole == "CommonRole")
             {
                 if (SelectedMultiRegions.Count > 0)
@@ -1219,6 +1201,14 @@
     {
         if (int.TryParse(e.Value?.ToString(), out var sid))
         {
+            if ((SelectedRole is "RM" or "RMD" or "MO" or "MDO" or "JMDO") && vm.Login.StateId != sid)
+            {
+                vm.Login.RegionId = 0;
+                vm.Login.HeadquartersId = 0;
+                SelectedMultiRegions.Clear();
+                SelectedMultiHeadquarters.Clear();
+                CloseMultiDropdowns();
+            }
             vm.Login.StateId = sid;
             if (sid > 0)
             {
@@ -1238,6 +1228,13 @@
     {
         if (int.TryParse(e.Value?.ToString(), out var rid))
         {
+            if ((SelectedRole is "RM" or "RMD" or "MO" or "MDO" or "JMDO") && vm.Login.RegionId != rid)
+            {
+                vm.Login.HeadquartersId = 0;
+                SelectedMultiHeadquarters.Clear();
+                SelectedMultiRegions.Clear();
+                CloseMultiDropdowns();
+            }
             vm.Login.RegionId = rid;
             if (rid > 0)
             {
@@ -1249,6 +1246,14 @@
                 SelectedMultiHeadquarters.Clear();
             }
         }
+    }
+
+    private void OnSingleHqChanged(ChangeEventArgs e)
+    {
+        if (SelectedRole != "MO") return;
+        vm.Login.HeadquartersId = int.TryParse(e.Value?.ToString(), out var id) && AvailableMultiHeadquarters.Any(h => h.Id == id) ? id : 0;
+        SelectedMultiHeadquarters.Clear();
+        if (vm.Login.HeadquartersId > 0) SelectedMultiHeadquarters.Add(vm.Login.HeadquartersId);
     }
 
     private void OnZoneChanged(ChangeEventArgs e)
@@ -1406,26 +1411,28 @@
 
                 var regionIdsArray = SelectedRole switch
                 {
-                    "RM" or "RMD" or "CommonRole" => SelectedMultiRegions.ToArray(),
-                    "MO" or "MDO" or "JMDO" => vm.Login.RegionId > 0 ? new[] { vm.Login.RegionId } : Array.Empty<int>(),
+                    "CommonRole" => SelectedMultiRegions.ToArray(),
+                    "RM" or "RMD" or "MO" or "MDO" or "JMDO" => vm.Login.RegionId > 0 ? new[] { vm.Login.RegionId } : Array.Empty<int>(),
                     _ => Array.Empty<int>()
                 };
 
                 var hqIdsArray = SelectedRole switch
                 {
-                    "MO" or "MDO" or "JMDO" or "CommonRole" => SelectedMultiHeadquarters.ToArray(),
+                    "MO" => new[] { vm.Login.HeadquartersId },
+                    "RMD" or "MDO" or "JMDO" or "CommonRole" => SelectedMultiHeadquarters.ToArray(),
                     _ => Array.Empty<int>()
                 };
 
                 var primaryRegionId = SelectedRole switch
                 {
-                    "RM" or "RMD" or "CommonRole" => SelectedMultiRegions.FirstOrDefault(),
+                    "CommonRole" => SelectedMultiRegions.FirstOrDefault(),
                     _ => vm.Login.RegionId
                 };
 
                 var primaryHqId = SelectedRole switch
                 {
-                    "MO" or "MDO" or "JMDO" or "CommonRole" => SelectedMultiHeadquarters.FirstOrDefault(),
+                    "RM" => 0,
+                    "RMD" or "MDO" or "JMDO" or "CommonRole" => SelectedMultiHeadquarters.FirstOrDefault(),
                     _ => vm.Login.HeadquartersId
                 };
 
@@ -1479,26 +1486,28 @@
 
                 var regionIdsArray = SelectedRole switch
                 {
-                    "RM" or "RMD" or "CommonRole" => SelectedMultiRegions.ToArray(),
-                    "MO" or "MDO" or "JMDO" => vm.Login.RegionId > 0 ? new[] { vm.Login.RegionId } : Array.Empty<int>(),
+                    "CommonRole" => SelectedMultiRegions.ToArray(),
+                    "RM" or "RMD" or "MO" or "MDO" or "JMDO" => vm.Login.RegionId > 0 ? new[] { vm.Login.RegionId } : Array.Empty<int>(),
                     _ => Array.Empty<int>()
                 };
 
                 var hqIdsArray = SelectedRole switch
                 {
-                    "MO" or "MDO" or "JMDO" or "CommonRole" => SelectedMultiHeadquarters.ToArray(),
+                    "MO" => new[] { vm.Login.HeadquartersId },
+                    "RMD" or "MDO" or "JMDO" or "CommonRole" => SelectedMultiHeadquarters.ToArray(),
                     _ => Array.Empty<int>()
                 };
 
                 var primaryRegionId = SelectedRole switch
                 {
-                    "RM" or "RMD" or "CommonRole" => SelectedMultiRegions.FirstOrDefault(),
+                    "CommonRole" => SelectedMultiRegions.FirstOrDefault(),
                     _ => vm.Login.RegionId
                 };
 
                 var primaryHqId = SelectedRole switch
                 {
-                    "MO" or "MDO" or "JMDO" or "CommonRole" => SelectedMultiHeadquarters.FirstOrDefault(),
+                    "RM" => 0,
+                    "RMD" or "MDO" or "JMDO" or "CommonRole" => SelectedMultiHeadquarters.FirstOrDefault(),
                     _ => vm.Login.HeadquartersId
                 };
 
@@ -1726,6 +1735,19 @@
             else if (loginData.HeadquartersId > 0)
             {
                 SelectedMultiHeadquarters.Add(loginData.HeadquartersId);
+            }
+
+            // Legacy multiple assignments must be explicitly narrowed on edit.
+            if (loginData.Role is AppRole.RM or AppRole.RMD or AppRole.MO or AppRole.MDO or AppRole.JMDO)
+            {
+                var regionIds = SelectedMultiRegions.Where(id => id > 0).ToArray();
+                vm.Login.RegionId = regionIds.Length == 1 ? regionIds[0] : 0;
+                if (loginData.Role == AppRole.MO)
+                {
+                    var hqIds = SelectedMultiHeadquarters.Where(id => id > 0).ToArray();
+                    vm.Login.HeadquartersId = hqIds.Length == 1 ? hqIds[0] : 0;
+                }
+                SanitizeGeographyForRole();
             }
 
             vm.Account = new UserAccountVM

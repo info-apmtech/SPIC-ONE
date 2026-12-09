@@ -400,6 +400,7 @@
     private async Task LoadDistrictsAsync(int stateId)
     {
         _districts = null;
+        _listError = null;
         var list = await Api.DistrictsAsync(stateId);
         if (stateId != _stateId) return; // the farmer picked another state meanwhile
         _districts = list ?? new();
@@ -412,8 +413,10 @@
         _stateId = int.TryParse(e.Value?.ToString(), out var id) ? id : 0;
         _districtId = 0;
         _districts = null;
+        _listError = null;
         _pinHint = null;
         _errors.Remove("stateId");
+        _errors.Remove("districtId");
         if (_stateId > 0) await LoadDistrictsAsync(_stateId);
     }
 

@@ -87,6 +87,7 @@ namespace SpicAPI.Controllers
             // also from another API replica, therefore wait for each other and see each other's
             // rows, so the caps hold exactly. The SMS goes out only after the commit.
             string? code = null;
+            FarmerOtpChallenge? challenge = null;
             await using (var tx = await _db.Database.BeginTransactionAsync())
             {
                 await LockAsync("farmer-otp:phone:" + phone);
@@ -144,14 +145,15 @@ namespace SpicAPI.Controllers
                 }
 
                 code = FarmerOtpRules.GenerateCode();
-                _db.FarmerOtpChallenges.Add(new FarmerOtpChallenge
+                challenge = new FarmerOtpChallenge
                 {
                     Phone = phone,
                     CodeHash = FarmerOtpRules.HashCode(code, phone, Pepper()),
                     CreatedAtUtc = now,
                     ExpiresAtUtc = now + FarmerOtpRules.CodeLifetime,
                     RequestIp = ip
-                });
+                };
+                _db.FarmerOtpChallenges.Add(challenge);
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
             }
@@ -160,6 +162,17 @@ namespace SpicAPI.Controllers
             var sent = await _sms.SendOtpAsync(phone, code!, HttpContext.RequestAborted);
             if (!sent.Success)
                 return StatusCode(StatusCodes.Status502BadGateway, Error("We could not send the SMS right now. Please try again in a minute."));
+
+            // A provider that generates its own code (the APM gateway - see ApmGatewaySmsSender) does
+            // not accept ours: re-hash the row just created to the EXACT code it actually sent, so
+            // verification matches what the farmer received. Every other rule (expiry, attempts,
+            // resend cooldown) is untouched; for every other provider ProviderGeneratedCode is always
+            // null and this is a no-op.
+            if (sent.ProviderGeneratedCode is { } providerCode)
+            {
+                await _db.FarmerOtpChallenges.Where(c => c.Id == challenge!.Id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(c => c.CodeHash, FarmerOtpRules.HashCode(providerCode, phone, Pepper())));
+            }
 
             return Ok(new FarmerOtpRequestResponse
             {

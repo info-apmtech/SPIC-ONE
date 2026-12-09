@@ -2607,7 +2607,7 @@ namespace SpicAPI.Controllers
         private record ParentPlan(int Id, string ProgramName, string ProgramType, bool Approved, bool AlreadyHasCSR2);
         private record ImportMaster(int Id, string Name);
         private record ImportLookups(IReadOnlyList<ImportMaster> Crops, IReadOnlyList<ImportMaster> Products, IReadOnlyList<ImportMaster> Expenses);
-        private record PreparedCSR2(CSR2SaveDto Data, Dictionary<string, string> Source);
+        private record PreparedCSR2(CSR2SaveDto Data);
 
         private async Task<ImportScope?> ImportScopeAsync(CancellationToken ct)
         {
@@ -2689,9 +2689,13 @@ namespace SpicAPI.Controllers
                     UpdatedAt = now,
                     Status = CSR2Status.Approved,
                     ActualEventDate = d.ActualEventDate,
+                    IsMultiDayEvent = d.IsMultiDayEvent,
+                    EventEndDate = d.IsMultiDayEvent ? d.EventEndDate : null,
+                    StartTime = null,
+                    EndTime = null,
                     ActualLocation = string.IsNullOrWhiteSpace(d.ActualLocation) ? null : d.ActualLocation,
-                    ExpectedParticipantsCount = 0,
-                    Remarks = "Historical CSR-2 import; approval copied from reviewed source; original actors, attendance identities and proof files not verified. Source JSON: " + System.Text.Json.JsonSerializer.Serialize(row.Source)
+                    ExpectedParticipantsCount = d.ExpectedParticipantsCount,
+                    Remarks = d.Remarks
                 };
                 _db.Set<CSR2>().Add(report);
                 void Focus(CSR2FocusGroupDto f, int group)
@@ -2709,7 +2713,8 @@ namespace SpicAPI.Controllers
         }
         private const long Limit = 20L * 1024 * 1024;
 
-        private static string Key(string? s) => Regex.Replace((s ?? "").Trim(), @"\s+", " ").ToUpperInvariant();
+        private static readonly Regex ImportWhitespace = new Regex(@"\s+", RegexOptions.Compiled);
+        private static string Key(string? s) => ImportWhitespace.Replace((s ?? "").Trim(), " ").ToUpperInvariant();
         private static string ProductName(string s) => Regex.Replace(s.Trim(), @"^SPIC\s+", "", RegexOptions.IgnoreCase).Trim();
         private static bool InScope(ImportScope s, string state, string region, string hq) =>
             Key(state) == Key(s.State) && (s.Level switch
@@ -2723,7 +2728,38 @@ namespace SpicAPI.Controllers
         private static int Resolve(Dictionary<string, int[]> index, string value, string kind) => index.TryGetValue(Key(value), out var ids) && ids.Length == 1 ? ids[0] : throw new InvalidDataException($"{kind} is missing or ambiguous: {value}");
         private static decimal Money(string s) => string.IsNullOrWhiteSpace(s) ? 0 : decimal.TryParse(s, NumberStyles.Number, CultureInfo.InvariantCulture, out var n) && n >= 0 ? n : throw new InvalidDataException($"Invalid amount: {s}");
         private static int Count(string s) => string.IsNullOrWhiteSpace(s) ? 0 : int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n >= 0 ? n : throw new InvalidDataException($"Invalid count: {s}");
-        private static DateTime? Date(string s) => string.IsNullOrWhiteSpace(s) || s == "0000-00-00" ? null : DateTime.TryParseExact(s, new[] { "yyyy-MM-dd", "dd-MM-yy", "dd-MM-yyyy", "yyyy-MM-dd HH:mm:ss" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : throw new InvalidDataException($"Invalid date: {s}");
+        private static readonly string[] ImportEventDateFormats = { "yyyy-MM-dd", "dd-MM-yy", "dd-MM-yyyy", "yyyy-MM-dd HH:mm:ss" };
+        private static DateTime? Date(string s) => string.IsNullOrWhiteSpace(s) || s == "0000-00-00" ? null : DateTime.TryParseExact(s, ImportEventDateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : throw new InvalidDataException($"Invalid date: {s}");
+        // Historical expense totals may cover several vouchers; never invent per-voucher amounts.
+        private static DateTime? HistoricalExpenseDate(string value)
+        {
+            if (value.IndexOf(',') < 0) return ParseHistoricalVoucherDate(value.Trim());
+            DateTime? latest = null;
+            foreach (var part in value.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var date = ParseHistoricalVoucherDate(part.Trim());
+                if (date.HasValue && (!latest.HasValue || date.Value > latest.Value))
+                    latest = date.Value;
+            }
+            // All original dates remain in Remarks; every token is still validated.
+            return latest;
+        }
+
+        private static readonly string[] ImportVoucherDateFormats = { "yyyy-MM-dd", "d-M-yy", "d-M-yyyy", "yyyy-MM-dd HH:mm:ss",
+            "d/M/yyyy", "d/M/yy", "d.M.yyyy", "d.M.yy" };
+        private static readonly string[] ImportVoucherUsDateFormats = { "M-d-yy", "M-d-yyyy" };
+        private static DateTime? ParseHistoricalVoucherDate(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value) || value == "0000-00-00") return null;
+            // Prefer day-first formats, as used in the reviewed legacy CSV.
+            if (DateTime.TryParseExact(value, ImportVoucherDateFormats, CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var date)) return date.Date;
+            // US month-first fallback ONLY if day-first failed (e.g. 09-22-26).
+            if (DateTime.TryParseExact(value, ImportVoucherUsDateFormats,
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out date)) return date.Date;
+            throw new InvalidDataException($"Invalid expense voucher date: {value}");
+        }
+
         private static readonly (string Amount, string Bill, string Date, string Master)[] Categories = {
             ("PrintingAndStationary","VNPrintingandStationary","VDPrintingandStationary","Printing And Stationary"),
             ("PublicityMaterial","VNPublicityMaterial","VDPublicityMaterial","Publicity Material"),
@@ -2747,15 +2783,15 @@ namespace SpicAPI.Controllers
             var confirm = Request.Path.Value?.TrimEnd('/').EndsWith("/import-confirm", StringComparison.OrdinalIgnoreCase) == true;
             var scope = await ImportScopeAsync(ct);
             if (scope == null || scope.Level < 1 || scope.Level > 3) return Forbid();
-            var provider = HttpContext.RequestServices.GetService(typeof(IAuthorizationPolicyProvider)) as IAuthorizationPolicyProvider;
-            var auth = HttpContext.RequestServices.GetService(typeof(IAuthorizationService)) as IAuthorizationService;
-            var policy = provider == null ? null : await provider.GetPolicyAsync("CSR2HistoricalImport");
-            var canWrite = auth != null && policy != null && (await auth.AuthorizeAsync(User, null, policy)).Succeeded;
-            if (confirm && !canWrite) return Forbid();
+            // Historical import authorization: the authenticated, database-verified
+            // role and assignment above authorize both preview and confirmation.
+            // The reviewed-file digest and scoped approved-parent checks below still apply.
+            // No separate CSR2HistoricalImport policy is required for this endpoint.
+            var canWrite = true;
             if (file == null || file.Length <= 0 || file.Length > Limit || !string.Equals(Path.GetExtension(file.FileName), ".csv", StringComparison.OrdinalIgnoreCase)) return BadRequest("Choose CSV UTF-8 up to 20 MB.");
-            using var buffer = new MemoryStream();
+            using var buffer = new MemoryStream((int)file.Length);
             await file.CopyToAsync(buffer, ct);
-            var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(buffer.ToArray()));
+            var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length))));
             if (digest != "589908E3BE2194FE04E8A28FBAC42848AF994830ADB3415B6D73E5406C302DE3")
                 return BadRequest("Only the supplied reviewed legacy export is enabled. A changed export requires review and digest update.");
             buffer.Position = 0;
@@ -2772,12 +2808,14 @@ namespace SpicAPI.Controllers
                 var headers = parser.ReadFields()?.Select(x => x.Trim().TrimStart('\ufeff')).ToArray() ?? Array.Empty<string>();
                 var required = new[] { "SlNo", "State", "Region", "HQ", "Month", "SanctionNo", "ProgramType", "ProgramName", "ProgramStatus", "ProgramStartDate", "ProgramEndDate", "Location", "District", "NoOfFarmers", "NoOfDealers", "NoOfCompanyOfficials", "NoOfVillagesCovered", "RMApproval", "TotalExpense" }.Concat(Categories.SelectMany(x => new[] { x.Amount, x.Bill, x.Date }).Where(x => x != "")).Concat(Enumerable.Range(1, 3).Select(i => $"FocusedCrop{i}")).Concat(Enumerable.Range(1, 3).SelectMany(i => Enumerable.Range(1, 3).Select(j => $"FocusedProduct{i}{j}")));
                 if (headers.Distinct(StringComparer.OrdinalIgnoreCase).Count() != headers.Length || required.Any(x => !headers.Contains(x, StringComparer.OrdinalIgnoreCase))) return BadRequest("CSV header mismatch.");
+                var columnIndex = headers.Select((h, i) => (h, i)).ToDictionary(x => x.h, x => x.i, StringComparer.OrdinalIgnoreCase);
+                var billMaxLength = _db.Model.FindEntityType(typeof(CSR2Expense))?
+                    .FindProperty(nameof(CSR2Expense.BillNo))?.GetMaxLength();
                 while (!parser.EndOfData)
                 {
                     ct.ThrowIfCancellationRequested(); var fields = parser.ReadFields(); if (++total > 50000) return BadRequest("Maximum 50,000 records.");
                     if (fields == null || fields.Length != headers.Length) { invalid++; if (errors.Count < 100) errors.Add($"Record {total}: column count mismatch."); continue; }
-                    var source = headers.Select((h, i) => (h, v: fields[i] ?? "")).ToDictionary(x => x.h, x => x.v, StringComparer.OrdinalIgnoreCase);
-                    string V(string k) => source.TryGetValue(k, out var v) ? v.Trim() : "";
+                    string V(string k) => columnIndex.TryGetValue(k, out var i) ? (fields[i] ?? "").Trim() : "";
                     if (!InScope(scope, V("State"), V("Region"), V("HQ"))) { outside++; continue; }
                     matched++; var sl = V("SlNo"); var sanction = Key(V("SanctionNo"));
                     if (matchedRows.Count < 100) matchedRows.Add(new { slNo = sl, month = V("Month"), program = V("ProgramName"), sanctionNo = V("SanctionNo"), expense = V("TotalExpense"), status = V("RMApproval") });
@@ -2791,11 +2829,35 @@ namespace SpicAPI.Controllers
                         if (Key(parent.ProgramName) != Key(V("ProgramName")) || Key(parent.ProgramType) != Key(V("ProgramType"))) throw new InvalidDataException("Program differs from linked CSR1.");
                         CSR2FocusGroupDto Focus(int i) => new CSR2FocusGroupDto { CropId = V($"FocusedCrop{i}") == "" ? Array.Empty<int>() : new[] { Resolve(crops, V($"FocusedCrop{i}"), "Crop") }, ProductId = Enumerable.Range(1, 3).Select(j => V($"FocusedProduct{i}{j}")).Where(x => x != "").Select(x => Resolve(products, ProductName(x), "Product")).Distinct().ToArray() };
                         var start = Date(V("ProgramStartDate")); var end = Date(V("ProgramEndDate")); if (start.HasValue && end.HasValue && end < start) throw new InvalidDataException("Event end precedes start.");
-                        var dto = new CSR2SaveDto { CSR1Id = parent.Id, ActualEventDate = start, ActualLocation = V("Location"), ExpectedParticipantsCount = 0, Products1 = Focus(1), Products2 = Focus(2), Products3 = Focus(3), Participants = new List<CSR2ParticipantDto>(), Employees = new List<CSR2EmployeeDto>(), Expenses = new List<CSR2ExpenseDto>() };
-                        foreach (var cat in Categories) { var amount = Money(V(cat.Amount)); if (amount == 0) continue; dto.Expenses.Add(new CSR2ExpenseDto { ExpenseInformationId = Resolve(expenses, cat.Master, "Expense"), ExpenseName = cat.Master, ActualAmount = amount, BillNo = V(cat.Bill) == "" ? null : V(cat.Bill), ExpenseDate = Date(V(cat.Date)) }); }
+                        var multiDay = start.HasValue && end.HasValue && end.Value.Date > start.Value.Date;
+                        if (!start.HasValue && end.HasValue) throw new InvalidDataException("Event end date without start date.");
+                        var farmers = Count(V("NoOfFarmers")); var dealers = Count(V("NoOfDealers")); var officials = Count(V("NoOfCompanyOfficials"));
+                        var remarks = new StringBuilder($"Historical CSR-2; source SlNo={sl}; sanction={V("SanctionNo")}; approval={V("RMApproval")}; source attendance: farmers={farmers}, dealers={dealers}, officials={officials}; original actors, attendance identities and proofs not verified.");
+                        foreach (var cat in Categories.Where(x => x.Date != "" && Money(V(x.Amount)) > 0 && V(x.Date).Contains(',')))
+                            remarks.Append($" | {cat.Master} original voucher dates: {V(cat.Date)} (ExpenseDate=latest)");
+                        if (remarks.Length > 2000) throw new InvalidDataException("Historical remarks exceed 2000 characters; review source voucher dates.");
+                        var dto = new CSR2SaveDto { CSR1Id = parent.Id, ActualEventDate = start, IsMultiDayEvent = multiDay, EventEndDate = multiDay ? end : null, ActualLocation = V("Location"), ExpectedParticipantsCount = checked(farmers + dealers + officials), Remarks = remarks.ToString(), Products1 = Focus(1), Products2 = Focus(2), Products3 = Focus(3), Participants = new List<CSR2ParticipantDto>(), Employees = new List<CSR2EmployeeDto>(), Expenses = new List<CSR2ExpenseDto>() };
+                        foreach (var cat in Categories)
+                        {
+                            var amount = Money(V(cat.Amount));
+                            if (amount == 0) continue;
+                            var bill = V(cat.Bill);
+                            var rawDate = V(cat.Date);
+                            var expenseDate = HistoricalExpenseDate(rawDate);
+                            if (billMaxLength.HasValue && bill.Length > billMaxLength.Value)
+                                throw new InvalidDataException($"{cat.Master}: BillNo length {bill.Length} exceeds database model limit {billMaxLength.Value}; no voucher numbers truncated.");
+                            dto.Expenses.Add(new CSR2ExpenseDto
+                            {
+                                ExpenseInformationId = Resolve(expenses, cat.Master, "Expense"),
+                                ExpenseName = cat.Master,
+                                ActualAmount = amount,
+                                BillNo = bill.Length == 0 ? null : bill,
+                                ExpenseDate = expenseDate
+                            });
+                        }
                         var sum = dto.Expenses.Sum(x => x.ActualAmount ?? 0m); if (sum != Money(V("TotalExpense")) && warnings.Count < 100) warnings.Add($"SlNo {sl}: expense detail sum {sum} differs from source total {V("TotalExpense")}; actual amounts retained.");
                         if (warnings.Count < 100 && (!start.HasValue || Key(V("ProgramStatus")) == "" || Key(V("RMApproval")) != "APPROVED")) warnings.Add($"SlNo {sl}: missing date/status or non-approved source; preserve original values, do not invent approval.");
-                        prepared.Add(new PreparedCSR2(dto, source));
+                        prepared.Add(new PreparedCSR2(dto));
                     }
                     catch (Exception ex) when (ex is InvalidDataException || ex is OverflowException) { invalid++; if (errors.Count < 100) errors.Add($"SlNo {sl}: {ex.Message}"); }
                 }

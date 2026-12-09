@@ -29,7 +29,7 @@ namespace SpicAPI.Controllers
         [HttpGet("byState/{stateId}")]
         public async Task<IActionResult> GetByState(int stateId)
         {
-            var items = await _repo.GetAll().Where(x => x.StateId == stateId).ToListAsync();
+            var items = await _repo.GetAllWithInactive().Where(x => x.StateId == stateId).ToListAsync();
             return Ok(items);
         }
     }

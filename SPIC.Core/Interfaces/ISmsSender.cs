@@ -17,7 +17,12 @@ public interface ISmsSender
     Task<SmsSendResult> SendOtpAsync(string phone, string code, CancellationToken ct = default);
 }
 
-public sealed record SmsSendResult(bool Success, string? Error = null)
+public sealed record SmsSendResult(bool Success, string? Error = null, string? ProviderGeneratedCode = null)
 {
     public static SmsSendResult Ok { get; } = new(true);
+
+    /// <summary>For a provider that generates its own code instead of accepting one (the APM
+    /// gateway): the code it actually sent, so the caller can hash/store THAT value instead of
+    /// its own. Every other provider leaves this null and behaves exactly as before.</summary>
+    public static SmsSendResult WithProviderCode(string code) => new(true, ProviderGeneratedCode: code);
 }
