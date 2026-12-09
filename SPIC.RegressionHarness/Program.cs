@@ -125,6 +125,7 @@ internal static class Program
 		FarmerPortalHardeningTests.Run();
 		FarmerPortalRecheckTests.Run();
 		FarmerPortalSignupTests.Run();
+		FarmerOtpApmGatewayTests.Run();
 
 		// WhatsApp Cloud API integration (SPIC.WhatsApp): webhook verify / signature / events and sending.
 		WhatsAppTests.Run();
