@@ -34,6 +34,15 @@
     <PackageVersion>1.4.0</PackageVersion>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <DefineConstants>$(DefineConstants);MAUI_DEVFLOW</DefineConstants>
+    <MauiDevFlowIncludeProjectPath>true</MauiDevFlowIncludeProjectPath>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug' And $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">
+    <CodesignEntitlements>Platforms/MacCatalyst/DevFlow.Debug.entitlements.plist</CodesignEntitlements>
+  </PropertyGroup>
+
   <!-- ANDROID: Version 1.4 (Build 6) - Google Play Store -->
   <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
     <ApplicationDisplayVersion>1.6</ApplicationDisplayVersion>
@@ -105,6 +114,11 @@
     <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(MauiVersion)" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <PackageReference Include="Microsoft.Maui.DevFlow.Agent" Version="0.1.0-preview.14.26531.2" />
+    <PackageReference Include="Microsoft.Maui.DevFlow.Blazor" Version="0.1.0-preview.14.26531.2" />
   </ItemGroup>
 
   <ItemGroup>
