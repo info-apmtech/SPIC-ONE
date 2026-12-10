@@ -23,6 +23,7 @@ internal static class ComplianceTests
         StageAuthorisation();
         StateScope();
         RequiredFields();
+        Recipients();
         PermissionMembers();
     }
 
@@ -128,6 +129,37 @@ internal static class ComplianceTests
         Check.That("hidden required field is not listed", !missing.Contains("Specialty"));
         Check.That("optional empty field is not listed", !missing.Contains("Remarks"));
         Check.Equal("nothing missing when all filled", 0, ComplianceWorkflow.MissingRequiredFields(fields, _ => true).Count);
+    }
+
+    private static void Recipients()
+    {
+        var approvers = new[] { "ap1", "ap2", "w1" };
+        var watchers = new[] { "w1", "w2" };
+        var N = ComplianceNotificationType.ApprovalNeeded;
+
+        var needed = ComplianceWorkflow.Recipients(N, "creator", approvers, watchers, "creator");
+        Check.That("ApprovalNeeded goes to stage approvers and watchers", needed.OrderBy(x => x).SequenceEqual(new[] { "ap1", "ap2", "w1", "w2" }));
+        Check.That("ApprovalNeeded does not go to the creator", !needed.Contains("creator"));
+        Check.Equal("duplicates collapse (w1 is approver and watcher)", 1, needed.Count(x => x == "w1"));
+
+        var excluded = ComplianceWorkflow.Recipients(N, "creator", approvers, watchers, "ap1");
+        Check.That("the actor is never notified", !excluded.Contains("ap1") && excluded.Count == 3);
+        Check.That("a null actor excludes nobody", ComplianceWorkflow.Recipients(N, "c", new[] { "a" }, Array.Empty<string>(), null).Count == 1);
+
+        var rejected = ComplianceWorkflow.Recipients(ComplianceNotificationType.Rejected, "creator", approvers, watchers, "ap1");
+        Check.That("Rejected goes to creator and watchers only", rejected.OrderBy(x => x).SequenceEqual(new[] { "creator", "w1", "w2" }));
+
+        foreach (var t in new[] { ComplianceNotificationType.StageApproved, ComplianceNotificationType.Completed,
+                                  ComplianceNotificationType.ExpiringSoon, ComplianceNotificationType.Expired })
+        {
+            var r = ComplianceWorkflow.Recipients(t, "creator", approvers, watchers, null);
+            Check.That($"{t} goes to creator and watchers only", r.OrderBy(x => x).SequenceEqual(new[] { "creator", "w1", "w2" }));
+        }
+
+        var self = ComplianceWorkflow.Recipients(ComplianceNotificationType.Completed, "creator", approvers, watchers, "creator");
+        Check.That("creator acting is not notified of own completion", !self.Contains("creator") && self.Count == 2);
+        Check.That("blank ids are dropped", ComplianceWorkflow.Recipients(ComplianceNotificationType.Rejected, "creator", approvers, new[] { "", "w2" }, null)
+            .OrderBy(x => x).SequenceEqual(new[] { "creator", "w2" }));
     }
 
     private static void PermissionMembers()

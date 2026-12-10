@@ -8,11 +8,11 @@ namespace SpicAPI.Services.Compliance;
 /// </summary>
 public interface IComplianceNotifier
 {
-    Task OnEventAsync(ComplianceCertificate cert, ComplianceNotificationType type, ComplianceStage? stage, string actorName);
+    Task OnEventAsync(ComplianceCertificate cert, ComplianceNotificationType type, ComplianceStage? stage, string actorName, string? actorUserId = null);
 }
 
 public sealed class NoopComplianceNotifier : IComplianceNotifier
 {
-    public Task OnEventAsync(ComplianceCertificate cert, ComplianceNotificationType type, ComplianceStage? stage, string actorName) =>
+    public Task OnEventAsync(ComplianceCertificate cert, ComplianceNotificationType type, ComplianceStage? stage, string actorName, string? actorUserId = null) =>
         Task.CompletedTask;
 }

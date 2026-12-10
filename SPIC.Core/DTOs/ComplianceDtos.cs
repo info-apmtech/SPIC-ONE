@@ -284,3 +284,229 @@ public class CmpApprovalCountsDto
     public int Central { get; set; }
     public int Government { get; set; }
 }
+
+// ---------------------------------------------------------------- notifications, dashboard, reports (Task 5)
+
+public class CmpNotificationDto
+{
+    public int Id { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public int CertificateId { get; set; }
+    public ComplianceNotificationType Type { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? ReadAt { get; set; }
+    public bool IsRead { get; set; }
+}
+
+public class CmpUnreadCountDto
+{
+    public int Count { get; set; }
+}
+
+public class CmpMarkedReadDto
+{
+    public int Updated { get; set; }
+}
+
+/// <summary>One KPI card. Key is stable for the UI (total, valid, expiringSoon, expired, pending, rejected, pendingState, ...).</summary>
+public class CmpCardDto
+{
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public int Value { get; set; }
+}
+
+public class CmpHealthDto
+{
+    public int Valid { get; set; }
+    public int ExpiringSoon { get; set; }
+    public int Expired { get; set; }
+    public int Pending { get; set; }
+}
+
+public class CmpMonthCountDto
+{
+    public int Year { get; set; }
+    public int Month { get; set; }
+    public string Label { get; set; } = string.Empty;
+    public int Count { get; set; }
+}
+
+public class CmpStageCountDto
+{
+    public ComplianceStage Stage { get; set; }
+    public int Count { get; set; }
+}
+
+public class CmpTypeCountDto
+{
+    public int DocumentTypeId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public int Count { get; set; }
+}
+
+public class CmpStateWiseDto
+{
+    /// <summary>Null for certificates without a state.</summary>
+    public int? StateId { get; set; }
+    public string StateName { get; set; } = string.Empty;
+    public int Valid { get; set; }
+    public int ExpiringSoon { get; set; }
+    public int Expired { get; set; }
+    public int Pending { get; set; }
+}
+
+/// <summary>A certificate needing action. Kind: Expired, ExpiringSoon or Rejected.</summary>
+public class CmpAttentionDto
+{
+    public int CertificateId { get; set; }
+    public string Kind { get; set; } = string.Empty;
+    public string DocumentTypeName { get; set; } = string.Empty;
+    public string? StateName { get; set; }
+    public string? EntityName { get; set; }
+    public DateTime? DateOfExpiry { get; set; }
+    public int? DaysLeft { get; set; }
+    public ComplianceStatus Status { get; set; }
+    public string? RejectionReason { get; set; }
+    /// <summary>The caller may start a renewal from here (creator view, Entry right, no renewal in progress).</summary>
+    public bool CanRenew { get; set; }
+}
+
+public class CmpQueueItemDto
+{
+    public int CertificateId { get; set; }
+    public int VersionNo { get; set; }
+    public bool IsRenewal { get; set; }
+    public string DocumentTypeName { get; set; } = string.Empty;
+    public string? StateName { get; set; }
+    public string? EntityName { get; set; }
+    public ComplianceStage Stage { get; set; }
+    public DateTime? SubmittedAt { get; set; }
+    /// <summary>Whole India-calendar days since submission.</summary>
+    public int AgeDays { get; set; }
+    public DateTime? DateOfExpiry { get; set; }
+    public string? CreatedByName { get; set; }
+}
+
+public class CmpActivityDto
+{
+    public int CertificateId { get; set; }
+    public string DocumentTypeName { get; set; } = string.Empty;
+    public string? StateName { get; set; }
+    public ComplianceHistoryAction Action { get; set; }
+    public ComplianceStage? Stage { get; set; }
+    public string? Comments { get; set; }
+    public string? ByName { get; set; }
+    public DateTime At { get; set; }
+}
+
+/// <summary>
+/// Dashboard for one view ("management", "approver" or "creator"). Parts a view does not use are empty lists
+/// (Health is all zeros for the approver view).
+/// </summary>
+public class CmpDashboardDto
+{
+    public string View { get; set; } = string.Empty;
+    /// <summary>Views the caller may open, default first.</summary>
+    public List<string> AvailableViews { get; set; } = new();
+    public List<CmpCardDto> Cards { get; set; } = new();
+    public CmpHealthDto Health { get; set; } = new();
+    /// <summary>Next 6 calendar months starting with the current India month (creator, management).</summary>
+    public List<CmpMonthCountDto> ExpiryByMonth { get; set; } = new();
+    /// <summary>State, Central, Government, always three entries (management).</summary>
+    public List<CmpStageCountDto> PendingByStage { get; set; } = new();
+    public List<CmpTypeCountDto> PendingByType { get; set; } = new();
+    public List<CmpStateWiseDto> StateWise { get; set; } = new();
+    public List<CmpAttentionDto> Attention { get; set; } = new();
+    public List<CmpQueueItemDto> Queue { get; set; } = new();
+    public List<CmpActivityDto> RecentActivity { get; set; } = new();
+}
+
+/// <summary>Common report filters (all optional). DateBasis is "expiry" (default) or "issue".</summary>
+public class CmpReportFilter
+{
+    public DateTime? DateFrom { get; set; }
+    public DateTime? DateTo { get; set; }
+    public string? DateBasis { get; set; }
+    public int? StateId { get; set; }
+    public int? TypeId { get; set; }
+    public ComplianceStatus? Status { get; set; }
+    public ComplianceValidity? Validity { get; set; }
+    public string? CreatedBy { get; set; }
+}
+
+/// <summary>Report result: rows (up to 5000; Truncated says more existed), their count and named totals.</summary>
+public class CmpReportDto<T>
+{
+    public List<T> Rows { get; set; } = new();
+    public int Total { get; set; }
+    public bool Truncated { get; set; }
+    public Dictionary<string, double> Totals { get; set; } = new();
+}
+
+public class CmpReportRowDto
+{
+    public int Id { get; set; }
+    public Guid CertificateGroupId { get; set; }
+    public int VersionNo { get; set; }
+    public bool IsRenewal { get; set; }
+    public bool IsCurrent { get; set; }
+    public string DocumentTypeName { get; set; } = string.Empty;
+    public string? StateName { get; set; }
+    public string? RegionName { get; set; }
+    public string? HeadquarterName { get; set; }
+    public string? EntityName { get; set; }
+    public string? EntityCode { get; set; }
+    public string? SpecialtyName { get; set; }
+    public DateTime? DateOfIssue { get; set; }
+    public DateTime? DateOfExpiry { get; set; }
+    public int? ReminderDays { get; set; }
+    public ComplianceStatus Status { get; set; }
+    public ComplianceStage? PendingStage { get; set; }
+    public ComplianceValidity Validity { get; set; }
+    public int? DaysLeft { get; set; }
+    public DateTime? SubmittedAt { get; set; }
+    public string CreatedByUserId { get; set; } = string.Empty;
+    public string? CreatedByName { get; set; }
+    public string? Remarks { get; set; }
+}
+
+/// <summary>Days are counted from SubmittedAt (latest round) to each stage approval; null for a stage not required.</summary>
+public class CmpTurnaroundRowDto
+{
+    public int Id { get; set; }
+    public Guid CertificateGroupId { get; set; }
+    public int VersionNo { get; set; }
+    public bool IsRenewal { get; set; }
+    public string DocumentTypeName { get; set; } = string.Empty;
+    public string? StateName { get; set; }
+    public string? EntityName { get; set; }
+    public DateTime SubmittedAt { get; set; }
+    public DateTime CompletedAt { get; set; }
+    public double? StateDays { get; set; }
+    public double? CentralDays { get; set; }
+    public double? GovernmentDays { get; set; }
+    public double TotalDays { get; set; }
+}
+
+public class CmpRenewalRowDto
+{
+    public int Id { get; set; }
+    public Guid CertificateGroupId { get; set; }
+    public int VersionNo { get; set; }
+    public int? PreviousVersionId { get; set; }
+    public string DocumentTypeName { get; set; } = string.Empty;
+    public string? StateName { get; set; }
+    public string? EntityName { get; set; }
+    /// <summary>Expiry of the version this renewal replaces.</summary>
+    public DateTime? PreviousExpiry { get; set; }
+    public DateTime? DateOfIssue { get; set; }
+    public DateTime? DateOfExpiry { get; set; }
+    public ComplianceStatus Status { get; set; }
+    public bool IsCurrent { get; set; }
+    public DateTime? SubmittedAt { get; set; }
+    public DateTime? CompletedAt { get; set; }
+    public string CreatedByUserId { get; set; } = string.Empty;
+    public string? CreatedByName { get; set; }
+}

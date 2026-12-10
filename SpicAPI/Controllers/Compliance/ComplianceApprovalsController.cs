@@ -180,11 +180,11 @@ namespace SpicAPI.Controllers.Compliance
             }
 
             if (next is null)
-                await _svc.NotifyAsync(cert, ComplianceNotificationType.Completed, dto.Stage, caller.Name);
+                await _svc.NotifyAsync(cert, ComplianceNotificationType.Completed, dto.Stage, caller);
             else
             {
-                await _svc.NotifyAsync(cert, ComplianceNotificationType.StageApproved, dto.Stage, caller.Name);
-                await _svc.NotifyAsync(cert, ComplianceNotificationType.ApprovalNeeded, next, caller.Name);
+                await _svc.NotifyAsync(cert, ComplianceNotificationType.StageApproved, dto.Stage, caller);
+                await _svc.NotifyAsync(cert, ComplianceNotificationType.ApprovalNeeded, next, caller);
             }
             return await DetailAsync(id, caller);
         }
@@ -227,7 +227,7 @@ namespace SpicAPI.Controllers.Compliance
                 await tx.CommitAsync();
             }
 
-            await _svc.NotifyAsync(cert, ComplianceNotificationType.Rejected, dto.Stage, caller.Name);
+            await _svc.NotifyAsync(cert, ComplianceNotificationType.Rejected, dto.Stage, caller);
             return await DetailAsync(id, caller);
         }
 

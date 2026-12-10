@@ -136,9 +136,9 @@ public sealed class ComplianceCertificateService
     }
 
     /// <summary>Calls the notifier after the change is saved; any failure is logged, never thrown.</summary>
-    public async Task NotifyAsync(ComplianceCertificate cert, ComplianceNotificationType type, ComplianceStage? stage, string actorName)
+    public async Task NotifyAsync(ComplianceCertificate cert, ComplianceNotificationType type, ComplianceStage? stage, ComplianceCaller actor)
     {
-        try { await _notifier.OnEventAsync(cert, type, stage, actorName); }
+        try { await _notifier.OnEventAsync(cert, type, stage, actor.Name, actor.UserId); }
         catch (Exception ex)
         {
             _log.LogError(ex, "Compliance notifier failed for certificate {Id} ({Type})", cert.Id, type);
@@ -322,10 +322,10 @@ public sealed class ComplianceCertificateService
     }
 
     /// <summary>Notifications after a submit: approval needed at the first stage, or completed.</summary>
-    public Task NotifySubmittedAsync(ComplianceCertificate cert, ComplianceStage? first, string actorName) =>
+    public Task NotifySubmittedAsync(ComplianceCertificate cert, ComplianceStage? first, ComplianceCaller actor) =>
         first is null
-            ? NotifyAsync(cert, ComplianceNotificationType.Completed, null, actorName)
-            : NotifyAsync(cert, ComplianceNotificationType.ApprovalNeeded, first, actorName);
+            ? NotifyAsync(cert, ComplianceNotificationType.Completed, null, actor)
+            : NotifyAsync(cert, ComplianceNotificationType.ApprovalNeeded, first, actor);
 
     // ---------------------------------------------------------------- files
 
@@ -421,15 +421,36 @@ public sealed class ComplianceCertificateService
         }
     }
 
+    // ---------------------------------------------------------------- validity (SQL form)
+
+    /// <summary>
+    /// SQL form of ComplianceWorkflow.ValidityOf (dates are stored at midnight), shared by the certificates list,
+    /// the dashboard and the reports so validity is defined in one place.
+    /// </summary>
+    public static IQueryable<ComplianceCertificate> FilterValidity(IQueryable<ComplianceCertificate> q, ComplianceValidity v, DateOnly today)
+    {
+        var todayStart = today.ToDateTime(TimeOnly.MinValue);
+        var tomorrow = todayStart.AddDays(1);
+        var rated = q.Where(c => c.Status == ComplianceStatus.Approved && c.IsCurrent && c.DateOfExpiry != null);
+        return v switch
+        {
+            ComplianceValidity.Expired => rated.Where(c => c.DateOfExpiry < todayStart),
+            ComplianceValidity.ExpiringSoon => rated.Where(c => c.DateOfExpiry >= todayStart
+                                                               && c.DateOfExpiry < tomorrow.AddDays(c.ReminderDays ?? 0)),
+            ComplianceValidity.Valid => rated.Where(c => c.DateOfExpiry >= tomorrow.AddDays(c.ReminderDays ?? 0)),
+            _ => q.Where(c => !(c.Status == ComplianceStatus.Approved && c.IsCurrent && c.DateOfExpiry != null))
+        };
+    }
+
     // ---------------------------------------------------------------- mapping
 
-    private sealed class Names
+    public sealed class Names
     {
         public Dictionary<int, string> Types = new(), States = new(), Regions = new(), Hqs = new(), Specialties = new();
         public Dictionary<string, string> Users = new();
     }
 
-    private async Task<Names> NamesAsync(IReadOnlyCollection<ComplianceCertificate> certs)
+    public async Task<Names> NamesAsync(IReadOnlyCollection<ComplianceCertificate> certs)
     {
         var n = new Names();
         var typeIds = certs.Select(c => c.DocumentTypeId).Distinct().ToList();
@@ -459,7 +480,8 @@ public sealed class ComplianceCertificateService
         return n;
     }
 
-    private static string? Get(Dictionary<int, string> d, int? id) => id is int i && d.TryGetValue(i, out var v) ? v : null;
+    public static string? NameOf(Dictionary<int, string> d, int? id) => id is int i && d.TryGetValue(i, out var v) ? v : null;
+    private static string? Get(Dictionary<int, string> d, int? id) => NameOf(d, id);
 
     private static void FillRow(CmpCertificateRowDto r, ComplianceCertificate c, Names n, DateOnly today)
     {

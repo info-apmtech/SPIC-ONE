@@ -65,25 +65,9 @@ namespace SpicAPI.Controllers.Compliance
             if (status is not null) q = q.Where(c => c.Status == status);
             if (currentOnly) q = q.Where(c => c.IsCurrent);
             if (mine) q = q.Where(c => c.CreatedByUserId == caller.UserId);
-            if (validity is not null) q = FilterValidity(q, validity.Value, ComplianceCertificateService.Today());
+            if (validity is not null) q = ComplianceCertificateService.FilterValidity(q, validity.Value, ComplianceCertificateService.Today());
 
             return Ok(await _svc.PageAsync(q, page, pageSize));
-        }
-
-        /// <summary>SQL form of ComplianceWorkflow.ValidityOf (dates are stored at midnight).</summary>
-        private static IQueryable<ComplianceCertificate> FilterValidity(IQueryable<ComplianceCertificate> q, ComplianceValidity v, DateOnly today)
-        {
-            var todayStart = today.ToDateTime(TimeOnly.MinValue);
-            var tomorrow = todayStart.AddDays(1);
-            var rated = q.Where(c => c.Status == ComplianceStatus.Approved && c.IsCurrent && c.DateOfExpiry != null);
-            return v switch
-            {
-                ComplianceValidity.Expired => rated.Where(c => c.DateOfExpiry < todayStart),
-                ComplianceValidity.ExpiringSoon => rated.Where(c => c.DateOfExpiry >= todayStart
-                                                                   && c.DateOfExpiry < tomorrow.AddDays(c.ReminderDays ?? 0)),
-                ComplianceValidity.Valid => rated.Where(c => c.DateOfExpiry >= tomorrow.AddDays(c.ReminderDays ?? 0)),
-                _ => q.Where(c => !(c.Status == ComplianceStatus.Approved && c.IsCurrent && c.DateOfExpiry != null))
-            };
         }
 
         [HttpGet("{id:int}")]
@@ -145,7 +129,7 @@ namespace SpicAPI.Controllers.Compliance
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
             }
-            if (submit) await _svc.NotifySubmittedAsync(cert, first, caller.Name);
+            if (submit) await _svc.NotifySubmittedAsync(cert, first, caller);
 
             return await DetailAsync(cert.Id, caller, rights);
         }
@@ -202,7 +186,7 @@ namespace SpicAPI.Controllers.Compliance
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
             }
-            if (dto.Submit) await _svc.NotifySubmittedAsync(cert, first, caller.Name);
+            if (dto.Submit) await _svc.NotifySubmittedAsync(cert, first, caller);
 
             return await DetailAsync(id, caller, rights);
         }
@@ -243,7 +227,7 @@ namespace SpicAPI.Controllers.Compliance
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
             }
-            await _svc.NotifySubmittedAsync(cert, first, caller.Name);
+            await _svc.NotifySubmittedAsync(cert, first, caller);
 
             return await DetailAsync(id, caller, rights);
         }

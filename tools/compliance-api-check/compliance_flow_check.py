@@ -8,9 +8,11 @@ Users (local spicone_dev only; password defaults to the shared QA one, override 
   qa.cmpentry   "QA Compliance Entry" (Certificates View/Entry), state 1 -> creates, edits, renews
   qa.cmpappr    "QA Compliance Approver"   -> made the State approver by this check
   qa.cmpgov     "QA Compliance Gov Approver" (id 12) -> made the Government approver by this check
+  qa.cmpwatch   "QA Compliance Watcher" (id 13) -> made the watcher by this check
   qa.mo         no Compliance permission
 The check sets the Compliance settings for the run and restores them afterwards. It removes every row it
-creates (Compliance* tables only, names prefixed "CHK Flow") and the uploaded files, so it can be re-run.
+creates (Compliance* tables only, names prefixed "CHK Flow"), its notifications and the uploaded files, so it can be re-run.
+Run the API with Alerts__Email__Host= (empty) so no email is sent; the log then shows "Compliance mail skipped".
 Cleanup talks to the LOCAL database directly (--db), because approved certificates have no delete route.
 """
 import argparse
@@ -71,6 +73,19 @@ def actions(d):
     return [h["action"] for h in d["history"]]
 
 
+NT = dict(ApprovalNeeded=0, StageApproved=1, Rejected=2, Completed=3, ExpiringSoon=4, Expired=5)
+
+
+def notes(s, cid, kind=None):
+    """The caller's notifications for one certificate (optionally of one type), newest first."""
+    items = call(s, "GET", "notifications?pageSize=100").json()["items"]
+    return [n for n in items if n["certificateId"] == cid and (kind is None or n["type"] == kind)]
+
+
+def unread(s):
+    return call(s, "GET", "notifications/unread-count").json()["count"]
+
+
 # enum values (integers on the wire)
 DRAFT, P_STATE, P_CENTRAL, P_GOV, APPROVED, REJECTED = 0, 1, 2, 3, 4, 5
 STATE, CENTRAL, GOV = 1, 2, 3
@@ -79,7 +94,7 @@ H = dict(Created=0, Edited=1, Submitted=2, Approved=3, Rejected=4, Resubmitted=5
 PDF = b"%PDF-1.4\n% compliance flow check\n%%EOF\n"
 TODAY = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()
 
-admin, entry, appr, gov, plain = (login(u) for u in ("qa.admin", "qa.cmpentry", "qa.cmpappr", "qa.cmpgov", "qa.mo"))
+admin, entry, appr, gov, watch, plain = (login(u) for u in ("qa.admin", "qa.cmpentry", "qa.cmpappr", "qa.cmpgov", "qa.cmpwatch", "qa.mo"))
 orig_settings = call(admin, "GET", "settings").json()
 type_ids, spec_ids = [], []
 
@@ -125,10 +140,11 @@ try:
 
     print("setup")
     dl = {x["name"]: x["id"] for x in call(admin, "GET", "lookups/designations").json()}
-    appr_desig, gov_desig = dl["QA Compliance Approver"], dl["QA Compliance Gov Approver"]
+    appr_desig, gov_desig, watch_desig = dl["QA Compliance Approver"], dl["QA Compliance Gov Approver"], dl["QA Compliance Watcher"]
     settings = {"stateApproverDesignationId": appr_desig, "centralApproverDesignationId": None,
-                "governmentApproverDesignationId": gov_desig, "watcherDesignationId": None, "stateApproverStateIds": []}
-    ok(call(admin, "PUT", "settings", json=settings).status_code == 200, "settings: State = Approver, Government = Gov Approver")
+                "governmentApproverDesignationId": gov_desig, "watcherDesignationId": watch_desig, "stateApproverStateIds": []}
+    ok(call(admin, "PUT", "settings", json=settings).status_code == 200, "settings: State = Approver, Government = Gov Approver, watcher set")
+    base_unread = {n: unread(u) for n, u in (("entry", entry), ("appr", appr), ("gov", gov), ("watch", watch))}
     # State, Region, HQ, Entity, Specialty, dates, reminder, upload visible; State, dates, reminder, upload required
     t = call(admin, "POST", "document-types", json={
         "name": f"{PREFIX} State+Gov", "defaultReminderDays": 30, "requiresStateApproval": True,
@@ -239,6 +255,18 @@ try:
     ok(r.status_code == 200 and r.json()["status"] == P_STATE and r.json()["pendingStage"] == STATE, "submit -> PendingState")
     ok(r.json()["submittedAt"] is not None and H["Submitted"] in actions(r.json()), "SubmittedAt set, history Submitted")
     ok(call(entry, "POST", f"certificates/{cid}/submit").status_code == 400, "second submit -> 400")
+    na, nw = notes(appr, cid), notes(watch, cid)
+    ok(len(na) == 1 and na[0]["type"] == NT["ApprovalNeeded"] and na[0]["title"] == "Approval needed" and not na[0]["isRead"],
+       "submit: State approver gets 'Approval needed'")
+    ok("State approval" in na[0]["message"] and "CHK Flow State+Gov" in na[0]["message"], f"message names type and stage: {na[0]['message']}")
+    ok(len(nw) == 1 and nw[0]["type"] == NT["ApprovalNeeded"], "submit: watcher gets it too")
+    ok(not notes(entry, cid) and not notes(gov, cid), "submit: creator (actor) and Government approver get nothing yet")
+    ok(unread(appr) == base_unread["appr"] + 1 and unread(watch) == base_unread["watch"] + 1, "unread counts +1 for State approver and watcher")
+    ok(call(plain, "GET", "notifications").status_code == 403 and call(plain, "GET", "notifications/unread-count").status_code == 403,
+       "no-compliance user: notifications -> 403")
+    ok(call(entry, "POST", f"notifications/{na[0]['id']}/read").status_code == 404, "marking another user's notification -> 404")
+    ok(call(entry, "POST", "notifications/999999999/read").status_code == 404, "unknown notification -> 404")
+    ok(unread(appr) == base_unread["appr"] + 1, "unread unchanged after the refused marks")
     ok(call(entry, "PUT", f"certificates/{cid}", json=body).status_code == 400, "edit while pending -> 400")
     ok(call(entry, "DELETE", f"certificates/{cid}").status_code == 400, "delete after submit -> 400")
     ok(upload(entry, cid, "late.pdf", PDF).status_code == 403, "creator upload while pending -> 403")
@@ -260,6 +288,17 @@ try:
     ok(detail(admin, cid)["status"] == P_GOV, "still PendingGovernment after the repeated approve")
     ok(any(x["id"] == cid for x in call(appr, "GET", "approvals?stage=1&bucket=approved").json()["items"]), "State 'approved by me' bucket lists it")
     ok(not any(x["id"] == cid for x in call(appr, "GET", "approvals?stage=1&bucket=pending").json()["items"]), "no longer in State pending")
+    ne = notes(entry, cid, NT["StageApproved"])
+    ok(len(ne) == 1 and ne[0]["title"] == "Certificate approved" and "approved at State stage by" in ne[0]["message"]
+       and "waiting for Government approval" in ne[0]["message"], f"State approve: creator told, next stage named: {ne[0]['message'] if ne else None}")
+    ng = notes(gov, cid)
+    ok(len(ng) == 1 and ng[0]["type"] == NT["ApprovalNeeded"] and "Government approval" in ng[0]["message"], "State approve: Government approver gets 'Approval needed'")
+    ok(len(notes(appr, cid)) == 1, "State approve: the approver (actor) gets nothing new")
+    nw = notes(watch, cid)
+    ok(sorted(n["type"] for n in nw) == [NT["ApprovalNeeded"], NT["ApprovalNeeded"], NT["StageApproved"]],
+       "State approve: watcher gets StageApproved + the next ApprovalNeeded (plus the submit one)")
+    pg = call(watch, "GET", "notifications?unreadOnly=true&pageSize=2").json()
+    ok(len(pg["items"]) == 2 and pg["pageSize"] == 2 and pg["total"] >= 3, "list paging honours pageSize")
 
     print("government approval")
     d = detail(gov, cid)
@@ -282,6 +321,13 @@ try:
     ok(d["daysLeft"] == 21 and d["validity"] == V_SOON, f"validity computed: 21 days left within 30 -> Expiring soon ({d['daysLeft']}, {d['validity']})")
     ok([s["state"] for s in d["stages"]] == ["Approved", "Approved"], "stage trail Approved, Approved")
     ok(H["Completed"] in actions(d), "history Completed")
+    ne = notes(entry, cid, NT["Completed"])
+    ok(len(ne) == 1 and ne[0]["title"] == "Certificate approved and complete", "Government approve: creator gets 'approved and complete'")
+    ok(len(notes(watch, cid, NT["Completed"])) == 1 and not notes(gov, cid, NT["Completed"]) and not notes(appr, cid, NT["Completed"]),
+       "Government approve: watcher told; the actor and the State approver are not")
+    r = call(entry, "POST", f"notifications/{ne[0]['id']}/read")
+    ok(r.status_code == 200 and r.json()["isRead"] and r.json()["readAt"], "creator marks one notification read")
+    ok(call(entry, "GET", "notifications?unreadOnly=true&pageSize=100").json()["total"] == unread(entry), "unread list and unread count agree")
     ok(call(gov, "POST", f"approvals/{cid}/approve", json={"stage": GOV}).status_code == 400, "approve an approved certificate -> 400")
     ok(call(gov, "POST", f"approvals/{cid}/reject", json={"stage": GOV, "comments": "x"}).status_code == 400, "reject an approved certificate -> 400")
     ok(any(x["id"] == cid for x in call(entry, "GET", f"certificates?typeId={tid}&validity=2").json()["items"]), "list validity=ExpiringSoon includes it")
@@ -316,6 +362,11 @@ try:
     ok(r.status_code == 200 and r.json()["status"] == REJECTED and r.json()["rejectedStage"] == GOV
        and r.json()["rejectionReason"] == "fee receipt missing", "Government reject -> Rejected with reason")
     ok(any(x["id"] == rid for x in call(gov, "GET", "approvals?stage=3&bucket=rejected").json()["items"]), "Government 'rejected by me' bucket lists it")
+    nr = notes(entry, rid, NT["Rejected"])
+    ok(len(nr) == 1 and nr[0]["title"] == "Certificate rejected" and "rejected at Government stage" in nr[0]["message"]
+       and "fee receipt missing" in nr[0]["message"], "reject: creator told with stage and reason")
+    ok(len(notes(watch, rid, NT["Rejected"])) == 1 and not notes(gov, rid, NT["Rejected"]) and not notes(appr, rid, NT["Rejected"]),
+       "reject: watcher told; the actor and the State approver are not")
     ok(detail(entry, cid)["isCurrent"] and detail(entry, rid)["canEdit"], "old version still current; creator may edit the rejected renewal")
     ok(call(entry, "POST", f"certificates/{cid}/renew").status_code == 400, "renew refused while the rejected renewal is open")
 
@@ -326,6 +377,7 @@ try:
     ok(r.status_code == 200, f"edit + resubmit -> {r.status_code}")
     d = r.json()
     ok(d["status"] == P_STATE and d["rejectedStage"] is None and d["rejectionReason"] is None, "resubmit restarts at State, rejection cleared")
+    ok(len(notes(appr, rid, NT["ApprovalNeeded"])) == 2, "resubmit: State approver gets another 'Approval needed'")
     ok(d["stateComments"] is None and d["governmentComments"] is None and all(s["state"] != "Approved" for s in d["stages"]),
        "per-stage comments/approvals cleared for the new round")
     ok(H["Resubmitted"] in actions(d) and any(h["comments"] == "renewal state ok" for h in d["history"]), "history: Resubmitted; earlier comments kept in history")
@@ -362,11 +414,19 @@ try:
     ok(d0["validity"] == V_EXPIRED and d0["reminderDays"] == 10 and d0["stages"] == [], "expired validity; default reminder days from the type")
     ok(H["Submitted"] in actions(d0) and H["Completed"] in actions(d0), "history Submitted + Completed")
     ok(d0["regionId"] is None and d0["entityDealerId"] is None, "hidden fields are not stored")
+    ok(len(notes(watch, d0["id"], NT["Completed"])) == 1 and not notes(entry, d0["id"]), "no approval needed: only the watcher is told (the creator is the actor)")
     r = call(entry, "POST", f"certificates/{d0['id']}/renew")
     rid0 = r.json()["id"]
     call(entry, "PUT", f"certificates/{rid0}", json={"documentTypeId": t0["id"], "stateId": sid, "dateOfIssue": "2026-02-01",
                                                     "dateOfExpiry": "2027-02-01", "submit": True})
     ok(detail(entry, rid0)["isCurrent"] and not detail(entry, d0["id"])["isCurrent"], "no-approval renewal replaces the old version on submit")
+
+    print("notifications read state")
+    ok(unread(entry) >= 1, f"creator has unread notifications ({unread(entry)})")
+    r = call(entry, "POST", "notifications/read-all")
+    ok(r.status_code == 200 and r.json()["updated"] >= 1 and unread(entry) == 0, "read-all marks the caller's notifications read")
+    ok(call(entry, "GET", "notifications?unreadOnly=true").json()["total"] == 0, "unreadOnly list is empty afterwards")
+    ok(unread(watch) >= 1, "read-all by the creator did not touch the watcher's notifications")
 
     print("draft delete + visibility")
     r = call(admin, "POST", "certificates", json={"documentTypeId": tid, "stateId": sid, "submit": False})

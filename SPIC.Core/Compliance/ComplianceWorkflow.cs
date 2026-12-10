@@ -105,4 +105,19 @@ public static class ComplianceWorkflow
         IEnumerable<(ComplianceFieldKey Key, bool Visible, bool Required)> fields,
         Func<ComplianceFieldKey, bool> hasValue) =>
         fields.Where(f => f.Visible && f.Required && !hasValue(f.Key)).Select(f => f.Key.ToString()).ToList();
+
+    /// <summary>
+    /// Who is told about an event (no database access). Approval needed: approvers of the now-pending stage; every
+    /// other event: the creator. Watchers are told of every event. De-duplicated, blank ids dropped, and the person
+    /// who caused the event (<paramref name="actorUserId"/>) is never notified of their own action.
+    /// </summary>
+    public static IReadOnlyList<string> Recipients(ComplianceNotificationType type, string creatorUserId,
+        IEnumerable<string> stageApprovers, IEnumerable<string> watchers, string? actorUserId)
+    {
+        var all = new List<string>();
+        if (type == ComplianceNotificationType.ApprovalNeeded) all.AddRange(stageApprovers ?? Array.Empty<string>());
+        else all.Add(creatorUserId);
+        all.AddRange(watchers ?? Array.Empty<string>());
+        return all.Where(id => !string.IsNullOrWhiteSpace(id) && id != actorUserId).Distinct().ToList();
+    }
 }
