@@ -54,8 +54,9 @@ ok(call(plain, "PUT", "settings", json={}).status_code == 403, "no-permission us
 ok(call(plain, "POST", "document-types", json={"name": "CHK nope"}).status_code == 403, "no-permission user: POST document-types -> 403")
 ok(call(plain, "POST", "specialties", json={"name": "CHK nope"}).status_code == 403, "no-permission user: POST specialties -> 403")
 ok(call(entry, "POST", "document-types", json={"name": "CHK nope"}).status_code == 403, "Entry on Certificates only: POST document-types -> 403")
-ok(call(plain, "GET", "document-types/active").status_code == 200, "no-permission user: GET document-types/active -> 200 (dropdown)")
-ok(call(plain, "GET", "lookups/states").status_code == 200, "no-permission user: GET lookups/states -> 200")
+for path in ("document-types/active", "specialties/active", "lookups/states", "lookups/regions", "lookups/headquarters", "lookups/dealers"):
+    ok(call(plain, "GET", path).status_code == 403, f"no-compliance-access user: GET {path} -> 403")
+    ok(call(entry, "GET", path).status_code == 200, f"entry-only user: GET {path} -> 200")
 
 print("me")
 m = call(admin, "GET", "me").json()
@@ -65,7 +66,8 @@ m = call(entry, "GET", "me").json()
 ok(m["isAdmin"] is False and m["canEntry"] is True and m["stages"] == [] and m["pages"]["ComplianceCertificates"]["entry"], "entry user me: CanEntry, no stages")
 ok(m["pages"]["ComplianceDocumentTypes"]["view"] is False, "entry user me: no DocumentTypes page")
 m = call(plain, "GET", "me").json()
-ok(m["canEntry"] is False and m["isWatcher"] is False and m["stages"] == [], "plain user me: nothing")
+ok(m["canEntry"] is False and m["isWatcher"] is False and m["isAdmin"] is False and m["stages"] == []
+   and not any(v for p in m["pages"].values() for v in p.values()), "plain user me: all false")
 
 print("document types")
 r = call(admin, "POST", "document-types", json={"name": "CHK Type A", "description": "d", "defaultReminderDays": 30, "requiresStateApproval": True})
@@ -99,9 +101,9 @@ ok(call(admin, "PUT", f"document-types/{tb['id']}", json={"name": "chk type a2"}
 ok(call(admin, "PUT", f"document-types/{tb['id']}", json={"name": "CHK Type B"}).status_code == 200, "PUT keeping own name -> 200")
 r = call(admin, "PATCH", f"document-types/{tb['id']}/status", json={"isActive": False})
 ok(r.status_code == 200 and r.json()["isActive"] is False, "PATCH status deactivates")
-act = {x["id"] for x in call(plain, "GET", "document-types/active").json()}
+act = {x["id"] for x in call(entry, "GET", "document-types/active").json()}
 ok(ta["id"] in act and tb["id"] not in act, "active list has the active type only")
-ok(len(call(plain, "GET", "document-types/active").json()[0]["fields"]) > 0, "active list includes field rules")
+ok(len(call(entry, "GET", "document-types/active").json()[0]["fields"]) > 0, "active list includes field rules")
 ok(call(admin, "GET", f"document-types/{ta['id']}").status_code == 200, "GET type by id")
 ok(call(admin, "GET", "document-types/99999").status_code == 404, "GET unknown type -> 404")
 ok(call(admin, "DELETE", f"document-types/{tb['id']}").status_code == 200, "DELETE type without certificates -> 200")
@@ -114,7 +116,7 @@ sp = r.json()
 ok(call(admin, "POST", "specialties", json={"name": "chk spec"}).status_code == 400, "duplicate specialty -> 400")
 ok(call(admin, "PUT", f"specialties/{sp['id']}", json={"name": "CHK Spec 2", "isActive": True}).json()["name"] == "CHK Spec 2", "PUT specialty")
 ok(call(admin, "PATCH", f"specialties/{sp['id']}/status", json={"isActive": False}).json()["isActive"] is False, "PATCH specialty status")
-ok(sp["id"] not in {x["id"] for x in call(plain, "GET", "specialties/active").json()}, "inactive specialty hidden from active list")
+ok(sp["id"] not in {x["id"] for x in call(entry, "GET", "specialties/active").json()}, "inactive specialty hidden from active list")
 ok(sp["id"] in {x["id"] for x in call(admin, "GET", "specialties").json()}, "admin list shows it")
 
 print("settings")
@@ -123,7 +125,7 @@ ok(set(orig) == {"stateApproverDesignationId", "centralApproverDesignationId", "
 dl = call(admin, "GET", "lookups/designations").json()
 ok(any(x["name"] == "QA Compliance Approver" for x in dl), "lookups/designations lists designations")
 appr_id = next(x["id"] for x in dl if x["name"] == "QA Compliance Approver")
-states = call(plain, "GET", "lookups/states").json()
+states = call(entry, "GET", "lookups/states").json()
 ok(len(states) > 0 and "name" in states[0], "lookups/states returns rows")
 r = call(admin, "PUT", "settings", json={"stateApproverDesignationId": appr_id, "centralApproverDesignationId": None, "governmentApproverDesignationId": None, "watcherDesignationId": None, "stateApproverStateIds": [states[0]["id"]]})
 ok(r.status_code == 200 and r.json()["stateApproverStateIds"] == [states[0]["id"]], "PUT settings upserts with state limit")
@@ -140,15 +142,15 @@ call(admin, "PUT", "settings", json=orig)
 ok(call(admin, "GET", "settings").json() == orig, "settings restored")
 
 print("lookups")
-rg = call(plain, "GET", f"lookups/regions?stateId={states[0]['id']}").json()
+rg = call(entry, "GET", f"lookups/regions?stateId={states[0]['id']}").json()
 ok(len(rg) > 0, "regions by state")
-hq = call(plain, "GET", f"lookups/headquarters?regionId={rg[0]['id']}").json() if rg else []
+hq = call(entry, "GET", f"lookups/headquarters?regionId={rg[0]['id']}").json() if rg else []
 ok(isinstance(hq, list), "headquarters by region")
-dd = call(plain, "GET", "lookups/dealers").json()
+dd = call(entry, "GET", "lookups/dealers").json()
 ok(isinstance(dd, list) and len(dd) <= 30 and (not dd or {"id", "name", "code", "greenStarCode"} <= set(dd[0])), "dealers: <=30 rows with id/name/code/greenStarCode")
 if dd:
     q = dd[0]["name"][:4]
-    ok(len(call(plain, "GET", f"lookups/dealers?q={q}").json()) > 0, "dealers q= search")
+    ok(len(call(entry, "GET", f"lookups/dealers?q={q}").json()) > 0, "dealers q= search")
 
 print("cleanup")
 ok(call(admin, "DELETE", f"document-types/{ta['id']}").status_code == 200, "delete CHK Type A2")

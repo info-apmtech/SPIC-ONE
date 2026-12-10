@@ -66,10 +66,14 @@ public sealed class ComplianceAccess
             .FirstOrDefaultAsync(s => s.Id == 1);
 
         var designationId = info?.DesignationId;
+        // A deactivated designation grants no approver stage and no watcher status.
+        var designationActive = designationId is int did
+            && await _db.Designations.AsNoTracking().AnyAsync(d => d.Id == did && d.IsActive);
+        var stageDesignationId = designationActive ? designationId : null;
         var stages = new List<ComplianceStage>();
         foreach (var stage in new[] { ComplianceStage.State, ComplianceStage.Central, ComplianceStage.Government })
         {
-            if (ComplianceWorkflow.CanActOnStage(stage, designationId, isAdmin,
+            if (ComplianceWorkflow.CanActOnStage(stage, stageDesignationId, isAdmin,
                     settings?.StateApproverDesignationId, settings?.CentralApproverDesignationId,
                     settings?.GovernmentApproverDesignationId))
                 stages.Add(stage);
@@ -86,7 +90,7 @@ public sealed class ComplianceAccess
             StateId = stateId,
             AssignedStateIds = ParseIds(user.FindFirst("spic:assigned_state_ids")?.Value),
             Stages = stages,
-            IsWatcher = !isAdmin && designationId is not null && settings?.WatcherDesignationId == designationId,
+            IsWatcher = !isAdmin && stageDesignationId is not null && settings?.WatcherDesignationId == stageDesignationId,
             StateApproverLimit = settings?.LimitStates.Select(s => s.StateId).ToList() ?? new List<int>()
         };
     }
@@ -119,6 +123,23 @@ public sealed class ComplianceAccess
         return RoleAccessPermissions.ParseTokens(roleAccess).Any(t =>
             string.Equals(t, key, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(t, $"{key}.{action}", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static readonly PagePermission[] CompliancePages =
+    {
+        PagePermission.ComplianceDashboard, PagePermission.ComplianceDocumentTypes,
+        PagePermission.ComplianceConfiguration, PagePermission.ComplianceCertificates,
+        PagePermission.ComplianceApprovals, PagePermission.ComplianceReports
+    };
+
+    /// <summary>Admin/SuperAdmin, View on any Compliance page, watcher, or holder of an approver stage.</summary>
+    public async Task<bool> HasAnyComplianceAccessAsync(ClaimsPrincipal user)
+    {
+        if (IsAdminPrincipal(user)) return true;
+        foreach (var p in CompliancePages)
+            if (await HasPageAsync(user, p, "View")) return true;
+        var caller = await CallerAsync(user);
+        return caller.IsWatcher || caller.Stages.Count > 0;
     }
 
     /// <summary>
@@ -178,6 +199,13 @@ public sealed class ComplianceAccess
             !ComplianceWorkflow.StateInScope(certificateStateId, settings.LimitStates.Select(s => s.StateId).ToList()))
             return new List<string>();
 
+        return await ActiveUsersOfDesignationAsync(designationId.Value);
+    }
+
+    private async Task<List<string>> ActiveUsersOfDesignationAsync(int designationId)
+    {
+        if (!await _db.Designations.AsNoTracking().AnyAsync(d => d.Id == designationId && d.IsActive))
+            return new List<string>();
         return await _db.Users.AsNoTracking()
             .Where(u => u.DesignationId == designationId && u.IsActive)
             .Select(u => u.Id).ToListAsync();
@@ -188,8 +216,6 @@ public sealed class ComplianceAccess
         var designationId = await _db.ComplianceSettings.AsNoTracking()
             .Where(s => s.Id == 1).Select(s => s.WatcherDesignationId).FirstOrDefaultAsync();
         if (designationId is null) return new List<string>();
-        return await _db.Users.AsNoTracking()
-            .Where(u => u.DesignationId == designationId && u.IsActive)
-            .Select(u => u.Id).ToListAsync();
+        return await ActiveUsersOfDesignationAsync(designationId.Value);
     }
 }

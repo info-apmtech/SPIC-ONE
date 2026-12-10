@@ -129,6 +129,7 @@ namespace SpicAPI.Controllers.Compliance
         [HttpGet("document-types/active")]
         public async Task<IActionResult> GetActiveDocumentTypes()
         {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var types = await _db.ComplianceDocumentTypes.AsNoTracking().Include(t => t.Fields)
                 .Where(t => t.IsActive).OrderBy(t => t.Name).ToListAsync();
             return Ok(types.Select(t => ToDto(t, 0)).ToList());
@@ -272,6 +273,7 @@ namespace SpicAPI.Controllers.Compliance
         [HttpGet("specialties/active")]
         public async Task<IActionResult> GetActiveSpecialties()
         {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var rows = await _db.ComplianceSpecialties.AsNoTracking().Where(s => s.IsActive).OrderBy(s => s.Name).ToListAsync();
             return Ok(rows.Select(ToDto).ToList());
         }
@@ -473,6 +475,7 @@ namespace SpicAPI.Controllers.Compliance
         [HttpGet("lookups/states")]
         public async Task<IActionResult> LookupStates()
         {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var rows = await _db.States.AsNoTracking().Where(s => s.IsActive).OrderBy(s => s.StateName)
                 .Select(s => new CmpLookupDto { Id = s.Id, Name = s.StateName, Code = s.StateCode }).ToListAsync();
             return Ok(rows);
@@ -481,6 +484,7 @@ namespace SpicAPI.Controllers.Compliance
         [HttpGet("lookups/regions")]
         public async Task<IActionResult> LookupRegions([FromQuery] int? stateId)
         {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var q = _db.Regions.AsNoTracking().Where(r => r.IsActive);
             if (stateId is not null) q = q.Where(r => r.StateId == stateId);
             var rows = await q.OrderBy(r => r.RegionName)
@@ -492,6 +496,7 @@ namespace SpicAPI.Controllers.Compliance
         [HttpGet("lookups/headquarters")]
         public async Task<IActionResult> LookupHeadquarters([FromQuery] int? regionId)
         {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var q = _db.Headquarters.AsNoTracking().Where(h => h.IsActive);
             if (regionId is not null) q = q.Where(h => h.RegionId == regionId);
             var rows = await q.OrderBy(h => h.HeadquarterName)
@@ -505,6 +510,7 @@ namespace SpicAPI.Controllers.Compliance
         public async Task<IActionResult> LookupDealers(
             [FromQuery] int? stateId, [FromQuery] int? regionId, [FromQuery] int? hqId, [FromQuery] string? q)
         {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var query = _db.DealerRegistrations.AsNoTracking()
                 .Where(d => d.Status == DealerStatus.Active
                             && ((d.DealerCode != null && d.DealerCode != "") || (d.GreenStarCode != null && d.GreenStarCode != "")));
