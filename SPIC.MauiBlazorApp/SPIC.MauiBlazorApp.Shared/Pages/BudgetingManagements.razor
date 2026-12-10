@@ -862,8 +862,8 @@
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
     }
         /* css/ProprietorDetails.css defines global .theme-green / .theme-blue
-                                                                                                                   watermarks (::before/::after) that leak onto these tiles and sit on top
-                                                                                                                   of the label text. Neutralise them for this page only. */
+                                                                                                                           watermarks (::before/::after) that leak onto these tiles and sit on top
+                                                                                                                           of the label text. Neutralise them for this page only. */
         .bm-stat-card::before,
         .bm-stat-card::after {
             content: none !important;
@@ -1317,7 +1317,7 @@
             height: 36px;
         }
         /* Budget table becomes one card per HQ so the Budget input is always
-                                                                                                                       on screen (it used to sit off the right edge of a 720px table). */
+                                                                                                                               on screen (it used to sit off the right edge of a 720px table). */
         .bm-table-card {
             overflow: visible;
             border: 0;
@@ -1667,6 +1667,14 @@
             max-width: 100%;
         }
 
+        .pb-import-drop .pb-selected-file {
+            max-width: 100%;
+            overflow-wrap: anywhere;
+            text-align: center;
+            color: #334155;
+            font-size: 13px;
+        }
+
     .pb-import-actions {
         justify-content: flex-end;
         margin-top: 18px;
@@ -1812,6 +1820,10 @@
                 <strong>Choose Excel or CSV file</strong>
                 <small>.xlsx or .csv, maximum 10 MB</small>
                 <InputFile OnChange="ProgramImportFileChanged" accept=".csv,.xlsx" disabled="@(_importBusy || _importScope == null)" />
+                @if (_programImportFile != null)
+                {
+                    <span class="pb-selected-file" title="@_programImportFile.Name">Selected file: @_programImportFile.Name</span>
+                }
             </div>
             @if (!string.IsNullOrEmpty(_importMessage))
             {
@@ -1969,6 +1981,7 @@
             var approvalColumnName = role is "SMD" or "SMDO" ? "SMMApproval" : "RMApproval";
             var approvalColumn = Array.FindIndex(headers, h => ImportEquals(h.TrimStart('\uFEFF'), approvalColumnName));
             var matched = new List<(ProgramImportRow Plan, string Approval, string[] Cells)>();
+            int skippedZeroBudgetRows = 0;
             foreach (var cells in rows.Skip(1))
             {
                 string Cell(int i) => i < cells.Length ? cells[i].Trim() : "";
@@ -1976,16 +1989,28 @@
                 if (!(ImportEquals(Cell(year), fy.Name) || (!string.IsNullOrEmpty(fyAlias) && ImportEquals(Cell(year), fyAlias)) || (!string.IsNullOrEmpty(fyRange) && ImportEquals(Cell(year), fyRange)))) continue;
                 bool match = role is "SMD" or "SMDO" ? ImportEquals(Cell(hq), "State MDO") : role is "RMD" or "RMDO" ? ImportEquals(Cell(region), scope.Region) && ImportEquals(Cell(hq), IsRmdoCreateMode && _selectedTargetHqId > 0 ? scope.Hq : "Region MDO") : role == "MO" && ImportEquals(Cell(region), scope.Region) && ImportEquals(Cell(hq), scope.Hq);
                 if (!match) continue;
+                // Import only: the source Budget column is authoritative for skipping
+                // zero-budget rows, even if their rate/counts or program name are inconsistent.
+                if (!decimal.TryParse(Cell(budget), NumberStyles.Number, CultureInfo.InvariantCulture, out var total))
+                    throw new InvalidDataException($"Budget mismatch: {Cell(name)}");
+                if (total == 0m)
+                {
+                    skippedZeroBudgetRows++;
+                    continue;
+                }
                 var candidates = programPlans.Where(x => ImportEquals(x.ProgramType, Cell(type)) && ImportEquals(x.ProgramName, Cell(name))).ToList();
                 if (candidates.Count != 1) throw new InvalidDataException($"Program not uniquely available for your role: {Cell(name)}");
                 var program = candidates[0];
                 if (!decimal.TryParse(Cell(rate), NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) || amount < 0) throw new InvalidDataException($"Invalid rate: {Cell(name)}");
                 var counts = months.Select(i => int.TryParse(Cell(i), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n >= 0 ? n : throw new InvalidDataException($"Invalid monthly count: {Cell(name)}")).ToArray();
-                if (!decimal.TryParse(Cell(budget), NumberStyles.Number, CultureInfo.InvariantCulture, out var total) || total != amount * counts.Sum()) throw new InvalidDataException($"Budget mismatch: {Cell(name)}");
+                if (total != amount * counts.Sum()) throw new InvalidDataException($"Budget mismatch: {Cell(name)}");
                 matched.Add((new ProgramImportRow(program, amount, counts),
                     approvalColumn >= 0 ? Cell(approvalColumn) : "", cells));
             }
-            if (matched.Count == 0) throw new InvalidDataException("No rows found for your login location and financial year.");
+            if (matched.Count == 0)
+                throw new InvalidDataException(skippedZeroBudgetRows > 0
+                    ? "No non-zero budget rows found for your login location and financial year."
+                    : "No rows found for your login location and financial year.");
 
             var imported = matched.Sum(x => x.Plan.Rate * x.Plan.Counts.Sum());
             var markedOriginal = matched.Where(x => ImportEquals(x.Approval, "Approved"))
@@ -2053,6 +2078,8 @@
             }
             else
                 _importMessage = $"{originalRows.Count} programs; total ₹ {imported.ToString("N0", CultureInfo.GetCultureInfo("en-IN"))}. Confirm Import saves and submits this plan directly. No separate Submit is required.";
+            if (skippedZeroBudgetRows > 0)
+                _importMessage += $" Skipped {skippedZeroBudgetRows} zero-budget source rows.";
         }
         catch (Exception ex) { _importMessage = ex.Message; _importPreview.Clear(); _additionalProgramCsv = ""; }
         finally { _importBusy = false; }
