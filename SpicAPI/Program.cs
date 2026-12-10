@@ -97,6 +97,8 @@ builder.Services.AddIdentity<UserInfo, IdentityRole>(options =>
 .AddDefaultTokenProviders();
 
 builder.Services.AddScoped<IUserService, UserService>();
+// Compliance module: page permission, stage designation and state-scope rules.
+builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceAccess>();
 // JWT + refresh token issuing, shared by the username/password login and the farmer OTP login.
 builder.Services.AddScoped<ITokenIssuer, TokenIssuer>();
 // Farmer password sign-up: in-memory per-IP / all-sign-ups hourly caps (FarmerPortal:Signup*HourlyCap).
