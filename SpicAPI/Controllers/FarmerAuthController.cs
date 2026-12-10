@@ -95,8 +95,10 @@ namespace SpicAPI.Controllers
                 await LockAsync("farmer-otp:global");
 
                 var windowStart = now - FarmerOtpRules.LimitWindow;
+                // The last 24 hours: DecideSend applies the hourly AND the daily cap per number.
+                var dayStart = now - FarmerOtpRules.DayWindow;
                 var phoneSends = await _db.FarmerOtpChallenges.AsNoTracking()
-                    .Where(c => c.Phone == phone && c.CreatedAtUtc > windowStart)
+                    .Where(c => c.Phone == phone && c.CreatedAtUtc > dayStart)
                     .Select(c => c.CreatedAtUtc)
                     .ToListAsync();
                 // Staff-number probes (below) count for the IP limit, not for the global SMS count.
@@ -120,6 +122,7 @@ namespace SpicAPI.Controllers
                             OtpSendOutcome.Cooldown => $"Please wait {decision.RetryAfterSeconds} seconds before asking for a new code.",
                             OtpSendOutcome.PhoneHourLimit => $"Too many codes were sent to this number. Please try again in about {Math.Max(1, (decision.RetryAfterSeconds + 59) / 60)} minutes.",
                             OtpSendOutcome.GlobalHourLimit => "Many farmers are signing in right now. Please try again in a little while.",
+                            OtpSendOutcome.PhoneDayLimit => $"Too many codes were sent to this number today. Please try again in about {Math.Max(1, (decision.RetryAfterSeconds + 3599) / 3600)} hours.",
                             _ => "Too many sign-in codes were asked for from this network. Please try again later."
                         },
                         RetryAfterSeconds = decision.RetryAfterSeconds
@@ -240,7 +243,13 @@ namespace SpicAPI.Controllers
             if (consumed == 0)
                 return BadRequest(Error(expiredMessage));
 
-            var (user, isNewUser) = await FindOrCreateFarmerAsync(phone);
+            var (user, isNewUser, passwordAccount) = await FindOrCreateFarmerAsync(phone);
+            if (passwordAccount)
+            {
+                // The number is held unverified by a password sign-up: the code proves the phone, not the account.
+                _logger.LogInformation("Farmer {Phone}: OTP sign-in refused, the number belongs to an unverified password account", FarmerPhone.Mask(phone));
+                return Conflict(Error(FarmerSignupRules.PasswordAccountOtpMessage));
+            }
             if (user is null)
                 return StatusCode(StatusCodes.Status500InternalServerError, Error("We could not create your account. Please try again."));
 
@@ -411,13 +420,18 @@ namespace SpicAPI.Controllers
         /// <summary>
         /// The farmer account for this mobile: the self sign-up user name first, then any existing
         /// Farmer account (for example one an administrator made for SAS) with the same number, else
-        /// a new account. Returns null only if Identity refuses to create it.
+        /// a new account. Returns null only if Identity refuses to create it. PasswordAccount = true (and nothing
+        /// changed) when the match is a password sign-up whose number was never proved: see
+        /// FarmerSignupRules.OtpBlockedByPasswordAccount.
         /// </summary>
-        private async Task<(UserInfo? User, bool IsNew)> FindOrCreateFarmerAsync(string phone)
+        private async Task<(UserInfo? User, bool IsNew, bool PasswordAccount)> FindOrCreateFarmerAsync(string phone)
         {
             var existing = await FindFarmerAsync(phone);
             if (existing is not null)
             {
+                if (FarmerSignupRules.OtpBlockedByPasswordAccount(existing.CreatedBy, existing.PhoneNumberConfirmed))
+                    return (null, false, true);
+
                 // The OTP just proved the number (an admin-made Farmer account may not say so yet).
                 var otherSpelling = FarmerPhone.IsOtherSpelling(existing.PhoneNumber, phone);
                 if (!existing.PhoneNumberConfirmed || string.IsNullOrEmpty(existing.PhoneNumber) || otherSpelling)
@@ -434,23 +448,12 @@ namespace SpicAPI.Controllers
                         existing.PhoneNumber = phone;
                     }
                     existing.PhoneNumber ??= phone;
-                    // Final review F2: the number was typed at a password sign-up and is only now proved. The phone's
-                    // owner takes the account over: whoever chose that password (maybe not them) loses it and every
-                    // session (refresh tokens; the security stamp). They sign in by mobile code from now on.
-                    var takeOver = FarmerSignupRules.OtpResetsPassword(existing.CreatedBy, existing.PhoneNumberConfirmed);
+                    // Only OTP- or staff-made accounts get here (a password sign-up was refused above): the code
+                    // proves the number such an account was given, so mark it confirmed. No password changes.
                     existing.PhoneNumberConfirmed = true;
                     await _db.SaveChangesAsync();
-                    if (takeOver)
-                    {
-                        await _userManager.RemovePasswordAsync(existing);
-                        await _userManager.AddPasswordAsync(existing, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
-                        await _userManager.UpdateSecurityStampAsync(existing);
-                        await _db.RefreshTokens.Where(t => t.UserId == existing.Id && !t.IsRevoked)
-                            .ExecuteUpdateAsync(s => s.SetProperty(t => t.IsRevoked, true));
-                        _logger.LogInformation("Farmer {Phone}: number proved by OTP, password sign-up access reset", FarmerPhone.Mask(phone));
-                    }
                 }
-                return (existing, false);
+                return (existing, false, false);
             }
 
             var now = DateTime.UtcNow;
@@ -472,15 +475,15 @@ namespace SpicAPI.Controllers
             };
 
             var result = await _userManager.CreateAsync(user, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
-            if (result.Succeeded) return (user, true);
+            if (result.Succeeded) return (user, true, false);
 
             // Two verifies for the same number at once: the other request created it first.
             var raced = await FindFarmerAsync(phone);
-            if (raced is not null) return (raced, false);
+            if (raced is not null) return (raced, false, false);
 
             _logger.LogError("Could not create the farmer account for {Phone}: {Errors}", FarmerPhone.Mask(phone),
                 string.Join("; ", result.Errors.Select(e => e.Code)));
-            return (null, false);
+            return (null, false, false);
         }
 
         private async Task<UserInfo?> FindFarmerAsync(string phone)

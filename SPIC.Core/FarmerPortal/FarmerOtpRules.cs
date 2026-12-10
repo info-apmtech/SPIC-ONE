@@ -16,7 +16,10 @@ public enum OtpSendOutcome
     IpHourLimit,
     /// <summary><see cref="OtpLimits.GlobalHourly"/> codes already went out across ALL numbers in the rolling hour
     /// (backstop against SMS pumping when per-number / per-IP limits are dodged).</summary>
-    GlobalHourLimit
+    GlobalHourLimit,
+    /// <summary><see cref="FarmerOtpRules.MaxSendsPerPhonePerDay"/> codes already went to this number in the rolling
+    /// 24 hours (caps online code guessing against one number at 50 guesses a day).</summary>
+    PhoneDayLimit
 }
 
 /// <summary>
@@ -61,6 +64,8 @@ public static class FarmerOtpRules
     public const int CodeLength = 6;
     public const int MaxAttempts = 5;
     public const int MaxSendsPerPhonePerHour = 5;
+    public const int MaxSendsPerPhonePerDay = 10;
+    public static readonly TimeSpan DayWindow = TimeSpan.FromDays(1);
 
     public static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan ResendCooldown = TimeSpan.FromSeconds(30);
@@ -94,6 +99,16 @@ public static class FarmerOtpRules
             // The oldest send in the window leaves it first; then one more send is allowed.
             var freeAt = recent[recent.Count - MaxSendsPerPhonePerHour] + LimitWindow;
             return new(OtpSendOutcome.PhoneHourLimit, SecondsUntil(freeAt - nowUtc));
+        }
+
+        // The per-day cap needs the caller to pass the last DayWindow of sends (FarmerAuthController does);
+        // challenge rows are kept for Retention (= DayWindow), so the count is complete.
+        var dayStart = nowUtc - DayWindow;
+        var today = phoneSendsUtc.Where(t => t > dayStart).OrderBy(t => t).ToList();
+        if (today.Count >= MaxSendsPerPhonePerDay)
+        {
+            var freeAt = today[today.Count - MaxSendsPerPhonePerDay] + DayWindow;
+            return new(OtpSendOutcome.PhoneDayLimit, SecondsUntil(freeAt - nowUtc));
         }
 
         if (ipSendsInWindow >= limits.PerIpHourly)

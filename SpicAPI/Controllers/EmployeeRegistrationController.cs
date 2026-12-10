@@ -808,21 +808,29 @@ namespace SpicAPI.Controllers
                     break;
 
                 case AppRole.RM:
-                case AppRole.RMD:
                     if (request.StateId <= 0)
                         Add("StateId", "State is required.");
-                    if (request.RegionId <= 0 && (request.RegionIds == null || request.RegionIds.Length == 0))
-                        Add("RegionId", "Region is required.");
+                    if (request.RegionId <= 0 || request.RegionIds?.Length != 1)
+                        Add("RegionId", "Select one Region.");
                     break;
 
                 case AppRole.MO:
+                    if (request.StateId <= 0)
+                        Add("StateId", "State is required.");
+                    if (request.RegionId <= 0 || request.RegionIds?.Length != 1)
+                        Add("RegionId", "Select one Region.");
+                    if (request.HeadquartersId <= 0 || request.HeadquartersIds?.Length != 1)
+                        Add("HeadquartersId", "Select one Headquarters.");
+                    break;
+
+                case AppRole.RMD:
                 case AppRole.MDO:
                 case AppRole.JMDO:
                     if (request.StateId <= 0)
                         Add("StateId", "State is required.");
-                    if (request.RegionId <= 0 && (request.RegionIds == null || request.RegionIds.Length == 0))
-                        Add("RegionId", "Region is required.");
-                    if (request.HeadquartersId <= 0 && (request.HeadquartersIds == null || request.HeadquartersIds.Length == 0))
+                    if (request.RegionId <= 0 || request.RegionIds?.Length != 1)
+                        Add("RegionId", "Select one Region.");
+                    if (request.HeadquartersId <= 0 || request.HeadquartersIds == null || request.HeadquartersIds.Length == 0)
                         Add("HeadquartersId", "Headquarters is required.");
                     break;
 
@@ -859,7 +867,7 @@ namespace SpicAPI.Controllers
                     : new[] { message };
             }
 
-            if (request.Role is AppRole.RM or AppRole.RMD)
+            if (request.Role == AppRole.RM)
             {
                 var checkRegionIds = (request.RegionIds != null && request.RegionIds.Length > 0)
                     ? request.RegionIds
@@ -874,7 +882,7 @@ namespace SpicAPI.Controllers
                         Add("RegionId", "Selected Region does not belong to the selected State.");
                 }
             }
-            else if (request.Role is AppRole.MO or AppRole.MDO or AppRole.JMDO)
+            else if (request.Role is AppRole.RMD or AppRole.MO or AppRole.MDO or AppRole.JMDO)
             {
                 if (request.RegionId > 0)
                 {
@@ -1018,12 +1026,13 @@ namespace SpicAPI.Controllers
                     break;
 
                 case AppRole.RM:
-                case AppRole.RMD:
                     request.ZoneId = 0;
+                    request.RegionIds = request.RegionId > 0 ? new[] { request.RegionId } : Array.Empty<int>();
                     request.HeadquartersId = 0;
                     request.HeadquartersIds = Array.Empty<int>();
                     break;
 
+                case AppRole.RMD:
                 case AppRole.MO:
                 case AppRole.MDO:
                 case AppRole.JMDO:

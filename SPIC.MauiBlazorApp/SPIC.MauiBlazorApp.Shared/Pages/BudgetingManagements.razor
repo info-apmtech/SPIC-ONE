@@ -41,8 +41,29 @@
         @if (CanValidateBudget)
         {
             <div style="display:flex;gap:8px;margin-bottom:16px">
-                <button type="button" class="bm-btn-primary" @onclick="() => SwitchValidationModeAsync(false)" disabled="@(!_validationMode || _showProgramImport)">Create Budget</button>
-                <button type="button" class="bm-btn-primary" @onclick="() => SwitchValidationModeAsync(true)" disabled="@(_validationMode || _showProgramImport)">Validate Budget</button>
+                <button type="button" class="bm-btn-primary" @onclick="() => SwitchValidationModeAsync(false)" disabled="@(!_validationMode || _showProgramImport || _budgetTargetBusy || _isSavingBudget || _isValidating)">Create Budget</button>
+                <button type="button" class="bm-btn-primary" @onclick="() => SwitchValidationModeAsync(true)" disabled="@(_validationMode || _showProgramImport || _budgetTargetBusy || _isSavingBudget || _isValidating)">Validate Budget</button>
+            </div>
+        }
+
+        @if (IsRmdoCreateMode)
+        {
+            <div class="bm-approval-selector" style="background:white;border:1px solid #e2e8f0;padding:16px;border-radius:10px;margin-bottom:18px">
+                <label for="rmdoBudgetTarget"><strong>Make Program Budget For</strong></label>
+                <select id="rmdoBudgetTarget" class="bm-year-select"
+                        style="display:block;margin-top:8px;max-width:100%;width:100%"
+                        value="@_selectedTargetHqId" @onchange="OnRmdoTargetChangedAsync"
+                        disabled="@(_budgetTargetBusy || _isLoading || _showProgramImport || _importBusy || _isSavingBudget || _rmdoTargets.Count == 0)">
+                    @if (_rmdoTargets.Count == 0)
+                    {
+                        <option value="0">No budget targets available</option>
+                    }
+                    @foreach (var item in _rmdoTargets)
+                    {
+                        <option value="@item.Id">@item.Name | ₹ @item.BudgetAmount.ToString("N2", CultureInfo.GetCultureInfo("en-IN"))</option>
+                    }
+                </select>
+                <small style="display:block;margin-top:8px;color:#64748b">Select RMDO or one assigned HQ. Changing the selection clears unsaved monthly entries.</small>
             </div>
         }
 
@@ -193,7 +214,7 @@
             {
                 <select class="bm-year-select"
                         @bind="_selectedFYId"
-                        @bind:after="OnFYChangedAsync" disabled="@(_showProgramImport || _importBusy)">
+                        @bind:after="OnFYChangedAsync" disabled="@(_showProgramImport || _importBusy || _budgetTargetBusy || _isSavingBudget || _isValidating || _isApproving)">
 
                     @foreach (var fy in _availableFYs)
                     {
@@ -221,7 +242,7 @@
                     <option value="0">-- Select a saved budget --</option>
                     @foreach (var item in _pendingApprovals)
                     {
-                        <option value="@item.Id">@item.SubmittedRole | @item.DisplaySubmittedBy | @item.FinancialYear | ₹@item.TotalBudget.ToString("N0")</option>
+                        <option value="@item.Id">@item.SubmittedRole | @item.DisplaySubmittedBy | @item.BudgetLocation | @item.FinancialYear | ₹@item.TotalBudget.ToString("N0")</option>
                     }
                 </select>
                 @if (_pendingApprovals.Count == 0)
@@ -243,7 +264,7 @@
                     @if (CanCreateBudget && !IsReviewMode)
                     {
                         <div style="margin-bottom:12px">
-                            <button type="button" class="bm-export-btn" @onclick="OpenProgramImport" disabled="@(_isLoading || _isSavingBudget || _importBusy || _selectedFYId <= 0 || SMMAllocatedBudget <= 0)"><i class="bi bi-file-earmark-excel"></i> Import Program Budget</button>
+                            <button type="button" class="bm-export-btn" @onclick="OpenProgramImport" disabled="@(_isLoading || _isSavingBudget || _importBusy || _budgetTargetBusy || !HasRmdoTarget || _selectedFYId <= 0 || SMMAllocatedBudget <= 0)"><i class="bi bi-file-earmark-excel"></i> Import Program Budget</button>
                         </div>
                     }
 
@@ -318,7 +339,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @if (_isLoading)
+                            @if (_isLoading || _budgetTargetBusy)
                             {
                                 <tr><td colspan="17" class="bm-table-message">Loading budget records...</td></tr>
                             }
@@ -672,7 +693,7 @@
                     <button type="button"
                             class="bm-btn-primary"
                             @onclick="HandleSubmitValidation"
-                            disabled="@(_isSavingBudget || !CanCreateBudget || _showProgramImport)">
+                            disabled="@(_isSavingBudget || !CanCreateBudget || _showProgramImport || _budgetTargetBusy || !HasRmdoTarget)">
                         @(_isSavingBudget ? "Submitting..." : "Submit")
                     </button>
                 }
@@ -841,8 +862,8 @@
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
     }
         /* css/ProprietorDetails.css defines global .theme-green / .theme-blue
-                                                                                                               watermarks (::before/::after) that leak onto these tiles and sit on top
-                                                                                                               of the label text. Neutralise them for this page only. */
+                                                                                                                   watermarks (::before/::after) that leak onto these tiles and sit on top
+                                                                                                                   of the label text. Neutralise them for this page only. */
         .bm-stat-card::before,
         .bm-stat-card::after {
             content: none !important;
@@ -1296,7 +1317,7 @@
             height: 36px;
         }
         /* Budget table becomes one card per HQ so the Budget input is always
-                                                                                                                   on screen (it used to sit off the right edge of a 720px table). */
+                                                                                                                       on screen (it used to sit off the right edge of a 720px table). */
         .bm-table-card {
             overflow: visible;
             border: 0;
@@ -1814,8 +1835,14 @@
                         <tbody>
                             @foreach (var row in _importPreview)
                             {
-                                <tr @key="row.Program.ProgramId">
-                                    <td>@row.Program.ProgramName</td>
+                                <tr @key="(row.Program.ProgramId, row.Rate, row.IsAdditional)">
+                                    <td>
+                                        @row.Program.ProgramName
+                                        @if (!string.IsNullOrEmpty(_additionalProgramCsv))
+                                        {
+                                            <small class="d-block text-muted">@(row.IsAdditional ? "Additional - not submitted" : "Original budget")</small>
+                                        }
+                                    </td>
                                     <td><span class="pb-preview-rate">@row.Rate.ToString("N2", CultureInfo.GetCultureInfo("en-IN"))</span></td>
                                     @foreach (var count in row.Counts)
                                     {
@@ -1825,14 +1852,18 @@
                                 </tr>
                             }
                         </tbody>
-                        <tfoot><tr><td colspan="14">Total Imported Budget</td><td class="pb-preview-total">₹ @(_importPreview.Sum(x => x.Rate * x.Counts.Sum()).ToString("N0", CultureInfo.GetCultureInfo("en-IN")))</td></tr></tfoot>
+                        <tfoot><tr><td colspan="14">Total File Budget</td><td class="pb-preview-total">₹ @(_importPreview.Sum(x => x.Rate * x.Counts.Sum()).ToString("N0", CultureInfo.GetCultureInfo("en-IN")))</td></tr></tfoot>
                     </table>
                 </div>
             }
             <div class="pb-import-actions">
                 <button type="button" class="pb-import-cancel" @onclick="CloseProgramImport" disabled="@_importBusy">Cancel</button>
                 <button type="button" class="pb-import-check" @onclick="CheckProgramImportAsync" disabled="@(_importBusy || _programImportFile == null || _importScope == null)">Check Import</button>
-                <button type="button" class="pb-import-confirm" @onclick="ApplyProgramImport" disabled="@(_importBusy || _isSavingBudget || !_importReady)">@(_isSavingBudget ? "Saving..." : "Confirm Import")</button>
+                @if (!string.IsNullOrEmpty(_additionalProgramCsv))
+                {
+                    <button type="button" class="pb-import-check" @onclick="DownloadAdditionalProgramsAsync" disabled="@(_importBusy || _isSavingBudget)">Download Additional Rows</button>
+                }
+                <button type="button" class="pb-import-confirm" @onclick="ApplyProgramImport" disabled="@(_importBusy || _isSavingBudget || !_importReady)">@(_isSavingBudget ? "Saving..." : string.IsNullOrEmpty(_additionalProgramCsv) ? "Confirm Import" : "Submit Original Budget Only")</button>
             </div>
         </div>
     </div>
@@ -1854,35 +1885,56 @@
         public string? Region { get; set; }
         public string? Hq { get; set; }
     }
-    private sealed record ProgramImportRow(ProgramWiseBudgetDto Program, decimal Rate, int[] Counts);
+    private sealed record ProgramImportRow(ProgramWiseBudgetDto Program, decimal Rate, int[] Counts, bool IsAdditional = false);
     private List<ProgramImportRow> _importPreview = new();
-    private async Task OpenProgramImport()
+    // Import-only: retain the additional source rows without changing their rates,
+    // months, approval markers or serial numbers. They are not a budget submission.
+    private string _additionalProgramCsv = "";
+
+    private async Task DownloadAdditionalProgramsAsync()
     {
-        if (!CanCreateBudget || IsReviewMode || _isSavingBudget || _isLoading) return;
-        _importFY = _selectedFYId; _importScope = null;
-        _programImportFile = null; _importPreview.Clear(); _importReady = false; _importMessage = ""; _showProgramImport = true;
+        if (!_showProgramImport || _importBusy || _isSavingBudget || !CanCreateBudget || IsReviewMode ||
+            string.IsNullOrEmpty(_additionalProgramCsv)) return;
         _importBusy = true;
         try
         {
-            _importScope = await Http.GetFromJsonAsync<ProgramImportScope>("api/Budget/program-import-scope")
+            await Downloads.SaveAsync($"Additional_Program_Budget_{_importFY}_{DateTime.Now:yyyyMMdd}.csv",
+                "text/csv", Encoding.UTF8.GetBytes(_additionalProgramCsv));
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex);
+            _importMessage = "Additional rows could not be downloaded. Retry the download or retain the original file.";
+        }
+        finally { _importBusy = false; }
+    }
+    private async Task OpenProgramImport()
+    {
+        if (!CanCreateBudget || IsReviewMode || _isSavingBudget || _isLoading || _budgetTargetBusy || !HasRmdoTarget) return;
+        _importFY = _selectedFYId; _importScope = null;
+        _programImportFile = null; _importPreview.Clear(); _additionalProgramCsv = ""; _importReady = false; _importMessage = ""; _showProgramImport = true;
+        _importBusy = true;
+        try
+        {
+            _importScope = await Http.GetFromJsonAsync<ProgramImportScope>(ProgramImportScopeUrl)
                 ?? throw new InvalidDataException("Login location unavailable.");
         }
         catch (Exception ex) { _importMessage = ex.Message; }
         finally { _importBusy = false; }
 
     }
-    private void CloseProgramImport() { if (!_importBusy) { _showProgramImport = false; _importReady = false; _importPreview.Clear(); } }
+    private void CloseProgramImport() { if (!_importBusy) { _showProgramImport = false; _importReady = false; _importPreview.Clear(); _additionalProgramCsv = ""; } }
     private void ProgramImportFileChanged(InputFileChangeEventArgs e)
-    { _programImportFile = e.File; _importPreview.Clear(); _importReady = false; _importMessage = ""; }
+    { _programImportFile = e.File; _importPreview.Clear(); _additionalProgramCsv = ""; _importReady = false; _importMessage = ""; }
     private static bool ImportEquals(string? a, string? b) => string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
     private async Task CheckProgramImportAsync()
     {
-        if (_importBusy || !_showProgramImport || IsReviewMode || !CanCreateBudget) return;
-        _importBusy = true; _importReady = false; _importPreview.Clear(); _importMessage = "";
+        if (_importBusy || !_showProgramImport || IsReviewMode || !CanCreateBudget || _budgetTargetBusy || !HasRmdoTarget) return;
+        _importBusy = true; _importReady = false; _importPreview.Clear(); _additionalProgramCsv = ""; _importMessage = "";
         try
         {
             if (_selectedFYId != _importFY || _programImportFile == null) throw new InvalidDataException("Reopen import for the selected FY.");
-            var scope = await Http.GetFromJsonAsync<ProgramImportScope>("api/Budget/program-import-scope") ?? throw new InvalidDataException("Login location unavailable.");
+            var scope = await Http.GetFromJsonAsync<ProgramImportScope>(ProgramImportScopeUrl) ?? throw new InvalidDataException("Login location unavailable.");
             var role = scope.Role;
             _importScope = scope;
             var fy = _availableFYs.Single(x => x.Id == _importFY);
@@ -1911,46 +1963,115 @@
             int Col(string name) { var index = Array.FindIndex(headers, h => ImportEquals(h.TrimStart('\uFEFF'), name)); if (index < 0) throw new InvalidDataException($"Missing column: {name}"); return index; }
             var state = Col("State"); var region = Col("Region"); var hq = Col("HQ"); var year = Col("Year"); var type = Col("ProgramType"); var name = Col("ProgramName"); var rate = Col("BudgetPerProgram"); var budget = Col("Budget");
             var months = new[] { "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar" }.Select(Col).ToArray();
-            var grouped = new Dictionary<int, ProgramImportRow>();
+            // The existing API persists one rate per ProgramId. Keep source rows
+            // separate until we know whether the file contains an original plan
+            // plus explicitly unapproved additions. Never average or overwrite rates.
+            var approvalColumnName = role is "SMD" or "SMDO" ? "SMMApproval" : "RMApproval";
+            var approvalColumn = Array.FindIndex(headers, h => ImportEquals(h.TrimStart('\uFEFF'), approvalColumnName));
+            var matched = new List<(ProgramImportRow Plan, string Approval, string[] Cells)>();
             foreach (var cells in rows.Skip(1))
             {
                 string Cell(int i) => i < cells.Length ? cells[i].Trim() : "";
                 if (!ImportEquals(Cell(state), scope.State)) continue;
                 if (!(ImportEquals(Cell(year), fy.Name) || (!string.IsNullOrEmpty(fyAlias) && ImportEquals(Cell(year), fyAlias)) || (!string.IsNullOrEmpty(fyRange) && ImportEquals(Cell(year), fyRange)))) continue;
-                bool match = role is "SMD" or "SMDO" ? ImportEquals(Cell(hq), "State MDO") : role is "RMD" or "RMDO" ? ImportEquals(Cell(region), scope.Region) && ImportEquals(Cell(hq), "Region MDO") : role == "MO" && ImportEquals(Cell(region), scope.Region) && ImportEquals(Cell(hq), scope.Hq);
+                bool match = role is "SMD" or "SMDO" ? ImportEquals(Cell(hq), "State MDO") : role is "RMD" or "RMDO" ? ImportEquals(Cell(region), scope.Region) && ImportEquals(Cell(hq), IsRmdoCreateMode && _selectedTargetHqId > 0 ? scope.Hq : "Region MDO") : role == "MO" && ImportEquals(Cell(region), scope.Region) && ImportEquals(Cell(hq), scope.Hq);
                 if (!match) continue;
                 var candidates = programPlans.Where(x => ImportEquals(x.ProgramType, Cell(type)) && ImportEquals(x.ProgramName, Cell(name))).ToList();
                 if (candidates.Count != 1) throw new InvalidDataException($"Program not uniquely available for your role: {Cell(name)}");
                 var program = candidates[0];
                 if (!decimal.TryParse(Cell(rate), NumberStyles.Number, CultureInfo.InvariantCulture, out var amount) || amount < 0) throw new InvalidDataException($"Invalid rate: {Cell(name)}");
-                if (!program.IsChangeAmount && amount != program.BudgetAmount) throw new InvalidDataException($"Fixed program rate differs from master: {Cell(name)}");
                 var counts = months.Select(i => int.TryParse(Cell(i), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n >= 0 ? n : throw new InvalidDataException($"Invalid monthly count: {Cell(name)}")).ToArray();
                 if (!decimal.TryParse(Cell(budget), NumberStyles.Number, CultureInfo.InvariantCulture, out var total) || total != amount * counts.Sum()) throw new InvalidDataException($"Budget mismatch: {Cell(name)}");
-                if (grouped.TryGetValue(program.ProgramId, out var prior))
-                {
-                    if (prior.Rate != amount) throw new InvalidDataException($"Different rates for repeated program: {Cell(name)}");
-                    for (int i = 0; i < 12; i++) prior.Counts[i] = checked(prior.Counts[i] + counts[i]);
-                }
-                else grouped.Add(program.ProgramId, new ProgramImportRow(program, amount, counts));
+                matched.Add((new ProgramImportRow(program, amount, counts),
+                    approvalColumn >= 0 ? Cell(approvalColumn) : "", cells));
             }
-            if (grouped.Count == 0) throw new InvalidDataException("No rows found for your login location and financial year.");
-            var imported = grouped.Values.Sum(x => x.Rate * x.Counts.Sum());
-            if (imported <= 0 || imported != SMMAllocatedBudget) throw new InvalidDataException($"Imported budget {imported:N2} must equal the available budget {SMMAllocatedBudget:N2} before submission.");
-            _importPreview = grouped.Values.ToList(); _importReady = true;
-            _importMessage = $"{grouped.Count} programs; total ₹ {imported.ToString("N0", CultureInfo.GetCultureInfo("en-IN"))}. Confirm Import saves and submits this plan directly. No separate Submit is required.";
+            if (matched.Count == 0) throw new InvalidDataException("No rows found for your login location and financial year.");
+
+            var imported = matched.Sum(x => x.Plan.Rate * x.Plan.Counts.Sum());
+            var markedOriginal = matched.Where(x => ImportEquals(x.Approval, "Approved"))
+                .Sum(x => x.Plan.Rate * x.Plan.Counts.Sum());
+            // Only separate additional rows when the original plan reconciles EXACTLY
+            // to the role budget and every other row has a blank approval marker.
+            // Source approval text is used for separation only, not authorization.
+            bool splitAdditional = approvalColumn >= 0 && SMMAllocatedBudget > 0 &&
+                imported > SMMAllocatedBudget && markedOriginal == SMMAllocatedBudget &&
+                matched.All(x => ImportEquals(x.Approval, "Approved") || string.IsNullOrWhiteSpace(x.Approval));
+
+            var grouped = new Dictionary<(int ProgramId, decimal Rate, bool IsAdditional), ProgramImportRow>();
+            var extraSourceRows = new List<string[]>();
+            foreach (var entry in matched)
+            {
+                var row = entry.Plan;
+                bool additional = splitAdditional && string.IsNullOrWhiteSpace(entry.Approval);
+                var key = (row.Program.ProgramId, row.Rate, additional);
+                if (grouped.TryGetValue(key, out var prior))
+                {
+                    for (int i = 0; i < 12; i++) prior.Counts[i] = checked(prior.Counts[i] + row.Counts[i]);
+                }
+                else grouped.Add(key, row with { IsAdditional = additional });
+                if (additional) extraSourceRows.Add(entry.Cells);
+            }
+            _importPreview = grouped.Values.ToList();
+            if (extraSourceRows.Count > 0)
+            {
+                var csv = new StringBuilder();
+                csv.AppendLine(string.Join(",", headers.Select(h => CsvCell(h.TrimStart('\uFEFF')))));
+                foreach (var cells in extraSourceRows)
+                    csv.AppendLine(string.Join(",", Enumerable.Range(0, headers.Length)
+                        .Select(i => CsvCell(i < cells.Length ? cells[i] : ""))));
+                _additionalProgramCsv = csv.ToString();
+            }
+
+            var originalRows = _importPreview.Where(x => !x.IsAdditional).ToList();
+            var originalTotal = originalRows.Sum(x => x.Rate * x.Counts.Sum());
+            if (originalTotal <= 0 || originalTotal != SMMAllocatedBudget)
+            {
+                _importMessage = $"File budget {imported:N2} must reconcile to the available budget {SMMAllocatedBudget:N2}. No original/additional split could be verified; nothing can be submitted.";
+                return;
+            }
+            var fixedMismatch = originalRows.FirstOrDefault(x => !x.Program.IsChangeAmount && x.Rate != x.Program.BudgetAmount);
+            if (fixedMismatch != null)
+            {
+                _importMessage = $"Fixed program rate differs from master: {fixedMismatch.Program.ProgramName}. Nothing can be submitted.";
+                return;
+            }
+            var mixedOriginal = originalRows.GroupBy(x => x.Program.ProgramId).FirstOrDefault(g => g.Count() > 1);
+            if (mixedOriginal != null)
+            {
+                _importMessage = $"Multiple rates for {mixedOriginal.First().Program.ProgramName} in the original plan. Preview preserves the rates, but the current save API supports only one rate per program. Nothing can be submitted.";
+                return;
+            }
+
+            _importReady = true;
+            if (splitAdditional)
+            {
+                var additionalTotal = _importPreview.Where(x => x.IsAdditional).Sum(x => x.Rate * x.Counts.Sum());
+                _importMessage = $"Original budget: ₹ {originalTotal.ToString("N2", CultureInfo.GetCultureInfo("en-IN"))}; " +
+                    $"additional rows: ₹ {additionalTotal.ToString("N2", CultureInfo.GetCultureInfo("en-IN"))}. " +
+                    "Download the additional rows separately. Submit Original Budget Only submits only the original plan. " +
+                    "Additional rows are not saved as budgets or CSR1 records by this page.";
+            }
+            else
+                _importMessage = $"{originalRows.Count} programs; total ₹ {imported.ToString("N0", CultureInfo.GetCultureInfo("en-IN"))}. Confirm Import saves and submits this plan directly. No separate Submit is required.";
         }
-        catch (Exception ex) { _importMessage = ex.Message; _importPreview.Clear(); }
+        catch (Exception ex) { _importMessage = ex.Message; _importPreview.Clear(); _additionalProgramCsv = ""; }
         finally { _importBusy = false; }
     }
     private async Task ApplyProgramImport()
     {
-        if (!_showProgramImport || !_importReady || _importBusy || !CanCreateBudget || IsReviewMode || _selectedFYId != _importFY || _isSavingBudget || _isLoading) return;
-        if (_importPreview.Any(x => !programPlans.Contains(x.Program)) || _importPreview.Sum(x => x.Rate * x.Counts.Sum()) != SMMAllocatedBudget) { _importReady = false; _importMessage = "Budget or program list changed. Check import again."; return; }
+        if (!_showProgramImport || !_importReady || _importBusy || !CanCreateBudget || IsReviewMode || _selectedFYId != _importFY || _isSavingBudget || _isLoading || _budgetTargetBusy || !HasRmdoTarget) return;
+        // Only the original budget may use the existing single-rate submission path.
+        var originalRows = _importPreview.Where(x => !x.IsAdditional).ToList();
+        if (originalRows.Count == 0 || originalRows.Any(x => !programPlans.Contains(x.Program) ||
+                (!x.Program.IsChangeAmount && x.Rate != x.Program.BudgetAmount)) ||
+            originalRows.GroupBy(x => x.Program.ProgramId).Any(g => g.Count() > 1) ||
+            originalRows.Sum(x => x.Rate * x.Counts.Sum()) != SMMAllocatedBudget)
+        { _importReady = false; _importMessage = "Budget or program list changed. Check import again."; return; }
         _importBusy = true;
         try
         {
-            var scope = await Http.GetFromJsonAsync<ProgramImportScope>("api/Budget/program-import-scope");
-            var current = await Http.GetFromJsonAsync<RoleBudgetDto>($"api/Budget/role-budget?fy={_importFY}");
+            var scope = await Http.GetFromJsonAsync<ProgramImportScope>(ProgramImportScopeUrl);
+            var current = await Http.GetFromJsonAsync<RoleBudgetDto>(RoleBudgetUrl(_importFY));
             if (scope == null || _importScope == null || scope.Role != _importScope.Role ||
                 scope.StateId != _importScope.StateId || scope.RegionId != _importScope.RegionId || scope.HqId != _importScope.HqId ||
                 _selectedFYId != _importFY || current == null || current.BudgetAmount != SMMAllocatedBudget)
@@ -1961,7 +2082,7 @@
             }
             foreach (var program in programPlans)
             {
-                var row = _importPreview.SingleOrDefault(x => x.Program.ProgramId == program.ProgramId);
+                var row = originalRows.SingleOrDefault(x => x.Program.ProgramId == program.ProgramId);
                 var counts = row?.Counts ?? new int[12];
                 if (row != null && program.IsChangeAmount) program.TotalBudget = row.Rate;
                 program.AprilCount = counts[0];
@@ -2047,6 +2168,80 @@
 
     private bool _validationMode;
 
+    private sealed class RmdoBudgetTarget
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public decimal BudgetAmount { get; set; }
+    }
+
+    private List<RmdoBudgetTarget> _rmdoTargets = new();
+    private int _selectedTargetHqId;
+    private bool _budgetTargetBusy;
+    private bool IsRmdoCreateMode => (BudgetRole is "RMD" or "RMDO") && !IsReviewMode;
+    private bool HasRmdoTarget => !IsRmdoCreateMode || _rmdoTargets.Any(x => x.Id == _selectedTargetHqId);
+    private string RoleBudgetUrl(int fy) => $"api/Budget/role-budget?fy={fy}" +
+        (IsRmdoCreateMode ? $"&targetHeadquarterId={_selectedTargetHqId}" : "");
+    private string ProgramMasterUrl => IsRmdoCreateMode
+        ? $"api/Budget/program-master-list?fy={_selectedFYId}&targetHeadquarterId={_selectedTargetHqId}"
+        : "api/Budget/program-master-list";
+    private string ProgramImportScopeUrl => IsRmdoCreateMode
+        ? $"api/Budget/program-import-scope?fy={_importFY}&targetHeadquarterId={_selectedTargetHqId}"
+        : "api/Budget/program-import-scope";
+
+    private async Task LoadRmdoTargetsAsync()
+    {
+        _rmdoTargets.Clear();
+        _selectedTargetHqId = 0;
+        if (!IsRmdoCreateMode || _selectedFYId <= 0) return;
+        try
+        {
+            _rmdoTargets = await Http.GetFromJsonAsync<List<RmdoBudgetTarget>>(
+                $"api/Budget/rmdo-budget-targets?fy={_selectedFYId}") ?? new();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex);
+            ShowBudgetPopup("Unable to load your assigned RMDO budget targets.", false);
+        }
+    }
+
+    private async Task OnRmdoTargetChangedAsync(ChangeEventArgs e)
+    {
+        if (!IsRmdoCreateMode || _budgetTargetBusy || _isLoading || _showProgramImport ||
+            _importBusy || _isSavingBudget || !int.TryParse(e.Value?.ToString(), out var id) ||
+            id == _selectedTargetHqId || !_rmdoTargets.Any(x => x.Id == id)) return;
+        _budgetTargetBusy = true;
+        _selectedTargetHqId = id;
+        programPlans = new();
+        ApplyBudgetFilter();
+        try
+        {
+            await LoadBudgetDashboard();
+            await LoadProgramBudget();
+        }
+        finally { _budgetTargetBusy = false; }
+    }
+
+    private async Task RefreshBudgetPageAsync()
+    {
+        // Prevent a stale async response from a previous target/FY being submitted.
+        _budgetTargetBusy = BudgetRole is "RMD" or "RMDO";
+        try
+        {
+            if (IsRmdoCreateMode)
+            {
+                programPlans = new();
+                ApplyBudgetFilter();
+                await LoadRmdoTargetsAsync();
+            }
+            await LoadBudgetDashboard();
+            if (CanApproveBudget || _validationMode) await LoadPendingApprovalsAsync();
+            else if (CanCreateBudget) await LoadProgramBudget();
+        }
+        finally { _budgetTargetBusy = false; }
+    }
+
     private bool IsReviewMode =>
         CanApproveBudget ||
         (CanValidateBudget && _validationMode);
@@ -2082,6 +2277,7 @@
         public string SubmittedByName { get; set; } = "";
         public string DisplaySubmittedBy => string.IsNullOrWhiteSpace(SubmittedByName) ? "Name unavailable" : SubmittedByName;
         public string SubmittedRole { get; set; } = "";
+        public string BudgetLocation { get; set; } = "";
         public decimal TotalBudget { get; set; }
         public string Status { get; set; } = "";
         public List<ProgramWiseBudgetDto> Programs { get; set; } = new();
@@ -2410,8 +2606,18 @@
 
     private async Task SwitchValidationModeAsync(bool enabled)
     {
-        if (!CanValidateBudget) return;
+        if (!CanValidateBudget || _budgetTargetBusy || _showProgramImport || _isSavingBudget || _isValidating) return;
         _validationMode = enabled;
+        if (BudgetRole is "RMD" or "RMDO")
+        {
+            if (!enabled)
+            {
+                _pendingApprovals.Clear();
+                _selectedSubmissionId = 0;
+            }
+            await RefreshBudgetPageAsync();
+            return;
+        }
         if (enabled) await LoadPendingApprovalsAsync();
         else
         {
@@ -2581,18 +2787,12 @@
     protected override async Task OnInitializedAsync()
     {
         await LoadFinancialYearsAsync();
-        await LoadBudgetDashboard();
-        if (CanApproveBudget || _validationMode) await LoadPendingApprovalsAsync();
-        else if (CanCreateBudget) await LoadProgramBudget();
+        await RefreshBudgetPageAsync();
     }
 
     private async Task OnFYChangedAsync()
     {
-        await LoadBudgetDashboard();
-
-        if (CanApproveBudget || _validationMode) await LoadPendingApprovalsAsync();
-        else if (CanCreateBudget) await LoadProgramBudget();
-
+        await RefreshBudgetPageAsync();
         StateHasChanged();
     }
 
@@ -2652,7 +2852,7 @@
             Console.WriteLine($"Dashboard load error: {ex.Message}");
         }
 
-        if (_selectedFYId <= 0)
+        if (_selectedFYId <= 0 || !HasRmdoTarget)
         {
             Console.WriteLine("Selected FinancialYearId is not available.");
             return;
@@ -2673,7 +2873,7 @@
             // Single role-budget API call for SMM / SMD / RM / RMD.
             using var response =
                 await Http.GetAsync(
-                    $"api/Budget/role-budget?fy={_selectedFYId}"
+                    RoleBudgetUrl(_selectedFYId)
                 );
 
             var body =
@@ -2809,11 +3009,18 @@
 
     private async Task LoadProgramBudget()
     {
+        if (!HasRmdoTarget)
+        {
+            programPlans = new();
+            ApplyBudgetFilter();
+            return;
+        }
+
         try
         {
             programPlans =
                 await Http.GetFromJsonAsync<List<ProgramWiseBudgetDto>>(
-                    "api/Budget/program-master-list"
+                    ProgramMasterUrl
                 )
                 ?? new();
 
@@ -3015,6 +3222,7 @@
 
     private async Task SubmitBudgetAsync(bool fromImport)
     {
+        if (IsReviewMode || _budgetTargetBusy || !HasRmdoTarget) return;
         if (!CanCreateBudget)
         {
             ShowBudgetPopup("Only MO, RMDO and SMDO can save program budgets.", false);
@@ -3096,6 +3304,7 @@
                     _selectedFYId,
 
                 FromImport = fromImport,
+                TargetHeadquarterId = IsRmdoCreateMode ? _selectedTargetHqId : (int?)null,
 
                 ApprovedAmount =
                     availableBudget,
@@ -3184,14 +3393,18 @@
                 return;
             }
 
+            bool originalBudgetOnly = fromImport && _importPreview.Any(x => x.IsAdditional);
             if (fromImport)
             {
                 _showProgramImport = false;
                 _importReady = false;
                 _importPreview.Clear();
+                _additionalProgramCsv = "";
                 _programImportFile = null;
             }
-            ShowBudgetPopup(fromImport ? "Program budget imported and submitted successfully." : "Budget submitted successfully.");
+            ShowBudgetPopup(originalBudgetOnly
+                ? "Original program budget submitted successfully. Additional rows were NOT saved; retain the additional CSV for separate processing."
+                : fromImport ? "Program budget imported and submitted successfully." : "Budget submitted successfully.");
 
             // Refresh only after user acknowledges the success popup.
             _refreshOnBudgetPopupClose = true;
