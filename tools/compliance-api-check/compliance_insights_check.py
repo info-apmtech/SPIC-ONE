@@ -239,7 +239,7 @@ try:
        "state-wise row for the state: 3 / 1 / 1 / 3")
     ok(len(d["expiryByMonth"]) == 6 and d["expiryByMonth"][0]["year"] == TODAY.year and d["expiryByMonth"][0]["month"] == TODAY.month, "expiry-by-month: 6 months from the current India month")
     exp = {}
-    for off in (-10, 5, 100, 40, 200):  # current approved with an expiry: certificates 1, 2, 3, 4, 10
+    for off in (5, 100, 40, 200):  # current approved expiring from today on: certificates 2, 3, 4, 10 (1 expired earlier)
         x = TODAY + dt.timedelta(days=off)
         exp[(x.year, x.month)] = exp.get((x.year, x.month), 0) + 1
     m0 = month_counts(d0)
@@ -252,6 +252,11 @@ try:
     ok(acts[:3] == [(C[7], H["Approved"]), (C[12], H["Rejected"]), (C[8], H["Rejected"])], f"recent activity newest first {acts[:3]}")
     f = dash(admin, "management", f"&typeId={tb}").json()
     ok((cards(f)["total"], cards(f)["valid"], cards(f)["pending"]) == (1, 1, 1), "type filter B: total 1 / valid 1 / pending 1")
+    f = dash(admin, "management", f"&validity={V['Expired']}").json()
+    got = {k: cards(f)[k] - cards(before["admin"])[k] for k in ("total", "valid", "expiringSoon", "expired", "pending")}
+    ok(got == {"total": 1, "valid": 0, "expiringSoon": 0, "expired": 1, "pending": 3}, f"validity=Expired filter narrows the validity cards only {got}")
+    ok([a["certificateId"] for a in f["attention"] if a["certificateId"] in C.values()] == [C[1]] and sum(m["count"] for m in f["expiryByMonth"]) == sum(m["count"] for m in before["admin"]["expiryByMonth"]),
+       "validity=Expired: attention holds only the expired one; month series (from today) has none of it")
     f = dash(admin, "management", "&stateId=999999").json()
     ok(all(c["value"] == 0 for c in f["cards"]) and f["stateWise"] == [], "state filter with no certificates: all zero")
     f = dash(admin, "management", f"&stateId={sid}&typeId={ta}").json()
@@ -268,7 +273,7 @@ try:
     ok([a[2] for a in att[:2]] == [True, True] and not any(a[2] for a in att[2:]), "renew offered on expired / expiring, not on rejected")
     rej = next(a for a in d["attention"] if a["certificateId"] == C[8])
     ok(rej["rejectionReason"] == "bad", "rejected attention item carries the reason")
-    ok(month_counts(d)[(TODAY.year, TODAY.month)] - month_counts(before["entry"])[(TODAY.year, TODAY.month)] == sum(1 for off in (-10, 5, 100, 40) if (TODAY + dt.timedelta(days=off)).month == TODAY.month and (TODAY + dt.timedelta(days=off)).year == TODAY.year),
+    ok(month_counts(d)[(TODAY.year, TODAY.month)] - month_counts(before["entry"])[(TODAY.year, TODAY.month)] == sum(1 for off in (5, 100, 40) if (TODAY + dt.timedelta(days=off)).month == TODAY.month and (TODAY + dt.timedelta(days=off)).year == TODAY.year),
        "creator expiry-by-month excludes the admin's certificate")
     ok(d["pendingByStage"] == [] and d["stateWise"] == [] and d["queue"] == [], "creator view: no stage funnel, state table or queue")
     ok(d["recentActivity"][0]["certificateId"] == C[7], "creator recent activity newest first")
@@ -340,8 +345,8 @@ try:
     r = call(admin, f"reports/turnaround?typeId={ta}").json()
     ok([x["id"] for x in r["rows"]] == [C[2]], "turnaround type A: the one completed certificate with a submission date")
     x = r["rows"][0]
-    ok((x["stateDays"], x["centralDays"], x["governmentDays"], x["totalDays"]) == (2.0, None, 5.0, 5.0), f"days to State 2, Government 5, total 5 ({x['stateDays']}, {x['centralDays']}, {x['governmentDays']}, {x['totalDays']})")
-    ok(r["totals"]["avgTotalDays"] == 5.0 and r["totals"]["avgStateDays"] == 2.0 and r["totals"]["avgGovernmentDays"] == 5.0, f"turnaround averages {r['totals']}")
+    ok((x["stateDays"], x["centralDays"], x["governmentDays"], x["totalDays"]) == (2.0, None, 3.0, 5.0), f"days spent at State 2, at Government 3 (from the State approval), total 5 ({x['stateDays']}, {x['centralDays']}, {x['governmentDays']}, {x['totalDays']})")
+    ok(r["totals"]["avgTotalDays"] == 5.0 and r["totals"]["avgStateDays"] == 2.0 and r["totals"]["avgGovernmentDays"] == 3.0, f"turnaround averages {r['totals']}")
     r = call(admin, f"reports/turnaround?typeId={tb}").json()
     ok([x["id"] for x in r["rows"]] == [C[10]] and r["rows"][0]["totalDays"] == 0 and r["rows"][0]["stateDays"] is None, "approved with no approval stage: total 0 days")
 

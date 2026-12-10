@@ -37,17 +37,19 @@ public sealed class ComplianceExpiryScanner
 
         var current = _db.ComplianceCertificates.Where(c => c.Status == ComplianceStatus.Approved && c.IsCurrent && c.DateOfExpiry != null);
         var expiredIds = await current.Where(c => c.DateOfExpiry < todayStart && c.ExpiredNotifiedAt == null)
-            .Select(c => c.Id).ToListAsync(ct);
+            .Select(c => new { c.Id, c.ExpiringNotifiedAt }).ToListAsync(ct);
         var soonIds = await current.Where(c => c.DateOfExpiry >= todayStart && c.DateOfExpiry < tomorrow.AddDays(c.ReminderDays ?? 0)
                                                && c.ExpiringNotifiedAt == null)
             .Select(c => c.Id).ToListAsync(ct);
 
         var expired = 0;
-        foreach (var id in expiredIds)
+        foreach (var item in expiredIds)
         {
+            var id = item.Id;
+            var claimed = 0;
             try
             {
-                var claimed = await _db.ComplianceCertificates.Where(c => c.Id == id && c.ExpiredNotifiedAt == null)
+                claimed = await _db.ComplianceCertificates.Where(c => c.Id == id && c.ExpiredNotifiedAt == null)
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(c => c.ExpiredNotifiedAt, stamp)
                         .SetProperty(c => c.ExpiringNotifiedAt, c => c.ExpiringNotifiedAt ?? stamp), ct);
@@ -57,16 +59,21 @@ public sealed class ComplianceExpiryScanner
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                _log.LogError(ex, "Compliance expiry notice failed for certificate {Id}.", id);
+                _log.LogError(ex, "Compliance expiry notice failed for certificate {Id}; releasing the claim so the next pass retries.", id);
+                if (claimed > 0)
+                    await ReleaseAsync(() => _db.ComplianceCertificates.Where(c => c.Id == id)
+                        .ExecuteUpdateAsync(s => s.SetProperty(c => c.ExpiredNotifiedAt, (DateTime?)null)
+                                                  .SetProperty(c => c.ExpiringNotifiedAt, item.ExpiringNotifiedAt)));
             }
         }
 
         var expiring = 0;
         foreach (var id in soonIds)
         {
+            var claimed = 0;
             try
             {
-                var claimed = await _db.ComplianceCertificates.Where(c => c.Id == id && c.ExpiringNotifiedAt == null)
+                claimed = await _db.ComplianceCertificates.Where(c => c.Id == id && c.ExpiringNotifiedAt == null)
                     .ExecuteUpdateAsync(s => s.SetProperty(c => c.ExpiringNotifiedAt, stamp), ct);
                 if (claimed == 0) continue;
                 await NotifyAsync(id, ComplianceNotificationType.ExpiringSoon, ct);
@@ -74,12 +81,21 @@ public sealed class ComplianceExpiryScanner
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                _log.LogError(ex, "Compliance reminder notice failed for certificate {Id}.", id);
+                _log.LogError(ex, "Compliance reminder notice failed for certificate {Id}; releasing the claim so the next pass retries.", id);
+                if (claimed > 0)
+                    await ReleaseAsync(() => _db.ComplianceCertificates.Where(c => c.Id == id)
+                        .ExecuteUpdateAsync(s => s.SetProperty(c => c.ExpiringNotifiedAt, (DateTime?)null)));
             }
         }
 
         _log.LogInformation("Compliance expiry scan for {Today}: {Expiring} expiring-soon and {Expired} expired notice(s) sent.", today, expiring, expired);
         return new ComplianceExpiryResult(expiring, expired);
+    }
+
+    private async Task ReleaseAsync(Func<Task<int>> release)
+    {
+        try { await release(); }
+        catch (Exception ex) { _log.LogError(ex, "Could not release a Compliance expiry claim."); }
     }
 
     private async Task NotifyAsync(int id, ComplianceNotificationType type, CancellationToken ct)
@@ -89,10 +105,10 @@ public sealed class ComplianceExpiryScanner
     }
 }
 
-/// <summary>Runs the expiry scan shortly after start-up and then every 24 hours (Compliance:ExpiryJobEnabled, default true).</summary>
+/// <summary>Runs the expiry scan shortly after start-up and then every 24 hours (only when Compliance:ExpiryJobEnabled is true; default off).</summary>
 public sealed class ComplianceExpiryService : BackgroundService
 {
-    private static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan Interval = TimeSpan.FromHours(24);
 
     private readonly IServiceScopeFactory _scopeFactory;
@@ -108,9 +124,10 @@ public sealed class ComplianceExpiryService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!(_config.GetValue<bool?>("Compliance:ExpiryJobEnabled") ?? true))
+        // Safety switch: the job does nothing unless Compliance:ExpiryJobEnabled is explicitly true.
+        if (!ComplianceSwitches.IsOn(_config, "Compliance:ExpiryJobEnabled", _log))
         {
-            _log.LogInformation("Compliance expiry job is switched off (Compliance:ExpiryJobEnabled = false).");
+            _log.LogInformation("Compliance expiry job is off (set Compliance:ExpiryJobEnabled=true to run it).");
             return;
         }
 

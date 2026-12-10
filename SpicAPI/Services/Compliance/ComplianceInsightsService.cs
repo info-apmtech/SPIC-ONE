@@ -125,7 +125,7 @@ public sealed class ComplianceInsightsService
     private static string? Name(Dictionary<int, string> d, int? id) => id is int i && d.TryGetValue(i, out var v) ? v : null;
 
     /// <summary>Dashboard for one view; the caller must already be entitled to it.</summary>
-    public async Task<CmpDashboardDto> DashboardAsync(string view, ComplianceCaller caller, CmpRights rights, int? stateId, int? typeId)
+    public async Task<CmpDashboardDto> DashboardAsync(string view, ComplianceCaller caller, CmpRights rights, int? stateId, int? typeId, ComplianceValidity? validity = null)
     {
         var today = ComplianceCertificateService.Today();
         var todayStart = today.ToDateTime(TimeOnly.MinValue);
@@ -133,6 +133,11 @@ public sealed class ComplianceInsightsService
             .Where(x => x.Status != ComplianceStatus.Draft || x.CreatedByUserId == caller.UserId);
         if (stateId is > 0) scope = scope.Where(x => x.StateId == stateId);
         if (typeId is > 0) scope = scope.Where(x => x.DocumentTypeId == typeId);
+
+        // The validity filter narrows the validity-based parts (cards, health, month series, attention, state-wise);
+        // pending / rejected / funnel / queue / activity keep the unfiltered scope.
+        IQueryable<ComplianceCertificate> Rated(IQueryable<ComplianceCertificate> q) =>
+            validity is null ? q : ComplianceCertificateService.FilterValidity(q, validity.Value, today);
 
         var dto = new CmpDashboardDto { View = view, AvailableViews = AvailableViews(caller, rights) };
         var uid = caller.UserId;
@@ -145,11 +150,12 @@ public sealed class ComplianceInsightsService
 
         var isCreator = view == ViewCreator;
         if (isCreator) scope = scope.Where(x => x.CreatedByUserId == uid);
+        var rated = Rated(scope);
 
-        var total = await scope.CountAsync(x => x.Status == ComplianceStatus.Approved && x.IsCurrent);
-        var valid = await ComplianceCertificateService.FilterValidity(scope, ComplianceValidity.Valid, today).CountAsync();
-        var soon = await ComplianceCertificateService.FilterValidity(scope, ComplianceValidity.ExpiringSoon, today).CountAsync();
-        var expired = await ComplianceCertificateService.FilterValidity(scope, ComplianceValidity.Expired, today).CountAsync();
+        var total = await rated.CountAsync(x => x.Status == ComplianceStatus.Approved && x.IsCurrent);
+        var valid = await ComplianceCertificateService.FilterValidity(rated, ComplianceValidity.Valid, today).CountAsync();
+        var soon = await ComplianceCertificateService.FilterValidity(rated, ComplianceValidity.ExpiringSoon, today).CountAsync();
+        var expired = await ComplianceCertificateService.FilterValidity(rated, ComplianceValidity.Expired, today).CountAsync();
         var pending = await Pending(scope).CountAsync();
 
         dto.Health = new CmpHealthDto { Valid = valid, ExpiringSoon = soon, Expired = expired, Pending = pending };
@@ -164,8 +170,8 @@ public sealed class ComplianceInsightsService
                 Key = "rejected", Label = "Rejected - needs my action", Value = await scope.CountAsync(x => x.Status == ComplianceStatus.Rejected)
             });
 
-        dto.ExpiryByMonth = await ExpiryByMonthAsync(scope, today);
-        dto.Attention = await AttentionAsync(scope, caller, today, isCreator && rights.Entry);
+        dto.ExpiryByMonth = await ExpiryByMonthAsync(rated, today);
+        dto.Attention = await AttentionAsync(rated, caller, today, isCreator && rights.Entry);
         dto.RecentActivity = await RecentActivityAsync(scope, null);
 
         if (!isCreator)
@@ -176,7 +182,7 @@ public sealed class ComplianceInsightsService
                 Stage = s, Count = byStage.Where(b => ComplianceWorkflow.StageOf(b.Status) == s).Sum(b => b.N)
             }).ToList();
             dto.PendingByType = await PendingByTypeAsync(Pending(scope));
-            dto.StateWise = await StateWiseAsync(scope, today);
+            dto.StateWise = await StateWiseAsync(scope, rated, today);
         }
         return dto;
     }
@@ -247,8 +253,10 @@ public sealed class ComplianceInsightsService
     {
         var first = MonthStart(today);
         var end = first.AddMonths(6);
+        var todayStart = today.ToDateTime(TimeOnly.MinValue);
+        // The first bucket starts today, so certificates that expired earlier this month are not counted.
         var dates = await scope.Where(x => x.Status == ComplianceStatus.Approved && x.IsCurrent && x.DateOfExpiry != null
-                                           && x.DateOfExpiry >= first && x.DateOfExpiry < end)
+                                           && x.DateOfExpiry >= todayStart && x.DateOfExpiry < end)
             .Select(x => x.DateOfExpiry!.Value).ToListAsync();
         return Enumerable.Range(0, 6).Select(i =>
         {
@@ -261,14 +269,14 @@ public sealed class ComplianceInsightsService
         }).ToList();
     }
 
-    private async Task<List<CmpStateWiseDto>> StateWiseAsync(IQueryable<ComplianceCertificate> scope, DateOnly today)
+    private async Task<List<CmpStateWiseDto>> StateWiseAsync(IQueryable<ComplianceCertificate> scope, IQueryable<ComplianceCertificate> rated, DateOnly today)
     {
         async Task<Dictionary<int, int>> Group(IQueryable<ComplianceCertificate> q) =>
             (await q.GroupBy(x => x.StateId ?? 0).Select(g => new { g.Key, N = g.Count() }).ToListAsync()).ToDictionary(g => g.Key, g => g.N);
 
-        var valid = await Group(ComplianceCertificateService.FilterValidity(scope, ComplianceValidity.Valid, today));
-        var soon = await Group(ComplianceCertificateService.FilterValidity(scope, ComplianceValidity.ExpiringSoon, today));
-        var expired = await Group(ComplianceCertificateService.FilterValidity(scope, ComplianceValidity.Expired, today));
+        var valid = await Group(ComplianceCertificateService.FilterValidity(rated, ComplianceValidity.Valid, today));
+        var soon = await Group(ComplianceCertificateService.FilterValidity(rated, ComplianceValidity.ExpiringSoon, today));
+        var expired = await Group(ComplianceCertificateService.FilterValidity(rated, ComplianceValidity.Expired, today));
         var pending = await Group(Pending(scope));
         var ids = valid.Keys.Concat(soon.Keys).Concat(expired.Keys).Concat(pending.Keys).Distinct().ToList();
         var names = await StateNamesAsync(ids.Where(i => i > 0));
@@ -445,7 +453,7 @@ public sealed class ComplianceInsightsService
         return new CmpReportDto<CmpReportRowDto> { Rows = rows, Total = rows.Count, Truncated = truncated, Totals = RowTotals(rows) };
     }
 
-    /// <summary>Per completed (Approved) version: days from submission to each stage approval and in total (latest round).</summary>
+    /// <summary>Per completed (Approved) version: days spent at each required stage, and in total from submission (latest round).</summary>
     public async Task<CmpReportDto<CmpTurnaroundRowDto>> TurnaroundAsync(ComplianceCaller caller, CmpRights rights, CmpReportFilter f)
     {
         var today = ComplianceCertificateService.Today();
@@ -454,6 +462,7 @@ public sealed class ComplianceInsightsService
         var n = await _svc.NamesAsync(certs);
 
         static double? Days(DateTime from, DateTime? to) => to is null ? null : Math.Round(Math.Max(0, (to.Value - from).TotalDays), 1);
+        // Days spent at a stage = from the previous required stage's approval (the first one: from submission).
         var rows = certs.Select(c =>
         {
             var sub = c.SubmittedAt!.Value;
@@ -464,7 +473,8 @@ public sealed class ComplianceInsightsService
                 DocumentTypeName = ComplianceCertificateService.NameOf(n.Types, c.DocumentTypeId) ?? string.Empty,
                 StateName = ComplianceCertificateService.NameOf(n.States, c.StateId), EntityName = c.EntityName,
                 SubmittedAt = sub, CompletedAt = last ?? sub,
-                StateDays = Days(sub, c.StateApprovedAt), CentralDays = Days(sub, c.CentralApprovedAt), GovernmentDays = Days(sub, c.GovernmentApprovedAt),
+                StateDays = Days(sub, c.StateApprovedAt), CentralDays = Days(c.StateApprovedAt ?? sub, c.CentralApprovedAt),
+                GovernmentDays = Days(c.CentralApprovedAt ?? c.StateApprovedAt ?? sub, c.GovernmentApprovedAt),
                 TotalDays = Days(sub, last ?? sub) ?? 0
             };
         }).ToList();

@@ -5,6 +5,19 @@ using MimeKit;
 
 namespace SpicAPI.Services.Compliance;
 
+/// <summary>Reads the Compliance safety switches: on only when explicitly "true"; a malformed value is off plus one warning.</summary>
+public static class ComplianceSwitches
+{
+    public static bool IsOn(IConfiguration config, string key, ILogger log)
+    {
+        var raw = config[key];
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        if (bool.TryParse(raw.Trim(), out var on)) return on;
+        log.LogWarning("{Key} has the value \"{Value}\", which is not true or false; treating it as off.", key, raw);
+        return false;
+    }
+}
+
 /// <summary>
 /// Compliance email on the shared "Alerts:Email" SMTP section (host, port, StartTLS, credentials, From), the same
 /// settings ContactUsMailService uses. Unlike that service it never throws: with no host configured it logs
@@ -16,9 +29,12 @@ public sealed class ComplianceMailService
 
     private readonly ContactUsMailOptions _options;
     private readonly ILogger<ComplianceMailService> _log;
+    private readonly IConfiguration _config;
+    private int _warned;
 
-    public ComplianceMailService(IOptions<ContactUsMailOptions> options, ILogger<ComplianceMailService> log)
+    public ComplianceMailService(IOptions<ContactUsMailOptions> options, IConfiguration config, ILogger<ComplianceMailService> log)
     {
+        _config = config;
         _options = options.Value;
         _log = log;
     }
@@ -32,6 +48,17 @@ public sealed class ComplianceMailService
                 .Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim())
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (addresses.Count == 0) return false;
+
+            // Safety switch: mail is off unless Compliance:EmailEnabled is explicitly true.
+            var raw = _config["Compliance:EmailEnabled"];
+            var warnOnce = Interlocked.Exchange(ref _warned, 1) == 0;
+            if (!(bool.TryParse(raw?.Trim(), out var enabled) && enabled))
+            {
+                if (!string.IsNullOrWhiteSpace(raw) && !bool.TryParse(raw.Trim(), out _) && warnOnce)
+                    _log.LogWarning("Compliance:EmailEnabled has the value \"{Value}\", which is not true or false; treating it as off.", raw);
+                _log.LogInformation("Compliance mail skipped (Compliance:EmailEnabled is off) ({Count} recipient(s), subject \"{Subject}\").", addresses.Count, subject);
+                return false;
+            }
 
             if (string.IsNullOrWhiteSpace(_options.Host) || string.IsNullOrWhiteSpace(_options.FromAddress))
             {

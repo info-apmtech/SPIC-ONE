@@ -12,7 +12,8 @@ Users (local spicone_dev only; password defaults to the shared QA one, override 
   qa.mo         no Compliance permission
 The check sets the Compliance settings for the run and restores them afterwards. It removes every row it
 creates (Compliance* tables only, names prefixed "CHK Flow"), its notifications and the uploaded files, so it can be re-run.
-Run the API with Alerts__Email__Host= (empty) so no email is sent; the log then shows "Compliance mail skipped".
+Email stays off unless Compliance__EmailEnabled=true is set on the API, so no mail is sent; the log shows
+"Compliance mail skipped (Compliance:EmailEnabled is off)". Do not turn it on against the real SMTP settings.
 Cleanup talks to the LOCAL database directly (--db), because approved certificates have no delete route.
 """
 import argparse

@@ -472,7 +472,7 @@ public class CmpReportRowDto
     public string? Remarks { get; set; }
 }
 
-/// <summary>Days are counted from SubmittedAt (latest round) to each stage approval; null for a stage not required.</summary>
+/// <summary>Days spent at each stage: from the previous required stage's approval (the first: from SubmittedAt); null for a stage not required. TotalDays runs from SubmittedAt to completion.</summary>
 public class CmpTurnaroundRowDto
 {
     public int Id { get; set; }

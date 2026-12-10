@@ -19,9 +19,11 @@ public sealed class ComplianceNotifier : IComplianceNotifier
     private readonly ComplianceAccess _access;
     private readonly ComplianceMailService _mail;
     private readonly ILogger<ComplianceNotifier> _log;
+    private readonly IServiceScopeFactory _scopes;
 
-    public ComplianceNotifier(AppDbContext db, ComplianceAccess access, ComplianceMailService mail, ILogger<ComplianceNotifier> log)
+    public ComplianceNotifier(AppDbContext db, ComplianceAccess access, ComplianceMailService mail, IServiceScopeFactory scopes, ILogger<ComplianceNotifier> log)
     {
+        _scopes = scopes;
         _db = db;
         _access = access;
         _mail = mail;
@@ -47,11 +49,17 @@ public sealed class ComplianceNotifier : IComplianceNotifier
             ComplianceWorkflow.IndiaToday(DateTime.UtcNow));
 
         var now = DateTime.Now;
-        _db.ComplianceNotifications.AddRange(recipients.Select(userId => new ComplianceNotification
+        // Rows are written through a short-lived context of their own: if the save fails, nothing stays tracked on
+        // the caller's (request or scanner) context, so later saves in that scope are not poisoned.
+        using (var scope = _scopes.CreateScope())
         {
-            TargetUserId = userId, Title = title, Message = message, CertificateId = cert.Id, Type = type, CreatedAt = now
-        }));
-        await _db.SaveChangesAsync();
+            var writer = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            writer.ComplianceNotifications.AddRange(recipients.Select(userId => new ComplianceNotification
+            {
+                TargetUserId = userId, Title = title, Message = message, CertificateId = cert.Id, Type = type, CreatedAt = now
+            }));
+            await writer.SaveChangesAsync();
+        }
 
         try
         {

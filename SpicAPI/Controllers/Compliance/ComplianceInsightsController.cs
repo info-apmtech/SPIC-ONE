@@ -63,7 +63,8 @@ namespace SpicAPI.Controllers.Compliance
         // ---------------------------------------------------------------- dashboard
 
         [HttpGet("dashboard")]
-        public async Task<IActionResult> Dashboard([FromQuery] string? view, [FromQuery] int? stateId, [FromQuery] int? typeId)
+        public async Task<IActionResult> Dashboard([FromQuery] string? view, [FromQuery] int? stateId, [FromQuery] int? typeId,
+            [FromQuery] ComplianceValidity? validity)
         {
             if (!await _access.HasPageAsync(User, PagePermission.ComplianceDashboard, "View")) return Forbid();
             var caller = await _access.CallerAsync(User);
@@ -74,7 +75,7 @@ namespace SpicAPI.Controllers.Compliance
             var chosen = string.IsNullOrWhiteSpace(view) ? available[0] : view.Trim().ToLowerInvariant();
             if (!available.Contains(chosen))
                 return Forbid();
-            return Ok(await _insights.DashboardAsync(chosen, caller, rights, stateId, typeId));
+            return Ok(await _insights.DashboardAsync(chosen, caller, rights, stateId, typeId, validity));
         }
 
         // ---------------------------------------------------------------- reports

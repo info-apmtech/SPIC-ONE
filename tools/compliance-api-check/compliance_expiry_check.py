@@ -1,17 +1,19 @@
 """
 Compliance expiry job check (LOCAL database only). The job is not reachable over HTTP, so this is a three-step
-procedure around an API start (the hosted service runs ~20 seconds after start-up):
+procedure around an API start (the hosted service runs 60 seconds after start-up):
 
     python tools/compliance-api-check/compliance_expiry_check.py seed
-    (start the API locally with Alerts__Email__Host= so no mail is sent; wait ~40 s; stop it)
+    (start the API locally with Compliance__ExpiryJobEnabled=true - the job is OFF by default - and leave
+     Compliance__EmailEnabled unset so email stays off; wait ~90 s (60 s start-up delay); stop it)
     python tools/compliance-api-check/compliance_expiry_check.py verify
-    (start the API again, wait ~40 s, stop it)
+    (start the API again the same way, wait ~90 s, stop it)
     python tools/compliance-api-check/compliance_expiry_check.py verify --again   # nothing new may appear
     python tools/compliance-api-check/compliance_expiry_check.py cleanup
 
 seed    inserts current Approved certificates (type "CHK Exp", created by qa.cmpentry): expired (expiry today-3),
         expiring soon (today+4, reminder 30), valid (today+90) and an expired NON-current one. It also sets the
         State approver / watcher designations and remembers nothing else, so run cleanup afterwards.
+    python tools/compliance-api-check/compliance_expiry_check.py verify --off   # API started WITHOUT the switch: nothing stamped, no rows
 verify  asserts: the expired and expiring certificates are stamped once, the valid and non-current ones are not,
         creator (qa.cmpentry) and watcher (qa.cmpwatch) have exactly one notification each per notice, nobody else has.
 """
@@ -23,6 +25,7 @@ import psycopg2
 
 P = argparse.ArgumentParser()
 P.add_argument("step", choices=["seed", "verify", "cleanup"])
+P.add_argument("--off", action="store_true", help="verify nothing was stamped or notified (job switch absent)")
 P.add_argument("--again", action="store_true", help="verify a second start-up changed nothing")
 P.add_argument("--db", default="host=localhost port=5432 dbname=spicone_dev user=postgres password=1234")
 A = P.parse_args()
@@ -76,6 +79,12 @@ if A.step == "seed":
     print("seeded 4 certificates (expired, soon, valid, old non-current) and the watcher designation")
 elif A.step == "verify":
     c = certs()
+    if A.off:
+        ok(all(v[2] is None and v[3] is None for v in c.values()), "switch absent: no certificate was stamped")
+        cur.execute('SELECT count(*) FROM "ComplianceNotifications" WHERE "CertificateId" = ANY(%s)', ([v[0] for v in c.values()],))
+        ok(cur.fetchone()[0] == 0, "switch absent: no notification rows")
+        con.close()
+        sys.exit(1 if FAILED else 0)
     entry, watch, appr = uid("qa.cmpentry"), uid("qa.cmpwatch"), uid("qa.cmpappr")
     ids = {k: v[0] for k, v in c.items()}
     ok(c["expired"][3] is not None and c["expired"][2] is not None, "expired: ExpiredNotifiedAt stamped (and no late 'expiring soon' notice owed)")
