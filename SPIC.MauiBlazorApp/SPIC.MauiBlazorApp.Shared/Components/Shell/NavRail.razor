@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject NavigationManager Nav
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
+@inject SPIC.MauiBlazorApp.Shared.Services.PlatformService AppPlatform
 
 @*
     Tablet-only (768px .. 1199.98px) left navigation rail: 72px wide, icons + short labels,
@@ -53,7 +54,7 @@
 
     private void Rebuild()
     {
-        _items = SPIC.MauiBlazorApp.Shared.Services.ShellNavigation.GetRailItems(LoginState);
+        _items = SPIC.MauiBlazorApp.Shared.Services.ShellNavigation.GetRailItems(LoginState, AppPlatform.IsIOS);
         _activeKey = SPIC.MauiBlazorApp.Shared.Services.ShellNavigation.ActiveKey(Nav.Uri, Nav.BaseUri);
     }
 

@@ -11,6 +11,7 @@
 @inject SPIC.MauiBlazorApp.Shared.Services.NavHistoryService NavHistory
 @inject SPIC.MauiBlazorApp.Shared.Services.JmdoTrackingClientLoop TrackingLoop
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
+@inject SPIC.MauiBlazorApp.Shared.Services.PlatformService AppPlatform
 @inject IJSRuntime JS
 
 @*
@@ -271,6 +272,12 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (AppPlatform.IsIOS)
+        {
+            Navigation.NavigateTo(LoginState.LandingPage, replace: true);
+            return;
+        }
+
         await LoadTrackingViewAsync();
 
         if (string.Equals(TabQuery, "live", StringComparison.OrdinalIgnoreCase))

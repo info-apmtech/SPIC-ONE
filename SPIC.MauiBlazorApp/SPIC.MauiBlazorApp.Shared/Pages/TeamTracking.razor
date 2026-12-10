@@ -3,6 +3,7 @@
 @inject SPIC.MauiBlazorApp.Shared.Services.JMDOTrackingApi TrackingApi
 @inject SPIC.MauiBlazorApp.Shared.Services.NavHistoryService NavHistory
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
+@inject SPIC.MauiBlazorApp.Shared.Services.PlatformService AppPlatform
 @inject NavigationManager Navigation
 
 <div class="container-fluid py-4 px-0 tt-page">
@@ -89,6 +90,12 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (AppPlatform.IsIOS)
+        {
+            Navigation.NavigateTo(LoginState.LandingPage, replace: true);
+            return;
+        }
+
         await LoadAsync();
     }
 

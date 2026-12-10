@@ -6,6 +6,7 @@
 @inject NavigationManager Navigation
 @inject SPIC.MauiBlazorApp.Shared.Services.ToastService Toast
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
+@inject SPIC.MauiBlazorApp.Shared.Services.PlatformService AppPlatform
 @inject SPIC.MauiBlazorApp.Shared.Services.NavHistoryService NavHistory
 @inject SPIC.MauiBlazorApp.Shared.Services.LookupCacheService LookupCache
 @inject SPIC.MauiBlazorApp.Shared.Services.IFormFactor FormFactor
@@ -1531,7 +1532,7 @@
     {
         get
         {
-            if (!isStarted || isClosed) return null;
+            if (AppPlatform.IsIOS || !isStarted || isClosed) return null;
             if (_taskTrackingSession is null)
             {
                 return TrackingLoop.IsRunning ? "GPS Tracking: Active" : null;
@@ -1553,7 +1554,7 @@
 
     private async Task StartNativeBackgroundTrackingAsync(int sessionId)
     {
-        if (!IsNativeApp) return;
+        if (!IsNativeApp || AppPlatform.IsIOS) return;
         try
         {
             await JS.InvokeAsync<bool>("startBackgroundTracking", sessionId);
@@ -1579,6 +1580,13 @@
 
     private async Task InitTaskTrackingAsync()
     {
+        if (AppPlatform.IsIOS)
+        {
+            TrackingLoop.Stop();
+            await StopNativeBackgroundTrackingAsync();
+            return;
+        }
+
         try
         {
             _taskTrackingSession = await TrackingApi.GetMineActiveAsync();
@@ -1634,7 +1642,7 @@
 
     private async Task RefreshTrackingStatusAsync()
     {
-        if (!isStarted || isClosed) return;
+        if (AppPlatform.IsIOS || !isStarted || isClosed) return;
         try
         {
             var session = await TrackingApi.GetMineActiveAsync();
@@ -1660,6 +1668,13 @@
 
     private async Task SyncTrackingAfterTaskCloseAsync()
     {
+        if (AppPlatform.IsIOS)
+        {
+            TrackingLoop.Stop();
+            await StopNativeBackgroundTrackingAsync();
+            return;
+        }
+
         try
         {
             var active = await TrackingApi.GetMineActiveAsync();

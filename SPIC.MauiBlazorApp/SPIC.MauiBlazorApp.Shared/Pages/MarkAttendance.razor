@@ -7,6 +7,7 @@
 @inject SPIC.MauiBlazorApp.Shared.Services.ToastService Toast
 @inject SPIC.MauiBlazorApp.Shared.Services.FieldAttendanceState AttendanceState
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
+@inject SPIC.MauiBlazorApp.Shared.Services.PlatformService AppPlatform
 @inject SPIC.MauiBlazorApp.Shared.Services.JMDOAttendanceApi Api
 @inject SPIC.MauiBlazorApp.Shared.Services.IFormFactor FormFactor
 @inject SPIC.MauiBlazorApp.Shared.Services.NavHistoryService NavHistory
@@ -67,9 +68,12 @@
                         </div>
                     </div>
 
-                    <button type="button" class="ma-btn-submit" @onclick='() => Navigation.NavigateTo("/TrackPlayback")'>
-                        <i class="bi bi-map"></i> View Tracking Details
-                    </button>
+                    @if (!AppPlatform.IsIOS)
+                    {
+                        <button type="button" class="ma-btn-submit" @onclick='() => Navigation.NavigateTo("/TrackPlayback")'>
+                            <i class="bi bi-map"></i> View Tracking Details
+                        </button>
+                    }
                 }
                 else if (_todayAttendance is not null && !_editingAttendance)
                 {

@@ -28,10 +28,10 @@
   <!-- ===== App Versions ===== -->
   <!-- DEFAULT: Used for macOS/Windows/other platforms -->
   <PropertyGroup>
-    <ApplicationDisplayVersion>1.4.0</ApplicationDisplayVersion>
-    <ApplicationVersion>7</ApplicationVersion>
+    <ApplicationDisplayVersion>1.4.1</ApplicationDisplayVersion>
+    <ApplicationVersion>8</ApplicationVersion>
 
-    <PackageVersion>1.4.0</PackageVersion>
+    <PackageVersion>1.4.1</PackageVersion>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
@@ -43,19 +43,19 @@
     <CodesignEntitlements>Platforms/MacCatalyst/DevFlow.Debug.entitlements.plist</CodesignEntitlements>
   </PropertyGroup>
 
-  <!-- ANDROID: Version 1.4 (Build 6) - Google Play Store -->
+  <!-- ANDROID: Version 1.6.1 (Build 9) - Google Play Store -->
   <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
-    <ApplicationDisplayVersion>1.6</ApplicationDisplayVersion>
-    <ApplicationVersion>8</ApplicationVersion>
+    <ApplicationDisplayVersion>1.6.1</ApplicationDisplayVersion>
+    <ApplicationVersion>9</ApplicationVersion>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
-    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <AndroidPackageFormat Condition="'$(Configuration)' != 'Release'">apk</AndroidPackageFormat>
     <AndroidUseAapt2>true</AndroidUseAapt2>
   </PropertyGroup>
 
-  <!-- iOS: Version 1.4.0 (Build 8) - Apple App Store -->
+  <!-- iOS: Version 1.4.2 (Build 10) - Apple App Store -->
   <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
-    <ApplicationDisplayVersion>1.4.0</ApplicationDisplayVersion>
-    <ApplicationVersion>8</ApplicationVersion>
+    <ApplicationDisplayVersion>1.4.2</ApplicationDisplayVersion>
+    <ApplicationVersion>10</ApplicationVersion>
   </PropertyGroup>
 
   <!-- iOS Release: Ad Hoc Distribution for Device Testing (default) -->
@@ -149,7 +149,7 @@
   </ItemGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release' And $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
-    <AndroidPackageFormats>aab</AndroidPackageFormats>
+    <AndroidPackageFormat>aab</AndroidPackageFormat>
     <AndroidUseAapt2>true</AndroidUseAapt2>
     <AndroidLinkTool>r8</AndroidLinkTool>
     <AndroidEnableProguard>true</AndroidEnableProguard>
@@ -165,11 +165,9 @@
   <!-- iOS: SecureStorage uses the Keychain, which needs the keychain-access-groups entitlement. -->
   <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
     <CodesignEntitlements>Platforms/iOS/Entitlements.plist</CodesignEntitlements>
-    <CodesignKey Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">Apple Development</CodesignKey>
-    <!-- For Release builds, allow automatic provisioning profile selection -->
+    <CodesignKey Condition="'$(RuntimeIdentifier)' == 'ios-arm64' And '$(Configuration)' != 'Release'">Apple Development</CodesignKey>
     <CodesignProvision Condition="'$(RuntimeIdentifier)' == 'ios-arm64' And '$(Configuration)' != 'Release'">SPICONE</CodesignProvision>
     <CodesignRequireProvisioningProfile Condition="'$(RuntimeIdentifier)' == 'ios-arm64' And '$(Configuration)' != 'Release'">true</CodesignRequireProvisioningProfile>
-    <CodesignRequireProvisioningProfile Condition="'$(RuntimeIdentifier)' == 'ios-arm64' And '$(Configuration)' == 'Release'">false</CodesignRequireProvisioningProfile>
     <CodesignRequireProvisioningProfile Condition="'$(RuntimeIdentifier)' != 'ios-arm64' And '$(Configuration)' != 'Release'">false</CodesignRequireProvisioningProfile>
     <_MlaunchWaitForExit Condition="'$(_MlaunchWaitForExit)' == ''">false</_MlaunchWaitForExit>
   </PropertyGroup>

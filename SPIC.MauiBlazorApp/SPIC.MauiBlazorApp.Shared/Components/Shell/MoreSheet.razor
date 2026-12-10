@@ -4,6 +4,7 @@
 @inject IJSRuntime JS
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
 @inject SPIC.MauiBlazorApp.Shared.Services.ShellSession Shell
+@inject SPIC.MauiBlazorApp.Shared.Services.PlatformService AppPlatform
 
 @*
     Full-screen "More" sheet opened from the phone BottomTabBar. Lists every accessible
@@ -113,7 +114,7 @@
     {
         if (Open && !_wasOpen)
         {
-            _groups = SPIC.MauiBlazorApp.Shared.Services.ShellNavigation.MoreItemsGrouped(LoginState);
+            _groups = SPIC.MauiBlazorApp.Shared.Services.ShellNavigation.MoreItemsGrouped(LoginState, AppPlatform.IsIOS);
         }
     }
 
