@@ -85,6 +85,12 @@
         outline-offset: 2px;
     }
 
+/* Keep the action name visible on iPad and phone layouts. The short-label variant
+   can disappear from some narrow Blazor WebView layout calculations. */
+.farmer-login-entry__label-full {
+    display: inline;
+}
+
 /* Only shown below 767.98px (see media query): a shorter label for "Sign in with mobile code" so the
    bar stays one row on phone widths instead of wrapping/stacking (web keeps the full label). */
 .farmer-login-entry__label-short {
@@ -117,11 +123,11 @@
     }
 
     .farmer-login-entry__label-full {
-        display: none;
+        display: inline;
     }
 
     .farmer-login-entry__label-short {
-        display: inline;
+        display: none;
     }
 
     .farmer-login-entry__link {
