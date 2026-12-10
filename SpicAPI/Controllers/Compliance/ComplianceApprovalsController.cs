@@ -101,8 +101,7 @@ namespace SpicAPI.Controllers.Compliance
             if (!caller.Stages.Contains(stage)) return Forbid();
             var cert = await _db.ComplianceCertificates.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
             if (cert is null) return NotFound(NotFoundBody);
-            var canEntry = await _access.HasPageAsync(User, PagePermission.ComplianceCertificates, "Entry");
-            if (!_access.CanSee(caller, cert, canEntry)) return NotFound(NotFoundBody);
+            if (!_access.CanSee(caller, cert, (await _svc.RightsAsync(User)).EditRight)) return NotFound(NotFoundBody);
             if (stage == ComplianceStage.State && !caller.IsAdmin
                 && !ComplianceWorkflow.StateInScope(cert.StateId, caller.StateApproverLimit))
                 return Forbid();
@@ -234,11 +233,11 @@ namespace SpicAPI.Controllers.Compliance
 
         private async Task<IActionResult> DetailAsync(int id, ComplianceCaller caller)
         {
-            var canEntry = await _access.HasPageAsync(User, PagePermission.ComplianceCertificates, "Entry");
+            var rights = await _svc.RightsAsync(User);
             var cert = await _svc.LoadFullAsync(id);
             if (cert is null) return NotFound(NotFoundBody);
             // After acting, an approver still sees it (it passed or was rejected at their stage).
-            return Ok(await _svc.ToDetailAsync(cert, caller, canEntry));
+            return Ok(await _svc.ToDetailAsync(cert, caller, rights));
         }
     }
 }

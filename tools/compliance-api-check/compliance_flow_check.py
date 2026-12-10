@@ -169,6 +169,9 @@ try:
     ok(call(entry, "POST", "certificates", json=dict(body, entityDealerId=309)).status_code == 400 and not any(d["id"] == 309 for d in inactive),
        "terminated dealer as entity -> 400")
     ok(call(entry, "POST", "certificates", json=dict(body, documentTypeId=999999)).status_code == 400, "unknown type -> 400")
+    r = call(entry, "POST", "certificates", json=dict(body, regionId=None, submit=False))
+    ok(r.status_code == 200 and r.json()["headquarterId"] == hq["id"], "HQ checked against the State when Region is empty -> 200")
+    ok(call(entry, "DELETE", f"certificates/{r.json()['id']}").status_code == 200, "that draft deleted")
     r = call(entry, "POST", "certificates", json=body)
     ok(r.status_code == 200, f"create (submit=true, file required) -> {r.status_code}")
     c1 = r.json()
@@ -180,6 +183,7 @@ try:
     ok(c1["reqState"] and c1["reqGovernment"] and not c1["reqCentral"] and [s["stage"] for s in c1["stages"]] == [STATE, GOV],
        "draft shows the type's chain State -> Government")
     ok(c1["canEdit"] and c1["canDelete"] and not c1["canApprove"] and not c1["canRenew"], "creator flags on a draft")
+    ok(c1["canSubmit"] and c1["canUpload"], "creator with Entry: CanSubmit and CanUpload")
     ok(call(entry, "POST", f"certificates/{cid}/submit").status_code == 400, "submit without the required file -> 400")
 
     print("files")
@@ -190,6 +194,27 @@ try:
     r = upload(entry, cid, "licence.pdf", PDF)
     ok(r.status_code == 200 and r.json()[0]["fileName"] == "licence.pdf", "pdf upload -> 200")
     f1 = r.json()[0]["id"]
+    for odd in ("a..b.pdf", "x...y.pdf", "scan 10:30.pdf", "..\\..\\evil.pdf", "../up.pdf"):
+        r = upload(entry, cid, odd, PDF)
+        ok(r.status_code == 200, f"upload '{odd}' -> {r.status_code}")
+        if r.status_code != 200:
+            continue
+        fid = r.json()[0]["id"]
+        g = call(entry, "GET", f"certificates/files/{fid}")
+        ok(g.status_code == 200 and g.content == PDF, f"'{odd}' downloads -> {g.status_code}")
+        ok(g.headers.get("x-content-type-options") == "nosniff" and "attachment" not in g.headers.get("content-disposition", ""),
+           f"'{odd}': nosniff, pdf served inline")
+        ok(call(entry, "DELETE", f"certificates/{cid}/files/{fid}").status_code == 200, f"'{odd}' deletes -> 200")
+        ok(not any(f["id"] == fid for f in detail(entry, cid)["files"]), f"'{odd}' gone after delete")
+    r = upload(entry, cid, "notes.docx", b"PK\x03\x04docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    fid = r.json()[0]["id"]
+    g = call(entry, "GET", f"certificates/files/{fid}")
+    ok(g.status_code == 200 and g.headers.get("x-content-type-options") == "nosniff"
+       and g.headers.get("content-disposition", "").startswith("attachment"), "docx is always served as an attachment, nosniff")
+    ok("attachment" in call(entry, "GET", f"certificates/files/{f1}?download=true").headers.get("content-disposition", ""), "pdf ?download=true -> attachment")
+    call(entry, "DELETE", f"certificates/{cid}/files/{fid}")
+    ok(not [n for n in os.listdir(os.path.join(A.uploads, str(cid))) if ".." in n or ":" in n],
+       "no stored name contains '..' or ':'")
     r = upload(entry, cid, "extra.png", b"\x89PNG\r\n", "image/png")
     f_extra = r.json()[0]["id"]
     ok(call(entry, "DELETE", f"certificates/{cid}/files/{f_extra}").status_code == 200, "draft: creator removes a file -> 200")

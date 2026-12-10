@@ -1,4 +1,6 @@
+using System.Security.Claims;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Spic.Infrastructure.Data;
 using SPIC.Core.Compliance;
@@ -6,6 +8,12 @@ using SPIC.Core.DTOs;
 using SPIC.Core.Entities;
 
 namespace SpicAPI.Services.Compliance;
+
+/// <summary>The caller's rights on the Certificates page. Entry or Update counts as the creation-side (edit) right.</summary>
+public sealed record CmpRights(bool Entry, bool Update)
+{
+    public bool EditRight => Entry || Update;
+}
 
 /// <summary>
 /// Shared certificate loading, validation, mapping, file storage and workflow transitions for the Compliance
@@ -41,13 +49,29 @@ public sealed class ComplianceCertificateService
 
     // ---------------------------------------------------------------- caller rules
 
-    /// <summary>Creator (or Admin) of a Draft / Rejected certificate, holding Entry.</summary>
-    public static bool CanEdit(ComplianceCaller c, ComplianceCertificate cert, bool canEntry) =>
-        canEntry && ComplianceWorkflow.CanEdit(cert.Status) && (c.IsAdmin || cert.CreatedByUserId == c.UserId);
+    /// <summary>The caller's Entry and Update rights on the Certificates page.</summary>
+    public async Task<CmpRights> RightsAsync(ClaimsPrincipal user) => new(
+        await _access.HasPageAsync(user, PagePermission.ComplianceCertificates, "Entry"),
+        await _access.HasPageAsync(user, PagePermission.ComplianceCertificates, "Update"));
+
+    /// <summary>
+    /// May this caller edit this certificate: creator (or Admin/SuperAdmin), status Draft / Rejected, and Entry or
+    /// Update on Certificates. Used by PUT, by submit (with Entry on top) and by the detail's CanEdit flag.
+    /// </summary>
+    public static bool CanEdit(ComplianceCaller c, ComplianceCertificate cert, CmpRights r) =>
+        r.EditRight && ComplianceWorkflow.CanEdit(cert.Status) && (c.IsAdmin || cert.CreatedByUserId == c.UserId);
+
+    /// <summary>CanEdit plus Entry (submitting a certificate is a creation-side action).</summary>
+    public static bool CanSubmit(ComplianceCaller c, ComplianceCertificate cert, CmpRights r) =>
+        r.Entry && CanEdit(c, cert, r);
 
     /// <summary>Only the creator may delete, and only a Draft.</summary>
-    public static bool CanDelete(ComplianceCaller c, ComplianceCertificate cert, bool canEntry) =>
-        canEntry && cert.Status == ComplianceStatus.Draft && cert.CreatedByUserId == c.UserId;
+    public static bool CanDelete(ComplianceCaller c, ComplianceCertificate cert, CmpRights r) =>
+        r.Entry && cert.Status == ComplianceStatus.Draft && cert.CreatedByUserId == c.UserId;
+
+    /// <summary>Creator-side editor while Draft / Rejected, or the approver of the pending stage.</summary>
+    public static bool CanChangeFiles(ComplianceCaller c, ComplianceCertificate cert, CmpRights r) =>
+        CanEdit(c, cert, r) || CanActOnPending(c, cert);
 
     /// <summary>
     /// Holder of the certificate's pending stage (Admin holds all); a State approver only inside the state limit
@@ -150,26 +174,37 @@ public sealed class ComplianceCertificateService
         if (remarks is { Length: > 1000 }) return "Remarks must be 1000 characters or fewer.";
         if (issue is not null && expiry is not null && expiry < issue) return "Date of expiry cannot be before the date of issue.";
 
+        // Every supplied level must exist and be active, and belong to the nearest supplied ancestor.
         if (stateId is not null)
         {
-            if (!await _db.States.AsNoTracking().AnyAsync(s => s.Id == stateId)) return "The selected state does not exist.";
+            if (!await _db.States.AsNoTracking().AnyAsync(s => s.Id == stateId && s.IsActive))
+                return "The selected state does not exist or is inactive.";
             var mine = MyStates(c);
             if (!c.IsAdmin && mine.Count > 0 && !mine.Contains(stateId.Value))
                 return "You can only record certificates for your own state.";
         }
         if (regionId is not null)
         {
-            var regionState = await _db.Regions.AsNoTracking().Where(r => r.Id == regionId)
+            var regionState = await _db.Regions.AsNoTracking().Where(r => r.Id == regionId && r.IsActive)
                 .Select(r => (int?)r.StateId).FirstOrDefaultAsync();
-            if (regionState is null) return "The selected region does not exist.";
+            if (regionState is null) return "The selected region does not exist or is inactive.";
             if (stateId is not null && regionState != stateId) return "The selected region does not belong to the selected state.";
         }
         if (hqId is not null)
         {
-            var hqRegion = await _db.Headquarters.AsNoTracking().Where(h => h.Id == hqId)
-                .Select(h => (int?)h.RegionId).FirstOrDefaultAsync();
-            if (hqRegion is null) return "The selected HQ does not exist.";
-            if (regionId is not null && hqRegion != regionId) return "The selected HQ does not belong to the selected region.";
+            var hq = await _db.Headquarters.AsNoTracking().Where(h => h.Id == hqId && h.IsActive)
+                .Select(h => new { h.RegionId }).FirstOrDefaultAsync();
+            if (hq is null) return "The selected HQ does not exist or is inactive.";
+            if (regionId is not null)
+            {
+                if (hq.RegionId != regionId) return "The selected HQ does not belong to the selected region.";
+            }
+            else if (stateId is not null)
+            {
+                var hqState = await _db.Regions.AsNoTracking().Where(r => r.Id == hq.RegionId)
+                    .Select(r => (int?)r.StateId).FirstOrDefaultAsync();
+                if (hqState != stateId) return "The selected HQ does not belong to the selected state.";
+            }
         }
         if (specialtyId is not null && specialtyId != cert.SpecialtyId
             && !await _db.ComplianceSpecialties.AsNoTracking().AnyAsync(s => s.Id == specialtyId && s.IsActive))
@@ -296,13 +331,27 @@ public sealed class ComplianceCertificateService
 
     public string UploadsRoot() => Path.GetFullPath(Path.Combine(_env.ContentRootPath, "Uploads"));
 
+    /// <summary>
+    /// Disk-safe file name: never contains "..", ":", "\\" or "/" (on any OS), keeps the real (lower-case)
+    /// extension, and is at most 80 characters.
+    /// </summary>
     public static string SafeName(string fileName)
     {
+        var name = (fileName ?? string.Empty).Replace('\\', '/');
+        name = name[(name.LastIndexOf('/') + 1)..];
+        var ext = Path.GetExtension(name).ToLowerInvariant();
+        if (!AllowedExt.Contains(ext)) ext = string.Empty;
+        var stem = ext.Length > 0 ? name[..^ext.Length] : name;
+
         var invalid = Path.GetInvalidFileNameChars();
         var sb = new StringBuilder();
-        foreach (var ch in Path.GetFileName(fileName)) sb.Append(invalid.Contains(ch) || ch == ' ' ? '_' : ch);
-        var safe = sb.ToString();
-        return safe.Length > 80 ? safe[^80..] : safe;
+        foreach (var ch in stem)
+            sb.Append(invalid.Contains(ch) || ch is ' ' or ':' or '/' or '\\' || char.IsControl(ch) ? '_' : ch);
+        stem = Regex.Replace(sb.ToString(), @"\.{2,}", ".").Trim('.');
+        if (stem.Length == 0) stem = "file";
+        var max = 80 - ext.Length;
+        if (stem.Length > max) stem = stem[^max..].TrimStart('.');
+        return (stem.Length == 0 ? "file" : stem) + ext;
     }
 
     public static string ContentTypeFor(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
@@ -326,15 +375,23 @@ public sealed class ComplianceCertificateService
         return null;
     }
 
-    /// <summary>Full disk path of a stored file, or null when it escapes Uploads/Compliance or does not exist.</summary>
+    /// <summary>
+    /// Full disk path of a stored file, or null when it is not "Compliance/{id}/{name}" inside Uploads/Compliance
+    /// (checked on the path segments and on the resolved path) or does not exist.
+    /// </summary>
     public string? ResolveStoredPath(string storedPath)
     {
-        if (string.IsNullOrWhiteSpace(storedPath) || storedPath.Contains("..") || storedPath.Contains(':')
-            || !storedPath.StartsWith("Compliance/", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(storedPath)) return null;
+        var segments = storedPath.Split('/');
+        if (segments.Length != 3 || segments[0] != "Compliance" || !int.TryParse(segments[1], out _)
+            || segments.Any(x => x.Length == 0 || x == "." || x == ".." || x.Contains('\\') || x.Contains(':')))
             return null;
-        var root = Path.Combine(UploadsRoot(), "Compliance") + Path.DirectorySeparatorChar;
-        var full = Path.GetFullPath(Path.Combine(UploadsRoot(), storedPath.Replace('/', Path.DirectorySeparatorChar)));
-        return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.Exists(full) ? full : null;
+        var root = Path.GetFullPath(Path.Combine(UploadsRoot(), "Compliance")) + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(Path.Combine(root, segments[1], segments[2]));
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+            || Path.GetDirectoryName(full) != Path.GetFullPath(Path.Combine(root, segments[1])))
+            return null;
+        return File.Exists(full) ? full : null;
     }
 
     public void DeleteFromDisk(string storedPath)
@@ -481,7 +538,7 @@ public sealed class ComplianceCertificateService
     }
 
     /// <summary>Full details plus what the caller may do. <paramref name="cert"/> must have Files and History loaded.</summary>
-    public async Task<CmpCertificateDetailDto> ToDetailAsync(ComplianceCertificate cert, ComplianceCaller c, bool canEntry)
+    public async Task<CmpCertificateDetailDto> ToDetailAsync(ComplianceCertificate cert, ComplianceCaller c, CmpRights r)
     {
         var n = await NamesAsync(new[] { cert });
         var d = new CmpCertificateDetailDto();
@@ -549,7 +606,7 @@ public sealed class ComplianceCertificateService
             Id = h.Id, Action = h.Action, Stage = h.Stage, Comments = h.Comments, ByName = h.ByName, At = h.At
         }).ToList();
 
-        d.Versions = await _access.VisibleCertificates(c, canEntry).AsNoTracking()
+        d.Versions = await _access.VisibleCertificates(c, r.EditRight).AsNoTracking()
             .Where(x => x.CertificateGroupId == cert.CertificateGroupId)
             .OrderByDescending(x => x.VersionNo)
             .Select(x => new CmpVersionDto
@@ -558,10 +615,10 @@ public sealed class ComplianceCertificateService
                 DateOfIssue = x.DateOfIssue, DateOfExpiry = x.DateOfExpiry, CreatedAt = x.CreatedAt
             }).ToListAsync();
 
-        d.CanEdit = CanEdit(c, cert, canEntry);
-        d.CanSubmit = d.CanEdit;
-        d.CanDelete = CanDelete(c, cert, canEntry);
-        d.CanRenew = canEntry && ComplianceWorkflow.CanRenew(cert.Status, cert.IsCurrent, await HasOpenRenewalAsync(cert));
+        d.CanEdit = CanEdit(c, cert, r);
+        d.CanSubmit = CanSubmit(c, cert, r);
+        d.CanDelete = CanDelete(c, cert, r);
+        d.CanRenew = r.Entry && ComplianceWorkflow.CanRenew(cert.Status, cert.IsCurrent, await HasOpenRenewalAsync(cert));
         d.CanApprove = CanActOnPending(c, cert);
         d.CanUpload = d.CanEdit || d.CanApprove;
         d.ApproveLabel = d.CanApprove && pending is not null

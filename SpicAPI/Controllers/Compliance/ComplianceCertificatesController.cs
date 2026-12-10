@@ -31,19 +31,22 @@ namespace SpicAPI.Controllers.Compliance
 
         private static readonly object NotFoundBody = new { message = "Certificate not found." };
 
-        private Task<bool> CanEntryAsync() => _access.HasPageAsync(User, PagePermission.ComplianceCertificates, "Entry");
+        private Task<CmpRights> RightsAsync() => _svc.RightsAsync(User);
 
-        /// <summary>The certificate if it exists and the caller may see it (no tracking, files + history loaded).</summary>
-        private async Task<ComplianceCertificate?> VisibleAsync(int id, ComplianceCaller caller, bool canEntry)
+        /// <summary>
+        /// The certificate if it exists and the caller may see it (no tracking, files + history loaded). Entry or
+        /// Update counts as the creation-side right for visibility, the same as for editing.
+        /// </summary>
+        private async Task<ComplianceCertificate?> VisibleAsync(int id, ComplianceCaller caller, CmpRights rights)
         {
             var cert = await _svc.LoadFullAsync(id);
-            return cert is not null && _access.CanSee(caller, cert, canEntry) ? cert : null;
+            return cert is not null && _access.CanSee(caller, cert, rights.EditRight) ? cert : null;
         }
 
-        private async Task<IActionResult> DetailAsync(int id, ComplianceCaller caller, bool canEntry)
+        private async Task<IActionResult> DetailAsync(int id, ComplianceCaller caller, CmpRights rights)
         {
             var cert = await _svc.LoadFullAsync(id);
-            return cert is null ? NotFound(NotFoundBody) : Ok(await _svc.ToDetailAsync(cert, caller, canEntry));
+            return cert is null ? NotFound(NotFoundBody) : Ok(await _svc.ToDetailAsync(cert, caller, rights));
         }
 
         // ---------------------------------------------------------------- list + details
@@ -55,7 +58,7 @@ namespace SpicAPI.Controllers.Compliance
         {
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var caller = await _access.CallerAsync(User);
-            var q = _access.VisibleCertificates(caller, await CanEntryAsync());
+            var q = _access.VisibleCertificates(caller, (await RightsAsync()).EditRight);
 
             if (typeId is > 0) q = q.Where(c => c.DocumentTypeId == typeId);
             if (stateId is > 0) q = q.Where(c => c.StateId == stateId);
@@ -88,10 +91,10 @@ namespace SpicAPI.Controllers.Compliance
         {
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var caller = await _access.CallerAsync(User);
-            var canEntry = await CanEntryAsync();
-            var cert = await VisibleAsync(id, caller, canEntry);
+            var rights = await RightsAsync();
+            var cert = await VisibleAsync(id, caller, rights);
             if (cert is null) return NotFound(NotFoundBody);
-            return Ok(await _svc.ToDetailAsync(cert, caller, canEntry));
+            return Ok(await _svc.ToDetailAsync(cert, caller, rights));
         }
 
         // ---------------------------------------------------------------- create / edit / submit / delete
@@ -99,7 +102,9 @@ namespace SpicAPI.Controllers.Compliance
         [HttpPost]
         public async Task<IActionResult> Create([FromBody] CmpCertificateSaveDto dto)
         {
-            if (!await _access.HasAnyComplianceAccessAsync(User) || !await CanEntryAsync()) return Forbid();
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
+            var rights = await RightsAsync();
+            if (!rights.Entry) return Forbid();
             if (dto is null) return BadRequest(new { message = "Request body is required." });
 
             var type = await _svc.LoadTypeAsync(dto.DocumentTypeId);
@@ -142,23 +147,22 @@ namespace SpicAPI.Controllers.Compliance
             }
             if (submit) await _svc.NotifySubmittedAsync(cert, first, caller.Name);
 
-            return await DetailAsync(cert.Id, caller, true);
+            return await DetailAsync(cert.Id, caller, rights);
         }
 
         [HttpPut("{id:int}")]
         public async Task<IActionResult> Update(int id, [FromBody] CmpCertificateSaveDto dto)
         {
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
-            // Entry or Update on Certificates; either one then counts as the creation-side right below.
-            var canEntry = await CanEntryAsync()
-                           || await _access.HasPageAsync(User, PagePermission.ComplianceCertificates, "Update");
-            if (!canEntry) return Forbid();
+            var rights = await RightsAsync();
+            if (!rights.EditRight) return Forbid();
             if (dto is null) return BadRequest(new { message = "Request body is required." });
+            if (dto.Submit && !rights.Entry) return Forbid(); // submitting needs Entry on top of the edit right
 
             var caller = await _access.CallerAsync(User);
-            var current = await VisibleAsync(id, caller, canEntry);
+            var current = await VisibleAsync(id, caller, rights);
             if (current is null) return NotFound(NotFoundBody);
-            if (!ComplianceCertificateService.CanEdit(caller, current, canEntry))
+            if (!ComplianceCertificateService.CanEdit(caller, current, rights))
                 return ComplianceWorkflow.CanEdit(current.Status)
                     ? Forbid()
                     : BadRequest(new { message = "Only a Draft or Rejected certificate can be edited." });
@@ -177,7 +181,7 @@ namespace SpicAPI.Controllers.Compliance
                 var locked = await _svc.LockAsync(id);
                 if (locked is null) return NotFound(NotFoundBody);
                 cert = locked;
-                if (!ComplianceCertificateService.CanEdit(caller, cert, canEntry))
+                if (!ComplianceCertificateService.CanEdit(caller, cert, rights))
                     return BadRequest(new { message = "This certificate changed and can no longer be edited." });
 
                 cert.DocumentTypeId = type.Id;
@@ -200,17 +204,19 @@ namespace SpicAPI.Controllers.Compliance
             }
             if (dto.Submit) await _svc.NotifySubmittedAsync(cert, first, caller.Name);
 
-            return await DetailAsync(id, caller, canEntry);
+            return await DetailAsync(id, caller, rights);
         }
 
         [HttpPost("{id:int}/submit")]
         public async Task<IActionResult> Submit(int id)
         {
-            if (!await _access.HasAnyComplianceAccessAsync(User) || !await CanEntryAsync()) return Forbid();
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
+            var rights = await RightsAsync();
+            if (!rights.Entry) return Forbid();
             var caller = await _access.CallerAsync(User);
-            var current = await VisibleAsync(id, caller, true);
+            var current = await VisibleAsync(id, caller, rights);
             if (current is null) return NotFound(NotFoundBody);
-            if (!ComplianceCertificateService.CanEdit(caller, current, true))
+            if (!ComplianceCertificateService.CanSubmit(caller, current, rights))
                 return ComplianceWorkflow.CanEdit(current.Status)
                     ? Forbid()
                     : BadRequest(new { message = "Only a Draft or Rejected certificate can be submitted." });
@@ -226,7 +232,7 @@ namespace SpicAPI.Controllers.Compliance
                 var locked = await _svc.LockAsync(id);
                 if (locked is null) return NotFound(NotFoundBody);
                 cert = locked;
-                if (!ComplianceCertificateService.CanEdit(caller, cert, true))
+                if (!ComplianceCertificateService.CanSubmit(caller, cert, rights))
                     return BadRequest(new { message = "This certificate has already been submitted." });
 
                 var liveFiles = await _db.ComplianceCertificateFiles.CountAsync(f => f.CertificateId == id && !f.IsDeleted);
@@ -239,26 +245,28 @@ namespace SpicAPI.Controllers.Compliance
             }
             await _svc.NotifySubmittedAsync(cert, first, caller.Name);
 
-            return await DetailAsync(id, caller, true);
+            return await DetailAsync(id, caller, rights);
         }
 
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> Delete(int id)
         {
-            if (!await _access.HasAnyComplianceAccessAsync(User) || !await CanEntryAsync()) return Forbid();
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
+            var rights = await RightsAsync();
+            if (!rights.Entry) return Forbid();
             var caller = await _access.CallerAsync(User);
-            var current = await VisibleAsync(id, caller, true);
+            var current = await VisibleAsync(id, caller, rights);
             if (current is null) return NotFound(NotFoundBody);
             if (current.Status != ComplianceStatus.Draft)
                 return BadRequest(new { message = "Only a Draft can be deleted." });
-            if (!ComplianceCertificateService.CanDelete(caller, current, true)) return Forbid();
+            if (!ComplianceCertificateService.CanDelete(caller, current, rights)) return Forbid();
 
             List<string> paths;
             await using (var tx = await _db.Database.BeginTransactionAsync())
             {
                 var cert = await _svc.LockAsync(id);
                 if (cert is null) return NotFound(NotFoundBody);
-                if (!ComplianceCertificateService.CanDelete(caller, cert, true))
+                if (!ComplianceCertificateService.CanDelete(caller, cert, rights))
                     return BadRequest(new { message = "Only a Draft can be deleted." });
                 var files = await _db.ComplianceCertificateFiles.Where(f => f.CertificateId == id).ToListAsync();
                 paths = files.Select(f => f.StoredPath).ToList();
@@ -276,9 +284,11 @@ namespace SpicAPI.Controllers.Compliance
         [HttpPost("{id:int}/renew")]
         public async Task<IActionResult> Renew(int id)
         {
-            if (!await _access.HasAnyComplianceAccessAsync(User) || !await CanEntryAsync()) return Forbid();
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
+            var rights = await RightsAsync();
+            if (!rights.Entry) return Forbid();
             var caller = await _access.CallerAsync(User);
-            var current = await VisibleAsync(id, caller, true);
+            var current = await VisibleAsync(id, caller, rights);
             if (current is null) return NotFound(NotFoundBody);
             var type = await _svc.LoadTypeAsync(current.DocumentTypeId);
             if (type is null || !type.IsActive)
@@ -334,9 +344,8 @@ namespace SpicAPI.Controllers.Compliance
 
         // ---------------------------------------------------------------- files
 
-        /// <summary>Creator (or Admin) while Draft / Rejected, or the approver of the pending stage.</summary>
-        private static bool CanChangeFiles(ComplianceCaller caller, ComplianceCertificate cert, bool canEntry) =>
-            ComplianceCertificateService.CanEdit(caller, cert, canEntry) || ComplianceCertificateService.CanActOnPending(caller, cert);
+        private static readonly object FileNotFoundBody = new { message = "File not found." };
+        private static readonly object FilesChangedBody = new { message = "This certificate changed; you can no longer change its files." };
 
         [HttpPost("{id:int}/files")]
         [RequestSizeLimit(60L * 1024 * 1024)]
@@ -345,10 +354,10 @@ namespace SpicAPI.Controllers.Compliance
         {
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var caller = await _access.CallerAsync(User);
-            var canEntry = await CanEntryAsync();
-            var cert = await VisibleAsync(id, caller, canEntry);
-            if (cert is null) return NotFound(NotFoundBody);
-            if (!CanChangeFiles(caller, cert, canEntry)) return Forbid();
+            var rights = await RightsAsync();
+            var snapshot = await VisibleAsync(id, caller, rights);
+            if (snapshot is null) return NotFound(NotFoundBody);
+            if (!ComplianceCertificateService.CanChangeFiles(caller, snapshot, rights)) return Forbid();
 
             if (files is null || files.Count == 0) return BadRequest(new { message = "No file uploaded." });
             foreach (var f in files)
@@ -357,42 +366,58 @@ namespace SpicAPI.Controllers.Compliance
                 if (error is not null) return BadRequest(new { message = error });
             }
 
-            var stage = ComplianceWorkflow.StageOf(cert.Status);
-            var folder = Path.Combine(_svc.UploadsRoot(), "Compliance", id.ToString());
-            Directory.CreateDirectory(folder);
             var rows = new List<ComplianceCertificateFile>();
-            try
+            await using (var tx = await _db.Database.BeginTransactionAsync())
             {
-                foreach (var f in files)
+                // Re-check under the row lock, so a racing submit / approve cannot let a stale file change through.
+                var cert = await _svc.LockAsync(id);
+                if (cert is null) return NotFound(NotFoundBody);
+                if (!ComplianceCertificateService.CanChangeFiles(caller, cert, rights)) return BadRequest(FilesChangedBody);
+
+                var stage = ComplianceWorkflow.StageOf(cert.Status);
+                var folder = Path.Combine(_svc.UploadsRoot(), "Compliance", id.ToString());
+                Directory.CreateDirectory(folder);
+                try
                 {
-                    var safe = $"{DateTime.UtcNow:yyyyMMddHHmmssfff}_{Guid.NewGuid():N}"[..26] + "_" + ComplianceCertificateService.SafeName(f.FileName);
-                    await using (var stream = System.IO.File.Create(Path.Combine(folder, safe)))
-                        await f.CopyToAsync(stream);
-                    var name = Path.GetFileName(f.FileName);
-                    var row = new ComplianceCertificateFile
+                    foreach (var f in files)
                     {
-                        CertificateId = id,
-                        FileName = name.Length > 260 ? name[^260..] : name,
-                        StoredPath = $"Compliance/{id}/{safe}",
-                        ContentType = ComplianceCertificateService.ContentTypeFor(f.FileName),
-                        SizeBytes = f.Length,
-                        UploadedByUserId = caller.UserId,
-                        UploadedAt = DateTime.Now
-                    };
-                    rows.Add(row);
-                    _db.ComplianceCertificateFiles.Add(row);
-                    _svc.AddHistory(cert, caller, ComplianceHistoryAction.FileAdded, stage, row.FileName);
+                        var safe = $"{DateTime.UtcNow:yyyyMMddHHmmssfff}_{Guid.NewGuid():N}"[..26] + "_" + ComplianceCertificateService.SafeName(f.FileName);
+                        var row = new ComplianceCertificateFile
+                        {
+                            CertificateId = id,
+                            FileName = DisplayName(f.FileName),
+                            StoredPath = $"Compliance/{id}/{safe}",
+                            ContentType = ComplianceCertificateService.ContentTypeFor(safe),
+                            SizeBytes = f.Length,
+                            UploadedByUserId = caller.UserId,
+                            UploadedAt = DateTime.Now
+                        };
+                        rows.Add(row);
+                        await using (var stream = System.IO.File.Create(Path.Combine(folder, safe)))
+                            await f.CopyToAsync(stream);
+                        _db.ComplianceCertificateFiles.Add(row);
+                        _svc.AddHistory(cert, caller, ComplianceHistoryAction.FileAdded, stage, row.FileName);
+                    }
+                    await _db.SaveChangesAsync();
+                    await tx.CommitAsync();
                 }
-                await _db.SaveChangesAsync();
-            }
-            catch
-            {
-                foreach (var r in rows) _svc.DeleteFromDisk(r.StoredPath);
-                throw;
+                catch
+                {
+                    foreach (var r in rows) _svc.DeleteFromDisk(r.StoredPath);
+                    throw;
+                }
             }
 
             var full = await _svc.LoadFullAsync(id);
             return Ok((await _svc.ToRowsAsync(new[] { full! }))[0].Files.Where(f => rows.Any(r => r.Id == f.Id)).ToList());
+        }
+
+        /// <summary>The original name for display (any folder part removed, at most 260 characters).</summary>
+        private static string DisplayName(string fileName)
+        {
+            var name = (fileName ?? string.Empty).Replace('\\', '/');
+            name = name[(name.LastIndexOf('/') + 1)..];
+            return name.Length > 260 ? name[^260..] : name;
         }
 
         [HttpDelete("{id:int}/files/{fileId:int}")]
@@ -400,49 +425,65 @@ namespace SpicAPI.Controllers.Compliance
         {
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var caller = await _access.CallerAsync(User);
-            var canEntry = await CanEntryAsync();
-            var cert = await VisibleAsync(id, caller, canEntry);
-            if (cert is null) return NotFound(NotFoundBody);
-            var file = await _db.ComplianceCertificateFiles.FirstOrDefaultAsync(f => f.Id == fileId && f.CertificateId == id);
-            if (file is null || file.IsDeleted) return NotFound(new { message = "File not found." });
-            if (!CanChangeFiles(caller, cert, canEntry)) return Forbid();
+            var rights = await RightsAsync();
+            var snapshot = await VisibleAsync(id, caller, rights);
+            if (snapshot is null) return NotFound(NotFoundBody);
+            if (!snapshot.Files.Any(f => f.Id == fileId && !f.IsDeleted)) return NotFound(FileNotFoundBody);
+            if (!ComplianceCertificateService.CanChangeFiles(caller, snapshot, rights)) return Forbid();
 
-            var stage = ComplianceWorkflow.StageOf(cert.Status);
-            if (cert.Status == ComplianceStatus.Draft)
+            string? hardDeletedPath = null;
+            await using (var tx = await _db.Database.BeginTransactionAsync())
             {
-                // Never submitted: nothing to audit, so the file goes for good.
-                _db.ComplianceCertificateFiles.Remove(file);
-                _svc.AddHistory(cert, caller, ComplianceHistoryAction.FileRemoved, null, file.FileName);
+                var cert = await _svc.LockAsync(id);
+                if (cert is null) return NotFound(NotFoundBody);
+                if (!ComplianceCertificateService.CanChangeFiles(caller, cert, rights)) return BadRequest(FilesChangedBody);
+                var file = await _db.ComplianceCertificateFiles.FirstOrDefaultAsync(f => f.Id == fileId && f.CertificateId == id);
+                if (file is null || file.IsDeleted) return NotFound(FileNotFoundBody);
+
+                if (cert.Status == ComplianceStatus.Draft)
+                {
+                    // Never submitted: nothing to audit, so the file goes for good.
+                    _db.ComplianceCertificateFiles.Remove(file);
+                    _svc.AddHistory(cert, caller, ComplianceHistoryAction.FileRemoved, null, file.FileName);
+                    hardDeletedPath = file.StoredPath;
+                }
+                else
+                {
+                    file.IsDeleted = true;
+                    file.DeletedBy = caller.UserId;
+                    file.DeletedAt = DateTime.Now;
+                    _svc.AddHistory(cert, caller, ComplianceHistoryAction.FileRemoved, ComplianceWorkflow.StageOf(cert.Status), file.FileName);
+                }
                 await _db.SaveChangesAsync();
-                _svc.DeleteFromDisk(file.StoredPath);
+                await tx.CommitAsync();
             }
-            else
-            {
-                file.IsDeleted = true;
-                file.DeletedBy = caller.UserId;
-                file.DeletedAt = DateTime.Now;
-                _svc.AddHistory(cert, caller, ComplianceHistoryAction.FileRemoved, stage, file.FileName);
-                await _db.SaveChangesAsync();
-            }
+            if (hardDeletedPath is not null) _svc.DeleteFromDisk(hardDeletedPath);
             return Ok(new { message = "File removed." });
         }
 
-        /// <summary>Streams a file (also a removed one, which stays in the trail) when its certificate is visible.</summary>
+        private static readonly string[] InlineExt = { ".pdf", ".jpg", ".jpeg", ".png", ".webp" };
+
+        /// <summary>
+        /// Streams a file (also a removed one, which stays in the trail) when its certificate is visible. PDFs and
+        /// images may open inline; anything else is always an attachment. Never content-sniffed.
+        /// </summary>
         [HttpGet("files/{fileId:int}")]
         public async Task<IActionResult> DownloadFile(int fileId, [FromQuery] bool download = false)
         {
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var file = await _db.ComplianceCertificateFiles.AsNoTracking().FirstOrDefaultAsync(f => f.Id == fileId);
-            if (file is null) return NotFound(new { message = "File not found." });
+            if (file is null) return NotFound(FileNotFoundBody);
             var caller = await _access.CallerAsync(User);
             var cert = await _db.ComplianceCertificates.AsNoTracking().FirstOrDefaultAsync(c => c.Id == file.CertificateId);
-            if (cert is null || !_access.CanSee(caller, cert, await CanEntryAsync())) return NotFound(new { message = "File not found." });
+            if (cert is null || !_access.CanSee(caller, cert, (await RightsAsync()).EditRight)) return NotFound(FileNotFoundBody);
 
             var full = _svc.ResolveStoredPath(file.StoredPath);
             if (full is null || !file.StoredPath.StartsWith($"Compliance/{cert.Id}/", StringComparison.Ordinal))
-                return NotFound(new { message = "File not found." });
+                return NotFound(FileNotFoundBody);
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
             var type = ComplianceCertificateService.ContentTypeFor(full);
-            return download ? PhysicalFile(full, type, file.FileName) : PhysicalFile(full, type);
+            var inline = InlineExt.Contains(Path.GetExtension(full).ToLowerInvariant());
+            return download || !inline ? PhysicalFile(full, type, file.FileName) : PhysicalFile(full, type);
         }
     }
 }
