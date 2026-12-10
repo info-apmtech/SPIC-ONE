@@ -474,7 +474,7 @@
         _types = null;
         var result = await Api.GetDocumentTypesAsync(_cts.Token);
         if (_cts.IsCancellationRequested) return;
-        if (result is null) _typesError = "Please check your connection and try again.";
+        if (result is null) _typesError = Api.LastError ?? ComplianceApi.ConnectionText;
         else _types = result;
         StateHasChanged();
     }
@@ -485,7 +485,7 @@
         _specialties = null;
         var result = await Api.GetSpecialtiesAsync(_cts.Token);
         if (_cts.IsCancellationRequested) return;
-        if (result is null) _specialtiesError = "Please check your connection and try again.";
+        if (result is null) _specialtiesError = Api.LastError ?? ComplianceApi.ConnectionText;
         else _specialties = result;
         StateHasChanged();
     }

@@ -374,6 +374,9 @@ namespace SpicAPI.Controllers.Compliance
             entity.RequiresCentralApproval = dto.RequiresCentral;
             entity.RequiresGovernmentApproval = dto.RequiresGovernment;
             entity.DefaultReminderDays = dto.ReminderDays;
+            // The Configuration page's active switch saves here (Configuration Update), so a full row is sent:
+            // the flags, the days and IsActive. Document Types keeps its own PATCH document-types/{id}/status.
+            entity.IsActive = dto.IsActive;
             entity.UpdatedBy = ComplianceAccess.UserIdOf(User);
             entity.UpdatedAt = DateTime.Now;
             await _db.SaveChangesAsync();

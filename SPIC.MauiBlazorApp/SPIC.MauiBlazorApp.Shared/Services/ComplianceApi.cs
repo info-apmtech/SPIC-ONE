@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Components.Forms;
 using SPIC.Core.DTOs;
 using SPIC.Core.Entities;
@@ -30,6 +33,74 @@ public sealed class ComplianceApi : ApiClientBase, IDisposable
     private void OnLoginChanged() => _me = null;
 
     public void Dispose() => Login.OnChange -= OnLoginChanged;
+
+    // ---- load errors (fix round 1) ----
+
+    public const string ForbiddenText = "You do not have permission to do this.";
+    public const string ConnectionText = "Please check your connection and try again.";
+
+    /// <summary>
+    /// Why the most recent failed load (any Get* method here) returned null: the server's message when it sent
+    /// one, <see cref="ForbiddenText"/> for a 403, <see cref="ConnectionText"/> only when the server could not
+    /// be reached. Set on failure only, so a page reads it right after its own call came back null.
+    /// </summary>
+    public string? LastError { get; private set; }
+
+    /// <summary>
+    /// Hides ApiClientBase.GetAsync for every Get* method in this class: same contract (one toast, null on
+    /// failure), plus <see cref="LastError"/>. ApiClientBase itself is shared and stays unchanged.
+    /// </summary>
+    private new async Task<T?> GetAsync<T>(string relative, string what, CancellationToken ct = default) where T : class
+    {
+        try
+        {
+            var response = await Http.GetAsync(Url(relative), ct);
+            if (response.IsSuccessStatusCode)
+                return await response.Content.ReadFromJsonAsync<T>(Json, ct);
+
+            // AuthHttpMessageHandler turns refused / dropped connections into a synthetic 503 whose body is the raw
+            // exception text: treat every 503 as "could not reach the server".
+            if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+            {
+                LastError = ConnectionText;
+                Toast.Error($"We could not load {what}. {ConnectionText}");
+                return null;
+            }
+            var message = await ReadServerMessageAsync(response);
+            LastError = !string.IsNullOrWhiteSpace(message) ? message : response.StatusCode switch
+            {
+                HttpStatusCode.Forbidden => ForbiddenText,
+                HttpStatusCode.Unauthorized => "Your session has expired. Please sign in again.",
+                HttpStatusCode.NotFound => "That record is no longer available.",
+                _ => $"We could not load {what}. Please try again."
+            };
+            Toast.Error(LastError);
+            return null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
+        catch (Exception)
+        {
+            LastError = ConnectionText;
+            Toast.Error($"We could not load {what}. {ConnectionText}");
+            return null;
+        }
+    }
+
+    private static async Task<string?> ReadServerMessageAsync(HttpResponseMessage response)
+    {
+        try
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            if (string.IsNullOrWhiteSpace(body) || !body.TrimStart().StartsWith("{")) return null;
+            using var document = JsonDocument.Parse(body);
+            foreach (var name in new[] { "message", "Message", "detail" })
+                if (document.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String &&
+                    value.GetString() is { Length: > 0 } text)
+                    return text;
+        }
+        catch (Exception) { }
+        return null;
+    }
 
     // ---- page permissions (mirror of the server's page checks; Admin / SuperAdmin pass inside Can) ----
 

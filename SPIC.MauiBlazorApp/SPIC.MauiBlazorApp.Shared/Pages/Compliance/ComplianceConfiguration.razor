@@ -13,7 +13,8 @@
     Below: one row per document type - which approvals it needs and its default reminder days. A row is
     read-only until its edit icon is clicked; the switch changes the type's active status at once.
     Rights: ComplianceConfiguration Update (settings, grid rows); the active switch is the document type's
-    status route, so it needs ComplianceDocumentTypes Update. The API enforces the same.
+    switch saves through PUT configuration/{id} with IsActive (fix round 1), so it needs the same
+    ComplianceConfiguration Update. The API enforces the same.
 *@
 
 <div class="cmp-page">
@@ -296,8 +297,8 @@
 
 @code {
     private bool CanUpdate => Api.CanUpdate(PagePermission.ComplianceConfiguration);
-    /// <summary>The active switch uses the document type status route (ComplianceDocumentTypes Update).</summary>
-    private bool CanToggle => Api.CanUpdate(PagePermission.ComplianceDocumentTypes);
+    /// <summary>The active switch saves through PUT configuration/{id} (ComplianceConfiguration Update).</summary>
+    private bool CanToggle => CanUpdate;
 
     private readonly CancellationTokenSource _cts = new();
 
@@ -357,7 +358,7 @@
 
         if (settings.Result is null || designations.Result is null || states.Result is null)
         {
-            _settingsError = "Please check your connection and try again.";
+            _settingsError = Api.LastError ?? ComplianceApi.ConnectionText;
         }
         else
         {
@@ -419,7 +420,7 @@
         _drafts.Clear();
         var rows = await Api.GetConfigurationAsync(_cts.Token);
         if (_cts.IsCancellationRequested) return;
-        if (rows is null) _rowsError = "Please check your connection and try again.";
+        if (rows is null) _rowsError = Api.LastError ?? ComplianceApi.ConnectionText;
         else _rows = rows;
         StateHasChanged();
     }
@@ -442,7 +443,7 @@
 
     private async Task SaveRowAsync(CmpConfigRowDto r)
     {
-        if (!CanUpdate || _savingRow is not null || Draft(r) is not { } d) return;
+        if (!CanUpdate || _savingRow is not null || _togglingRow is not null || Draft(r) is not { } d) return;
         if (DaysInvalid(d))
         {
             Toast.Error("Reminder days must be between 0 and 3650.");
@@ -451,6 +452,7 @@
         _savingRow = r.Id;
         try
         {
+            d.IsActive = r.IsActive; // PUT saves IsActive too: never send a value older than the switch
             var saved = await Api.UpdateConfigurationAsync(r.Id, d);
             if (saved is null) return;
             r.RequiresState = saved.RequiresState;
@@ -465,13 +467,19 @@
 
     private async Task ToggleActiveAsync(CmpConfigRowDto r)
     {
-        if (!CanToggle || _togglingRow is not null) return;
+        if (!CanToggle || _togglingRow is not null || _savingRow is not null) return;
         _togglingRow = r.Id;
         try
         {
-            if (await Api.SetDocumentTypeStatusAsync(r.Id, !r.IsActive))
+            // The row's saved flags and days (not an open edit's draft) plus the new active state.
+            var saved = await Api.UpdateConfigurationAsync(r.Id, new CmpConfigRowDto
             {
-                r.IsActive = !r.IsActive;
+                Id = r.Id, Name = r.Name, RequiresState = r.RequiresState, RequiresCentral = r.RequiresCentral,
+                RequiresGovernment = r.RequiresGovernment, ReminderDays = r.ReminderDays, IsActive = !r.IsActive
+            });
+            if (saved is not null)
+            {
+                r.IsActive = saved.IsActive;
                 Toast.Success(r.IsActive ? $"{r.Name} activated." : $"{r.Name} deactivated.");
             }
             else _toggleVersion++; // re-create the switch so it shows the unchanged state again
@@ -502,7 +510,7 @@
     private RenderFragment ActiveSwitch(CmpConfigRowDto r) => __builder =>
     {
         <label class="cmp-switch" title="@(CanToggle ? (r.IsActive ? "Active - click to deactivate" : "Inactive - click to activate") : (r.IsActive ? "Active" : "Inactive"))">
-            <input type="checkbox" checked="@r.IsActive" disabled="@(!CanToggle || _togglingRow is not null)" @key="(r.Id, r.IsActive, _toggleVersion)"
+            <input type="checkbox" checked="@r.IsActive" disabled="@(!CanToggle || _togglingRow is not null || _savingRow is not null)" @key="(r.Id, r.IsActive, _toggleVersion)"
                    aria-label="@r.Name active" @onchange="() => ToggleActiveAsync(r)" />
             <span class="cmp-switch__track"></span>
         </label>

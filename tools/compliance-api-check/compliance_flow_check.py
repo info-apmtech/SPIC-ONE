@@ -383,12 +383,13 @@ try:
        "per-stage comments/approvals cleared for the new round")
     ok(H["Resubmitted"] in actions(d) and any(h["comments"] == "renewal state ok" for h in d["history"]), "history: Resubmitted; earlier comments kept in history")
     r = call(admin, "PUT", f"configuration/{tid}", json={"id": tid, "requiresState": False, "requiresCentral": True,
-                                                         "requiresGovernment": False, "reminderDays": 30})
+                                                         "requiresGovernment": False, "reminderDays": 30, "isActive": True})
     ok(r.status_code == 200, "type reconfigured to Central-only while the renewal is in flight")
     r = call(appr, "POST", f"approvals/{rid}/approve", json={"stage": STATE})
     ok(r.status_code == 200 and r.json()["status"] == P_GOV, "in-flight renewal still goes State -> Government (not re-routed)")
     ok(detail(gov, rid)["approveLabel"] == "Approve & Complete", "Government is still its last stage")
-    call(admin, "PUT", f"configuration/{tid}", json={"id": tid, "requiresState": True, "requiresCentral": False, "requiresGovernment": True, "reminderDays": 30})
+    call(admin, "PUT", f"configuration/{tid}", json={"id": tid, "requiresState": True, "requiresCentral": False, "requiresGovernment": True, "reminderDays": 30,
+                                                  "isActive": True})
 
     print("concurrent approve")
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:

@@ -8,10 +8,13 @@ Users (local spicone_dev only; password defaults to the shared QA one, override 
   qa.cmpentry   designation "QA Compliance Entry"  (ComplianceCertificates.View/Entry, ComplianceDashboard.View)
   qa.cmpappr    designation "QA Compliance Approver" (ComplianceApprovals.View) - made State approver by the check
   qa.mo        designation "QA All Pages" (every page except Compliance) -> no Compliance permission
-Creates and removes its own rows (names prefixed "CHK ").
+Creates and removes its own rows (names prefixed "CHK " and suffixed with a per-run stamp, so runs never collide).
+Specialties cannot be deleted through the API: the check deactivates the ones it creates, and at start it removes
+document types and deactivates specialties left by an earlier interrupted run. Safe to run twice in a row.
 """
 import argparse
 import sys
+import time
 import requests
 
 P = argparse.ArgumentParser()
@@ -45,6 +48,18 @@ def call(s, method, path, **kw):
 
 admin, entry, appr, plain = login("qa.admin"), login("qa.cmpentry"), login("qa.cmpappr"), login("qa.mo")
 
+RUN = time.strftime("%H%M%S")  # unique per run: names this run creates never collide with an earlier run's rows
+TYPE_A, TYPE_A2, TYPE_B = f"CHK Type A {RUN}", f"CHK Type A2 {RUN}", f"CHK Type B {RUN}"
+SPEC, SPEC2 = f"CHK Spec {RUN}", f"CHK Spec 2 {RUN}"
+
+# leftovers of an interrupted earlier run: delete its CHK document types, deactivate its CHK specialties
+for t in call(admin, "GET", "document-types").json():
+    if t["name"].startswith("CHK Type ") and t["certificateCount"] == 0:
+        call(admin, "DELETE", f"document-types/{t['id']}")
+for x in call(admin, "GET", "specialties").json():
+    if x["name"].startswith("CHK Spec") and x["isActive"]:
+        call(admin, "PATCH", f"specialties/{x['id']}/status", json={"isActive": False})
+
 print("anonymous / no permission")
 ok(requests.get(BASE + "me", timeout=30).status_code == 401, "me without token -> 401")
 ok(call(plain, "GET", "document-types").status_code == 403, "no-permission user: GET document-types -> 403")
@@ -70,7 +85,7 @@ ok(m["canEntry"] is False and m["isWatcher"] is False and m["isAdmin"] is False 
    and not any(v for p in m["pages"].values() for v in p.values()), "plain user me: all false")
 
 print("document types")
-r = call(admin, "POST", "document-types", json={"name": "CHK Type A", "description": "d", "defaultReminderDays": 30, "requiresStateApproval": True})
+r = call(admin, "POST", "document-types", json={"name": TYPE_A, "description": "d", "defaultReminderDays": 30, "requiresStateApproval": True})
 ok(r.status_code == 200, f"create type -> {r.status_code}")
 ta = r.json()
 keys = {f["fieldKey"]: f for f in ta["fields"]}
@@ -78,27 +93,37 @@ ok(len(keys) == 10, "new type gets all ten field keys")
 vis = {k for k, f in keys.items() if f["isVisible"]}
 ok(vis == {0, 5, 6, 7, 8, 9}, "default visible: State, DateOfIssue, DateOfExpiry, ReminderDays, UploadDoc, Remarks")
 ok(all(keys[k]["isRequired"] for k in (0, 5, 6, 7, 8)) and not keys[9]["isRequired"], "default required: all visible except Remarks")
-ok(call(admin, "POST", "document-types", json={"name": "chk type a"}).status_code == 400, "duplicate name (case-insensitive) -> 400")
-d = call(admin, "POST", "document-types", json={"name": "chk TYPE A"}).json()
+ok(call(admin, "POST", "document-types", json={"name": TYPE_A.lower()}).status_code == 400, "duplicate name (case-insensitive) -> 400")
+d = call(admin, "POST", "document-types", json={"name": TYPE_A.lower().replace("type", "TYPE")}).json()
 ok("already exists" in d.get("message", ""), "duplicate message returned as { message }")
 ok(call(admin, "POST", "document-types", json={"name": "  "}).status_code == 400, "blank name -> 400")
 ok(call(admin, "POST", "document-types", json={"name": "CHK Neg", "defaultReminderDays": -1}).status_code == 400, "negative reminder -> 400")
 rows = call(admin, "GET", "configuration").json()
 row = next((x for x in rows if x["id"] == ta["id"]), None)
 ok(row is not None and row["requiresState"] and not row["requiresCentral"] and row["reminderDays"] == 30, "new type appears in configuration")
-r = call(admin, "PUT", f"configuration/{ta['id']}", json={"id": ta["id"], "requiresState": False, "requiresCentral": True, "requiresGovernment": True, "reminderDays": 45})
+r = call(admin, "PUT", f"configuration/{ta['id']}", json={"id": ta["id"], "requiresState": False, "requiresCentral": True, "requiresGovernment": True, "reminderDays": 45, "isActive": True})
 ok(r.status_code == 200 and r.json()["requiresCentral"] and r.json()["reminderDays"] == 45, "PUT configuration updates flags and reminder")
 ok(call(admin, "PUT", "configuration/99999", json={"reminderDays": 1}).status_code == 404, "PUT configuration unknown id -> 404")
+# fix round 1: PUT configuration honours IsActive (the Configuration page's active switch)
+cfg = {"id": ta["id"], "requiresState": False, "requiresCentral": True, "requiresGovernment": True, "reminderDays": 45}
+r = call(admin, "PUT", f"configuration/{ta['id']}", json={**cfg, "isActive": False})
+ok(r.status_code == 200 and r.json()["isActive"] is False and r.json()["requiresCentral"] and r.json()["reminderDays"] == 45,
+   "PUT configuration isActive=false -> 200, inactive, flags kept")
+ok(ta["id"] not in {x["id"] for x in call(entry, "GET", "document-types/active").json()}, "deactivated type gone from document-types/active")
+ok(call(admin, "GET", f"document-types/{ta['id']}").json()["isActive"] is False, "type reads back inactive")
+r = call(admin, "PUT", f"configuration/{ta['id']}", json={**cfg, "isActive": True})
+ok(r.status_code == 200 and r.json()["isActive"] is True, "PUT configuration isActive=true reactivates")
+ok(ta["id"] in {x["id"] for x in call(entry, "GET", "document-types/active").json()}, "reactivated type back in document-types/active")
 # update with field changes
 ta_fields = [{"fieldKey": 1, "isVisible": True, "isRequired": True, "sortOrder": 1}, {"fieldKey": 9, "isVisible": False, "isRequired": True, "sortOrder": 9}]
-r = call(admin, "PUT", f"document-types/{ta['id']}", json={"name": "CHK Type A2", "description": None, "defaultReminderDays": 10, "isActive": True, "fields": ta_fields})
+r = call(admin, "PUT", f"document-types/{ta['id']}", json={"name": TYPE_A2, "description": None, "defaultReminderDays": 10, "isActive": True, "fields": ta_fields})
 j = r.json()
-ok(r.status_code == 200 and j["name"] == "CHK Type A2", "PUT type renames")
+ok(r.status_code == 200 and j["name"] == TYPE_A2, "PUT type renames")
 kk = {f["fieldKey"]: f for f in j["fields"]}
 ok(kk[1]["isVisible"] and kk[1]["isRequired"] and not kk[9]["isVisible"] and not kk[9]["isRequired"], "PUT type updates fields; hidden field never required")
-tb = call(admin, "POST", "document-types", json={"name": "CHK Type B"}).json()
-ok(call(admin, "PUT", f"document-types/{tb['id']}", json={"name": "chk type a2"}).status_code == 400, "PUT to another type's name -> 400")
-ok(call(admin, "PUT", f"document-types/{tb['id']}", json={"name": "CHK Type B"}).status_code == 200, "PUT keeping own name -> 200")
+tb = call(admin, "POST", "document-types", json={"name": TYPE_B}).json()
+ok(call(admin, "PUT", f"document-types/{tb['id']}", json={"name": TYPE_A2.lower()}).status_code == 400, "PUT to another type's name -> 400")
+ok(call(admin, "PUT", f"document-types/{tb['id']}", json={"name": TYPE_B}).status_code == 200, "PUT keeping own name -> 200")
 r = call(admin, "PATCH", f"document-types/{tb['id']}/status", json={"isActive": False})
 ok(r.status_code == 200 and r.json()["isActive"] is False, "PATCH status deactivates")
 act = {x["id"] for x in call(entry, "GET", "document-types/active").json()}
@@ -110,11 +135,11 @@ ok(call(admin, "DELETE", f"document-types/{tb['id']}").status_code == 200, "DELE
 ok(call(admin, "GET", f"document-types/{tb['id']}").status_code == 404, "deleted type gone")
 
 print("specialties")
-r = call(admin, "POST", "specialties", json={"name": "CHK Spec"})
+r = call(admin, "POST", "specialties", json={"name": SPEC})
 ok(r.status_code == 200, f"create specialty -> {r.status_code}")
 sp = r.json()
-ok(call(admin, "POST", "specialties", json={"name": "chk spec"}).status_code == 400, "duplicate specialty -> 400")
-ok(call(admin, "PUT", f"specialties/{sp['id']}", json={"name": "CHK Spec 2", "isActive": True}).json()["name"] == "CHK Spec 2", "PUT specialty")
+ok(call(admin, "POST", "specialties", json={"name": SPEC.lower()}).status_code == 400, "duplicate specialty -> 400")
+ok(call(admin, "PUT", f"specialties/{sp['id']}", json={"name": SPEC2, "isActive": True}).json().get("name") == SPEC2, "PUT specialty")
 ok(call(admin, "PATCH", f"specialties/{sp['id']}/status", json={"isActive": False}).json()["isActive"] is False, "PATCH specialty status")
 ok(sp["id"] not in {x["id"] for x in call(entry, "GET", "specialties/active").json()}, "inactive specialty hidden from active list")
 ok(sp["id"] in {x["id"] for x in call(admin, "GET", "specialties").json()}, "admin list shows it")
