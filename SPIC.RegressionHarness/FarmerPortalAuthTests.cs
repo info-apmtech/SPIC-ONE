@@ -123,6 +123,29 @@ internal static class FarmerPortalAuthTests
 		Check.Equal("send: 19 from one IP allowed", OtpSendOutcome.Allowed, Send(none, 19).Outcome);
 		Check.Equal("send: cooldown wins over the hour limit", OtpSendOutcome.Cooldown,
 			Send(fiveInHour.Append(Now.AddSeconds(-5)), 20).Outcome);
+
+		// Per-number daily cap (2026-12-09): 10 codes in the rolling 24 hours.
+		var nineToday = Enumerable.Range(1, 9).Select(i => Now.AddHours(-2 * i)).ToList(); // -2 h .. -18 h
+		Check.Equal("send: 10th code in 24 h allowed", OtpSendOutcome.Allowed, Send(nineToday, 0).Outcome);
+		var tenToday = Enumerable.Range(1, 10).Select(i => Now.AddHours(-2 * i)).ToList(); // -2 h .. -20 h
+		var dayLimited = Send(tenToday, 0);
+		Check.Equal("send: 11th code in 24 h refused", OtpSendOutcome.PhoneDayLimit, dayLimited.Outcome);
+		Check.Equal("send: free again when the oldest send leaves the day (4 h)", 4 * 3600, dayLimited.RetryAfterSeconds);
+		var tenOld = Enumerable.Range(1, 10).Select(i => Now.AddHours(-24).AddMinutes(-i)).ToList();
+		Check.Equal("send: sends older than 24 h do not count", OtpSendOutcome.Allowed, Send(tenOld, 0).Outcome);
+		Check.Equal("send: the hour limit is reported before the day limit", OtpSendOutcome.PhoneHourLimit,
+			Send(fiveInHour.Concat(Enumerable.Range(1, 5).Select(i => Now.AddHours(-2 * i))), 0).Outcome);
+		Check.That("send: challenge rows are kept at least as long as the day window", FarmerOtpRules.Retention >= FarmerOtpRules.DayWindow);
+		var otpController = File.ReadAllText(Path.Combine(RepoRoot(), "SpicAPI", "Controllers", "FarmerAuthController.cs"));
+		Check.That("send: the controller passes the last 24 h of this number's sends",
+			otpController.Contains("var dayStart = now - FarmerOtpRules.DayWindow;") && otpController.Contains("c.Phone == phone && c.CreatedAtUtc > dayStart"));
+	}
+
+	private static string RepoRoot()
+	{
+		var dir = new DirectoryInfo(AppContext.BaseDirectory);
+		while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "SpicAPI", "SpicAPI.csproj"))) dir = dir.Parent;
+		return dir?.FullName ?? throw new InvalidOperationException("Repository root not found.");
 	}
 
 	private static OtpSendDecision Send(IEnumerable<DateTime> phoneSends, int ipSends, int globalSends = 0, OtpLimits? limits = null) =>
