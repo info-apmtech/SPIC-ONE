@@ -1187,9 +1187,10 @@ namespace SpicAPI.Controllers
         }
 
 
-        // CSR-1 Management list: location is derived from authenticated claims,
-        // never from a client-supplied state/region/HQ or the mine flag.
-        private async Task<List<CSR1>?> ApplyManagementLocationScopeAsync(List<CSR1> records)
+        // CSR-1 Management list: authenticated location is the access boundary.
+        // An optional RMDO target only narrows the existing scope; it never grants access.
+        private async Task<List<CSR1>?> ApplyManagementLocationScopeAsync(
+            List<CSR1> records, int? targetHeadquarterId = null)
         {
             var roles = User.FindAll(ClaimTypes.Role).Select(x => x.Value.Trim())
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -1199,6 +1200,12 @@ namespace SpicAPI.Controllers
             int scope = roles.Overlaps(new[] { "MO", "MDO", "JMDO" }) ? 3 :
                 roles.Overlaps(new[] { "RMDO", "RMD", "RM", "RMM" }) ? 2 :
                 roles.Overlaps(new[] { "SMDO", "SMD", "SMM" }) ? 1 : 0;
+            // Existing calls without a target keep their original behaviour.
+            // Only an authenticated RMDO can use the selected-target contract.
+            if (targetHeadquarterId.HasValue &&
+                (targetHeadquarterId.Value < 0 || scope != 2 ||
+                 !roles.Overlaps(new[] { "RMDO", "RMD" })))
+                return null;
             if (scope == 0) return records;
 
             int.TryParse(User.FindFirst("spic:state_id")?.Value, out int stateId);
@@ -1214,6 +1221,33 @@ namespace SpicAPI.Controllers
                 (scope >= 2 && !regions.Any(r => r.Id == regionId && r.StateId == stateId)) ||
                 (scope == 3 && !hqs.Any(h => h.Id == hqId && h.RegionId == regionId)))
                 return null;
+
+            if (targetHeadquarterId.HasValue)
+            {
+                // Same active employee assignment checks as the RMDO budget target selector.
+                // Do not fall back to every HQ in the region or to the responsible person's HQ.
+                if (!Guid.TryParse(CurrentUserId, out _) ||
+                    !regions.Any(r => r.Id == regionId && r.StateId == stateId && r.IsActive))
+                    return null;
+
+                var logins = await _db.Set<Employeelogin>().AsNoTracking()
+                    .Where(x => x.UserId == CurrentUserId && x.IsActive && x.Role == AppRole.RMD &&
+                                x.StateId == stateId && x.RegionId == regionId)
+                    .Select(x => new { x.HeadquartersIds, x.HeadquartersId, x.RegionIds })
+                    .Take(2).ToListAsync();
+                if (logins.Count != 1 || (logins[0].RegionIds != null &&
+                    (logins[0].RegionIds.Length != 1 || logins[0].RegionIds[0] != regionId)))
+                    return null;
+
+                var login = logins[0];
+                var assignedIds = (login.HeadquartersIds ?? new[] { login.HeadquartersId })
+                    .Where(x => x > 0).Distinct().ToArray();
+                if (targetHeadquarterId.Value > 0 &&
+                    (!assignedIds.Contains(targetHeadquarterId.Value) ||
+                     !hqs.Any(h => h.Id == targetHeadquarterId.Value &&
+                                   h.RegionId == regionId && h.IsActive)))
+                    return null;
+            }
 
             var regionMap = regions.ToDictionary(r => r.Id);
             var hqMap = hqs.ToDictionary(h => h.Id);
@@ -1240,6 +1274,9 @@ namespace SpicAPI.Controllers
             bool InScope(CSR1 record)
             {
                 int s = 0, r = 0, h = 0;
+                int? allocationHq = null;
+                int allocationRegion = 0;
+                bool hasStoredRegionalSanction = false;
                 // Explicit HQ takes precedence over mutable employee assignments.
                 if (record.HeadquarterId.GetValueOrDefault() > 0)
                 {
@@ -1255,6 +1292,8 @@ namespace SpicAPI.Controllers
                     int bs = ReadLocation(parent, "StateId");
                     int br = ReadLocation(parent, "RegionId");
                     int bh = ReadLocation(parent, "HeadQuartersId");
+                    allocationHq = bh;
+                    allocationRegion = br;
                     if (bs <= 0 || (s > 0 && s != bs) ||
                         (r > 0 && br > 0 && r != br) || (h > 0 && bh > 0 && h != bh)) return false;
                     s = bs; if (r == 0) r = br; if (h == 0) h = bh;
@@ -1275,6 +1314,7 @@ namespace SpicAPI.Controllers
                             var rm = regions.Where(x => x.StateId == s && string.Equals(x.RegionCode?.Trim(), parts[2].Trim(), StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
                             if (rm.Count != 1 || (r > 0 && r != rm[0].Id)) return false;
                             r = rm[0].Id;
+                            hasStoredRegionalSanction = true;
                         }
                     }
                     else if (s == 0) return false;
@@ -1298,16 +1338,36 @@ namespace SpicAPI.Controllers
                 if (s != stateId) return false;
                 if (r > 0 && (!regionMap.TryGetValue(r, out var resolvedRegion) || resolvedRegion.StateId != s)) return false;
                 if (h > 0 && (!hqMap.TryGetValue(h, out var resolvedHq) || resolvedHq.RegionId != r)) return false;
-                return (scope < 2 || r == regionId) && (scope < 3 || h == hqId);
+                bool inExistingScope = (scope < 2 || r == regionId) && (scope < 3 || h == hqId);
+                if (!inExistingScope || !targetHeadquarterId.HasValue)
+                    return inExistingScope;
+
+                // The funding allocation identifies the selected target, even if the
+                // CSR-1 event HQ is different (RMDO's own regional budget can fund events
+                // at a physical HQ). Never reclassify a linked office plan by event HQ.
+                int target = targetHeadquarterId.Value;
+                if (allocationHq.HasValue)
+                    return allocationHq.Value == target &&
+                           (target != 0 || allocationRegion == regionId);
+
+                // Legacy unlinked records: use only an explicit stored HQ, or a
+                // verified regional sanction with no HQ. Do not guess from staff HQ.
+                return target > 0
+                    ? record.HeadquarterId.GetValueOrDefault() == target
+                    : record.HeadquarterId.GetValueOrDefault() == 0 && h == 0 && hasStoredRegionalSanction;
             }
             return records.Where(InScope).ToList();
         }
 
         [HttpGet("list")]
-        public async Task<IActionResult> GetCSR1List([FromQuery] bool mine = false)
+        public async Task<IActionResult> GetCSR1List(
+            [FromQuery] bool mine = false, [FromQuery] int? targetHeadquarterId = null)
         {
             try
             {
+                if (targetHeadquarterId.HasValue && targetHeadquarterId.Value < 0)
+                    return BadRequest(new { message = "Select a valid RMDO or headquarters target." });
+
                 await NormalizeCSR1UserIdsAsync();
 
                 var csr1Records = await _csr1Repo
@@ -1315,9 +1375,14 @@ namespace SpicAPI.Controllers
                     .OrderByDescending(x => x.Id)
                     .ToListAsync();
 
-                var scopedRecords = await ApplyManagementLocationScopeAsync(csr1Records);
+                var scopedRecords = await ApplyManagementLocationScopeAsync(csr1Records, targetHeadquarterId);
                 if (scopedRecords == null)
-                    return StatusCode(403, new { message = "Required CSR-1 login location is missing or invalid." });
+                    return StatusCode(403, new
+                    {
+                        message = targetHeadquarterId.HasValue
+                        ? "Selected RMDO / headquarters target is not assigned to this login."
+                        : "Required CSR-1 login location is missing or invalid."
+                    });
                 csr1Records = scopedRecords;
 
                 // =========================================================

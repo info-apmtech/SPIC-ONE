@@ -414,14 +414,49 @@ else
                 </div>
             }
 
+            @if (IsCsr1Rmdo && rmdoTargetId > 0 && !isBudgetDataLoading &&
+                 string.IsNullOrWhiteSpace(budgetLoadError) && budgetPrograms.Count == 0 &&
+                 !string.IsNullOrWhiteSpace(rmdoApprovedHqMessage))
+            {
+                <div class="alert alert-info mb-3" role="status">@rmdoApprovedHqMessage</div>
+                @if (rmdoApprovedHqPlans.Count > 0)
+                {
+                    <div class="csr-section-card mb-3">
+                        <h2 class="csr-section-title">Approved allocations for @SelectedRmdoTargetName (read-only)</h2>
+                        <p class="text-muted">These approved plans cannot be used to apply for CSR-1 outside the configured application month.</p>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead>
+                                    <tr><th>Financial Year</th><th>Program Type</th><th>Program Name</th><th>Budget per Program</th><th>Annual Planned Count</th><th>Target Month Planned</th><th>Target Month Used</th></tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var plan in rmdoApprovedHqPlans)
+                                    {
+                                        <tr>
+                                            <td>@plan.FinancialYear</td>
+                                            <td>@plan.ProgramType</td>
+                                            <td>@plan.ProgramName</td>
+                                            <td>₹ @plan.BudgetPerProgram.ToString("N2", CultureInfo.GetCultureInfo("en-IN"))</td>
+                                            <td>@plan.AnnualPlannedCount</td>
+                                            <td>@(plan.TargetMonthPlannedCount?.ToString() ?? "—")</td>
+                                            <td>@(plan.TargetMonthUsedCount?.ToString() ?? "—")</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                }
+            }
+
             <SpicDataTable TItem="BudgetProgramFilterDto"
                            Items="@FilteredBudgetPrograms"
                            IsLoading="@isBudgetDataLoading"
                            Title="Budget plan list"
                            FileName="CSR1_Budget_Plan"
                            SearchText="@searchQuery"
-                           EmptyTitle="No Budget Data"
-                           EmptyMessage="No approved budget program records found."
+                           EmptyTitle="@(IsCsr1Rmdo && rmdoTargetId > 0 ? "No Eligible CSR-1 Programs" : "No Budget Data")"
+                           EmptyMessage="@(IsCsr1Rmdo && rmdoTargetId > 0 ? "Only approved programs with remaining count in the configured application month can be used." : "No approved budget program records found.")"
                            ExportColumns="@GetBudgetPlanExportColumns()">
 
                 <FilterControls>
@@ -474,8 +509,8 @@ else
                     </td>
                     <td>
                         ₹@program.TotalBudget.ToString(
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            "N0",
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            CultureInfo.CreateSpecificCulture("en-IN"))
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    "N0",
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    CultureInfo.CreateSpecificCulture("en-IN"))
                     </td>
                     <td style="text-align:right;">
                         @if (CanApplyCsr1)
@@ -2074,8 +2109,8 @@ else
             font-weight: 700;
         }
     /* =========================================================
-                                                                                                                           BUDGET PLAN FILTER
-                                                                                                                           ========================================================= */
+                                                                                                                               BUDGET PLAN FILTER
+                                                                                                                               ========================================================= */
 
     .csr-filter-card {
         background: #ffffff;
@@ -2412,7 +2447,7 @@ else
                 min-height: 44px;
             }
         /* minmax(0,…) so a long "₹ 50,00,000" cannot push the tile (and the
-                                                                                                                               page) wider than the 392px viewport. */
+                                                                                                                                   page) wider than the 392px viewport. */
         .csr-stats-grid-4 {
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 10px;
@@ -2451,7 +2486,7 @@ else
             display: none; /* decorative only */
         }
         /* Program table becomes one card per program so "Apply CSR 1" and the
-                                                                                                                               budget columns are on screen instead of off the right edge. */
+                                                                                                                                   budget columns are on screen instead of off the right edge. */
         .csr-table-container {
             overflow: visible;
             padding: 0 12px 4px;
@@ -2616,7 +2651,7 @@ else
         }
 
     /* Budget plan list (SpicDataTable) pagination on phones: one row, "Items Per Page"
-                                                                                               left and the pager right, only prev / current / next — same as the other lists. */
+                                                                                                   left and the pager right, only prev / current / next — same as the other lists. */
     @@media (max-width: 767.98px) {
         .csr1c-page .spic-dt .pagination-container {
             flex-direction: row;
@@ -3197,6 +3232,33 @@ else
 
     private List<BudgetProgramFilterDto> budgetPrograms = new();
 
+    private sealed class RmdoApprovedHqResponse
+    {
+        public int TargetHeadquarterId { get; set; }
+        public int StateId { get; set; }
+        public int RegionId { get; set; }
+        public DateTime TargetMonth { get; set; }
+        public int TargetFinancialYearId { get; set; }
+        public string TargetFinancialYear { get; set; } = "";
+        public List<BudgetProgramFilterDto> EligiblePrograms { get; set; } = new();
+        public List<RmdoApprovedHqPlan> ApprovedPlans { get; set; } = new();
+    }
+
+    private sealed class RmdoApprovedHqPlan
+    {
+        public int FinancialYearId { get; set; }
+        public string FinancialYear { get; set; } = "";
+        public string ProgramType { get; set; } = "";
+        public string ProgramName { get; set; } = "";
+        public decimal BudgetPerProgram { get; set; }
+        public decimal AnnualPlannedCount { get; set; }
+        public decimal? TargetMonthPlannedCount { get; set; }
+        public int? TargetMonthUsedCount { get; set; }
+    }
+
+    private List<RmdoApprovedHqPlan> rmdoApprovedHqPlans = new();
+    private string rmdoApprovedHqMessage = "";
+
     // CSR-1 cutoff comes from CSRExceedingDaySettings.CSR1Day.
     // Always calculate in India time, regardless of server/client local timezone.
     private DateTime GetTargetProgramMonth()
@@ -3398,6 +3460,9 @@ else
 
     private async Task LoadBudgetPrograms()
     {
+        // Never retain a previous HQ's read-only preview after target changes.
+        rmdoApprovedHqPlans = new();
+        rmdoApprovedHqMessage = "";
         if (IsCsr1Rmdo && !HasCsr1RmdoTarget)
         {
             budgetPrograms = new();
@@ -3409,10 +3474,12 @@ else
 
         try
         {
-            using var response =
-                await Http.GetAsync(
-                    IsCsr1Rmdo ? "api/CSR1/rmdo-approved-programs" + Csr1RmdoTargetQuery : "api/Budget/approved-programs"
-                );
+            bool selectedPhysicalHq = IsCsr1Rmdo && rmdoTargetId > 0;
+            var url = selectedPhysicalHq
+                ? "api/CSR1/rmdo-approved-hq-programs" + Csr1RmdoTargetQuery
+                : IsCsr1Rmdo ? "api/CSR1/rmdo-approved-programs" + Csr1RmdoTargetQuery
+                             : "api/Budget/approved-programs";
+            using var response = await Http.GetAsync(url);
 
             var body =
                 await response.Content
@@ -3468,13 +3535,33 @@ else
             options.Converters.Add(
                 new System.Text.Json.Serialization.JsonStringEnumConverter());
 
-            var data =
-                System.Text.Json.JsonSerializer.Deserialize<
-                    List<BudgetProgramFilterDto>>
-                (
-                    body,
-                    options
-                );
+            List<BudgetProgramFilterDto>? data;
+            if (selectedPhysicalHq)
+            {
+                var result = System.Text.Json.JsonSerializer.Deserialize<RmdoApprovedHqResponse>(body, options);
+                var expectedMonth = GetTargetProgramMonth();
+                if (result == null || rmdoScope == null ||
+                    result.TargetHeadquarterId != rmdoTargetId || result.StateId != rmdoScope.StateId ||
+                    result.RegionId != rmdoScope.RegionId || result.TargetFinancialYearId <= 0 ||
+                    result.TargetMonth.Year != expectedMonth.Year || result.TargetMonth.Month != expectedMonth.Month)
+                {
+                    budgetPrograms = new();
+                    budgetLoadError = "Selected HQ or CSR-1 application month changed. Reload the page before applying.";
+                    return;
+                }
+                data = (result.EligiblePrograms ?? new List<BudgetProgramFilterDto>())
+                    .Where(x => x.FinancialYearId == result.TargetFinancialYearId).ToList();
+                rmdoApprovedHqPlans = result.ApprovedPlans ?? new List<RmdoApprovedHqPlan>();
+                rmdoApprovedHqMessage = $"No eligible approved programs for {SelectedRmdoTargetName} in {expectedMonth:MMMM yyyy} ({result.TargetFinancialYear}). " +
+                    (rmdoApprovedHqPlans.Count == 0
+                        ? "No approved positive-count allocations were found for this HQ."
+                        : "Check the approved allocations below: their FY may differ, the target month's count may be zero, or all available programs may already be used.");
+            }
+            else
+            {
+                // Preserve the existing response contract for RMDO office and all other roles.
+                data = System.Text.Json.JsonSerializer.Deserialize<List<BudgetProgramFilterDto>>(body, options);
+            }
 
             // CSR-1 month rule uses CSRExceedingDaySettings.CSR1Day.
             // day <= CSR1Day => next month; day > CSR1Day => second month.
