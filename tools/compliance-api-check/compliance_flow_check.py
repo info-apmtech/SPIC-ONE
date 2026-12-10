@@ -1,0 +1,370 @@
+"""
+Compliance certificate + approval flow check (LOCAL database only, never the live API).
+
+    python tools/compliance-api-check/compliance_flow_check.py --base http://localhost:5131
+
+Users (local spicone_dev only; password defaults to the shared QA one, override with --password):
+  qa.admin      Admin role                              -> every permission, every stage
+  qa.cmpentry   "QA Compliance Entry" (Certificates View/Entry), state 1 -> creates, edits, renews
+  qa.cmpappr    "QA Compliance Approver"   -> made the State approver by this check
+  qa.cmpgov     "QA Compliance Gov Approver" (id 12) -> made the Government approver by this check
+  qa.mo         no Compliance permission
+The check sets the Compliance settings for the run and restores them afterwards. It removes every row it
+creates (Compliance* tables only, names prefixed "CHK Flow") and the uploaded files, so it can be re-run.
+Cleanup talks to the LOCAL database directly (--db), because approved certificates have no delete route.
+"""
+import argparse
+import concurrent.futures
+import datetime as dt
+import os
+import shutil
+import sys
+
+import psycopg2
+import requests
+
+P = argparse.ArgumentParser()
+P.add_argument("--base", default="http://localhost:5131/")
+P.add_argument("--password", default="QaPass@2026#")
+P.add_argument("--db", default="host=localhost port=5432 dbname=spicone_dev user=postgres password=1234")
+P.add_argument("--uploads", default=os.path.join(os.path.dirname(__file__), "..", "..", "SpicAPI", "Uploads", "Compliance"))
+A = P.parse_args()
+if "localhost" not in A.base and "127.0.0.1" not in A.base:
+    sys.exit("Refusing to run against a non-local API.")
+if "host=localhost" not in A.db:
+    sys.exit("Refusing to clean up a non-local database.")
+BASE = A.base.rstrip("/") + "/api/Compliance/"
+PASSED, FAILED = [], []
+PREFIX = "CHK Flow"
+
+
+def ok(cond, msg):
+    (PASSED if cond else FAILED).append(msg)
+    print(("  ok    " if cond else "  FAIL  ") + msg)
+    return cond
+
+
+def login(user):
+    r = requests.post(A.base.rstrip("/") + "/api/Authentication/login", json={"userName": user, "password": A.password}, timeout=30)
+    if r.status_code != 200:
+        print(f"login {user} failed: {r.status_code} {r.text[:150]}")
+        sys.exit(1)
+    t = r.json().get("token") or r.json().get("Token")
+    s = requests.Session()
+    s.headers["Authorization"] = "Bearer " + (t[7:] if t.lower().startswith("bearer ") else t)
+    return s
+
+
+def call(s, method, path, **kw):
+    return s.request(method, BASE + path, timeout=120, **kw)
+
+
+def upload(s, cid, name, data, ctype="application/pdf"):
+    return call(s, "POST", f"certificates/{cid}/files", files=[("files", (name, data, ctype))])
+
+
+def detail(s, cid):
+    return call(s, "GET", f"certificates/{cid}").json()
+
+
+def actions(d):
+    return [h["action"] for h in d["history"]]
+
+
+# enum values (integers on the wire)
+DRAFT, P_STATE, P_CENTRAL, P_GOV, APPROVED, REJECTED = 0, 1, 2, 3, 4, 5
+STATE, CENTRAL, GOV = 1, 2, 3
+V_NA, V_VALID, V_SOON, V_EXPIRED = 0, 1, 2, 3
+H = dict(Created=0, Edited=1, Submitted=2, Approved=3, Rejected=4, Resubmitted=5, Completed=6, RenewalStarted=7, FileAdded=8, FileRemoved=9)
+PDF = b"%PDF-1.4\n% compliance flow check\n%%EOF\n"
+TODAY = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()
+
+admin, entry, appr, gov, plain = (login(u) for u in ("qa.admin", "qa.cmpentry", "qa.cmpappr", "qa.cmpgov", "qa.mo"))
+orig_settings = call(admin, "GET", "settings").json()
+type_ids, spec_ids = [], []
+
+
+def cleanup():
+    print("cleanup")
+    call(admin, "PUT", "settings", json=orig_settings)
+    con = psycopg2.connect(A.db)
+    cur = con.cursor()
+    cur.execute('SELECT "Id" FROM "ComplianceDocumentTypes" WHERE "Name" LIKE %s', (PREFIX + "%",))
+    tids = [r[0] for r in cur.fetchall()]
+    cur.execute('SELECT "Id" FROM "ComplianceCertificates" WHERE "DocumentTypeId" = ANY(%s)', (tids,))
+    cids = [r[0] for r in cur.fetchall()]
+    cur.execute('DELETE FROM "ComplianceNotifications" WHERE "CertificateId" = ANY(%s)', (cids,))
+    cur.execute('DELETE FROM "ComplianceCertificateHistories" WHERE "CertificateId" = ANY(%s)', (cids,))
+    cur.execute('DELETE FROM "ComplianceCertificateFiles" WHERE "CertificateId" = ANY(%s)', (cids,))
+    cur.execute('DELETE FROM "ComplianceCertificates" WHERE "Id" = ANY(%s)', (cids,))
+    cur.execute('DELETE FROM "ComplianceDocumentTypeFields" WHERE "DocumentTypeId" = ANY(%s)', (tids,))
+    cur.execute('DELETE FROM "ComplianceDocumentTypes" WHERE "Id" = ANY(%s)', (tids,))
+    cur.execute('DELETE FROM "ComplianceSpecialties" WHERE "Name" LIKE %s', (PREFIX + "%",))
+    if not any(v for v in orig_settings.values()):
+        # There was no settings row before the run; the restoring PUT created an all-empty one.
+        cur.execute('DELETE FROM "ComplianceSettingStates" WHERE "SettingId" = 1')
+        cur.execute('DELETE FROM "ComplianceSettings" WHERE "Id" = 1')
+    con.commit()
+    con.close()
+    for cid in cids:
+        shutil.rmtree(os.path.join(A.uploads, str(cid)), ignore_errors=True)
+    ok(call(admin, "GET", "settings").json() == orig_settings, f"settings restored; removed {len(cids)} certificates, {len(tids)} types")
+
+
+def fields(visible_required, visible_optional=()):
+    out = []
+    for k in range(10):
+        out.append({"fieldKey": k, "isVisible": k in visible_required or k in visible_optional,
+                    "isRequired": k in visible_required, "sortOrder": k})
+    return out
+
+
+try:
+    cleanup()  # leftovers of an aborted earlier run
+    PASSED.clear()
+
+    print("setup")
+    dl = {x["name"]: x["id"] for x in call(admin, "GET", "lookups/designations").json()}
+    appr_desig, gov_desig = dl["QA Compliance Approver"], dl["QA Compliance Gov Approver"]
+    settings = {"stateApproverDesignationId": appr_desig, "centralApproverDesignationId": None,
+                "governmentApproverDesignationId": gov_desig, "watcherDesignationId": None, "stateApproverStateIds": []}
+    ok(call(admin, "PUT", "settings", json=settings).status_code == 200, "settings: State = Approver, Government = Gov Approver")
+    # State, Region, HQ, Entity, Specialty, dates, reminder, upload visible; State, dates, reminder, upload required
+    t = call(admin, "POST", "document-types", json={
+        "name": f"{PREFIX} State+Gov", "defaultReminderDays": 30, "requiresStateApproval": True,
+        "requiresGovernmentApproval": True, "fields": fields({0, 5, 6, 7, 8}, {1, 2, 3, 4, 9})})
+    ok(t.status_code == 200, "type with State + Government approvals created")
+    tid = t.json()["id"]
+    type_ids.append(tid)
+    t0 = call(admin, "POST", "document-types", json={
+        "name": f"{PREFIX} No approval", "defaultReminderDays": 10, "fields": fields({0, 5, 6}, {9})}).json()
+    type_ids.append(t0["id"])
+    sp = call(admin, "POST", "specialties", json={"name": f"{PREFIX} Spec"}).json()
+    spec_ids.append(sp["id"])
+    states = call(entry, "GET", "lookups/states").json()
+    sid = states[0]["id"]
+    region = call(entry, "GET", f"lookups/regions?stateId={sid}").json()[0]
+    hq = call(entry, "GET", f"lookups/headquarters?regionId={region['id']}").json()[0]
+    dealer = call(entry, "GET", "lookups/dealers").json()[0]
+
+    print("access")
+    ok(call(plain, "GET", "certificates").status_code == 403, "no-compliance user: list -> 403")
+    ok(call(plain, "POST", "certificates", json={"documentTypeId": tid}).status_code == 403, "no-compliance user: create -> 403")
+    ok(call(appr, "POST", "certificates", json={"documentTypeId": tid}).status_code == 403, "approver without Entry: create -> 403")
+    ok(call(plain, "GET", "approvals?stage=1").status_code == 403, "no-compliance user: approvals -> 403")
+    ok(call(entry, "GET", "approvals?stage=1").status_code == 403, "entry user (no stage): approvals queue -> 403")
+    ok(call(appr, "GET", "approvals?stage=3").status_code == 403, "State approver: Government queue -> 403")
+
+    print("create + validation")
+    body = {"documentTypeId": tid, "stateId": sid, "regionId": region["id"], "headquarterId": hq["id"],
+            "entityDealerId": dealer["id"], "specialtyId": sp["id"], "dateOfIssue": "2026-01-01",
+            "dateOfExpiry": (TODAY + dt.timedelta(days=21)).isoformat(), "reminderDays": 30, "remarks": "flow", "submit": True}
+    bad = dict(body, dateOfIssue="2027-06-01", dateOfExpiry="2027-01-01")
+    ok(call(entry, "POST", "certificates", json=bad).status_code == 400, "expiry before issue -> 400")
+    ok(call(entry, "POST", "certificates", json=dict(body, regionId=999999)).status_code == 400, "unknown region -> 400")
+    ok(call(entry, "POST", "certificates", json=dict(body, headquarterId=999999)).status_code == 400, "unknown HQ -> 400")
+    r = call(entry, "POST", "certificates", json=dict(body, stateId=999999))
+    ok(r.status_code == 400, "unknown state -> 400")
+    inactive = [d for d in call(admin, "GET", "lookups/dealers?q=Terminated").json()]
+    ok(call(entry, "POST", "certificates", json=dict(body, entityDealerId=309)).status_code == 400 and not any(d["id"] == 309 for d in inactive),
+       "terminated dealer as entity -> 400")
+    ok(call(entry, "POST", "certificates", json=dict(body, documentTypeId=999999)).status_code == 400, "unknown type -> 400")
+    r = call(entry, "POST", "certificates", json=body)
+    ok(r.status_code == 200, f"create (submit=true, file required) -> {r.status_code}")
+    c1 = r.json()
+    cid = c1["id"]
+    ok(c1["status"] == DRAFT, "type needs a file -> saved as Draft, not submitted")
+    ok(c1["entityName"] == dealer["name"] and c1["entityCode"] == (dealer["code"] or dealer["greenStarCode"]), "dealer name + code snapshotted")
+    ok(c1["documentTypeName"] == f"{PREFIX} State+Gov" and c1["stateName"] and c1["regionName"] and c1["headquarterName"]
+       and c1["specialtyName"] == f"{PREFIX} Spec" and c1["createdByName"], "display names filled")
+    ok(c1["reqState"] and c1["reqGovernment"] and not c1["reqCentral"] and [s["stage"] for s in c1["stages"]] == [STATE, GOV],
+       "draft shows the type's chain State -> Government")
+    ok(c1["canEdit"] and c1["canDelete"] and not c1["canApprove"] and not c1["canRenew"], "creator flags on a draft")
+    ok(call(entry, "POST", f"certificates/{cid}/submit").status_code == 400, "submit without the required file -> 400")
+
+    print("files")
+    r = upload(entry, cid, "evil.exe", b"MZ", "application/octet-stream")
+    ok(r.status_code == 400, f".exe upload -> {r.status_code}")
+    r = upload(entry, cid, "big.pdf", PDF + b"0" * (11 * 1024 * 1024))
+    ok(r.status_code == 400, f"11 MB upload -> {r.status_code}")
+    r = upload(entry, cid, "licence.pdf", PDF)
+    ok(r.status_code == 200 and r.json()[0]["fileName"] == "licence.pdf", "pdf upload -> 200")
+    f1 = r.json()[0]["id"]
+    r = upload(entry, cid, "extra.png", b"\x89PNG\r\n", "image/png")
+    f_extra = r.json()[0]["id"]
+    ok(call(entry, "DELETE", f"certificates/{cid}/files/{f_extra}").status_code == 200, "draft: creator removes a file -> 200")
+    ok(all(f["id"] != f_extra for f in detail(entry, cid)["files"]), "draft removal is a hard delete (row gone)")
+    r = call(entry, "GET", f"certificates/files/{f1}")
+    ok(r.status_code == 200 and r.content == PDF and r.headers["content-type"].startswith("application/pdf"), "creator downloads the file")
+    ok(call(appr, "GET", f"certificates/files/{f1}").status_code == 404, "approver cannot see a draft's file -> 404")
+    ok(call(plain, "GET", f"certificates/files/{f1}").status_code == 403, "no-compliance user: file -> 403")
+    ok(call(entry, "GET", "certificates/files/999999").status_code == 404, "unknown file id -> 404")
+    ok(call(entry, "GET", "certificates/files/..%2F..%2Fappsettings.json").status_code == 404, "path traversal file id -> 404")
+    ok(call(entry, "GET", "certificates/files/1%2F..%2F..%2Fappsettings.json").status_code == 404, "path traversal with numeric prefix -> 404")
+    ok(call(entry, "DELETE", f"certificates/{cid}/files/999999").status_code == 404, "delete unknown file -> 404")
+    ok(call(appr, "GET", f"certificates/{cid}").status_code == 404, "approver cannot open a draft -> 404")
+    ok(upload(appr, cid, "x.pdf", PDF).status_code == 404, "approver cannot upload to a draft -> 404")
+
+    print("submit")
+    call(admin, "PUT", "settings", json=dict(settings, governmentApproverDesignationId=None))
+    r = call(entry, "POST", f"certificates/{cid}/submit")
+    ok(r.status_code == 400 and "Government" in r.json().get("message", ""), "submit with no Government designation set -> 400")
+    call(admin, "PUT", "settings", json=settings)
+    r = call(entry, "POST", f"certificates/{cid}/submit")
+    ok(r.status_code == 200 and r.json()["status"] == P_STATE and r.json()["pendingStage"] == STATE, "submit -> PendingState")
+    ok(r.json()["submittedAt"] is not None and H["Submitted"] in actions(r.json()), "SubmittedAt set, history Submitted")
+    ok(call(entry, "POST", f"certificates/{cid}/submit").status_code == 400, "second submit -> 400")
+    ok(call(entry, "PUT", f"certificates/{cid}", json=body).status_code == 400, "edit while pending -> 400")
+    ok(call(entry, "DELETE", f"certificates/{cid}").status_code == 400, "delete after submit -> 400")
+    ok(upload(entry, cid, "late.pdf", PDF).status_code == 403, "creator upload while pending -> 403")
+
+    print("state approval")
+    ok(call(entry, "POST", f"approvals/{cid}/approve", json={"stage": STATE}).status_code == 403, "entry user approves -> 403")
+    ok(call(gov, "POST", f"approvals/{cid}/approve", json={"stage": STATE}).status_code == 403, "Government approver approves State stage -> 403")
+    ok(call(appr, "POST", f"approvals/{cid}/approve", json={"stage": GOV}).status_code == 403, "State approver approves Government stage -> 403")
+    ok(call(gov, "GET", f"certificates/{cid}").status_code == 404, "Government approver cannot see it before its stage -> 404")
+    d = detail(appr, cid)
+    ok(d["canApprove"] and d["approveLabel"] == "Approve" and d["canUpload"] and not d["canEdit"], "State approver: CanApprove, label 'Approve'")
+    q = call(appr, "GET", "approvals?stage=1&bucket=pending").json()
+    ok(any(x["id"] == cid for x in q["items"]) and q["pageSize"] == 10, "State pending queue lists it (pageSize 10)")
+    cnt = call(appr, "GET", "approvals/counts").json()
+    ok(cnt["state"] >= 1 and cnt["government"] == 0 and cnt["central"] == 0, f"counts for State approver {cnt}")
+    r = call(appr, "POST", f"approvals/{cid}/approve", json={"stage": STATE, "comments": "state ok"})
+    ok(r.status_code == 200 and r.json()["status"] == P_GOV and r.json()["stateComments"] == "state ok", "State approve -> PendingGovernment")
+    ok(call(appr, "POST", f"approvals/{cid}/approve", json={"stage": STATE}).status_code == 400, "second State approve -> 400 (no double advance)")
+    ok(detail(admin, cid)["status"] == P_GOV, "still PendingGovernment after the repeated approve")
+    ok(any(x["id"] == cid for x in call(appr, "GET", "approvals?stage=1&bucket=approved").json()["items"]), "State 'approved by me' bucket lists it")
+    ok(not any(x["id"] == cid for x in call(appr, "GET", "approvals?stage=1&bucket=pending").json()["items"]), "no longer in State pending")
+
+    print("government approval")
+    d = detail(gov, cid)
+    ok(d["canApprove"] and d["approveLabel"] == "Approve & Complete", "Government approver: label 'Approve & Complete'")
+    r = upload(gov, cid, "receipt.pdf", PDF)
+    ok(r.status_code == 200, "pending-stage approver uploads -> 200")
+    f_gov = r.json()[0]["id"]
+    ok(call(entry, "DELETE", f"certificates/{cid}/files/{f_gov}").status_code == 403, "creator removes a file while pending -> 403")
+    ok(call(gov, "DELETE", f"certificates/{cid}/files/{f_gov}").status_code == 200, "pending-stage approver removes a file -> 200")
+    d = detail(gov, cid)
+    fg = next(f for f in d["files"] if f["id"] == f_gov)
+    ok(fg["isDeleted"] and fg["deletedAt"] and fg["deletedByName"], "after submit removal is a soft delete (kept, flagged)")
+    ok(call(gov, "DELETE", f"certificates/{cid}/files/{f_gov}").status_code == 404, "removing it again -> 404")
+    ok(H["FileAdded"] in actions(d) and H["FileRemoved"] in actions(d), "file add/remove written to history")
+    r = call(gov, "POST", f"approvals/{cid}/approve", json={"stage": GOV, "comments": "gov ok", "checkList": "all docs", "feeReceiptNo": "FR-1"})
+    ok(r.status_code == 200, f"Government approve -> {r.status_code}")
+    d = r.json()
+    ok(d["status"] == APPROVED and d["isCurrent"] and d["pendingStage"] is None, "status Approved, current")
+    ok(d["checkList"] == "all docs" and d["feeReceiptNo"] == "FR-1" and d["governmentComments"] == "gov ok", "Government saves check list + fee receipt")
+    ok(d["daysLeft"] == 21 and d["validity"] == V_SOON, f"validity computed: 21 days left within 30 -> Expiring soon ({d['daysLeft']}, {d['validity']})")
+    ok([s["state"] for s in d["stages"]] == ["Approved", "Approved"], "stage trail Approved, Approved")
+    ok(H["Completed"] in actions(d), "history Completed")
+    ok(call(gov, "POST", f"approvals/{cid}/approve", json={"stage": GOV}).status_code == 400, "approve an approved certificate -> 400")
+    ok(call(gov, "POST", f"approvals/{cid}/reject", json={"stage": GOV, "comments": "x"}).status_code == 400, "reject an approved certificate -> 400")
+    ok(any(x["id"] == cid for x in call(entry, "GET", f"certificates?typeId={tid}&validity=2").json()["items"]), "list validity=ExpiringSoon includes it")
+    ok(not any(x["id"] == cid for x in call(entry, "GET", f"certificates?typeId={tid}&validity=1").json()["items"]), "list validity=Valid excludes it")
+
+    print("renewal")
+    ok(detail(entry, cid)["canRenew"], "CanRenew on the approved current version")
+    r = call(entry, "POST", f"certificates/{cid}/renew")
+    ok(r.status_code == 200, f"renew -> {r.status_code}")
+    rid = r.json()["id"]
+    ok(call(entry, "POST", f"certificates/{cid}/renew").status_code == 400, "second renew while one is open -> 400")
+    ok(call(entry, "POST", f"certificates/{rid}/renew").status_code == 400, "renewing the draft renewal -> 400")
+    ok(not detail(entry, cid)["canRenew"], "CanRenew false while a renewal is open")
+    rd = detail(entry, rid)
+    ok(rd["isRenewal"] and rd["versionNo"] == 2 and not rd["isCurrent"] and rd["status"] == DRAFT and rd["previousVersionId"] == cid,
+       "renewal: version 2, Draft, not current")
+    ok(rd["stateId"] == sid and rd["entityDealerId"] == dealer["id"] and rd["specialtyId"] == sp["id"]
+       and rd["dateOfIssue"] is None and rd["dateOfExpiry"] is None and rd["files"] == [], "renewal pre-filled; dates and files left empty")
+    ok(detail(entry, cid)["isCurrent"], "old version stays current")
+    ok([v["versionNo"] for v in rd["versions"]] == [2, 1], "versions list shows both")
+    ren = dict(body, dateOfIssue=TODAY.isoformat(), dateOfExpiry=(TODAY + dt.timedelta(days=400)).isoformat(), submit=False)
+    ok(call(entry, "PUT", f"certificates/{rid}", json=ren).status_code == 200, "edit renewal dates")
+    ok(call(entry, "PUT", f"certificates/{rid}", json=dict(ren, documentTypeId=t0["id"])).status_code == 400, "changing a renewal's type -> 400")
+    upload(entry, rid, "renewed.pdf", PDF)
+    r = call(entry, "POST", f"certificates/{rid}/submit")
+    ok(r.status_code == 200 and r.json()["status"] == P_STATE, "renewal submitted -> PendingState")
+    ok(call(appr, "POST", f"approvals/{rid}/approve", json={"stage": STATE, "comments": "renewal state ok"}).json()["status"] == P_GOV,
+       "renewal State approve -> PendingGovernment")
+    ok(call(gov, "POST", f"approvals/{rid}/reject", json={"stage": GOV, "comments": " "}).status_code == 400, "reject without comments -> 400")
+    ok(call(appr, "POST", f"approvals/{rid}/reject", json={"stage": GOV, "comments": "no"}).status_code == 403, "State approver rejects Government stage -> 403")
+    r = call(gov, "POST", f"approvals/{rid}/reject", json={"stage": GOV, "comments": "fee receipt missing"})
+    ok(r.status_code == 200 and r.json()["status"] == REJECTED and r.json()["rejectedStage"] == GOV
+       and r.json()["rejectionReason"] == "fee receipt missing", "Government reject -> Rejected with reason")
+    ok(any(x["id"] == rid for x in call(gov, "GET", "approvals?stage=3&bucket=rejected").json()["items"]), "Government 'rejected by me' bucket lists it")
+    ok(detail(entry, cid)["isCurrent"] and detail(entry, rid)["canEdit"], "old version still current; creator may edit the rejected renewal")
+    ok(call(entry, "POST", f"certificates/{cid}/renew").status_code == 400, "renew refused while the rejected renewal is open")
+
+    print("config change mid-flight + resubmit")
+    # Resubmit copies the type's flags as they are now (State + Government); the type is then switched to
+    # Central-only, which must not re-route the renewal already in flight.
+    r = call(entry, "PUT", f"certificates/{rid}", json=dict(ren, remarks="fixed", submit=True))
+    ok(r.status_code == 200, f"edit + resubmit -> {r.status_code}")
+    d = r.json()
+    ok(d["status"] == P_STATE and d["rejectedStage"] is None and d["rejectionReason"] is None, "resubmit restarts at State, rejection cleared")
+    ok(d["stateComments"] is None and d["governmentComments"] is None and all(s["state"] != "Approved" for s in d["stages"]),
+       "per-stage comments/approvals cleared for the new round")
+    ok(H["Resubmitted"] in actions(d) and any(h["comments"] == "renewal state ok" for h in d["history"]), "history: Resubmitted; earlier comments kept in history")
+    r = call(admin, "PUT", f"configuration/{tid}", json={"id": tid, "requiresState": False, "requiresCentral": True,
+                                                         "requiresGovernment": False, "reminderDays": 30})
+    ok(r.status_code == 200, "type reconfigured to Central-only while the renewal is in flight")
+    r = call(appr, "POST", f"approvals/{rid}/approve", json={"stage": STATE})
+    ok(r.status_code == 200 and r.json()["status"] == P_GOV, "in-flight renewal still goes State -> Government (not re-routed)")
+    ok(detail(gov, rid)["approveLabel"] == "Approve & Complete", "Government is still its last stage")
+    call(admin, "PUT", f"configuration/{tid}", json={"id": tid, "requiresState": True, "requiresCentral": False, "requiresGovernment": True, "reminderDays": 30})
+
+    print("concurrent approve")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+        codes = sorted(f.result().status_code for f in [ex.submit(call, gov, "POST", f"approvals/{rid}/approve", json={"stage": GOV}) for _ in range(2)])
+    ok(codes == [200, 400], f"two simultaneous Government approves -> {codes} (one wins)")
+    d = detail(entry, rid)
+    ok(d["status"] == APPROVED and d["isCurrent"], "renewal approved and now current")
+    old = detail(entry, cid)
+    ok(not old["isCurrent"] and old["validity"] == V_NA and old["status"] == APPROVED, "old version no longer current (history), approval kept")
+    ok(old["dateOfExpiry"] is not None and [s["state"] for s in old["stages"]] == ["Approved", "Approved"], "old version keeps its dates and trail")
+    ok(sum(1 for h in d["history"] if h["action"] == H["Completed"]) == 1, "renewal completed exactly once")
+    cur = call(entry, "GET", f"certificates?typeId={tid}&currentOnly=true").json()
+    ok([x["id"] for x in cur["items"]] == [rid] and cur["total"] == 1, "currentOnly list shows only the renewal")
+    ok(d["validity"] == V_VALID and any(x["id"] == rid for x in call(entry, "GET", f"certificates?typeId={tid}&validity=1").json()["items"]),
+       "renewal is Valid (400 days left)")
+    ok(call(entry, "POST", f"certificates/{cid}/renew").status_code == 400, "old (non-current) version cannot be renewed")
+    ok(detail(entry, rid)["canRenew"], "new current version can be renewed")
+
+    print("no approvals ticked")
+    r = call(entry, "POST", "certificates", json={"documentTypeId": t0["id"], "stateId": sid, "dateOfIssue": "2026-01-01",
+                                                 "dateOfExpiry": "2026-02-01", "submit": True})
+    ok(r.status_code == 200 and r.json()["status"] == APPROVED and r.json()["isCurrent"], "type with no approvals -> Approved on submit")
+    d0 = r.json()
+    ok(d0["validity"] == V_EXPIRED and d0["reminderDays"] == 10 and d0["stages"] == [], "expired validity; default reminder days from the type")
+    ok(H["Submitted"] in actions(d0) and H["Completed"] in actions(d0), "history Submitted + Completed")
+    ok(d0["regionId"] is None and d0["entityDealerId"] is None, "hidden fields are not stored")
+    r = call(entry, "POST", f"certificates/{d0['id']}/renew")
+    rid0 = r.json()["id"]
+    call(entry, "PUT", f"certificates/{rid0}", json={"documentTypeId": t0["id"], "stateId": sid, "dateOfIssue": "2026-02-01",
+                                                    "dateOfExpiry": "2027-02-01", "submit": True})
+    ok(detail(entry, rid0)["isCurrent"] and not detail(entry, d0["id"])["isCurrent"], "no-approval renewal replaces the old version on submit")
+
+    print("draft delete + visibility")
+    r = call(admin, "POST", "certificates", json={"documentTypeId": tid, "stateId": sid, "submit": False})
+    adm_draft = r.json()["id"]
+    f_adm = upload(admin, adm_draft, "adm.pdf", PDF).json()[0]["id"]
+    ok(call(appr, "GET", f"certificates/files/{f_adm}").status_code == 404, "approver: file of an invisible draft -> 404")
+    ok(call(gov, "GET", f"certificates/{adm_draft}").status_code == 404, "Government approver: invisible draft -> 404")
+    ok(call(entry, "DELETE", f"certificates/{adm_draft}").status_code == 403, "another user's draft: delete -> 403")
+    ok(call(entry, "PUT", f"certificates/{adm_draft}", json={"documentTypeId": tid, "stateId": sid}).status_code == 403, "another user's draft: edit -> 403")
+    ok(call(admin, "DELETE", f"certificates/{adm_draft}").status_code == 200, "creator deletes own draft -> 200")
+    ok(call(admin, "GET", f"certificates/{adm_draft}").status_code == 404, "deleted draft is gone")
+    ok(call(admin, "GET", f"certificates/files/{f_adm}").status_code == 404, "its file is gone")
+    ok(not os.path.exists(os.path.join(A.uploads, str(adm_draft))), "its file and folder are removed from disk")
+    ok(call(entry, "DELETE", f"certificates/{cid}").status_code == 400, "delete an approved certificate -> 400")
+    lst = call(appr, "GET", "certificates?pageSize=500").json()
+    ok(lst["pageSize"] == 100, "pageSize capped at 100")
+    ok(all(x["status"] != DRAFT for x in lst["items"]), "approver list contains no drafts")
+    ok(call(entry, "GET", "certificates?mine=true").json()["total"] >= 4, "mine=true lists my certificates")
+
+finally:
+    cleanup()
+
+print(f"\n{len(PASSED)} checks passed, {len(FAILED)} failed")
+for f in FAILED:
+    print("  FAILED: " + f)
+sys.exit(1 if FAILED else 0)

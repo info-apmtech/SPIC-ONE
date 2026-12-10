@@ -1,0 +1,577 @@
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Spic.Infrastructure.Data;
+using SPIC.Core.Compliance;
+using SPIC.Core.DTOs;
+using SPIC.Core.Entities;
+
+namespace SpicAPI.Services.Compliance;
+
+/// <summary>
+/// Shared certificate loading, validation, mapping, file storage and workflow transitions for the Compliance
+/// certificates and approvals controllers. Rules themselves live in ComplianceWorkflow.
+/// </summary>
+public sealed class ComplianceCertificateService
+{
+    public const long MaxFileBytes = 10L * 1024 * 1024;
+    public static readonly string[] AllowedExt = { ".pdf", ".jpg", ".jpeg", ".png", ".webp", ".doc", ".docx" };
+
+    private static readonly ComplianceStage[] StageOrder =
+        { ComplianceStage.State, ComplianceStage.Central, ComplianceStage.Government };
+
+    private readonly AppDbContext _db;
+    private readonly ComplianceAccess _access;
+    private readonly IComplianceNotifier _notifier;
+    private readonly IWebHostEnvironment _env;
+    private readonly ILogger<ComplianceCertificateService> _log;
+
+    public ComplianceCertificateService(AppDbContext db, ComplianceAccess access, IComplianceNotifier notifier,
+        IWebHostEnvironment env, ILogger<ComplianceCertificateService> log)
+    {
+        _db = db;
+        _access = access;
+        _notifier = notifier;
+        _env = env;
+        _log = log;
+    }
+
+    public static DateOnly Today() => ComplianceWorkflow.IndiaToday(DateTime.UtcNow);
+
+    public static int NormalisePageSize(int? pageSize) => pageSize is null or < 1 ? 10 : Math.Min(pageSize.Value, 100);
+
+    // ---------------------------------------------------------------- caller rules
+
+    /// <summary>Creator (or Admin) of a Draft / Rejected certificate, holding Entry.</summary>
+    public static bool CanEdit(ComplianceCaller c, ComplianceCertificate cert, bool canEntry) =>
+        canEntry && ComplianceWorkflow.CanEdit(cert.Status) && (c.IsAdmin || cert.CreatedByUserId == c.UserId);
+
+    /// <summary>Only the creator may delete, and only a Draft.</summary>
+    public static bool CanDelete(ComplianceCaller c, ComplianceCertificate cert, bool canEntry) =>
+        canEntry && cert.Status == ComplianceStatus.Draft && cert.CreatedByUserId == c.UserId;
+
+    /// <summary>
+    /// Holder of the certificate's pending stage (Admin holds all); a State approver only inside the state limit
+    /// (Admin is never state-limited).
+    /// </summary>
+    public static bool CanActOnPending(ComplianceCaller c, ComplianceCertificate cert)
+    {
+        var stage = ComplianceWorkflow.StageOf(cert.Status);
+        if (stage is null || !c.Stages.Contains(stage.Value)) return false;
+        return stage != ComplianceStage.State || c.IsAdmin
+            || ComplianceWorkflow.StateInScope(cert.StateId, c.StateApproverLimit);
+    }
+
+    /// <summary>My login state(s); empty = all states.</summary>
+    public static List<int> MyStates(ComplianceCaller c)
+    {
+        var states = c.AssignedStateIds.ToList();
+        if (c.StateId > 0) states.Add(c.StateId);
+        return states;
+    }
+
+    public async Task<bool> HasOpenRenewalAsync(ComplianceCertificate cert) =>
+        await _db.ComplianceCertificates.AsNoTracking().AnyAsync(x =>
+            x.CertificateGroupId == cert.CertificateGroupId && x.Id != cert.Id
+            && x.VersionNo > cert.VersionNo && x.Status != ComplianceStatus.Approved);
+
+    // ---------------------------------------------------------------- locking
+
+    /// <summary>Loads and row-locks a certificate inside the current transaction (tracked).</summary>
+    public Task<ComplianceCertificate?> LockAsync(int id) =>
+        _db.ComplianceCertificates
+            .FromSqlInterpolated($"SELECT * FROM \"ComplianceCertificates\" WHERE \"Id\" = {id} FOR UPDATE")
+            .FirstOrDefaultAsync();
+
+    /// <summary>Makes <paramref name="cert"/> the current version; every other version of its group stops being current.</summary>
+    public async Task MakeCurrentAsync(ComplianceCertificate cert)
+    {
+        var others = await _db.ComplianceCertificates
+            .FromSqlInterpolated($"SELECT * FROM \"ComplianceCertificates\" WHERE \"CertificateGroupId\" = {cert.CertificateGroupId} AND \"Id\" <> {cert.Id} FOR UPDATE")
+            .ToListAsync();
+        foreach (var o in others.Where(o => o.IsCurrent)) o.IsCurrent = false;
+        cert.IsCurrent = true;
+    }
+
+    // ---------------------------------------------------------------- history + notify
+
+    public void AddHistory(ComplianceCertificate cert, ComplianceCaller c, ComplianceHistoryAction action,
+        ComplianceStage? stage = null, string? comments = null)
+    {
+        var row = new ComplianceCertificateHistory
+        {
+            Action = action,
+            Stage = stage,
+            Comments = comments,
+            ByUserId = c.UserId,
+            ByName = c.Name,
+            At = DateTime.Now
+        };
+        if (cert.Id > 0) row.CertificateId = cert.Id;
+        else row.Certificate = cert;
+        _db.ComplianceCertificateHistories.Add(row);
+    }
+
+    /// <summary>Calls the notifier after the change is saved; any failure is logged, never thrown.</summary>
+    public async Task NotifyAsync(ComplianceCertificate cert, ComplianceNotificationType type, ComplianceStage? stage, string actorName)
+    {
+        try { await _notifier.OnEventAsync(cert, type, stage, actorName); }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "Compliance notifier failed for certificate {Id} ({Type})", cert.Id, type);
+        }
+    }
+
+    // ---------------------------------------------------------------- values + validation
+
+    private static bool Visible(ComplianceDocumentType type, ComplianceFieldKey key) =>
+        type.Fields.Any(f => f.FieldKey == key && f.IsVisible);
+
+    /// <summary>
+    /// Copies the form values onto the certificate (fields the type hides are cleared) and checks them: lengths,
+    /// expiry not before issue, Region within State, HQ within Region, active specialty, active dealer (snapshot
+    /// taken when the dealer changes), and the creator's own state(s). Returns an error message or null.
+    /// </summary>
+    public async Task<string?> ApplyValuesAsync(ComplianceCertificate cert, ComplianceDocumentType type,
+        CmpCertificateSaveDto dto, ComplianceCaller c)
+    {
+        int? Pick(ComplianceFieldKey k, int? v) => Visible(type, k) && v is > 0 ? v : null;
+
+        var stateId = Pick(ComplianceFieldKey.State, dto.StateId);
+        var regionId = Pick(ComplianceFieldKey.Region, dto.RegionId);
+        var hqId = Pick(ComplianceFieldKey.HQ, dto.HeadquarterId);
+        var dealerId = Pick(ComplianceFieldKey.Entity, dto.EntityDealerId);
+        var specialtyId = Pick(ComplianceFieldKey.Specialty, dto.SpecialtyId);
+        var issue = Visible(type, ComplianceFieldKey.DateOfIssue) ? dto.DateOfIssue?.Date : null;
+        var expiry = Visible(type, ComplianceFieldKey.DateOfExpiry) ? dto.DateOfExpiry?.Date : null;
+        var reminder = Visible(type, ComplianceFieldKey.ReminderDays) ? dto.ReminderDays : null;
+        var remarks = Visible(type, ComplianceFieldKey.Remarks) && !string.IsNullOrWhiteSpace(dto.Remarks) ? dto.Remarks.Trim() : null;
+
+        if (reminder is < 0 or > 3650) return "Reminder days must be between 0 and 3650.";
+        if (remarks is { Length: > 1000 }) return "Remarks must be 1000 characters or fewer.";
+        if (issue is not null && expiry is not null && expiry < issue) return "Date of expiry cannot be before the date of issue.";
+
+        if (stateId is not null)
+        {
+            if (!await _db.States.AsNoTracking().AnyAsync(s => s.Id == stateId)) return "The selected state does not exist.";
+            var mine = MyStates(c);
+            if (!c.IsAdmin && mine.Count > 0 && !mine.Contains(stateId.Value))
+                return "You can only record certificates for your own state.";
+        }
+        if (regionId is not null)
+        {
+            var regionState = await _db.Regions.AsNoTracking().Where(r => r.Id == regionId)
+                .Select(r => (int?)r.StateId).FirstOrDefaultAsync();
+            if (regionState is null) return "The selected region does not exist.";
+            if (stateId is not null && regionState != stateId) return "The selected region does not belong to the selected state.";
+        }
+        if (hqId is not null)
+        {
+            var hqRegion = await _db.Headquarters.AsNoTracking().Where(h => h.Id == hqId)
+                .Select(h => (int?)h.RegionId).FirstOrDefaultAsync();
+            if (hqRegion is null) return "The selected HQ does not exist.";
+            if (regionId is not null && hqRegion != regionId) return "The selected HQ does not belong to the selected region.";
+        }
+        if (specialtyId is not null && specialtyId != cert.SpecialtyId
+            && !await _db.ComplianceSpecialties.AsNoTracking().AnyAsync(s => s.Id == specialtyId && s.IsActive))
+            return "The selected specialty does not exist or is inactive.";
+
+        if (dealerId is null)
+        {
+            cert.EntityDealerId = null;
+            cert.EntityName = null;
+            cert.EntityCode = null;
+        }
+        else if (dealerId != cert.EntityDealerId)
+        {
+            var dealer = await _db.DealerRegistrations.AsNoTracking()
+                .Where(d => d.Id == dealerId && d.Status == DealerStatus.Active
+                            && ((d.DealerCode != null && d.DealerCode != "") || (d.GreenStarCode != null && d.GreenStarCode != "")))
+                .Select(d => new { d.FirmName, d.DealerCode, d.GreenStarCode })
+                .FirstOrDefaultAsync();
+            if (dealer is null) return "The selected entity is not an active dealer.";
+            cert.EntityDealerId = dealerId;
+            cert.EntityName = dealer.FirmName is { Length: > 300 } ? dealer.FirmName[..300] : dealer.FirmName;
+            cert.EntityCode = !string.IsNullOrWhiteSpace(dealer.DealerCode) ? dealer.DealerCode : dealer.GreenStarCode;
+        }
+
+        cert.StateId = stateId;
+        cert.RegionId = regionId;
+        cert.HeadquarterId = hqId;
+        cert.SpecialtyId = specialtyId;
+        cert.DateOfIssue = issue;
+        cert.DateOfExpiry = expiry;
+        cert.ReminderDays = reminder ?? type.DefaultReminderDays;
+        cert.Remarks = remarks;
+        return null;
+    }
+
+    public Task<ComplianceDocumentType?> LoadTypeAsync(int typeId) =>
+        _db.ComplianceDocumentTypes.AsNoTracking().Include(t => t.Fields).FirstOrDefaultAsync(t => t.Id == typeId);
+
+    public Task<ComplianceSetting?> LoadSettingsAsync() =>
+        _db.ComplianceSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Id == 1);
+
+    /// <summary>
+    /// Submit checks against the type's configuration as it is now: required fields (UploadDoc = at least one live
+    /// file), expiry not before issue, and a designation set for every required stage.
+    /// </summary>
+    public static string? SubmitError(ComplianceCertificate cert, ComplianceDocumentType type, ComplianceSetting? settings,
+        int liveFiles, bool ignoreUpload = false)
+    {
+        bool HasValue(ComplianceFieldKey k) => k switch
+        {
+            ComplianceFieldKey.State => cert.StateId is not null,
+            ComplianceFieldKey.Region => cert.RegionId is not null,
+            ComplianceFieldKey.HQ => cert.HeadquarterId is not null,
+            ComplianceFieldKey.Entity => cert.EntityDealerId is not null,
+            ComplianceFieldKey.Specialty => cert.SpecialtyId is not null,
+            ComplianceFieldKey.DateOfIssue => cert.DateOfIssue is not null,
+            ComplianceFieldKey.DateOfExpiry => cert.DateOfExpiry is not null,
+            ComplianceFieldKey.ReminderDays => cert.ReminderDays is not null,
+            ComplianceFieldKey.UploadDoc => ignoreUpload || liveFiles > 0,
+            ComplianceFieldKey.Remarks => !string.IsNullOrWhiteSpace(cert.Remarks),
+            _ => true
+        };
+
+        var missing = ComplianceWorkflow.MissingRequiredFields(
+            type.Fields.Select(f => (f.FieldKey, f.IsVisible, f.IsRequired)), HasValue);
+        if (missing.Count > 0) return "Required fields are missing: " + string.Join(", ", missing) + ".";
+        if (cert.DateOfIssue is not null && cert.DateOfExpiry is not null && cert.DateOfExpiry < cert.DateOfIssue)
+            return "Date of expiry cannot be before the date of issue.";
+
+        var unset = new List<string>();
+        if (type.RequiresStateApproval && settings?.StateApproverDesignationId is null) unset.Add("State");
+        if (type.RequiresCentralApproval && settings?.CentralApproverDesignationId is null) unset.Add("Central");
+        if (type.RequiresGovernmentApproval && settings?.GovernmentApproverDesignationId is null) unset.Add("Government");
+        if (unset.Count > 0)
+            return $"No approver designation is set for the {string.Join(", ", unset)} stage. Ask an administrator to set it in Compliance Configuration.";
+        return null;
+    }
+
+    public static bool UploadRequired(ComplianceDocumentType type) =>
+        type.Fields.Any(f => f.FieldKey == ComplianceFieldKey.UploadDoc && f.IsVisible && f.IsRequired);
+
+    /// <summary>
+    /// Moves a Draft / Rejected certificate into the chain (inside the caller's transaction): copies the type's
+    /// approval flags, clears the previous round (rejection and per-stage columns), writes Submitted or Resubmitted,
+    /// and either waits at the first required stage or, with none required, approves it and makes it current.
+    /// Returns the first stage, or null when it was approved on submit.
+    /// </summary>
+    public async Task<ComplianceStage?> ApplySubmitAsync(ComplianceCertificate cert, ComplianceDocumentType type, ComplianceCaller c)
+    {
+        var resubmit = cert.Status == ComplianceStatus.Rejected;
+        cert.ReqState = type.RequiresStateApproval;
+        cert.ReqCentral = type.RequiresCentralApproval;
+        cert.ReqGovernment = type.RequiresGovernmentApproval;
+        cert.RejectedStage = null;
+        cert.RejectionReason = null;
+        cert.StateComments = cert.CentralComments = cert.GovernmentComments = null;
+        cert.CheckList = cert.FeeReceiptNo = null;
+        cert.StateApprovedByUserId = cert.StateApprovedByName = null;
+        cert.CentralApprovedByUserId = cert.CentralApprovedByName = null;
+        cert.GovernmentApprovedByUserId = cert.GovernmentApprovedByName = null;
+        cert.StateApprovedAt = cert.CentralApprovedAt = cert.GovernmentApprovedAt = null;
+        cert.SubmittedAt = DateTime.Now;
+        cert.UpdatedBy = c.UserId;
+        cert.UpdatedAt = DateTime.Now;
+
+        var first = ComplianceWorkflow.FirstStage(cert.ReqState, cert.ReqCentral, cert.ReqGovernment);
+        cert.Status = ComplianceWorkflow.StatusFor(first);
+        AddHistory(cert, c, resubmit ? ComplianceHistoryAction.Resubmitted : ComplianceHistoryAction.Submitted, first);
+        if (first is null)
+        {
+            AddHistory(cert, c, ComplianceHistoryAction.Completed, null, "No approval required for this document type.");
+            if (cert.IsRenewal) await MakeCurrentAsync(cert);
+        }
+        return first;
+    }
+
+    /// <summary>Notifications after a submit: approval needed at the first stage, or completed.</summary>
+    public Task NotifySubmittedAsync(ComplianceCertificate cert, ComplianceStage? first, string actorName) =>
+        first is null
+            ? NotifyAsync(cert, ComplianceNotificationType.Completed, null, actorName)
+            : NotifyAsync(cert, ComplianceNotificationType.ApprovalNeeded, first, actorName);
+
+    // ---------------------------------------------------------------- files
+
+    public string UploadsRoot() => Path.GetFullPath(Path.Combine(_env.ContentRootPath, "Uploads"));
+
+    public static string SafeName(string fileName)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var sb = new StringBuilder();
+        foreach (var ch in Path.GetFileName(fileName)) sb.Append(invalid.Contains(ch) || ch == ' ' ? '_' : ch);
+        var safe = sb.ToString();
+        return safe.Length > 80 ? safe[^80..] : safe;
+    }
+
+    public static string ContentTypeFor(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
+    {
+        ".pdf" => "application/pdf",
+        ".png" => "image/png",
+        ".webp" => "image/webp",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".doc" => "application/msword",
+        ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        _ => "application/octet-stream"
+    };
+
+    /// <summary>Error message when a file is empty, over 10 MB or of a type that is not allowed.</summary>
+    public static string? FileError(IFormFile f)
+    {
+        if (f.Length == 0) return $"\"{f.FileName}\" is empty.";
+        if (f.Length > MaxFileBytes) return $"\"{f.FileName}\" must be under 10 MB.";
+        if (!AllowedExt.Contains(Path.GetExtension(f.FileName).ToLowerInvariant()))
+            return "Only PDF, JPG, PNG, WEBP, DOC and DOCX files are allowed.";
+        return null;
+    }
+
+    /// <summary>Full disk path of a stored file, or null when it escapes Uploads/Compliance or does not exist.</summary>
+    public string? ResolveStoredPath(string storedPath)
+    {
+        if (string.IsNullOrWhiteSpace(storedPath) || storedPath.Contains("..") || storedPath.Contains(':')
+            || !storedPath.StartsWith("Compliance/", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var root = Path.Combine(UploadsRoot(), "Compliance") + Path.DirectorySeparatorChar;
+        var full = Path.GetFullPath(Path.Combine(UploadsRoot(), storedPath.Replace('/', Path.DirectorySeparatorChar)));
+        return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.Exists(full) ? full : null;
+    }
+
+    public void DeleteFromDisk(string storedPath)
+    {
+        try
+        {
+            var full = ResolveStoredPath(storedPath);
+            if (full is not null) File.Delete(full);
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Could not delete Compliance file {Path}", storedPath);
+        }
+    }
+
+    /// <summary>Removes Uploads/Compliance/{id} when it is empty (after a draft is deleted).</summary>
+    public void DeleteFolderIfEmpty(int certificateId)
+    {
+        try
+        {
+            var folder = Path.Combine(UploadsRoot(), "Compliance", certificateId.ToString());
+            if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Could not remove the Compliance folder of certificate {Id}", certificateId);
+        }
+    }
+
+    // ---------------------------------------------------------------- mapping
+
+    private sealed class Names
+    {
+        public Dictionary<int, string> Types = new(), States = new(), Regions = new(), Hqs = new(), Specialties = new();
+        public Dictionary<string, string> Users = new();
+    }
+
+    private async Task<Names> NamesAsync(IReadOnlyCollection<ComplianceCertificate> certs)
+    {
+        var n = new Names();
+        var typeIds = certs.Select(c => c.DocumentTypeId).Distinct().ToList();
+        var stateIds = certs.Where(c => c.StateId != null).Select(c => c.StateId!.Value).Distinct().ToList();
+        var regionIds = certs.Where(c => c.RegionId != null).Select(c => c.RegionId!.Value).Distinct().ToList();
+        var hqIds = certs.Where(c => c.HeadquarterId != null).Select(c => c.HeadquarterId!.Value).Distinct().ToList();
+        var specIds = certs.Where(c => c.SpecialtyId != null).Select(c => c.SpecialtyId!.Value).Distinct().ToList();
+        var userIds = certs.Select(c => c.CreatedByUserId)
+            .Concat(certs.SelectMany(c => c.Files).Select(f => f.UploadedByUserId))
+            .Concat(certs.SelectMany(c => c.Files).Where(f => f.DeletedBy != null).Select(f => f.DeletedBy!))
+            .Distinct().ToList();
+
+        if (typeIds.Count > 0)
+            n.Types = await _db.ComplianceDocumentTypes.AsNoTracking().Where(t => typeIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => t.Name);
+        if (stateIds.Count > 0)
+            n.States = await _db.States.AsNoTracking().Where(s => stateIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.StateName);
+        if (regionIds.Count > 0)
+            n.Regions = await _db.Regions.AsNoTracking().Where(r => regionIds.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.RegionName);
+        if (hqIds.Count > 0)
+            n.Hqs = await _db.Headquarters.AsNoTracking().Where(h => hqIds.Contains(h.Id)).ToDictionaryAsync(h => h.Id, h => h.HeadquarterName);
+        if (specIds.Count > 0)
+            n.Specialties = await _db.ComplianceSpecialties.AsNoTracking().Where(s => specIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Name);
+        if (userIds.Count > 0)
+            n.Users = (await _db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
+                    .Select(u => new { u.Id, u.Name, u.UserName }).ToListAsync())
+                .ToDictionary(u => u.Id, u => u.Name ?? u.UserName ?? u.Id);
+        return n;
+    }
+
+    private static string? Get(Dictionary<int, string> d, int? id) => id is int i && d.TryGetValue(i, out var v) ? v : null;
+
+    private static void FillRow(CmpCertificateRowDto r, ComplianceCertificate c, Names n, DateOnly today)
+    {
+        r.Id = c.Id;
+        r.CertificateGroupId = c.CertificateGroupId;
+        r.VersionNo = c.VersionNo;
+        r.PreviousVersionId = c.PreviousVersionId;
+        r.IsRenewal = c.IsRenewal;
+        r.IsCurrent = c.IsCurrent;
+        r.DocumentTypeId = c.DocumentTypeId;
+        r.DocumentTypeName = Get(n.Types, c.DocumentTypeId) ?? string.Empty;
+        r.StateId = c.StateId;
+        r.StateName = Get(n.States, c.StateId);
+        r.RegionId = c.RegionId;
+        r.RegionName = Get(n.Regions, c.RegionId);
+        r.HeadquarterId = c.HeadquarterId;
+        r.HeadquarterName = Get(n.Hqs, c.HeadquarterId);
+        r.EntityDealerId = c.EntityDealerId;
+        r.EntityName = c.EntityName;
+        r.EntityCode = c.EntityCode;
+        r.SpecialtyId = c.SpecialtyId;
+        r.SpecialtyName = Get(n.Specialties, c.SpecialtyId);
+        r.DateOfIssue = c.DateOfIssue;
+        r.DateOfExpiry = c.DateOfExpiry;
+        r.ReminderDays = c.ReminderDays;
+        r.Remarks = c.Remarks;
+        r.Status = c.Status;
+        r.PendingStage = ComplianceWorkflow.StageOf(c.Status);
+        r.Validity = ComplianceWorkflow.ValidityOf(c.Status, c.IsCurrent, c.DateOfExpiry, c.ReminderDays, today);
+        r.DaysLeft = ComplianceWorkflow.DaysLeft(c.DateOfExpiry, today);
+        r.RejectedStage = c.RejectedStage;
+        r.RejectionReason = c.RejectionReason;
+        r.SubmittedAt = c.SubmittedAt;
+        r.CreatedByUserId = c.CreatedByUserId;
+        r.CreatedByName = c.CreatedByName ?? n.Users.GetValueOrDefault(c.CreatedByUserId);
+        r.CreatedAt = c.CreatedAt;
+        r.UpdatedAt = c.UpdatedAt;
+        r.Files = c.Files.OrderBy(f => f.UploadedAt).ThenBy(f => f.Id).Select(f => new CmpFileDto
+        {
+            Id = f.Id,
+            FileName = f.FileName,
+            SizeBytes = f.SizeBytes,
+            ContentType = f.ContentType,
+            UploadedByUserId = f.UploadedByUserId,
+            UploadedByName = n.Users.GetValueOrDefault(f.UploadedByUserId),
+            UploadedAt = f.UploadedAt,
+            IsDeleted = f.IsDeleted,
+            DeletedByName = f.DeletedBy is null ? null : n.Users.GetValueOrDefault(f.DeletedBy) ?? f.DeletedBy,
+            DeletedAt = f.DeletedAt
+        }).ToList();
+    }
+
+    /// <summary>Maps certificates (with Files loaded) to list rows, keeping their order.</summary>
+    public async Task<List<CmpCertificateRowDto>> ToRowsAsync(IReadOnlyCollection<ComplianceCertificate> certs)
+    {
+        var n = await NamesAsync(certs);
+        var today = Today();
+        return certs.Select(c =>
+        {
+            var r = new CmpCertificateRowDto();
+            FillRow(r, c, n, today);
+            return r;
+        }).ToList();
+    }
+
+    /// <summary>Runs a filtered query to one page of rows (newest change first).</summary>
+    public async Task<CmpPaged<CmpCertificateRowDto>> PageAsync(IQueryable<ComplianceCertificate> q, int? page, int? pageSize)
+    {
+        var size = NormalisePageSize(pageSize);
+        var p = page is null or < 1 ? 1 : page.Value;
+        var total = await q.CountAsync();
+        var certs = await q.AsNoTracking().Include(c => c.Files)
+            .OrderByDescending(c => c.UpdatedAt ?? c.CreatedAt).ThenByDescending(c => c.Id)
+            .Skip((p - 1) * size).Take(size).AsSplitQuery().ToListAsync();
+        return new CmpPaged<CmpCertificateRowDto> { Items = await ToRowsAsync(certs), Total = total, Page = p, PageSize = size };
+    }
+
+    /// <summary>Full details plus what the caller may do. <paramref name="cert"/> must have Files and History loaded.</summary>
+    public async Task<CmpCertificateDetailDto> ToDetailAsync(ComplianceCertificate cert, ComplianceCaller c, bool canEntry)
+    {
+        var n = await NamesAsync(new[] { cert });
+        var d = new CmpCertificateDetailDto();
+        FillRow(d, cert, n, Today());
+
+        if (cert.Status == ComplianceStatus.Draft)
+        {
+            var type = await _db.ComplianceDocumentTypes.AsNoTracking().FirstOrDefaultAsync(t => t.Id == cert.DocumentTypeId);
+            d.ReqState = type?.RequiresStateApproval ?? false;
+            d.ReqCentral = type?.RequiresCentralApproval ?? false;
+            d.ReqGovernment = type?.RequiresGovernmentApproval ?? false;
+        }
+        else
+        {
+            d.ReqState = cert.ReqState;
+            d.ReqCentral = cert.ReqCentral;
+            d.ReqGovernment = cert.ReqGovernment;
+        }
+
+        d.StateComments = cert.StateComments;
+        d.CentralComments = cert.CentralComments;
+        d.GovernmentComments = cert.GovernmentComments;
+        d.CheckList = cert.CheckList;
+        d.FeeReceiptNo = cert.FeeReceiptNo;
+
+        var history = cert.History.OrderBy(h => h.At).ThenBy(h => h.Id).ToList();
+        var pending = ComplianceWorkflow.StageOf(cert.Status);
+        foreach (var s in StageOrder)
+        {
+            var required = s switch
+            {
+                ComplianceStage.State => d.ReqState,
+                ComplianceStage.Central => d.ReqCentral,
+                _ => d.ReqGovernment
+            };
+            if (!required) continue;
+            var (byName, at, comments) = s switch
+            {
+                ComplianceStage.State => (cert.StateApprovedByName, cert.StateApprovedAt, cert.StateComments),
+                ComplianceStage.Central => (cert.CentralApprovedByName, cert.CentralApprovedAt, cert.CentralComments),
+                _ => (cert.GovernmentApprovedByName, cert.GovernmentApprovedAt, cert.GovernmentComments)
+            };
+            var step = new CmpStageStepDto { Stage = s };
+            if (at is not null)
+            {
+                step.State = "Approved";
+                step.ByName = byName;
+                step.At = at;
+                step.Comments = comments;
+            }
+            else if (cert.Status == ComplianceStatus.Rejected && cert.RejectedStage == s)
+            {
+                var h = history.LastOrDefault(x => x.Action == ComplianceHistoryAction.Rejected && x.Stage == s);
+                step.State = "Rejected";
+                step.ByName = h?.ByName;
+                step.At = h?.At;
+                step.Comments = cert.RejectionReason;
+            }
+            else if (pending == s) step.State = "Pending";
+            d.Stages.Add(step);
+        }
+
+        d.History = history.Select(h => new CmpHistoryDto
+        {
+            Id = h.Id, Action = h.Action, Stage = h.Stage, Comments = h.Comments, ByName = h.ByName, At = h.At
+        }).ToList();
+
+        d.Versions = await _access.VisibleCertificates(c, canEntry).AsNoTracking()
+            .Where(x => x.CertificateGroupId == cert.CertificateGroupId)
+            .OrderByDescending(x => x.VersionNo)
+            .Select(x => new CmpVersionDto
+            {
+                Id = x.Id, VersionNo = x.VersionNo, IsRenewal = x.IsRenewal, IsCurrent = x.IsCurrent, Status = x.Status,
+                DateOfIssue = x.DateOfIssue, DateOfExpiry = x.DateOfExpiry, CreatedAt = x.CreatedAt
+            }).ToListAsync();
+
+        d.CanEdit = CanEdit(c, cert, canEntry);
+        d.CanSubmit = d.CanEdit;
+        d.CanDelete = CanDelete(c, cert, canEntry);
+        d.CanRenew = canEntry && ComplianceWorkflow.CanRenew(cert.Status, cert.IsCurrent, await HasOpenRenewalAsync(cert));
+        d.CanApprove = CanActOnPending(c, cert);
+        d.CanUpload = d.CanEdit || d.CanApprove;
+        d.ApproveLabel = d.CanApprove && pending is not null
+            ? ComplianceWorkflow.ApproveLabel(pending.Value, cert.ReqState, cert.ReqCentral, cert.ReqGovernment)
+            : null;
+        return d;
+    }
+
+    /// <summary>Loads one certificate with files and history (no tracking).</summary>
+    public Task<ComplianceCertificate?> LoadFullAsync(int id) =>
+        _db.ComplianceCertificates.AsNoTracking().Include(x => x.Files).Include(x => x.History)
+            .AsSplitQuery().FirstOrDefaultAsync(x => x.Id == id);
+}

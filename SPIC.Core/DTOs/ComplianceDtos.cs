@@ -106,3 +106,181 @@ public class CmpMeDto
     /// <summary>Keyed by the PagePermission name (ComplianceDashboard, ComplianceDocumentTypes, ...).</summary>
     public Dictionary<string, CmpPageAccessDto> Pages { get; set; } = new();
 }
+
+// ---------------------------------------------------------------- certificates, files, approvals (Task 4)
+
+/// <summary>One page of a list. PageSize defaults to 10 and is capped at 100.</summary>
+public class CmpPaged<T>
+{
+    public List<T> Items { get; set; } = new();
+    public int Total { get; set; }
+    public int Page { get; set; }
+    public int PageSize { get; set; }
+}
+
+public class CmpFileDto
+{
+    public int Id { get; set; }
+    public string FileName { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    public string? ContentType { get; set; }
+    public string UploadedByUserId { get; set; } = string.Empty;
+    public string? UploadedByName { get; set; }
+    public DateTime UploadedAt { get; set; }
+    public bool IsDeleted { get; set; }
+    public string? DeletedByName { get; set; }
+    public DateTime? DeletedAt { get; set; }
+}
+
+/// <summary>List row: every display name the UI needs, plus derived validity and the file list.</summary>
+public class CmpCertificateRowDto
+{
+    public int Id { get; set; }
+    public Guid CertificateGroupId { get; set; }
+    public int VersionNo { get; set; }
+    public int? PreviousVersionId { get; set; }
+    public bool IsRenewal { get; set; }
+    public bool IsCurrent { get; set; }
+
+    public int DocumentTypeId { get; set; }
+    public string DocumentTypeName { get; set; } = string.Empty;
+    public int? StateId { get; set; }
+    public string? StateName { get; set; }
+    public int? RegionId { get; set; }
+    public string? RegionName { get; set; }
+    public int? HeadquarterId { get; set; }
+    public string? HeadquarterName { get; set; }
+    public int? EntityDealerId { get; set; }
+    public string? EntityName { get; set; }
+    public string? EntityCode { get; set; }
+    public int? SpecialtyId { get; set; }
+    public string? SpecialtyName { get; set; }
+
+    public DateTime? DateOfIssue { get; set; }
+    public DateTime? DateOfExpiry { get; set; }
+    public int? ReminderDays { get; set; }
+    public string? Remarks { get; set; }
+
+    public ComplianceStatus Status { get; set; }
+    /// <summary>The stage the certificate waits at; null unless pending.</summary>
+    public ComplianceStage? PendingStage { get; set; }
+    public ComplianceValidity Validity { get; set; }
+    /// <summary>Days to expiry from today's India date (negative once expired); null without an expiry date.</summary>
+    public int? DaysLeft { get; set; }
+    public ComplianceStage? RejectedStage { get; set; }
+    public string? RejectionReason { get; set; }
+    public DateTime? SubmittedAt { get; set; }
+
+    public string CreatedByUserId { get; set; } = string.Empty;
+    public string? CreatedByName { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+
+    public List<CmpFileDto> Files { get; set; } = new();
+}
+
+/// <summary>One required stage of a certificate's chain. State: Waiting, Pending, Approved or Rejected.</summary>
+public class CmpStageStepDto
+{
+    public ComplianceStage Stage { get; set; }
+    public string State { get; set; } = "Waiting";
+    public string? ByName { get; set; }
+    public DateTime? At { get; set; }
+    public string? Comments { get; set; }
+}
+
+public class CmpHistoryDto
+{
+    public int Id { get; set; }
+    public ComplianceHistoryAction Action { get; set; }
+    public ComplianceStage? Stage { get; set; }
+    public string? Comments { get; set; }
+    public string? ByName { get; set; }
+    public DateTime At { get; set; }
+}
+
+public class CmpVersionDto
+{
+    public int Id { get; set; }
+    public int VersionNo { get; set; }
+    public bool IsRenewal { get; set; }
+    public bool IsCurrent { get; set; }
+    public ComplianceStatus Status { get; set; }
+    public DateTime? DateOfIssue { get; set; }
+    public DateTime? DateOfExpiry { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+public class CmpCertificateDetailDto : CmpCertificateRowDto
+{
+    /// <summary>Approval flags: copied at submit; for a Draft, the type's current configuration (preview).</summary>
+    public bool ReqState { get; set; }
+    public bool ReqCentral { get; set; }
+    public bool ReqGovernment { get; set; }
+
+    public string? StateComments { get; set; }
+    public string? CentralComments { get; set; }
+    public string? GovernmentComments { get; set; }
+    public string? CheckList { get; set; }
+    public string? FeeReceiptNo { get; set; }
+
+    public List<CmpStageStepDto> Stages { get; set; } = new();
+    public List<CmpHistoryDto> History { get; set; } = new();
+    /// <summary>Every version of this certificate the caller may see, newest first.</summary>
+    public List<CmpVersionDto> Versions { get; set; } = new();
+
+    // What the caller may do (the server enforces the same rules).
+    public bool CanEdit { get; set; }
+    public bool CanSubmit { get; set; }
+    public bool CanDelete { get; set; }
+    public bool CanRenew { get; set; }
+    public bool CanUpload { get; set; }
+    public bool CanApprove { get; set; }
+    /// <summary>"Approve" or "Approve & Complete" when CanApprove; otherwise null.</summary>
+    public string? ApproveLabel { get; set; }
+}
+
+public class CmpCertificateSaveDto
+{
+    public int DocumentTypeId { get; set; }
+    public int? StateId { get; set; }
+    public int? RegionId { get; set; }
+    public int? HeadquarterId { get; set; }
+    public int? EntityDealerId { get; set; }
+    public int? SpecialtyId { get; set; }
+    public DateTime? DateOfIssue { get; set; }
+    public DateTime? DateOfExpiry { get; set; }
+    public int? ReminderDays { get; set; }
+    public string? Remarks { get; set; }
+    /// <summary>Submit after saving. On create this is skipped (left Draft) when the type requires a file.</summary>
+    public bool Submit { get; set; }
+}
+
+public class CmpIdDto
+{
+    public int Id { get; set; }
+}
+
+public class CmpApproveDto
+{
+    public ComplianceStage Stage { get; set; }
+    public string? Comments { get; set; }
+    /// <summary>Government stage only.</summary>
+    public string? CheckList { get; set; }
+    /// <summary>Government stage only.</summary>
+    public string? FeeReceiptNo { get; set; }
+}
+
+public class CmpRejectDto
+{
+    public ComplianceStage Stage { get; set; }
+    public string Comments { get; set; } = string.Empty;
+}
+
+/// <summary>Certificates pending at each stage for the caller (0 for a stage they do not hold).</summary>
+public class CmpApprovalCountsDto
+{
+    public int State { get; set; }
+    public int Central { get; set; }
+    public int Government { get; set; }
+}
