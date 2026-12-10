@@ -675,6 +675,16 @@
     color: #111827;
 }
 
+/* Sub-District textbox added next to the dealer search box (All Allocations tab): same
+   .ta-search-box look (height/border/radius/font/padding untouched), just a narrower flex
+   basis so it sits neatly beside the wider dealer search box and the 3 filter selects in the
+   same row instead of crowding them out. Falls back to the existing full-width mobile rule
+   for .ta-search-box with no extra code needed. */
+.ta-search-box--sub-district {
+    flex: 1 1 200px;
+    max-width: 240px;
+}
+
 /* ---------- Completed Allocations tab: date/dealer filter row ---------- */
 .ta-completed-filters {
     display: flex;
@@ -1716,6 +1726,28 @@
 
 .ta-today-back-btn:hover {
     background: #f9fafb;
+}
+
+/* ---------- Desktop (>= 1200px): All Allocations filter row ---------- */
+/* All 5 controls (dealer search, Sub-District search, District/Sub-District/Dealer selects) in
+   exactly one row. The base .ta-step-toolbar flex-wrap rule sized the 2 search boxes generously
+   enough that adding the Sub-District textbox could push "All Dealers" to a second line on
+   narrower desktop widths - a proportional grid guarantees all 5 always sum to one row's width
+   instead of relying on flex-basis values to happen to fit. Tablet/phone keep the existing
+   flex-wrap/column-stack behaviour below, untouched. */
+@media (min-width: 1200px) {
+    .ta-step-toolbar {
+        display: grid;
+        grid-template-columns: 1.6fr 1.1fr 0.9fr 0.9fr 0.9fr;
+        align-items: center;
+    }
+
+    .ta-step-toolbar .ta-search-box,
+    .ta-step-toolbar .ta-filter-select {
+        width: 100%;
+        min-width: 0;
+        max-width: none;
+    }
 }
 
 /* ---------- Tablet (768px - 1199.98px) ---------- */
