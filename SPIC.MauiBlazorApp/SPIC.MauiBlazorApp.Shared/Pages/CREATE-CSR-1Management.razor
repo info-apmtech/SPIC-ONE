@@ -425,7 +425,7 @@ else
                            ExportColumns="@GetBudgetPlanExportColumns()">
 
                 <FilterControls>
-                    @if (isCSR1CutoffLoaded && loginState.Can(PagePermission.CSR1Create, "Entry"))
+                    @if (CanApplyCsr1 && isCSR1CutoffLoaded && loginState.Can(PagePermission.CSR1Create, "Entry"))
                     {
                         <button type="button" class="csr-action-btn-solid" disabled="@(IsCsr1Rmdo && !Csr1RmdoTargetReady)" @onclick="OpenManualProgramAsync">+ Add Program</button>
                         <button type="button" class="csr-action-btn-outline" disabled="@(IsCsr1Rmdo && !Csr1RmdoTargetReady)" @onclick="OpenHistoricalImport">Import CSV</button>
@@ -478,12 +478,15 @@ else
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             CultureInfo.CreateSpecificCulture("en-IN"))
                     </td>
                     <td style="text-align:right;">
-                        <button type="button"
-                                class="csr-apply-btn"
-                                disabled="@(IsCsr1Rmdo && !Csr1RmdoTargetReady)"
-                                @onclick="() => PopulateFormFromProgram(program)">
-                            Apply CSR 1
-                        </button>
+                        @if (CanApplyCsr1)
+                        {
+                            <button type="button"
+                                    class="csr-apply-btn"
+                                    disabled="@(IsCsr1Rmdo && !Csr1RmdoTargetReady)"
+                                    @onclick="() => PopulateFormFromProgram(program)">
+                                Apply CSR 1
+                            </button>
+                        }
                     </td>
                 </TableRow>
 
@@ -2673,6 +2676,8 @@ else
 
     // RMDO uses one selected location for every CSR-1 operation.
     private bool IsCsr1Rmdo => (loginState.UserRole?.ToString() ?? "").Trim().ToUpperInvariant() is "RMD" or "RMDO";
+    // HQ: MDO / RMDO apply. State: SMDO applies. Every other role sees this page read-only.
+    private bool CanApplyCsr1 => loginState.UserRole is AppRole.MDO or AppRole.RMD or AppRole.SMD;
     private int rmdoTargetId = -1;
     private bool rmdoTargetBusy;
     private string rmdoTargetError = "";
@@ -3741,6 +3746,12 @@ else
     {
         if (isSubmitting)
             return;
+
+        if (!CanApplyCsr1)
+        {
+            ShowCSRPopup("Only MDO, RMDO or SMDO can apply CSR-1.", false);
+            return;
+        }
 
         errorMessage = "";
         successMessage = "";

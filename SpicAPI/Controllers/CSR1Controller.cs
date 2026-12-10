@@ -256,6 +256,14 @@ namespace SpicAPI.Controllers
                 }
 
                 var model = request.CSR1;
+
+                // HQ: MDO / RMDO apply. State: SMDO applies.
+                if (!User.FindAll(ClaimTypes.Role).Any(x => Csr1WorkflowRules.CanApply(x.Value.Trim())))
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        message = "Only MDO, RMDO or SMDO can apply CSR-1."
+                    });
+
                 // =====================================================
                 // RESOLVE RESPONSIBLE PERSON
                 // EmployeeInformation.Id -> Employeelogins.UserId
@@ -440,16 +448,6 @@ namespace SpicAPI.Controllers
 
                 if (IsThreeLevelApplication(currentDate, csr1CutoffDay))
                 {
-                    var callerRoles = User.FindAll(ClaimTypes.Role)
-                        .Select(x => x.Value.Trim())
-                        .ToArray();
-
-                    if (!callerRoles.Any(Csr1WorkflowRules.CanApplyThreeLevel))
-                        return StatusCode(StatusCodes.Status403Forbidden, new
-                        {
-                            message = $"After the configured CSR-1 cutoff day ({csr1CutoffDay}), only MO, SMDO or RMDO can submit CSR-1."
-                        });
-
                     // CSR1Date is treated as PROGRAM date (not application date).
                     var allowedMonth = AllowedProgramMonth(currentDate, csr1CutoffDay);
                     if (model.CSR1Date == default ||
@@ -2375,14 +2373,12 @@ namespace SpicAPI.Controllers
                     if (!isAdmin)
                     {
                         if (isHQScope &&
-                            !HasRole(
-                                AppRole.RM.ToString(),
-                                AppRole.RMD.ToString()))
+                            !HasRole(AppRole.RM.ToString()))
                         {
                             return StatusCode(403, new
                             {
                                 message =
-                                    "Only RM/RMD can approve HQ-level CSR-1."
+                                    "Only RM can approve HQ-level CSR-1."
                             });
                         }
 
@@ -2447,8 +2443,8 @@ namespace SpicAPI.Controllers
                         ? (HasRole("SMM")
                             ? "SMM"
                             : GetHighestNewRole(roles))
-                        : (HasRole("RMM")
-                            ? "RMM"
+                        : (HasRole("RM", "RMM")
+                            ? "RM"
                             : GetHighestNewRole(roles)),
                     scope);
 
@@ -3067,8 +3063,8 @@ namespace SpicAPI.Controllers
                     ? (roles.Contains("SMM")
                         ? "SMM"
                         : GetHighestNewRole(roles))
-                    : (roles.Contains("RMM")
-                        ? "RMM"
+                    : (roles.Contains("RM") || roles.Contains("RMM")
+                        ? "RM"
                         : GetHighestNewRole(roles));
 
             var next = three
@@ -3093,7 +3089,7 @@ namespace SpicAPI.Controllers
                 "State",
                 StringComparison.OrdinalIgnoreCase)
                     ? "SMM"
-                    : "RMM";
+                    : "RM";
 
             // =========================================================
             // NEW APPROVAL DETAILS STRUCTURE

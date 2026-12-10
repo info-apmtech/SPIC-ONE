@@ -38,7 +38,7 @@
             }
         </div>
 
-        @if (CanValidateBudget)
+        @if (CanValidateBudget && CanCreateBudget)
         {
             <div style="display:flex;gap:8px;margin-bottom:16px">
                 <button type="button" class="bm-btn-primary" @onclick="() => SwitchValidationModeAsync(false)" disabled="@(!_validationMode || _showProgramImport || _budgetTargetBusy || _isSavingBudget || _isValidating)">Create Budget</button>
@@ -1987,7 +1987,7 @@
                 string Cell(int i) => i < cells.Length ? cells[i].Trim() : "";
                 if (!ImportEquals(Cell(state), scope.State)) continue;
                 if (!(ImportEquals(Cell(year), fy.Name) || (!string.IsNullOrEmpty(fyAlias) && ImportEquals(Cell(year), fyAlias)) || (!string.IsNullOrEmpty(fyRange) && ImportEquals(Cell(year), fyRange)))) continue;
-                bool match = role is "SMD" or "SMDO" ? ImportEquals(Cell(hq), "State MDO") : role is "RMD" or "RMDO" ? ImportEquals(Cell(region), scope.Region) && ImportEquals(Cell(hq), IsRmdoCreateMode && _selectedTargetHqId > 0 ? scope.Hq : "Region MDO") : role == "MO" && ImportEquals(Cell(region), scope.Region) && ImportEquals(Cell(hq), scope.Hq);
+                bool match = role is "SMD" or "SMDO" ? ImportEquals(Cell(hq), "State MDO") : role is "RMD" or "RMDO" ? ImportEquals(Cell(region), scope.Region) && ImportEquals(Cell(hq), IsRmdoCreateMode && _selectedTargetHqId > 0 ? scope.Hq : "Region MDO") : role is "MO" or "MDO" && ImportEquals(Cell(region), scope.Region) && ImportEquals(Cell(hq), scope.Hq);
                 if (!match) continue;
                 // Import only: the source Budget column is authoritative for skipping
                 // zero-budget rows, even if their rate/counts or program name are inconsistent.
@@ -2175,8 +2175,10 @@
      .Trim()
      .ToUpperInvariant();
 
+    // HQ flow: MDO / RMDO create, MO validates, RM approves.
+    // State flow: SMDO creates, SMDO validates, SMM approves.
     private bool CanCreateBudget =>
-        BudgetRole is "MO"
+        BudgetRole is "MDO"
             or "RMDO"
             or "RMD"
             or "SMDO"
@@ -2190,8 +2192,10 @@
     private bool CanValidateBudget =>
         BudgetRole is "SMD"
             or "SMDO"
-            or "RMD"
-            or "RMDO";
+            or "MO";
+
+    // MO only validates, so it has no Create/Validate switch and always reviews.
+    private bool IsValidateOnly => CanValidateBudget && !CanCreateBudget;
 
     private bool _validationMode;
 
@@ -2813,6 +2817,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (IsValidateOnly) _validationMode = true;
         await LoadFinancialYearsAsync();
         await RefreshBudgetPageAsync();
     }
@@ -2978,7 +2983,8 @@
                     break;
 
                 case "MO":
-                    // MO budget comes from HeadquarterBudgetAllocation.Amount.
+                case "MDO":
+                    // MO / MDO budget comes from HeadquarterBudgetAllocation.Amount.
                     // Keep using SMMAllocatedBudget as the common validation/save variable.
                     SMMAllocatedBudget = result.BudgetAmount;
                     StateTotalBudget = result.BudgetAmount;
