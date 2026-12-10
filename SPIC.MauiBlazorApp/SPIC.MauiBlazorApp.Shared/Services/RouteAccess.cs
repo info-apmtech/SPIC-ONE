@@ -309,6 +309,18 @@ namespace SPIC.MauiBlazorApp.Shared.Services
                     firstSegment = "SampleCollection";   // /Sas/MySamples, /Sas/MyReports, /Sas/MyPayments (farmer)
                 }
             }
+            // Compliance (2026-12-11): every page lives under /Compliance/... and maps to its own
+            // PagePermission by the second segment (a ShellNavigation candidate key). The notifications
+            // list opens to anyone holding any Compliance page. Admin returned Allow above.
+            else if (firstSegment.Equals(ShellNavigation.ComplianceSegment, StringComparison.OrdinalIgnoreCase))
+            {
+                if (secondSegment.Equals("Notifications", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (ShellNavigation.ComplianceKeys.Any(k => LoginState.CanAccess(k))) return Allow;
+                    return Redirect(LoginState.LandingPage);
+                }
+                firstSegment = ShellNavigation.ComplianceKeyFor(secondSegment);
+            }
 
             if (firstSegment.Equals("MOApproval", StringComparison.OrdinalIgnoreCase)
                 || firstSegment.Equals("ApprovalDetail", StringComparison.OrdinalIgnoreCase))

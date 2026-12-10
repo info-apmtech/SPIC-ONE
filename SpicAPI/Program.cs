@@ -325,6 +325,8 @@ builder.Services.AddAuthentication(options =>
                  path.StartsWithSegments("/api/Community/file") ||
                  path.StartsWithSegments("/api/Sas/file") ||
                  path.StartsWithSegments("/api/Publicity/file") ||
+                 // Compliance certificate files opened in a new tab / <img>: api/Compliance/certificates/files/{id}
+                 path.StartsWithSegments("/api/Compliance/certificates/files") ||
                  // Help Desk voice clips played by an <audio> tag.
                  path.StartsWithSegments("/api/Help/audio") ||
                  // SAS lab reports: api/Lab/reports/{id}/pdf|xlsx and api/Lab/batches/{id}/report/download
