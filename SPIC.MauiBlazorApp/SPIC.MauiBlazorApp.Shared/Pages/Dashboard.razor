@@ -1136,9 +1136,9 @@
     private bool CanShowHeaderActions => LoginState.UserRole == AppRole.Admin || LoginState.UserRole == AppRole.AVP;
     private bool CanShowcreatebutton => LoginState.UserRole == AppRole.MO || LoginState.UserRole == AppRole.MDO || LoginState.UserRole == AppRole.JMDO|| LoginState.IsAdmin;
 
-    // Approved New Dealer maintenance: shown only after final AVP approval and only
-    // to users who already have Dashboard Update permission. This does not replace
-    // or widen the existing Draft/Review ownership rules above.
+    // Approved New Dealer maintenance: shown only after initial final AVP approval and before
+    // the full Update Dealer maintenance cycle completes final approval. Users still need
+    // Dashboard Update permission; existing Draft/Review ownership rules remain unchanged.
     private bool CanShowApprovedNewDealerMaintenanceButton(DealerDto dealer)
     {
         if (dealer == null) return false;
@@ -1146,6 +1146,7 @@
 
         return dealer.IsNewDealerRegistration
             && dealer.AVPApproved == true
+            && !dealer.HasCompletedExistingMaintenance
             && !string.IsNullOrWhiteSpace(dealer.DealerCode);
     }
 
@@ -1171,23 +1172,48 @@
     // and a real Dealer Code exists.
     // Visibility is restricted to Admin and MO roles only.
     // Page-level CreditLimit permissions are reused; approval/edit/review routing is untouched.
+    // Standalone Credit Limit action is available only after final approval
+    // (and completed Update Dealer maintenance for New Dealers), for Active non-consent
+    // dealers with a real Dealer Code, when the caller holds permissions for every
+    // registered company on the dealer.
+    private bool HasSpicCreditLimitPermission =>
+        LoginState.Can("CreditLimit", "Entry") || LoginState.Can("CreditLimit", "Update");
+
+    private bool HasGreenStarCreditLimitPermission =>
+        LoginState.Can("CreditLimitForGreenStar", "Entry") || LoginState.Can("CreditLimitForGreenStar", "Update");
+
     private bool CanShowCreditLimitButton(DealerDto dealer)
     {
         if (dealer == null) return false;
 
         if (LoginState.UserRole != AppRole.Admin && LoginState.UserRole != AppRole.MO) return false;
 
-        if (dealer.IsSubmittedForReview != true || dealer.AVPApproved != true) return false;
+        if (dealer.Status != (int)DealerStatus.Active) return false;
+
+        if (dealer.IsCreditLimitConsentGiven) return false;
+
+        if (dealer.IsSubmittedForReview != true ||
+            dealer.AVPApproved != true ||
+            dealer.RMApproved == false ||
+            dealer.SMApproved == false ||
+            dealer.IsAvpOfficeReturned)
+            return false;
 
         if (string.IsNullOrWhiteSpace(dealer.DealerCode)) return false;
 
-        var canSpic = dealer.InSpic &&
-            (LoginState.Can("CreditLimit", "Entry") || LoginState.Can("CreditLimit", "Update"));
+        if (dealer.IsNewDealerRegistration && !dealer.HasCompletedExistingMaintenance)
+            return false;
 
-        var canGreenStar = dealer.InGreenStar &&
-            (LoginState.Can("CreditLimitForGreenStar", "Entry") || LoginState.Can("CreditLimitForGreenStar", "Update"));
+        if (!dealer.InSpic && !dealer.InGreenStar)
+            return false;
 
-        return canSpic || canGreenStar;
+        if (dealer.InSpic && !HasSpicCreditLimitPermission)
+            return false;
+
+        if (dealer.InGreenStar && !HasGreenStarCreditLimitPermission)
+            return false;
+
+        return true;
     }
 
     private async Task<List<TItem>> SafeGet<TItem>(string url)
@@ -1815,17 +1841,15 @@ private string GetStatusName(int status) => status switch
     // instead of the New Dealer registration trade-deposit form.
     private void OpenCreditLimit(DealerDto dealer)
     {
-        if (dealer == null || string.IsNullOrWhiteSpace(dealer.DealerCode)) return;
+        if (!CanShowCreditLimitButton(dealer)) return;
 
-        if (dealer.InSpic &&
-            (LoginState.Can("CreditLimit", "Entry") || LoginState.Can("CreditLimit", "Update")))
+        if (dealer.InSpic)
         {
             NavManager.NavigateTo($"/CreditLimit?dealerId={dealer.Id}&source=dashboard");
             return;
         }
 
-        if (dealer.InGreenStar &&
-            (LoginState.Can("CreditLimitForGreenStar", "Entry") || LoginState.Can("CreditLimitForGreenStar", "Update")))
+        if (dealer.InGreenStar)
         {
             NavManager.NavigateTo($"/CreditLimitForGreenStar?dealerId={dealer.Id}&source=dashboard");
         }
@@ -2047,6 +2071,7 @@ private string GetStatusName(int status) => status switch
         // True only after an originally New Dealer completed the Existing Dealer
         // maintenance cycle and received the second final-level approval.
         public bool HasCompletedExistingMaintenance { get; set; }
+        public bool IsCreditLimitConsentGiven { get; set; }
         public string? DealerCode { get; set; }
         public string? CreatedBy { get; set; }
         public string? SPICCode { get; set; }

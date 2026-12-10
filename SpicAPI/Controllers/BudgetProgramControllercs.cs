@@ -371,15 +371,59 @@ namespace SpicAPI.Controllers
                     message = "Headquarter not assigned for user."
                 });
             }
+            if (request.TargetHeadquarterId.HasValue && !isRMDUser)
+                return Forbid();
+
+            var selectedRmdoHq = request.TargetHeadquarterId.GetValueOrDefault();
+            if (selectedRmdoHq < 0) return BadRequest(new { message = "Invalid budget target." });
+            bool planningForHq = isRMDUser && selectedRmdoHq > 0;
+            // Own regional plans have no HQ; the primary login HQ is not their funding source.
+            if (isRMDUser) headquartersId = planningForHq ? selectedRmdoHq : (int?)null;
+
             try
             {
+                // Both paths that can consume an HQ allocation must serialize the duplicate check.
                 await using var transaction = await _db.Database.BeginTransactionAsync(
-                    request.FromImport ? System.Data.IsolationLevel.Serializable : System.Data.IsolationLevel.ReadCommitted);
+                    request.FromImport || isRMDUser || isMOUser
+                        ? System.Data.IsolationLevel.Serializable : System.Data.IsolationLevel.ReadCommitted);
+
+                if (isRMDUser)
+                {
+                    var targets = await ResolveRmdoBudgetTargetsAsync(request.FinancialYearId);
+                    var target = targets?.SingleOrDefault(x => x.Id == selectedRmdoHq);
+                    if (target == null) return Forbid();
+                    if (target.BudgetAmount <= 0 || target.BudgetAmount != request.ApprovedAmount)
+                        return BadRequest(new { message = "Selected budget changed. Reload before submitting." });
+                    if (!planningForHq)
+                    {
+                        // Legacy RMD own plans may have stored the primary HQ ID. Conservatively
+                        // reject a same-ceiling positive legacy candidate rather than spend twice.
+                        // Review pre-existing RMD rows before deploying (see README).
+                        var ownExists = await _db.Set<BudgetProgramMains>().AsNoTracking().AnyAsync(x =>
+                            x.FinancialYearId == request.FinancialYearId && x.StateId == stateId &&
+                            x.RegionId == regionId && x.CreatedBy == CurrentUserId && x.ApprovedAmount > 0 &&
+                            (!x.HeadQuartersId.HasValue || x.HeadQuartersId <= 0 || x.ApprovedAmount == target.BudgetAmount) &&
+                            x.Status != BudgetProgramStatus.Rejected && x.Status != BudgetProgramStatus.Draft);
+                        if (ownExists) return Conflict(new { message = "An active RMDO budget (or a possible legacy RMDO plan) already exists for this FY. Check saved budgets." });
+                    }
+                }
+
+                if ((planningForHq || isMOUser) && headquartersId.HasValue)
+                {
+                    // One funded HQ plan per FY/location, regardless of which employee prepared it.
+                    // Zero-ceiling emergency CSR1 records are not annual plan submissions.
+                    var hqExists = await _db.Set<BudgetProgramMains>().AsNoTracking().AnyAsync(x =>
+                        x.FinancialYearId == request.FinancialYearId && x.StateId == stateId &&
+                        x.HeadQuartersId == headquartersId && x.ApprovedAmount > 0 &&
+                        x.Status != BudgetProgramStatus.Rejected && x.Status != BudgetProgramStatus.Draft);
+                    if (hqExists) return Conflict(new { message = "An active budget already exists for this HQ and FY. Check saved budgets." });
+                }
 
                 if (request.FromImport)
                 {
                     // Never trust the available amount posted by the import client.
-                    var budgetResult = await GetRoleBudget(request.FinancialYearId.ToString());
+                    var budgetResult = await GetRoleBudget(request.FinancialYearId.ToString(),
+                        isRMDUser ? selectedRmdoHq : (int?)null);
                     if (budgetResult is not OkObjectResult { Value: RoleBudgetDto currentBudget } ||
                         currentBudget.BudgetAmount <= 0 || currentBudget.BudgetAmount != request.ApprovedAmount)
                         return BadRequest(new { message = "Available budget changed. Reload and check import again." });
@@ -415,12 +459,12 @@ namespace SpicAPI.Controllers
 
                         .Where(x =>
                             (
-                                isMOUser &&
+                                (isMOUser || planningForHq) &&
                                 x.IsMO == true
                             )
                             ||
                             (
-                                isRegionRole &&
+                                isRegionRole && !planningForHq &&
                                 x.IsRMDO == true
                             )
                             ||
@@ -484,6 +528,28 @@ namespace SpicAPI.Controllers
                         });
                     }
 
+                }
+
+                // The new HQ path also validates fixed rates from the state master.
+                if (planningForHq)
+                {
+                    var fixedRates = await _db.Set<ProgramMaster>().AsNoTracking()
+                        .Where(p => programIds.Contains(p.Id) && p.ProgramType != null && !p.ProgramType.IsChangeAmount)
+                        .Select(p => p.Id).ToListAsync();
+                    var rates = await stateBudgets.AsNoTracking()
+                        .Where(p => p.StateId == stateId && p.IsApplicable && fixedRates.Contains(p.ProgramId))
+                        .Select(p => new { p.ProgramId, p.BudgetAmount }).ToListAsync();
+                    foreach (var item in request.Programs.Where(p => fixedRates.Contains(p.ProgramId)))
+                    {
+                        var matches = rates.Where(p => p.ProgramId == item.ProgramId).ToList();
+                        if (matches.Count != 1 || matches[0].BudgetAmount != item.ProgramBudget)
+                            return BadRequest(new { message = $"Fixed rate is invalid for program {item.ProgramId}." });
+                    }
+                    if (request.Programs.Any(p => new[] { p.AprilCount, p.MayCount, p.JuneCount,
+                        p.JulyCount, p.AugustCount, p.SeptemberCount, p.OctoberCount, p.NovemberCount,
+                        p.DecemberCount, p.JanuaryCount, p.FebruaryCount, p.MarchCount }
+                        .Any(c => c != decimal.Truncate(c) || c > int.MaxValue)))
+                        return BadRequest(new { message = "Monthly counts must be whole numbers within range." });
                 }
 
                 // =================================================
@@ -604,8 +670,9 @@ namespace SpicAPI.Controllers
                     });
                 }
 
-                if (request.FromImport && allocatedAmount != request.ApprovedAmount)
-                    return BadRequest(new { message = "Imported budget must equal available budget." });
+                if ((request.FromImport || planningForHq || (isRMDUser && request.TargetHeadquarterId.HasValue)) &&
+                    allocatedAmount != request.ApprovedAmount)
+                    return BadRequest(new { message = "Program budget must equal the selected available budget." });
 
                 decimal remainingAmount =
                     request.ApprovedAmount -
@@ -727,6 +794,10 @@ namespace SpicAPI.Controllers
             catch (Exception ex)
             {
                 Console.Error.WriteLine(ex);
+                // PostgreSQL serializable conflict; the transaction has been disposed/rolled back.
+                for (Exception? cause = ex; cause != null; cause = cause.InnerException)
+                    if (cause is Npgsql.PostgresException pg && pg.SqlState == "40001")
+                        return Conflict(new { message = "Another budget was submitted concurrently. Reload and check saved budgets." });
 
                 return StatusCode(
                     500,
@@ -870,7 +941,7 @@ namespace SpicAPI.Controllers
 
         [Authorize]
         [HttpGet("program-master-list")]
-        public async Task<IActionResult> GetProgramMasterList()
+        public async Task<IActionResult> GetProgramMasterList([FromQuery] int? targetHeadquarterId = null, [FromQuery] string? fy = null)
         {
             // Get the logged-in user's state.
             var stateClaim = User.FindFirst("spic:state_id")?.Value;
@@ -906,6 +977,20 @@ namespace SpicAPI.Controllers
                 roleClaim == AppRole.MO.ToString() ||
                 roleClaim == AppRole.MDO.ToString() ||
                 roleClaim == AppRole.JMDO.ToString();
+
+            if (targetHeadquarterId.HasValue)
+            {
+                if (!IsRmdoBudgetUser) return Forbid();
+                var fyId = await ResolveFinancialYearIdAsync(fy);
+                if (!fyId.HasValue) return BadRequest(new { message = "Invalid financial year." });
+                var targets = await ResolveRmdoBudgetTargetsAsync(fyId.Value);
+                if (targets == null || !targets.Any(x => x.Id == targetHeadquarterId.Value)) return Forbid();
+                if (targetHeadquarterId.Value > 0)
+                {
+                    isMOUser = true;
+                    isRMDOUser = false;
+                }
+            }
 
             // No automatic access for other roles.
             if (!isSMDOUser && !isRMDOUser && !isMOUser)
@@ -3452,8 +3537,87 @@ namespace SpicAPI.Controllers
         }
 
 
+        // RMDO budget targets are resolved from the current database login, not the
+        // client-supplied list or the primary HQ claim. A null array alone permits
+        // the legacy scalar fallback; an explicitly empty array grants no HQ access.
+        public sealed class RmdoBudgetTarget
+        {
+            public int Id { get; set; }
+            public string Name { get; set; } = "";
+            public decimal BudgetAmount { get; set; }
+            public string Source { get; set; } = "";
+        }
+
+        private bool IsRmdoBudgetUser =>
+            string.Equals(User.FindFirst(ClaimTypes.Role)?.Value, AppRole.RMD.ToString(),
+                StringComparison.OrdinalIgnoreCase);
+
+        private async Task<List<RmdoBudgetTarget>?> ResolveRmdoBudgetTargetsAsync(int fyId)
+        {
+            if (!IsRmdoBudgetUser || !Guid.TryParse(CurrentUserId, out _) ||
+                !int.TryParse(User.FindFirst("spic:state_id")?.Value, out var stateId) || stateId <= 0 ||
+                !int.TryParse(User.FindFirst("spic:region_id")?.Value, out var regionId) || regionId <= 0)
+                return null;
+
+            var logins = await _db.Set<Employeelogin>().AsNoTracking()
+                .Where(x => x.UserId == CurrentUserId && x.IsActive && x.Role == AppRole.RMD &&
+                            x.StateId == stateId && x.RegionId == regionId)
+                .Select(x => new { x.HeadquartersIds, x.HeadquartersId, x.RegionIds })
+                .Take(2).ToListAsync();
+            if (logins.Count != 1 || (logins[0].RegionIds != null &&
+                (logins[0].RegionIds.Length != 1 || logins[0].RegionIds[0] != regionId)))
+                return null;
+            if (!await _db.Set<Region>().AsNoTracking().AnyAsync(x =>
+                    x.Id == regionId && x.StateId == stateId && x.IsActive))
+                return null;
+
+            var login = logins[0];
+            var assignedIds = (login.HeadquartersIds ?? new[] { login.HeadquartersId })
+                .Where(x => x > 0).Distinct().ToArray();
+            var ownAmount = await _db.Set<HeadquarterBudgetSummary>().AsNoTracking()
+                .Where(x => x.RegionId == regionId && x.FY == fyId)
+                .SumAsync(x => (decimal?)x.RemainingAmount) ?? 0m;
+            var targets = new List<RmdoBudgetTarget>
+            {
+                new RmdoBudgetTarget { Id = 0, Name = "RMDO - Own Budget", BudgetAmount = ownAmount,
+                    Source = "HeadquarterBudgetSummaries.RemainingAmount" }
+            };
+            var headquarters = await _headquarterRepo.GetAll().AsNoTracking()
+                .Where(x => x.IsActive && x.RegionId == regionId && assignedIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.HeadquarterName }).ToListAsync();
+            var allocations = await _db.Set<HeadquarterBudgetAllocation>().AsNoTracking()
+                .Where(x => x.RegionId == regionId && assignedIds.Contains(x.HeadquarterId) &&
+                    x.HeadquarterBudgetSummary != null && x.HeadquarterBudgetSummary.FY == fyId)
+                .Select(x => new { x.HeadquarterId, x.Amount }).ToListAsync();
+            // Do not guess an amount when multiple allocation records exist.
+            var unique = allocations.GroupBy(x => x.HeadquarterId)
+                .Where(g => g.Count() == 1 && g.First().Amount > 0)
+                .ToDictionary(g => g.Key, g => g.First().Amount);
+            foreach (var hq in headquarters.OrderBy(x => x.HeadquarterName))
+                if (unique.TryGetValue(hq.Id, out var amount))
+                    targets.Add(new RmdoBudgetTarget
+                    {
+                        Id = hq.Id,
+                        Name = hq.HeadquarterName,
+                        BudgetAmount = amount,
+                        Source = "HeadquarterBudgetAllocation.Amount"
+                    });
+            return targets;
+        }
+
+        [HttpGet("rmdo-budget-targets")]
+        public async Task<IActionResult> GetRmdoBudgetTargets([FromQuery] string fy)
+        {
+            if (!IsRmdoBudgetUser) return Forbid();
+            var fyId = await ResolveFinancialYearIdAsync(fy);
+            if (!fyId.HasValue) return BadRequest(new { message = "Invalid financial year." });
+            var targets = await ResolveRmdoBudgetTargetsAsync(fyId.Value);
+            if (targets == null) return Forbid();
+            return Ok(targets);
+        }
+
         [HttpGet("program-import-scope")]
-        public async Task<IActionResult> GetProgramImportScope()
+        public async Task<IActionResult> GetProgramImportScope([FromQuery] int? targetHeadquarterId = null, [FromQuery] string? fy = null)
         {
             var role = (User.FindFirst(ClaimTypes.Role)?.Value ?? "").Trim().ToUpperInvariant();
             int.TryParse(User.FindFirst("spic:state_id")?.Value, out var stateId);
@@ -3473,6 +3637,18 @@ namespace SpicAPI.Controllers
                 hq = await _headquarterRepo.GetAll().Where(x => x.Id == hqId && x.RegionId == regionId && x.IsActive).Select(x => x.HeadquarterName).FirstOrDefaultAsync();
                 if (string.IsNullOrWhiteSpace(hq)) return BadRequest("HQ not assigned.");
             }
+            if (targetHeadquarterId.HasValue)
+            {
+                if (!IsRmdoBudgetUser) return Forbid();
+                var fyId = await ResolveFinancialYearIdAsync(fy);
+                if (!fyId.HasValue) return BadRequest(new { message = "Invalid financial year." });
+                var targets = await ResolveRmdoBudgetTargetsAsync(fyId.Value);
+                var target = targets?.SingleOrDefault(x => x.Id == targetHeadquarterId.Value);
+                if (target == null) return Forbid();
+                hqId = target.Id;
+                hq = target.Id == 0 ? "Region MDO" : target.Name;
+                return Ok(new { role, stateId, regionId, hqId, state, region, hq });
+            }
             // Display optional assigned locations without changing role-based import filters.
             if (region == null && regionId > 0)
                 region = await _db.Set<Region>().Where(x => x.Id == regionId && x.StateId == stateId && x.IsActive).Select(x => x.RegionName).FirstOrDefaultAsync();
@@ -3484,7 +3660,7 @@ namespace SpicAPI.Controllers
         [Authorize]
         [HttpGet("role-budget")]
         public async Task<IActionResult> GetRoleBudget(
-[FromQuery] string fy)
+[FromQuery] string fy, [FromQuery] int? targetHeadquarterId = null)
         {
             if (string.IsNullOrWhiteSpace(fy))
             {
@@ -3498,6 +3674,21 @@ namespace SpicAPI.Controllers
             if (!resolvedFinancialYearId.HasValue)
                 return BadRequest(new { message = $"Financial Year '{fy}' was not found." });
             var fyId = resolvedFinancialYearId.Value;
+
+            if (targetHeadquarterId.HasValue)
+            {
+                if (!IsRmdoBudgetUser) return Forbid();
+                var targets = await ResolveRmdoBudgetTargetsAsync(fyId);
+                var target = targets?.SingleOrDefault(x => x.Id == targetHeadquarterId.Value);
+                if (target == null) return Forbid();
+                return Ok(new RoleBudgetDto
+                {
+                    BudgetAmount = target.BudgetAmount,
+                    BudgetLabel = target.Id == 0 ? "RMDO Available Budget" : target.Name + " Available Budget",
+                    Source = target.Source
+                });
+            }
+
 
             // =========================================================
             // CLAIMS
@@ -4188,6 +4379,8 @@ namespace SpicAPI.Controllers
         public class SaveProgramBudgetRequest
         {
             public bool FromImport { get; set; }
+            // Null = legacy own selection; 0 = RMDO own; positive = assigned HQ ID.
+            public int? TargetHeadquarterId { get; set; }
             public int FinancialYearId { get; set; }
 
             public decimal ApprovedAmount { get; set; }
@@ -4398,6 +4591,11 @@ namespace SpicAPI.Controllers
 
             var candidates = await query.OrderByDescending(m => m.CreatedAt).ToListAsync();
             var submitterNames = await GetBudgetSubmitterNamesAsync(candidates.Select(m => m.CreatedBy));
+            var candidateHqIds = candidates.Where(m => m.HeadQuartersId.HasValue)
+                .Select(m => m.HeadQuartersId!.Value).Distinct().ToArray();
+            var hqNames = await _headquarterRepo.GetAll().AsNoTracking()
+                .Where(h => candidateHqIds.Contains(h.Id))
+                .ToDictionaryAsync(h => h.Id, h => h.HeadquarterName);
             var roleCache = new Dictionary<string, AppRole?>(StringComparer.Ordinal);
             var result = new List<object>();
 
@@ -4430,6 +4628,9 @@ namespace SpicAPI.Controllers
                     SubmittedByName = submitterNames.TryGetValue(creatorId, out var employeeName)
                         ? employeeName : "",
                     SubmittedRole = creatorRole.ToString(),
+                    BudgetLocation = main.HeadQuartersId.HasValue && main.HeadQuartersId.Value > 0
+                        ? (hqNames.TryGetValue(main.HeadQuartersId.Value, out var hqName) ? hqName : $"HQ #{main.HeadQuartersId.Value}")
+                        : creatorRole == AppRole.RMD ? "RMDO - Own Budget" : "",
                     Status = main.Status.ToString(),
                     TotalBudget = main.AllocatedAmount,
                     Programs = (main.Programs ?? new List<BudgetProgram>())
@@ -4826,6 +5027,11 @@ namespace SpicAPI.Controllers
 
             var candidates = await query.OrderByDescending(m => m.CreatedAt).ToListAsync();
             var submitterNames = await GetBudgetSubmitterNamesAsync(candidates.Select(m => m.CreatedBy));
+            var candidateHqIds = candidates.Where(m => m.HeadQuartersId.HasValue)
+                .Select(m => m.HeadQuartersId!.Value).Distinct().ToArray();
+            var hqNames = await _headquarterRepo.GetAll().AsNoTracking()
+                .Where(h => candidateHqIds.Contains(h.Id))
+                .ToDictionaryAsync(h => h.Id, h => h.HeadquarterName);
             var roleCache = new Dictionary<string, AppRole?>(StringComparer.Ordinal);
             var result = new List<object>();
 
@@ -4861,6 +5067,9 @@ namespace SpicAPI.Controllers
                     SubmittedByName = submitterNames.TryGetValue(creatorId, out var employeeName)
                         ? employeeName : "",
                     SubmittedRole = creatorRole.ToString(),
+                    BudgetLocation = main.HeadQuartersId.HasValue && main.HeadQuartersId.Value > 0
+                        ? (hqNames.TryGetValue(main.HeadQuartersId.Value, out var hqName) ? hqName : $"HQ #{main.HeadQuartersId.Value}")
+                        : creatorRole == AppRole.RMD ? "RMDO - Own Budget" : "",
                     Status = main.Status.ToString(),
                     TotalBudget = main.AllocatedAmount,
                     Programs = (main.Programs ?? new List<BudgetProgram>())

@@ -986,7 +986,7 @@ private string _spicValidToText   = "2026-03-31";
     var buildingTask   = SafeGetAsync<List<DealerAssetBuilding>>($"api/DealerAssetBuilding/byDealer/{DealerId}");
     var loanTask       = SafeGetAsync<List<DealerLoanLiabilities>>($"api/DealerLoanLiabilities/byDealer/{DealerId}");
     var salesPlanTask  = SafeGetAsync<List<SalesPlanningInDealerRegistration>>($"api/SalesPlanning/byDealer/{DealerId}");
-    var proposalTask = SafeGetAsync<List<DealerCreditLimitProposal>>("api/DealerCreditLimitProposal/all");
+    var proposalTask   = SafeGetAsync<List<DealerCreditLimitProposal>>($"api/DealerCreditLimitProposal/byDealer/{DealerId}");
     var annualTask     = SafeGetAsync<List<AnnualSaleDataLastFYofDealerRegistration>>($"api/AnnualSaleDataLastFY/byDealer/{DealerId}");
 
     await Task.WhenAll(
@@ -1005,8 +1005,27 @@ private string _spicValidToText   = "2026-03-31";
     _dealer          = dealerTask.Result ?? new();
     if (_dealer.IsCreditLimitConsentGiven)
     {
-        Nav.NavigateTo($"/Enclosures?dealerId={DealerId}{FlowParam}");
+        if (IsDashboardCreditLimitMode)
+        {
+            Toast.Warning("Credit limit is not applicable for consent dealers.");
+            Nav.NavigateTo("/Dashboard", replace: true);
+        }
+        else
+        {
+            Nav.NavigateTo($"/Enclosures?dealerId={DealerId}{FlowParam}");
+        }
         return;
+    }
+    if (IsDashboardCreditLimitMode)
+    {
+        var eligibility = await SafeGetAsync<CreditLimitEligibilityResponse>(
+            $"api/DealerRegistration/{DealerId}/credit-limit-eligibility");
+        if (eligibility == null || !eligibility.Eligible || !eligibility.RequireSpic)
+        {
+            Toast.Warning(eligibility?.Message ?? "This dealer is not eligible for SPIC Credit Limit.");
+            Nav.NavigateTo("/Dashboard", replace: true);
+            return;
+        }
     }
     if (IsNewDealerFlow)
         _dealer.DealershipApplicationFeeAmount = NewDealerApplicationFeeAmount;
@@ -1032,6 +1051,12 @@ if (_proposal.SpicExistingCreditLimitTo == DateTime.MinValue)
 }
 			else
 			{
+				if (IsDashboardCreditLimitMode)
+				{
+					Toast.Warning("Dealer ID is required for Credit Limit.");
+					Nav.NavigateTo("/Dashboard", replace: true);
+					return;
+				}
 				await Task.WhenAll(fyTask, catTask, unitTask, prodTask, prodGroupTask, banksMasterTask);
 
 				_financialYears = fyTask.Result ?? new();
@@ -1563,36 +1588,63 @@ private DealerCreditLimitSales? GetCreditLimitSales(int productId, int financial
 			_proposal.Q10Mark = GetSpicMark(9);
 			_proposal.Q11Mark = SpicTotalMark;
 
+			string? proposalSaveToken;
 			if (_proposal.Id > 0)
 			{
 				var response = await Http.PutAsJsonAsync($"api/DealerCreditLimitProposal/{_proposal.Id}", _proposal);
-				response.EnsureSuccessStatusCode();
+				if (!response.IsSuccessStatusCode)
+					throw new InvalidOperationException(await ReadApiErrorMessageAsync(response, "Could not update SPIC Credit Limit details."));
+				proposalSaveToken = ReadSaveProofHeader(response);
 			}
 			else
 			{
 				var response = await Http.PostAsJsonAsync("api/DealerCreditLimitProposal", _proposal);
-				if (response.IsSuccessStatusCode)
-				{
-					var result = await response.Content.ReadFromJsonAsync<CreateResponse<DealerCreditLimitProposal>>();
-					if (result?.Data != null)
-						_proposal.Id = result.Data.Id;
-				}
+				if (!response.IsSuccessStatusCode)
+					throw new InvalidOperationException(await ReadApiErrorMessageAsync(response, "Could not save SPIC Credit Limit details."));
+
+				var result = await response.Content.ReadFromJsonAsync<CreateResponse<DealerCreditLimitProposal>>();
+				if (result?.Data != null)
+					_proposal.Id = result.Data.Id;
+				proposalSaveToken = ReadSaveProofHeader(response);
 			}
 
-			await SaveSpicCreditLimitHistoryAsync();
+			var historySaveToken = await SaveSpicCreditLimitHistoryAsync(throwOnError: IsDashboardCreditLimitMode);
 
 			FormStepData.MarkStepError(11, false);
 
 			if (IsDashboardCreditLimitMode)
 			{
-				// Separate-page flow: after SPIC is saved, forward to the standalone
-				// GreenStar page (its own Next returns to the Dashboard).
+				if (string.IsNullOrWhiteSpace(proposalSaveToken) || string.IsNullOrWhiteSpace(historySaveToken))
+					throw new InvalidOperationException("Current-cycle SPIC Credit Limit save proof could not be verified. Please retry.");
+
+				var stepResp = await Http.PostAsJsonAsync(
+					$"api/DealerRegistration/{DealerId}/credit-limit-step?company=spic",
+					new CreditLimitStepPayload
+					{
+						ProposalSaveToken = proposalSaveToken,
+						HistorySaveToken = historySaveToken
+					});
+				if (!stepResp.IsSuccessStatusCode)
+					throw new InvalidOperationException(await ReadApiErrorMessageAsync(stepResp, "Could not verify SPIC Credit Limit save."));
+
+				var stepPayload = await stepResp.Content.ReadFromJsonAsync<CreditLimitStepResponse>();
+				var spicToken = stepPayload?.StepToken ?? string.Empty;
+
+				// Separate-page flow: for Both-company dealers, forward to GreenStar WITHOUT
+				// submitting for approval yet so premature submission cannot occur if GreenStar fails.
 				if (_dealer.InGreenStar)
 				{
-					Nav.NavigateTo($"/CreditLimitForGreenStar?dealerId={DealerId}{SourceParam}");
+					Nav.NavigateTo($"/CreditLimitForGreenStar?dealerId={DealerId}{SourceParam}&spicToken={Uri.EscapeDataString(spicToken)}");
 					return;
 				}
 
+				var submitResp = await Http.PostAsJsonAsync(
+					$"api/DealerRegistration/{DealerId}/submit-for-review?flow=credit-limit",
+					new CreditLimitSubmitPayload { SpicStepToken = spicToken });
+				if (!submitResp.IsSuccessStatusCode)
+					throw new InvalidOperationException(await ReadApiErrorMessageAsync(submitResp, "Could not submit Credit Limit for approval."));
+
+				Toast.Success("Credit Limit submitted for approval.");
 				Nav.NavigateTo("/Dashboard");
 				return;
 			}
@@ -1612,13 +1664,7 @@ private DealerCreditLimitSales? GetCreditLimitSales(int productId, int financial
 	private void HandleSkip()
 	{
 		if (IsDashboardCreditLimitMode)
-		{
-			if (_dealer.InGreenStar)
-				Nav.NavigateTo($"/CreditLimitForGreenStar?dealerId={DealerId}&source=dashboard");
-			else
-				Nav.NavigateTo("/Dashboard");
 			return;
-		}
 
 		Nav.NavigateTo($"/CreditLimitForGreenStar?dealerId={DealerId}{FlowParam}");
 	}
@@ -1893,11 +1939,11 @@ private DealerCreditLimitSales? GetCreditLimitSales(int productId, int financial
 	private decimal SpicMORecommendedCreditLimit =>
     SpicProposedLimit + _proposal.AdditionalCreditLimit;
 
-	private async Task SaveSpicCreditLimitHistoryAsync()
+	private async Task<string?> SaveSpicCreditLimitHistoryAsync(bool throwOnError = false)
 	{
 		try
 		{
-			if (!DealerId.HasValue || DealerId.Value <= 0) return;
+			if (!DealerId.HasValue || DealerId.Value <= 0) return null;
 
 			var history = new CreditLimitHistory
 			{
@@ -1911,9 +1957,69 @@ private DealerCreditLimitSales? GetCreditLimitSales(int productId, int financial
 				CreatedBy = LoginState?.UserId,
 				CreatedAt = DateTime.Now
 			};
-			await Http.PostAsJsonAsync("api/CreditLimitHistory", history);
+			var resp = await Http.PostAsJsonAsync("api/CreditLimitHistory", history);
+			if (throwOnError && !resp.IsSuccessStatusCode)
+				throw new InvalidOperationException(await ReadApiErrorMessageAsync(resp, "Could not record the credit limit history."));
+			return resp.IsSuccessStatusCode ? ReadSaveProofHeader(resp) : null;
 		}
-		catch { Toast.Error("Could not record the credit limit history."); }
+		catch (Exception ex)
+		{
+			if (throwOnError)
+				throw new InvalidOperationException(ex.Message, ex);
+			Toast.Error("Could not record the credit limit history.");
+			return null;
+		}
+	}
+
+	private static string? ReadSaveProofHeader(HttpResponseMessage response) =>
+		response.Headers.TryGetValues("X-CreditLimit-Save-Proof", out var values)
+			? values.FirstOrDefault()
+			: null;
+
+	private static async Task<string> ReadApiErrorMessageAsync(HttpResponseMessage response, string fallback)
+	{
+		try
+		{
+			var raw = await response.Content.ReadAsStringAsync();
+			if (!string.IsNullOrWhiteSpace(raw))
+			{
+				using var doc = System.Text.Json.JsonDocument.Parse(raw);
+				if (doc.RootElement.TryGetProperty("message", out var msg) && !string.IsNullOrWhiteSpace(msg.GetString()))
+					return msg.GetString()!;
+				if (doc.RootElement.TryGetProperty("Message", out var msg2) && !string.IsNullOrWhiteSpace(msg2.GetString()))
+					return msg2.GetString()!;
+				return raw;
+			}
+		}
+		catch { }
+		return fallback;
+	}
+
+	private sealed class CreditLimitEligibilityResponse
+	{
+		public bool Eligible { get; set; }
+		public string? Message { get; set; }
+		public bool RedirectToSpic { get; set; }
+		public bool RequireSpic { get; set; }
+		public bool RequireGfl { get; set; }
+	}
+
+	private sealed class CreditLimitStepPayload
+	{
+		public string? ProposalSaveToken { get; set; }
+		public string? HistorySaveToken { get; set; }
+		public string? SpicStepToken { get; set; }
+	}
+
+	private sealed class CreditLimitStepResponse
+	{
+		public string? StepToken { get; set; }
+	}
+
+	private sealed class CreditLimitSubmitPayload
+	{
+		public string? SpicStepToken { get; set; }
+		public string? GflStepToken { get; set; }
 	}
 
 	private bool CanAdd => LoginState.Can("CreditLimit", "Entry");

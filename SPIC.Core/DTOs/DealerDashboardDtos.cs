@@ -73,6 +73,7 @@ namespace SPIC.Core.DTOs
 		/// New Dealers completed before that step was introduced.</summary>
 		public bool IsFinalAvpApproved { get; set; }
 		public bool HasCompletedExistingMaintenance { get; set; }
+		public bool IsCreditLimitConsentGiven { get; set; }
 		public string? DealerCode { get; set; }
 		public string? CreatedBy { get; set; }
 		public string? SPICCode { get; set; }
