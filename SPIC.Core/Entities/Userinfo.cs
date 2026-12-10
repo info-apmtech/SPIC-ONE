@@ -129,7 +129,15 @@ namespace SPIC.Core.Entities
 
         HelpTranslationReview,
         UnavailabilityReasonMaster,
-        PlantDetection
+        PlantDetection,
+
+        // Compliance module (2026-12-11). Appended at the END.
+        [PageModule("Compliance")] ComplianceDashboard,
+        [PageModule("Compliance")] ComplianceDocumentTypes,
+        [PageModule("Compliance")] ComplianceConfiguration,
+        [PageModule("Compliance")] ComplianceCertificates,
+        [PageModule("Compliance")] ComplianceApprovals,
+        [PageModule("Compliance")] ComplianceReports
     }
 }
                                                                                                                                                                                                                                                                                                                                                                                                                             
