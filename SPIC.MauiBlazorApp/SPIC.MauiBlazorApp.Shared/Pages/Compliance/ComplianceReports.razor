@@ -16,7 +16,7 @@
 <div class="cmp-page">
     <PageHeader Title="Compliance Reports" Subtitle="Register, expiry, pending approvals, approval turnaround and renewal history." />
 
-    <div class="cmp-tabs" role="tablist" aria-label="Reports">
+    <div class="cmp-tabs" role="tablist" aria-label="Reports" data-help="cmp-rep-tabs">
         @foreach (var (key, label, icon) in Tabs)
         {
             <button type="button" role="tab" class="cmp-tab @(key == _tab ? "is-active" : "")" aria-selected="@(key == _tab ? "true" : "false")"
@@ -27,7 +27,7 @@
     </div>
 
     @* ------------------------------------------------------------ shared filters *@
-    <section class="cmp-card cmp-report-filters" aria-label="Report filters">
+    <section class="cmp-card cmp-report-filters" aria-label="Report filters" data-help="cmp-rep-filters">
         <div class="cmp-field">
             <label class="cmp-label" for="cmp-r-type">Document type</label>
             <select id="cmp-r-type" class="cmp-select" value="@(_typeId?.ToString() ?? "")" @onchange="e => SetAsync(() => _typeId = ToInt(e))">
@@ -139,7 +139,7 @@
     {
         @if (_meta is not null)
         {
-            <div class="cmp-report-meta" aria-live="polite">
+            <div class="cmp-report-meta" aria-live="polite" data-help="cmp-rep-totals">
                 <span class="cmp-report-meta__count">
                     @if (_loading) { <span class="cmp-spinner" aria-hidden="true"></span> }
                     @if (_creator is not null)
@@ -168,7 +168,7 @@
             </div>
         }
 
-        <div class="cmp-report-body @(_loading && _meta is not null ? "is-loading" : "")">
+        <div class="cmp-report-body @(_loading && _meta is not null ? "is-loading" : "")" data-help="cmp-rep-table">
             @switch (_tab)
             {
                 case "register":

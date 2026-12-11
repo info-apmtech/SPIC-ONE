@@ -364,3 +364,16 @@ non-Compliance checks fail on the base branch too).
 | 401 | not signed in |
 | 403 | signed in but not allowed (no page permission, stage not held, outside the State limit) |
 | 404 | not found **or not visible to you** (the API does not reveal certificates you may not see) |
+
+## 8. Help Centre
+
+**What was added (2026-12-11).** A Help Desk guide for Compliance in English, Tamil, Telugu, Marathi and Hindi (`SPIC.Core/HelpContent/compliance/`), with a flow diagram, statuses, roles, FAQ, one section per screen, screenshots (`wwwroot/help/compliance/images/`) and guided tours on Dashboard, Certificates, Approvals, Reports and Configuration. It appears in **What's New** with the note "New module: track licences and certificates…". The guide is in the **Administration** category.
+
+**Who sees it.** Anyone who can open at least one Compliance page (any of the six permissions `ComplianceDashboard`, `ComplianceDocumentTypes`, `ComplianceConfiguration`, `ComplianceCertificates`, `ComplianceApprovals`, `ComplianceReports`). Each section shows only if the user can open its page; the "add" and "renew" sections also need `ComplianceCertificates` Entry. No code registry was needed — the folder is picked up automatically.
+
+**Tour markers.** To point the tours at the right parts of the screen, `data-help="cmp-…"` attributes were added to the Compliance pages and two components. They are attributes only; no behaviour or style changed.
+
+**Steps for the owner after deploying (production only — not done here):**
+1. Warm the "Listen" audio clips: as an admin, `POST /api/Help/audio/warm`. Needs the Azure Speech resource that is still pending for the whole Help Centre.
+2. The Tamil, Telugu, Marathi and Hindi texts were written by the assistant and are marked "ok", not "reviewed". Give a native speaker for each language the Help review grant and ask them to check and approve the Compliance guide in `/Help/Review`.
+3. If you later rename a button or heading on a Compliance page, update the bold name in `guide.en.md`, re-run `help-tools shoot --module compliance` and re-import the translations (see `docs/help-desk.md`).

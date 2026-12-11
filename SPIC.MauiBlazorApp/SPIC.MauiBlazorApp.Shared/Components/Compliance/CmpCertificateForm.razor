@@ -19,7 +19,7 @@
                             TypeNameChanged="..." Changed="ReloadListsAsync" EditClosed="CloseEdit" />
 *@
 
-<section class="cmp-card" aria-labelledby="cmp-form-title">
+<section class="cmp-card" aria-labelledby="cmp-form-title" data-help="cmp-cert-form">
     <div class="cmp-card__body cmp-stack">
         @if (_loadingEdit)
         {
@@ -79,7 +79,7 @@
                 }
             }
 
-            <div class="cmp-field">
+            <div class="cmp-field" data-help="cmp-cert-type">
                 <label class="cmp-section-title cmp-req" id="cmp-form-title" for="cmp-f-type">Document / Application Type</label>
                 <select id="cmp-f-type" class="cmp-select cmp-select--lg @(_errors.ContainsKey(TypeKey) ? "is-invalid" : "")"
                         disabled="@(_busy || !TypeEditable)" value="@(_m.TypeId?.ToString() ?? "")" @onchange="OnTypeAsync">
@@ -174,7 +174,7 @@
                 </div>
             }
 
-            <div class="cmp-form-actions">
+            <div class="cmp-form-actions" data-help="cmp-cert-actions">
                 @if (_cert is null)
                 {
                     <button type="button" class="cmp-btn cmp-btn--ghost" disabled="@_busy" @onclick="ClearForm">Clear Form</button>

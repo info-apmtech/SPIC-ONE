@@ -21,7 +21,7 @@
     <PageHeader Title="Certificate Configuration" Subtitle="Who approves certificates, and which approvals and reminders each document type needs." />
 
     @* ---------------------------------------------------------------- settings card *@
-    <section class="cmp-card" aria-labelledby="cmp-set-title">
+    <section class="cmp-card" aria-labelledby="cmp-set-title" data-help="cmp-cfg-settings">
         <div class="cmp-card__head">
             <div>
                 <h2 class="cmp-card__title" id="cmp-set-title">Approval &amp; notification settings</h2>
@@ -75,7 +75,7 @@
                     }
                 </div>
 
-                <div class="cmp-field">
+                <div class="cmp-field" data-help="cmp-cfg-states">
                     <span class="cmp-label" id="cmp-set-states">Limit State approver to states</span>
                     @if (_states.Count == 0)
                     {
@@ -110,7 +110,7 @@
 
             @if (CanUpdate)
             {
-                <div class="cmp-card__foot">
+                <div class="cmp-card__foot" data-help="cmp-cfg-save">
                     @if (SettingsDirty) { <span class="cmp-muted" style="margin-right:auto">You have unsaved changes.</span> }
                     <button type="button" class="cmp-btn cmp-btn--ghost" disabled="@(!SettingsDirty || _settingsSaving)" @onclick="ResetSettings">Discard</button>
                     <button type="button" class="cmp-btn cmp-btn--primary" disabled="@(!SettingsDirty || _settingsSaving)" @onclick="SaveSettingsAsync">
@@ -123,7 +123,7 @@
     </section>
 
     @* ---------------------------------------------------------------- configuration grid *@
-    <section class="cmp-stack" aria-labelledby="cmp-grid-title">
+    <section class="cmp-stack" aria-labelledby="cmp-grid-title" data-help="cmp-cfg-grid">
         <div class="cmp-row">
             <h2 class="cmp-h2" id="cmp-grid-title">Approvals and reminders by document type</h2>
             <span class="cmp-spacer"></span>

@@ -56,8 +56,8 @@
     }
     else
     {
-        <section class="cmp-table-wrap">
-            <div class="cmp-tabs" role="tablist" aria-label="Approval stages" style="padding:0 12px">
+        <section class="cmp-table-wrap" data-help="cmp-appr-list">
+            <div class="cmp-tabs" role="tablist" aria-label="Approval stages" style="padding:0 12px" data-help="cmp-appr-tabs">
                 @foreach (var s in MyStages)
                 {
                     var on = s == _stage;
@@ -68,7 +68,7 @@
                 }
             </div>
             <div class="cmp-row" style="padding:14px 16px;border-bottom:1px solid var(--cmp-line)" role="tabpanel" aria-labelledby="@($"cmp-tab-{_stage}")">
-                <div class="cmp-seg" role="group" aria-label="Show">
+                <div class="cmp-seg" role="group" aria-label="Show" data-help="cmp-appr-buckets">
                     @foreach (var (key, label) in Buckets)
                     {
                         <button type="button" class="cmp-seg__btn @(key == _bucket ? "is-on" : "")" aria-pressed="@(key == _bucket ? "true" : "false")"
