@@ -101,22 +101,25 @@ public sealed class ComplianceApi : ApiClientBase, IDisposable
     private new async Task<T?> SendAsync<T>(HttpMethod method, string relative, object? body, string what, CancellationToken ct = default) where T : class
     {
         LastError = null;
+        T? result;
         try
         {
             using var request = new HttpRequestMessage(method, Url(relative));
             if (body is not null) request.Content = JsonContent.Create(body, body.GetType(), options: Json);
             var response = await Http.SendAsync(request, ct);
-            if (response.IsSuccessStatusCode)
+            if (!response.IsSuccessStatusCode)
             {
-                var result = await response.Content.ReadFromJsonAsync<T>(Json, ct);
-                Changed?.Invoke();
-                return result;
+                await ActionFailedAsync(response, what);
+                return null;
             }
-            await ActionFailedAsync(response, what);
-            return null;
+            result = await response.Content.ReadFromJsonAsync<T>(Json, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
         catch (Exception) { ActionOffline(what); return null; }
+
+        // Outside the try: a listener's error must never turn a successful action into a reported failure.
+        try { Changed?.Invoke(); } catch { /* listeners refresh themselves; ignore their failures here */ }
+        return result;
     }
 
     private new async Task<bool> SendAsync(HttpMethod method, string relative, object? body, string what, CancellationToken ct = default) =>

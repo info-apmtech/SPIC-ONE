@@ -77,14 +77,19 @@ public sealed class ComplianceNotificationState : IDisposable
         if (!force && DateTime.UtcNow - _lastFetch < MinGap) return;
         _fetching = true;
         _lastFetch = DateTime.UtcNow;
+        var generation = _generation;
         try
         {
             var count = await _api.TryGetUnreadCountAsync();
-            if (count is int c) Set(c);
+            // A different user signed in while this was in flight: the answer belongs to the previous user.
+            if (generation == _generation && count is int c) Set(c);
         }
         catch (Exception) { /* keep the last value */ }
-        finally { _fetching = false; }
+        finally { if (generation == _generation) _fetching = false; }
     }
+
+    // Bumped whenever the signed-in user changes, so an in-flight fetch for the previous user is ignored.
+    private int _generation;
 
     private void Set(int count)
     {
@@ -102,6 +107,8 @@ public sealed class ComplianceNotificationState : IDisposable
         if (!string.Equals(userId, _userId, StringComparison.Ordinal))
         {
             _userId = userId;
+            _generation++;
+            _fetching = false;
             StopPolling();
             _lastFetch = DateTime.MinValue;
             if (UnreadCount != 0)

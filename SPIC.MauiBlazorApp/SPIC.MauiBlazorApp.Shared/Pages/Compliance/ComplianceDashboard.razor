@@ -131,7 +131,7 @@
 
         <div class="cmp-dash-body @(_loading ? "is-loading" : "")" aria-busy="@(_loading ? "true" : "false")">
             @* ------------------------------------------------------------ KPI cards *@
-            <div class="cmp-kpis" role="list" aria-label="Key figures">
+            <div class="cmp-kpis @(d.Cards.Count == 6 ? "cmp-kpis--6" : "")" role="list" aria-label="Key figures">
                 @foreach (var c in d.Cards)
                 {
                     @Kpi(c)
@@ -154,12 +154,12 @@
                         <div class="cmp-card__head">
                             <div>
                                 <h2 class="cmp-card__title">Certificate Health</h2>
-                                <p class="cmp-card__sub">@(d.View == ViewCreator ? "Your certificates by validity, plus those in approval" : "Current certificate distribution")</p>
+                                <p class="cmp-card__sub">@(d.View == ViewCreator ? "Your current approved certificates by validity" : "Current approved certificates by validity")</p>
                             </div>
                         </div>
                         <div class="cmp-card__body">
                             <CmpDonut Id="cmp-chart-health" Segments="HealthSegments(d.Health)" CenterValue="@HealthPct(d.Health)" CenterLabel="Valid"
-                                      AriaLabel="@HealthSummary(d.Health)" EmptyText="No approved or pending certificates yet" />
+                                      AriaLabel="@HealthSummary(d.Health)" EmptyText="No current approved certificates yet" />
                         </div>
                     </section>
                     <section class="cmp-card">
@@ -207,6 +207,9 @@
     private static readonly string[] ViewOrder = { ViewCreator, ViewApprover, ViewManagement };
 
     private readonly CancellationTokenSource _cts = new();
+    private bool _disposed;
+    // Safe after DisposeAsync (a disposed source's Token throws): a cancelled token instead.
+    private CancellationToken Ct => _disposed ? new CancellationToken(true) : _cts.Token;
     private CmpDashboardDto? _dash;
     private string? _view;
     private string? _error;
@@ -221,7 +224,8 @@
     private int? _typeId;
     private ComplianceValidity? _validity;
 
-    private bool FiltersOn => _stateId is not null || _typeId is not null || _validity is not null;
+    // The Validity filter is hidden (and not sent) in the approver view, so it does not count there.
+    private bool FiltersOn => _stateId is not null || _typeId is not null || (_validity is not null && _view != ViewApprover);
     private string StorageKey => $"cmp.dashboard.view.{Login.UserId}";
 
     private List<string> Views => _dash is null ? new() : ViewOrder.Where(v => _dash.AvailableViews.Contains(v)).ToList();
@@ -239,10 +243,11 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
+        if (!firstRender || _disposed) return;
         // JS (sessionStorage) is only available after the first render; the remembered view is per user.
         try { _view = await JS.InvokeAsync<string?>("sessionStorage.getItem", StorageKey); }
         catch (Exception) { _view = null; }
+        if (_disposed) return;
         if (_view is not (ViewManagement or ViewApprover or ViewCreator)) _view = null;
         _ = LoadLookupsAsync();
         await LoadAsync(allowFallback: true);
@@ -250,10 +255,10 @@
 
     private async Task LoadLookupsAsync()
     {
-        var states = Api.GetStatesAsync(_cts.Token);
-        var types = Api.GetActiveDocumentTypesAsync(_cts.Token);
+        var states = Api.GetStatesAsync(Ct);
+        var types = Api.GetActiveDocumentTypesAsync(Ct);
         await Task.WhenAll(states, types);
-        if (_cts.IsCancellationRequested) return;
+        if (Ct.IsCancellationRequested) return;
         _states = states.Result ?? new();
         _types = types.Result ?? new();
         await InvokeAsync(StateHasChanged);
@@ -265,8 +270,8 @@
         _loading = true;
         StateHasChanged();
         var validity = _view == ViewApprover ? null : _validity;
-        var result = await Api.GetDashboardAsync(_view, _stateId, _typeId, validity, _cts.Token);
-        if (_cts.IsCancellationRequested || seq != _seq) return;
+        var result = await Api.GetDashboardAsync(_view, _stateId, _typeId, validity, Ct);
+        if (Ct.IsCancellationRequested || seq != _seq) return;
 
         if (result is null && allowFallback && _view is not null && _dash is null)
         {
@@ -327,20 +332,24 @@
         var value = c.Key == "oldestPendingDays" ? CmpText.Days(c.Value) : c.Value.ToString("N0", CultureInfo.InvariantCulture);
         if (look.Href is not null)
         {
-            <a class="cmp-kpi cmp-kpi--@look.Tone" role="listitem" href="@look.Href" aria-label="@($"{c.Label}: {value}. Open the list")">
-                <span class="cmp-kpi__icon" aria-hidden="true"><i class="bi @look.Icon"></i></span>
-                <span class="cmp-kpi__label">@c.Label</span>
-                <span class="cmp-kpi__value">@value</span>
-                <span class="cmp-kpi__sub">@look.Sub <i class="bi bi-arrow-right cmp-kpi__go" aria-hidden="true"></i></span>
-            </a>
+            <div class="cmp-kpi-item" role="listitem">
+                <a class="cmp-kpi cmp-kpi--@look.Tone" href="@look.Href" aria-label="@($"{c.Label}: {value}. Open the list")">
+                    <span class="cmp-kpi__icon" aria-hidden="true"><i class="bi @look.Icon"></i></span>
+                    <span class="cmp-kpi__label">@c.Label</span>
+                    <span class="cmp-kpi__value">@value</span>
+                    <span class="cmp-kpi__sub">@look.Sub <i class="bi bi-arrow-right cmp-kpi__go" aria-hidden="true"></i></span>
+                </a>
+            </div>
         }
         else
         {
-            <div class="cmp-kpi cmp-kpi--@look.Tone cmp-kpi--static" role="listitem">
-                <span class="cmp-kpi__icon" aria-hidden="true"><i class="bi @look.Icon"></i></span>
-                <span class="cmp-kpi__label">@c.Label</span>
-                <span class="cmp-kpi__value">@value</span>
-                <span class="cmp-kpi__sub">@look.Sub</span>
+            <div class="cmp-kpi-item" role="listitem">
+                <div class="cmp-kpi cmp-kpi--@look.Tone cmp-kpi--static">
+                    <span class="cmp-kpi__icon" aria-hidden="true"><i class="bi @look.Icon"></i></span>
+                    <span class="cmp-kpi__label">@c.Label</span>
+                    <span class="cmp-kpi__value">@value</span>
+                    <span class="cmp-kpi__sub">@look.Sub</span>
+                </div>
             </div>
         }
     };
@@ -349,18 +358,27 @@
     {
         var d = _dash!;
         var mine = d.View == ViewCreator;
-        var total = d.Cards.FirstOrDefault(x => x.Key == "total")?.Value ?? 0;
-        string Pct(int v) => total > 0 ? $"{Math.Round(v * 100.0 / total):0}% of total" : "None yet";
+        int Card(string key) => d.Cards.FirstOrDefault(x => x.Key == key)?.Value ?? 0;
+        var validShare = PctText(ValidShare(Card("valid"), Card("expiringSoon"), Card("expired")));
         string List(string query) => CertificatesUrl(query + (mine ? "&mine=true" : ""));
+        // A validity card lists its own validity, which is the dashboard's Validity filter whenever that is set;
+        // with a different filter the card is 0 by definition and is not a link.
+        string? ValidityList(ComplianceValidity v) =>
+            _validity is { } f && f != v ? null : List($"validity={(int)v}&current=true");
 
         return c.Key switch
         {
-            "total" => new("total", "bi-files", mine ? "Current approved versions" : StatesLine(d), List("status=4&current=true" + ValidityParam())),
-            "valid" => new("valid", "bi-patch-check", Pct(c.Value), List("validity=1&current=true")),
-            "expiringSoon" => new("expiring", "bi-hourglass-split", c.Value > 0 ? "Inside the reminder window" : "Nothing due soon", List("validity=2&current=true")),
-            "expired" => new("expired", "bi-exclamation-octagon", c.Value > 0 ? "Action required" : "All in date", List("validity=3&current=true")),
+            "total" => new("total", "bi-files", mine ? "Current approved versions" : StatesLine(d),
+                List($"status={(int)ComplianceStatus.Approved}&current=true" + ValidityParam())),
+            "valid" => new("valid", "bi-patch-check", $"{validShare} of total", ValidityList(ComplianceValidity.Valid)),
+            "expiringSoon" => new("expiring", "bi-hourglass-split", c.Value > 0 ? "Inside the reminder window" : "Nothing due soon",
+                ValidityList(ComplianceValidity.ExpiringSoon)),
+            "expired" => new("expired", "bi-exclamation-octagon", c.Value > 0 ? "Action required" : "All in date", ValidityList(ComplianceValidity.Expired)),
+            // Pending and rejected are counted without the Validity filter (the server ignores it for them), so
+            // their lists do not carry it either.
             "pending" => new("pending", "bi-hourglass", "Awaiting review", List("status=pending&current=false")),
-            "rejected" => new("rejected", "bi-arrow-counterclockwise", c.Value > 0 ? "Needs my action" : "Nothing returned", List("status=5&current=false")),
+            "rejected" => new("rejected", "bi-arrow-counterclockwise", c.Value > 0 ? "Needs my action" : "Nothing returned",
+                List($"status={(int)ComplianceStatus.Rejected}&current=false")),
             "pendingState" => new("pending", "bi-geo-alt", "Waiting at State stage", "/Compliance/Approvals?stage=State"),
             "pendingCentral" => new("pending", "bi-building", "Waiting at Central stage", "/Compliance/Approvals?stage=Central"),
             "pendingGovernment" => new("pending", "bi-bank", "Waiting at Government stage", "/Compliance/Approvals?stage=Government"),
@@ -392,29 +410,30 @@
 
     // ---------------------------------------------------------------- health + months
 
+    // One definition of "% valid" everywhere on this page (Valid card, donut centre and legend, state-wise
+    // column and footer): Valid / (Valid + Expiring soon + Expired) of current approved certificates.
+    // Pending approvals are not part of it; they have their own card and the approval pipeline.
+    private static double? ValidShare(int valid, int expiringSoon, int expired)
+    {
+        var approved = valid + expiringSoon + expired;
+        return approved == 0 ? null : valid * 100.0 / approved;
+    }
+
+    private static string PctText(double? pct) => pct is double p ? p.ToString("0", CultureInfo.InvariantCulture) + "%" : "–";
+
     private static IReadOnlyList<CmpDonut.Segment> HealthSegments(CmpHealthDto h) => new[]
     {
         new CmpDonut.Segment("Valid", h.Valid, "--cmp-chart-valid", "#16a34a"),
         new CmpDonut.Segment("Expiring soon", h.ExpiringSoon, "--cmp-chart-expiring", "#f59e0b"),
-        new CmpDonut.Segment("Expired", h.Expired, "--cmp-chart-expired", "#dc2626"),
-        new CmpDonut.Segment("Pending approval", h.Pending, "--cmp-chart-pending", "#db2777")
+        new CmpDonut.Segment("Expired", h.Expired, "--cmp-chart-expired", "#dc2626")
     };
 
-    private static int HealthTotal(CmpHealthDto h) => h.Valid + h.ExpiringSoon + h.Expired + h.Pending;
+    private static string HealthPct(CmpHealthDto h) => PctText(ValidShare(h.Valid, h.ExpiringSoon, h.Expired));
 
-    // The centre figure is the same share as the Valid card: valid / total current approved certificates
-    // (the "total" card), so the two never disagree; pending ones are a slice but not part of that share.
-    private string HealthPct(CmpHealthDto h)
-    {
-        var approved = _dash?.Cards.FirstOrDefault(x => x.Key == "total")?.Value ?? (h.Valid + h.ExpiringSoon + h.Expired);
-        if (HealthTotal(h) == 0) return "";
-        return approved == 0 ? "0%" : $"{Math.Round(h.Valid * 100.0 / approved):0}%";
-    }
-
-    private string HealthSummary(CmpHealthDto h) =>
-        HealthTotal(h) == 0
-            ? "Certificate health: no certificates yet."
-            : $"Certificate health: {HealthPct(h)} of current certificates valid. Valid {h.Valid}, expiring soon {h.ExpiringSoon}, expired {h.Expired}, pending approval {h.Pending}.";
+    private static string HealthSummary(CmpHealthDto h) =>
+        h.Valid + h.ExpiringSoon + h.Expired == 0
+            ? "Certificate health: no current approved certificates yet."
+            : $"Certificate health: {HealthPct(h)} of current approved certificates valid. Valid {h.Valid}, expiring soon {h.ExpiringSoon}, expired {h.Expired}.";
 
     private static IReadOnlyList<string> MonthLabels(CmpDashboardDto d) => d.ExpiryByMonth.Select(m => m.Label).ToList();
     private static IReadOnlyList<int> MonthValues(CmpDashboardDto d) => d.ExpiryByMonth.Select(m => m.Count).ToList();
@@ -457,13 +476,14 @@
 
     private RenderFragment StateWise(CmpDashboardDto d) => __builder =>
     {
-        var rows = d.StateWise.Select(s => (Row: s, Total: s.Valid + s.ExpiringSoon + s.Expired + s.Pending))
-            .Where(x => x.Total > 0).OrderByDescending(x => x.Total).ThenBy(x => x.Row.StateName).ToList();
+        // Total = current approved (Valid + Expiring + Expired), the same base as the Total card and "% valid".
+        var rows = d.StateWise.Select(s => (Row: s, Total: s.Valid + s.ExpiringSoon + s.Expired))
+            .Where(x => x.Total + x.Row.Pending > 0).OrderByDescending(x => x.Total).ThenBy(x => x.Row.StateName).ToList();
         <section class="cmp-card">
             <div class="cmp-card__head">
                 <div>
                     <h2 class="cmp-card__title">State-wise status</h2>
-                    <p class="cmp-card__sub">Current approved certificates by validity, plus those in approval</p>
+                    <p class="cmp-card__sub">Current approved certificates by validity; pending ones in their own column</p>
                 </div>
             </div>
             @if (rows.Count == 0)
@@ -488,7 +508,8 @@
                         <tbody>
                             @foreach (var (s, total) in rows)
                             {
-                                var pct = total == 0 ? 0 : s.Valid * 100.0 / total;
+                                var share = ValidShare(s.Valid, s.ExpiringSoon, s.Expired);
+                                var pct = share ?? 0;
                                 <tr>
                                     <th scope="row" class="cmp-name">@s.StateName</th>
                                     <td class="cmp-num">@total</td>
@@ -497,9 +518,9 @@
                                     <td class="cmp-num @(s.Expired > 0 ? "cmp-num--red" : "")">@s.Expired</td>
                                     <td class="cmp-num">@s.Pending</td>
                                     <td>
-                                        <span class="cmp-pctbar" title="@($"{pct:0}% valid")">
-                                            <span class="cmp-pctbar__track" aria-hidden="true"><span class="cmp-pctbar__fill @PctTone(pct)" style="width:@(pct.ToString("0.#", CultureInfo.InvariantCulture))%"></span></span>
-                                            <span class="cmp-pctbar__text">@($"{pct:0}%")</span>
+                                        <span class="cmp-pctbar" title="@($"{PctText(share)} valid")">
+                                            <span class="cmp-pctbar__track" aria-hidden="true"><span class="cmp-pctbar__fill @(share is null ? "" : PctTone(pct))" style="width:@(pct.ToString("0.#", CultureInfo.InvariantCulture))%"></span></span>
+                                            <span class="cmp-pctbar__text">@PctText(share)</span>
                                         </span>
                                     </td>
                                 </tr>
@@ -516,7 +537,7 @@
                                     <td class="cmp-num">@sum.E</td>
                                     <td class="cmp-num">@sum.X</td>
                                     <td class="cmp-num">@sum.P</td>
-                                    <td class="cmp-num" style="text-align:left">@(sum.T == 0 ? "-" : $"{sum.V * 100.0 / sum.T:0}%")</td>
+                                    <td class="cmp-num" style="text-align:left">@PctText(ValidShare(sum.V, sum.E, sum.X))</td>
                                 </tr>
                             </tfoot>
                         }
@@ -835,6 +856,7 @@
 
     public void Dispose()
     {
+        _disposed = true;
         _cts.Cancel();
         _cts.Dispose();
     }

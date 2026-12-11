@@ -157,8 +157,8 @@
         _busy = true;
         try
         {
+            // The bell refreshes itself: ComplianceApi raises Changed after a successful action.
             if (await Api.MarkAllNotificationsReadAsync() is null) return;
-            await Notify.RefreshAsync(force: true);
             _pageNo = 1;
             await LoadAsync();
         }
@@ -175,7 +175,6 @@
             {
                 if (await Api.MarkNotificationReadAsync(n.Id) is null) return;
                 n.IsRead = true;
-                await Notify.RefreshAsync(force: true);
             }
             var target = $"/Compliance/Certificates/{n.CertificateId}";
             if (n.Type == ComplianceNotificationType.ApprovalNeeded)

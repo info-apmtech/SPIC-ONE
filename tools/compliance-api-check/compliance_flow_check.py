@@ -297,6 +297,12 @@ try:
     ok(unread(appr) == base_unread["appr"] + 1, "unread unchanged after the refused marks")
     ok(call(entry, "PUT", f"certificates/{cid}", json=body).status_code == 400, "edit while pending -> 400")
     ok(call(entry, "DELETE", f"certificates/{cid}").status_code == 400, "delete after submit -> 400")
+    # pending=true (Task 8: the dashboards' "Pending approval" card): any approval stage, nothing else.
+    pend = call(entry, "GET", f"certificates?typeId={tid}&pending=true&pageSize=100").json()
+    ok(any(x["id"] == cid for x in pend["items"]) and all(x["status"] in (P_STATE, P_CENTRAL, P_GOV) for x in pend["items"]),
+       "list pending=true includes it and only pending statuses")
+    by_stage = sum(call(entry, "GET", f"certificates?typeId={tid}&status={st}").json()["total"] for st in (P_STATE, P_CENTRAL, P_GOV))
+    ok(pend["total"] == by_stage, f"pending=true total {pend['total']} == State + Central + Government {by_stage}")
     ok(upload(entry, cid, "late.pdf", PDF).status_code == 403, "creator upload while pending -> 403")
 
     print("state approval")
@@ -360,6 +366,8 @@ try:
     ok(call(gov, "POST", f"approvals/{cid}/reject", json={"stage": GOV, "comments": "x"}).status_code == 400, "reject an approved certificate -> 400")
     ok(any(x["id"] == cid for x in call(entry, "GET", f"certificates?typeId={tid}&validity=2").json()["items"]), "list validity=ExpiringSoon includes it")
     ok(not any(x["id"] == cid for x in call(entry, "GET", f"certificates?typeId={tid}&validity=1").json()["items"]), "list validity=Valid excludes it")
+    ok(not any(x["id"] == cid for x in call(entry, "GET", f"certificates?typeId={tid}&pending=true").json()["items"]),
+       "list pending=true excludes it once approved")
 
     print("renewal")
     ok(detail(entry, cid)["canRenew"], "CanRenew on the approved current version")

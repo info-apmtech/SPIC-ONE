@@ -1032,6 +1032,12 @@
 
 /* KPI cards (sample screen 12: tinted cards, coloured numbers) */
 .cmp-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; }
+/* Six cards (creator, approver): 6 across on wide screens, 3 x 2 on medium, 2 across on phones - never an orphan. */
+.cmp-kpis--6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1279.98px) { .cmp-kpis--6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* Each card sits in a role="listitem" wrapper so a linked card keeps its link semantics. */
+.cmp-kpi-item { display: flex; min-width: 0; }
+.cmp-kpi-item > .cmp-kpi { flex: 1 1 auto; }
 .cmp-kpi {
     --kpi: var(--cmp-purple);
     --kpi-soft: var(--cmp-purple-soft);
@@ -1193,7 +1199,7 @@ a.cmp-kpi:hover .cmp-kpi__go, a.cmp-kpi:focus-visible .cmp-kpi__go { opacity: 1;
 @media (max-width: 767.98px) {
     .cmp-dash-toolbar, .cmp-report-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 12px; }
     .cmp-dash-toolbar__end, .cmp-report-filters__end { grid-column: 1 / -1; justify-content: space-between; }
-    .cmp-kpis { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+    .cmp-kpis, .cmp-kpis--6 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
     .cmp-kpi { padding: 12px 12px 10px; }
     .cmp-kpi__icon { width: 28px; height: 28px; top: 10px; right: 10px; font-size: 14px; }
     .cmp-kpi__label { font-size: 11px; padding-right: 30px; }
@@ -1213,3 +1219,6 @@ a.cmp-kpi:hover .cmp-kpi__go, a.cmp-kpi:focus-visible .cmp-kpi__go { opacity: 1;
     .cmp-kpi, .cmp-kpi__go, .cmp-dash-body, .cmp-report-body, .cmp-notifs, .cmp-notif { transition: none; }
     a.cmp-kpi:hover { transform: none; }
 }
+
+/* Task 8 fix round 1 */
+.cmp-report-meta__note { margin-left: auto; font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px; }

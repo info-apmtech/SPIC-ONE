@@ -102,16 +102,16 @@
                     @if (LoginState.CanSeeMenu(PagePermission.Alerts))
                     {
                         <a class="icon-btn shell-topbar-quick shell-topbar-alerts"
-                           href="@AlertsHref"
+                           href="/Alerts"
                            aria-label="Alerts"
                            title="Alerts">
 
                             <img src="_content/SPIC.MauiBlazorApp.Shared/Images/LayoutImages/NotificationBell.svg"
                                  alt=""
                                  class="iconimg" />
-                            @if (BellUnread > 0)
+                            @if (HasPublicityAccess && PubNotify.UnreadCount > 0)
                             {
-                                <span class="icon-btn__badge">@UnreadBadgeText</span>
+                                <span class="icon-btn__badge">@PubBadgeText</span>
                             }
 
                         </a>
@@ -281,16 +281,16 @@ else
     // dispatchers, request creators) - everyone else never starts polling and the bell stays exactly
     // as inert as it already was for them.
     private bool HasPublicityAccess => PubApi.IsApprover || PubApi.IsDispatcher || PubApi.CanCreate;
+    private string PubBadgeText => PubNotify.UnreadCount > 99 ? "99+" : PubNotify.UnreadCount.ToString();
     private string UnreadBadgeText => BellUnread > 99 ? "99+" : BellUnread.ToString();
 
-    // Compliance (2026-12-11): the badge shows Publicity + Compliance unread. CmpNotify.HasAccess is false for
-    // users without any Compliance page, so for them BellUnread, the click target and the Alerts link are
-    // exactly what they were before.
+    // Compliance (2026-12-11): the bell button's badge shows Publicity + Compliance unread (the Alerts quick
+    // link above is untouched). CmpNotify.HasAccess is false for users without any Compliance page, so for
+    // them BellUnread and the bell's click target are exactly what they were before.
     private int PubUnread => HasPublicityAccess ? PubNotify.UnreadCount : 0;
     private int CmpUnread => CmpNotify.HasAccess ? CmpNotify.UnreadCount : 0;
     private int BellUnread => PubUnread + CmpUnread;
     private bool OpensCompliance => CmpUnread > 0 && PubUnread == 0;
-    private string AlertsHref => OpensCompliance ? "/Compliance/Notifications" : "/Alerts";
 
     private void HandlePubNotifyChanged() => InvokeAsync(StateHasChanged);
 

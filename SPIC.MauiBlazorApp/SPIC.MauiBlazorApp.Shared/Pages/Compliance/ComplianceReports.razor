@@ -42,6 +42,17 @@
                 @foreach (var s in _states ?? new()) { <option value="@s.Id">@s.Name</option> }
             </select>
         </div>
+        @if (_creators.Count > 0)
+        {
+            @* Spec "Created by" filter: the creators present in this tab's loaded rows; filters table and export here. *@
+            <div class="cmp-field">
+                <label class="cmp-label" for="cmp-r-creator">Created by</label>
+                <select id="cmp-r-creator" class="cmp-select" value="@(_creator ?? "")" @onchange="SetCreator">
+                    <option value="">All</option>
+                    @foreach (var c in _creators) { <option value="@c">@c</option> }
+                </select>
+            </div>
+        }
         @if (_tab == "register")
         {
             <div class="cmp-field">
@@ -131,7 +142,14 @@
             <div class="cmp-report-meta" aria-live="polite">
                 <span class="cmp-report-meta__count">
                     @if (_loading) { <span class="cmp-spinner" aria-hidden="true"></span> }
-                    <b>@_meta.Rows.ToString("N0", CultureInfo.InvariantCulture)</b> @(_meta.Rows == 1 ? "row" : "rows")
+                    @if (_creator is not null)
+                    {
+                        <b>@ShownRows.ToString("N0", CultureInfo.InvariantCulture)</b> @($"of {_meta.Rows.ToString("N0", CultureInfo.InvariantCulture)} {(_meta.Rows == 1 ? "row" : "rows")} · created by {_creator}")
+                    }
+                    else
+                    {
+                        <b>@_meta.Rows.ToString("N0", CultureInfo.InvariantCulture)</b> @(_meta.Rows == 1 ? "row" : "rows")
+                    }
                     @if (_meta.Truncated)
                     {
                         <span class="cmp-pill cmp-pill--expiring cmp-pill--sm" title="The server returns at most 5000 rows">
@@ -143,6 +161,10 @@
                 {
                     <span class="cmp-total-chip"><span>@label</span> <b>@value</b></span>
                 }
+                @if (_tab == "register")
+                {
+                    <span class="cmp-muted cmp-report-meta__note"><i class="bi bi-info-circle" aria-hidden="true"></i> Export includes additional columns</span>
+                }
             </div>
         }
 
@@ -150,29 +172,29 @@
             @switch (_tab)
             {
                 case "register":
-                    <SpicDataTable @key="@("register")" TItem="CmpReportRowDto" Items="RowsOf(_rows)" IsLoading="@(_rows is null)" Title="Certificate register"
+                    <SpicDataTable @key="@("register")" TItem="CmpReportRowDto" Items="RowsOf(_rowsView)" IsLoading="@(_rows is null)" Title="Certificate register"
                                    FileName="Compliance-Register" ExportColumns="RegisterColumns" SearchText="@_search" InitialPageSize="25"
                                    PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
                                    EmptyTitle="No certificates match" EmptyMessage="Change or clear the filters to see more.">
                         <FilterControls>@SearchBox()</FilterControls>
                         <TableHeader>
-                            <th>Document type</th><th>State</th><th>Entity</th><th>Issue</th><th>Expiry</th><th>Status</th><th>Validity</th><th>Created by</th>
+                            @* On screen the entity sits under the document type and "Created by" is left to the filter and the
+                               export, so the register fits the desktop width; the export keeps every column. *@
+                            <th>Document type</th><th>State</th><th>Issue</th><th>Expiry</th><th>Status</th><th>Validity</th>
                         </TableHeader>
                         <TableRow Context="r">
-                            <td class="cmp-doc-cell">@r.DocumentTypeName @VersionSub(r.VersionNo, r.IsRenewal, r.IsCurrent, r.Status)</td>
+                            <td class="cmp-doc-cell">@r.DocumentTypeName @VersionSub(r.VersionNo, r.IsRenewal, r.IsCurrent, r.Status)@if (r.EntityName is not null) { <small>@r.EntityName</small> }</td>
                             <td>@(r.StateName ?? "-")</td>
-                            <td>@(r.EntityName ?? "-")</td>
                             <td class="cmp-nowrap">@CmpText.DateDash(r.DateOfIssue)</td>
                             <td class="cmp-nowrap">@CmpText.DateDash(r.DateOfExpiry)</td>
                             <td><CmpStatusPill Status="r.Status" Small="true" /></td>
                             <td>@if (r.Validity != ComplianceValidity.NotApplicable) { <CmpStatusPill Validity="r.Validity" Small="true" Dot="false" /> } else { <span class="cmp-muted">-</span> }</td>
-                            <td>@(r.CreatedByName ?? "-")</td>
                         </TableRow>
                     </SpicDataTable>
                     break;
 
                 case "expiry":
-                    <SpicDataTable @key="@("expiry")" TItem="CmpReportRowDto" Items="RowsOf(_rows)" IsLoading="@(_rows is null)" Title="@ExpiryTitle"
+                    <SpicDataTable @key="@("expiry")" TItem="CmpReportRowDto" Items="RowsOf(_rowsView)" IsLoading="@(_rows is null)" Title="@ExpiryTitle"
                                    FileName="Compliance-Expiry" ExportColumns="ExpiryColumns" SearchText="@_search" InitialPageSize="25"
                                    PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
                                    EmptyTitle="@(_window == "expired" ? "Nothing has expired" : "Nothing expires in this window")" EmptyMessage="Try a longer window or clear the filters.">
@@ -193,7 +215,7 @@
                     break;
 
                 case "pending":
-                    <SpicDataTable @key="@("pending")" TItem="CmpReportRowDto" Items="RowsOf(_rows)" IsLoading="@(_rows is null)" Title="Pending approvals (oldest first)"
+                    <SpicDataTable @key="@("pending")" TItem="CmpReportRowDto" Items="RowsOf(_rowsView)" IsLoading="@(_rows is null)" Title="Pending approvals (oldest first)"
                                    FileName="Compliance-PendingApprovals" ExportColumns="PendingColumns" SearchText="@_search" InitialPageSize="25"
                                    PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
                                    EmptyTitle="Nothing is waiting for approval" EmptyMessage="Certificates in approval appear here with their age.">
@@ -237,7 +259,7 @@
                     break;
 
                 case "renewals":
-                    <SpicDataTable @key="@("renewals")" TItem="CmpRenewalRowDto" Items="RowsOf(_ren)" IsLoading="@(_ren is null)" Title="Renewal history"
+                    <SpicDataTable @key="@("renewals")" TItem="CmpRenewalRowDto" Items="RowsOf(_renView)" IsLoading="@(_ren is null)" Title="Renewal history"
                                    FileName="Compliance-Renewals" ExportColumns="RenewalColumns" SearchText="@_search" InitialPageSize="25"
                                    PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
                                    EmptyTitle="No renewals yet" EmptyMessage="Renewals started from the certificate list appear here.">
@@ -296,13 +318,20 @@
     private List<CmpReportRowDto>? _rows;
     private List<CmpTurnaroundRowDto>? _turn;
     private List<CmpRenewalRowDto>? _ren;
+
+    // "Created by" filter (client-side, over the loaded rows of the current tab; turnaround rows carry no creator).
+    private List<string> _creators = new();
+    private string? _creator;
+    private List<CmpReportRowDto>? _rowsView;
+    private List<CmpRenewalRowDto>? _renView;
+    private int ShownRows => _tab == "renewals" ? _renView?.Count ?? 0 : _rowsView?.Count ?? 0;
     private Meta? _meta;
     private string? _error;
     private bool _loading;
     private int _seq;
 
     private bool FiltersOn => _typeId is not null || _stateId is not null || _status is not null || _validity is not null
-                              || _from is not null || _to is not null || _basis != "expiry" || _allVersions;
+                              || _from is not null || _to is not null || _basis != "expiry" || _allVersions || _creator is not null;
 
     private string ExpiryTitle => _window == "expired" ? "Already expired" : $"Expiring in the next {_window} days";
 
@@ -335,6 +364,7 @@
     {
         _typeId = null; _stateId = null; _status = null; _validity = null;
         _basis = "expiry"; _from = null; _to = null; _allVersions = false;
+        _creator = null;
         await LoadAsync();
     }
 
@@ -344,6 +374,8 @@
         _tab = tab;
         _meta = null;
         _rows = null; _turn = null; _ren = null;
+        _creator = null;
+        ApplyCreator();
         await LoadAsync();
     }
 
@@ -428,7 +460,32 @@
         _loading = false;
         if (!ok) _error = Api.LastError ?? ComplianceApi.ConnectionText;
         else _meta = meta;
+        ApplyCreator();
         StateHasChanged();
+    }
+
+    private void SetCreator(ChangeEventArgs e)
+    {
+        var v = e.Value?.ToString();
+        _creator = string.IsNullOrEmpty(v) ? null : v;
+        ApplyCreator();
+    }
+
+    /// <summary>Rebuilds the creator list from the current tab's rows and the filtered lists the tables and exports use.</summary>
+    private void ApplyCreator()
+    {
+        IEnumerable<string?> names = _tab switch
+        {
+            "renewals" => (_ren ?? new()).Select(x => x.CreatedByName),
+            "turnaround" => Enumerable.Empty<string?>(),
+            _ => (_rows ?? new()).Select(x => x.CreatedByName)
+        };
+        _creators = names.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n!).Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        if (_creator is not null && !_creators.Contains(_creator, StringComparer.OrdinalIgnoreCase)) _creator = null;
+        bool Keep(string? name) => _creator is null || string.Equals(name, _creator, StringComparison.OrdinalIgnoreCase);
+        _rowsView = _rows is null ? null : _creator is null ? _rows : _rows.Where(x => Keep(x.CreatedByName)).ToList();
+        _renView = _ren is null ? null : _creator is null ? _ren : _ren.Where(x => Keep(x.CreatedByName)).ToList();
     }
 
     private bool Stale(int seq) => _cts.IsCancellationRequested || seq != _seq;
