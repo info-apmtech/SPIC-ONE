@@ -1,19 +1,358 @@
 @page "/Compliance/Certificates/{Id:int}"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Compliance
+@implements IDisposable
+@inject ComplianceApi Api
+@inject ToastService Toast
+@inject NavigationManager Nav
 
-@* Placeholder (Compliance Task 6) so the menu link and route guard work; replaced by Task 7. *@
+@*
+    Compliance - Certificate details (spec "Pages" 4): header (type, state, version, status and validity pills,
+    days-left counter), the approval stepper, details, files (open / download), each stage's comments with the
+    check list and fee receipt no, every version, the activity timeline, and the actions the server allows
+    (CanEdit -> Edit & Resubmit, CanRenew -> Renew, CanApprove -> Review, CanDelete -> Delete draft).
+*@
 
 <div class="cmp-page">
-    <PageHeader Title="Certificate Details" Subtitle="Details, files, approval trail and versions." />
+    <PageHeader Title="Certificate Details" Subtitle="Status, approvals, files and history of one certificate" ShowBack="true" BackHref="/Compliance/Certificates" />
 
-    <section class="cmp-card">
-        <div class="cmp-empty">
-            <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-file-earmark-text"></i></div>
-            <p class="cmp-empty__title">Coming in the next step</p>
-            <p class="cmp-empty__msg">This page is being built. Document types and the approval configuration are ready to use.</p>
+    @if (_error is not null)
+    {
+        <section class="cmp-card">
+            <div class="cmp-empty">
+                <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-exclamation-triangle"></i></div>
+                <p class="cmp-empty__title">Could not load this certificate</p>
+                <p class="cmp-empty__msg">@_error</p>
+                <div class="cmp-row" style="justify-content:center">
+                    <button type="button" class="cmp-btn cmp-btn--primary" @onclick="LoadAsync"><i class="bi bi-arrow-clockwise"></i> Try again</button>
+                    <a class="cmp-btn cmp-btn--ghost" href="/Compliance/Certificates">Back to certificates</a>
+                </div>
+            </div>
+        </section>
+    }
+    else if (_c is null)
+    {
+        <section class="cmp-card cmp-card__body cmp-stack" aria-busy="true">
+            <span class="cmp-skel" style="width:40%;height:24px"></span>
+            <span class="cmp-skel" style="width:60%"></span>
+            <span class="cmp-skel" style="height:70px"></span>
+        </section>
+        <section class="cmp-card cmp-card__body cmp-stack" aria-hidden="true">
+            <span class="cmp-skel" style="height:80px"></span>
+        </section>
+    }
+    else
+    {
+        var c = _c;
+        @* ---------------------------------------------------------------- header *@
+        <section class="cmp-card">
+            <div class="cmp-hero">
+                <div class="cmp-hero__main">
+                    <h2 class="cmp-hero__title">@c.DocumentTypeName</h2>
+                    <div class="cmp-hero__meta">
+                        <span><i class="bi bi-geo-alt" aria-hidden="true"></i> @(c.StateName ?? "No state")</span>
+                        @if (c.EntityName is not null) { <span><i class="bi bi-shop" aria-hidden="true"></i> @c.EntityName</span> }
+                        <span><i class="bi bi-layers" aria-hidden="true"></i> v@(c.VersionNo)@(c.IsRenewal ? " · Renewal" : "")</span>
+                    </div>
+                    <div class="cmp-row" style="gap:8px">
+                        <CmpStatusPill Text="@CmpText.StatusLong(c.Status)" Tone="@CmpText.StatusTone(c.Status)" />
+                        @if (c.Validity != ComplianceValidity.NotApplicable)
+                        {
+                            <CmpStatusPill Validity="c.Validity" />
+                        }
+                        @if (!c.IsCurrent && c.Status == ComplianceStatus.Approved)
+                        {
+                            <CmpStatusPill Text="Earlier version" Tone="neutral" Dot="false" />
+                        }
+                    </div>
+                </div>
+                @if (c.DaysLeft is int days)
+                {
+                    <div class="cmp-hero__days cmp-hero__days--@(c.Validity == ComplianceValidity.NotApplicable ? "neutral" : CmpText.ValidityTone(c.Validity))"
+                         role="status" aria-label="@DaysText(days)">
+                        <span class="cmp-hero__num">@Math.Abs(days)</span>
+                        <span class="cmp-hero__unit">@(days > 0 ? (days == 1 ? "day left" : "days left") : days == 0 ? "expires today" : (days == -1 ? "day overdue" : "days overdue"))</span>
+                    </div>
+                }
+            </div>
+            @if (c.CanEdit || c.CanRenew || c.CanApprove || c.CanDelete || (!c.IsCurrent && CurrentVersion is not null))
+            {
+                <div class="cmp-card__foot">
+                    @if (!c.IsCurrent && CurrentVersion is { } cur && cur.Id != c.Id)
+                    {
+                        <a class="cmp-link" style="margin-right:auto" href="@($"/Compliance/Certificates/{cur.Id}")">
+                            <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> Go to the current version (v@(cur.VersionNo))
+                        </a>
+                    }
+                    @if (c.CanDelete)
+                    {
+                        <button type="button" class="cmp-btn cmp-btn--ghost" style="color:var(--cmp-red)" disabled="@_busy" @onclick="DeleteAsync">
+                            <i class="bi bi-trash" aria-hidden="true"></i> Delete draft
+                        </button>
+                    }
+                    @if (c.CanEdit)
+                    {
+                        <a class="cmp-btn cmp-btn--ghost" href="@($"/Compliance/Certificates?edit={c.Id}")">
+                            <i class="bi bi-pencil-square" aria-hidden="true"></i> @(c.Status == ComplianceStatus.Rejected ? "Edit & Resubmit" : "Edit draft")
+                        </a>
+                    }
+                    @if (c.CanRenew)
+                    {
+                        <button type="button" class="cmp-btn cmp-btn--ghost" disabled="@_busy" @onclick="RenewAsync">
+                            @if (_busy) { <span class="cmp-spinner" aria-hidden="true"></span> } else { <i class="bi bi-arrow-repeat" aria-hidden="true"></i> }
+                            Renew
+                        </button>
+                    }
+                    @if (c.CanApprove)
+                    {
+                        <a class="cmp-btn cmp-btn--primary" href="@($"/Compliance/Approvals/{c.Id}")">
+                            <i class="bi bi-clipboard-check" aria-hidden="true"></i> Review
+                        </a>
+                    }
+                </div>
+            }
+        </section>
+
+        @if (c.Status == ComplianceStatus.Rejected)
+        {
+            <div class="cmp-alert cmp-alert--error" role="alert">
+                <i class="bi bi-x-octagon" aria-hidden="true"></i>
+                <span>
+                    <span class="cmp-alert__title">Rejected at @(c.RejectedStage is { } rs ? CmpText.StageTitle(rs) : "approval")</span>
+                    @(c.RejectionReason ?? "No reason given.")
+                </span>
+            </div>
+        }
+
+        @* ---------------------------------------------------------------- stepper *@
+        <section class="cmp-card">
+            <div class="cmp-card__head"><h2 class="cmp-card__title">Approval progress</h2></div>
+            <div class="cmp-card__body"><CmpStageStepper Certificate="c" /></div>
+        </section>
+
+        <div class="cmp-grid cmp-grid-2" style="align-items:start">
+            @* ------------------------------------------------------------ details *@
+            <section class="cmp-card">
+                <div class="cmp-card__head"><h2 class="cmp-card__title">Details</h2></div>
+                <div class="cmp-card__body">
+                    <dl class="cmp-dl">
+                        @Row("Document type", c.DocumentTypeName)
+                        @Row("State", c.StateName)
+                        @if (c.RegionName is not null) { @Row("Region", c.RegionName) }
+                        @if (c.HeadquarterName is not null) { @Row("HQ", c.HeadquarterName) }
+                        @if (c.EntityName is not null) { @Row("Entity", $"{c.EntityName} — {c.EntityCode ?? "-"}") }
+                        @if (c.SpecialtyName is not null) { @Row("Specialty", c.SpecialtyName) }
+                        @Row("Date of issue", CmpText.Date(c.DateOfIssue))
+                        @Row("Date of expiry", CmpText.Date(c.DateOfExpiry))
+                        @Row("Reminder", CmpText.Days(c.ReminderDays))
+                        @Row(c.IsRenewal ? "Submission of renewal" : "Submitted on", CmpText.DateAndTime(c.SubmittedAt))
+                        @Row("Created by", c.CreatedByName)
+                        @Row("Created on", CmpText.DateAndTime(c.CreatedAt))
+                        @Row("Remarks / Notes", c.Remarks, full: true)
+                    </dl>
+                </div>
+            </section>
+
+            @* ------------------------------------------------------------ files *@
+            <section class="cmp-card">
+                <div class="cmp-card__head"><h2 class="cmp-card__title">Files</h2></div>
+                <div class="cmp-card__body">
+                    @if (c.Files.Count == 0)
+                    {
+                        <p class="cmp-muted"><i class="bi bi-paperclip" aria-hidden="true"></i> No file uploaded.</p>
+                    }
+                    else
+                    {
+                        <ul class="cmp-files">
+                            @foreach (var f in c.Files)
+                            {
+                                <li class="cmp-file @(f.IsDeleted ? "is-deleted" : "")">
+                                    @if (!f.IsDeleted && CmpText.IsImage(f.FileName))
+                                    {
+                                        <img class="cmp-file__thumb" src="@Api.FileUrl(f.Id)" alt="" loading="lazy" />
+                                    }
+                                    else
+                                    {
+                                        <i class="bi @(f.FileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? "bi-file-earmark-pdf" : "bi-file-earmark") cmp-file__icon" aria-hidden="true"></i>
+                                    }
+                                    <span style="flex:1;min-width:0">
+                                        <span class="cmp-file__name" style="display:block" title="@f.FileName">@f.FileName</span>
+                                        <span class="cmp-file__meta" style="white-space:normal">
+                                            @CmpText.FileType(f.FileName) · @CmpText.Size(f.SizeBytes) · @(f.UploadedByName ?? "-"), @CmpText.Date(f.UploadedAt)
+                                            @if (f.IsDeleted) { <span> · removed by @(f.DeletedByName ?? "-") @CmpText.Date(f.DeletedAt)</span> }
+                                        </span>
+                                    </span>
+                                    @if (CmpText.IsPreviewable(f.FileName))
+                                    {
+                                        <a class="cmp-icon-btn cmp-icon-btn--green" href="@Api.FileUrl(f.Id)" target="_blank" rel="noopener" title="Open" aria-label="Open @f.FileName in a new tab">
+                                            <i class="bi bi-eye"></i>
+                                        </a>
+                                    }
+                                    <a class="cmp-icon-btn" href="@Api.FileUrl(f.Id, download: true)" target="_blank" rel="noopener" title="Download" aria-label="Download @f.FileName">
+                                        <i class="bi bi-download"></i>
+                                    </a>
+                                </li>
+                            }
+                        </ul>
+                    }
+                </div>
+            </section>
         </div>
-    </section>
+
+        @* ---------------------------------------------------------------- stage comments *@
+        @if (c.ReqState || c.ReqCentral || c.ReqGovernment)
+        {
+            <section class="cmp-card">
+                <div class="cmp-card__head"><h2 class="cmp-card__title">Approver comments</h2></div>
+                <div class="cmp-card__body">
+                    <dl class="cmp-dl">
+                        @if (c.ReqState) { @Row("State comments", c.StateComments) }
+                        @if (c.ReqCentral) { @Row("Central comments", c.CentralComments) }
+                        @if (c.ReqGovernment)
+                        {
+                            @Row("Government comments", c.GovernmentComments)
+                            @Row("Check list", c.CheckList)
+                            @Row("Fee receipt no", c.FeeReceiptNo)
+                        }
+                    </dl>
+                </div>
+            </section>
+        }
+
+        <div class="cmp-grid cmp-grid-2" style="align-items:start">
+            @* ------------------------------------------------------------ versions *@
+            <section class="cmp-card" id="versions">
+                <div class="cmp-card__head"><h2 class="cmp-card__title">Version history</h2></div>
+                <div class="cmp-card__body">
+                    <ul class="cmp-versions">
+                        @foreach (var v in c.Versions)
+                        {
+                            <li>
+                                <a class="cmp-version @(v.Id == c.Id ? "is-this" : "")" href="@($"/Compliance/Certificates/{v.Id}")" aria-current="@(v.Id == c.Id ? "page" : null)">
+                                    <span class="cmp-version__no">v@(v.VersionNo)</span>
+                                    <span style="flex:1;min-width:140px">
+                                        @(v.IsRenewal ? "Renewal" : "First issue") · @CmpText.Date(v.DateOfIssue) – @CmpText.Date(v.DateOfExpiry)
+                                    </span>
+                                    <CmpStatusPill Status="v.Status" Small="true" />
+                                    @if (v.IsCurrent) { <CmpStatusPill Text="Current" Tone="info" Small="true" Dot="false" /> }
+                                    @if (v.Id == c.Id) { <span class="cmp-muted">(viewing)</span> }
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                </div>
+            </section>
+
+            @* ------------------------------------------------------------ timeline *@
+            <section class="cmp-card" id="history">
+                <div class="cmp-card__head"><h2 class="cmp-card__title">Activity</h2></div>
+                <div class="cmp-card__body">
+                    @if (c.History.Count == 0)
+                    {
+                        <p class="cmp-muted">No activity yet.</p>
+                    }
+                    else
+                    {
+                        <ol class="cmp-timeline">
+                            @foreach (var h in c.History.OrderByDescending(h => h.At).ThenByDescending(h => h.Id))
+                            {
+                                <li class="cmp-tl">
+                                    <span class="cmp-tl__dot @DotTone(h.Action)" aria-hidden="true"></span>
+                                    <span class="cmp-tl__body">
+                                        <b>@CmpText.History(h.Action)</b>@(h.Stage is { } st ? $" · {CmpText.Stage(st)}" : "") <span class="cmp-muted">by @(h.ByName ?? "-")</span>
+                                        <span class="cmp-tl__when">@CmpText.DateAndTime(h.At)</span>
+                                        @if (!string.IsNullOrWhiteSpace(h.Comments)) { <span class="cmp-tl__note">@h.Comments</span> }
+                                    </span>
+                                </li>
+                            }
+                        </ol>
+                    }
+                </div>
+            </section>
+        </div>
+    }
 </div>
 
 @code {
     [Parameter] public int Id { get; set; }
+
+    private readonly CancellationTokenSource _cts = new();
+    private CmpCertificateDetailDto? _c;
+    private string? _error;
+    private bool _busy;
+    private int _loadedId;
+
+    private CmpVersionDto? CurrentVersion => _c?.Versions.FirstOrDefault(v => v.IsCurrent);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Id == _loadedId) return;
+        _loadedId = Id;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        _c = null;
+        var c = await Api.GetCertificateAsync(Id, _cts.Token);
+        if (_cts.IsCancellationRequested) return;
+        if (c is null) _error = Api.LastError ?? ComplianceApi.ConnectionText;
+        else _c = c;
+        StateHasChanged();
+    }
+
+    private static string DaysText(int days) => days > 0 ? $"{days} days left" : days == 0 ? "Expires today" : $"{-days} days overdue";
+
+    private static string DotTone(ComplianceHistoryAction a) => a switch
+    {
+        ComplianceHistoryAction.Approved or ComplianceHistoryAction.Completed => "cmp-tl__dot--green",
+        ComplianceHistoryAction.Rejected or ComplianceHistoryAction.FileRemoved => "cmp-tl__dot--red",
+        ComplianceHistoryAction.Submitted or ComplianceHistoryAction.Resubmitted or ComplianceHistoryAction.RenewalStarted => "cmp-tl__dot--amber",
+        _ => ""
+    };
+
+    private static RenderFragment Row(string label, string? value, bool full = false) => __builder =>
+    {
+        <div class="cmp-dl__row @(full ? "cmp-dl__row--full" : "")">
+            <dt class="cmp-dl__k">@label</dt>
+            <dd class="cmp-dl__v">@(string.IsNullOrWhiteSpace(value) ? "-" : value)</dd>
+        </div>
+    };
+
+    private async Task RenewAsync()
+    {
+        if (_c is null || _busy) return;
+        _busy = true;
+        try
+        {
+            var created = await Api.RenewCertificateAsync(_c.Id);
+            if (created is null) return;
+            Toast.Success("Renewal started. Enter the new dates and upload the new file.");
+            Nav.NavigateTo($"/Compliance/Certificates?edit={created.Id}");
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_c is null || _busy) return;
+        if (!await Toast.ConfirmAsync("Delete this draft?", $"The {_c.DocumentTypeName} draft and its files will be deleted. This cannot be undone.", "Delete draft", danger: true))
+            return;
+        _busy = true;
+        try
+        {
+            if (!await Api.DeleteCertificateAsync(_c.Id)) return;
+            Toast.Success("Draft deleted.");
+            Nav.NavigateTo("/Compliance/Certificates");
+        }
+        finally { _busy = false; }
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
 }

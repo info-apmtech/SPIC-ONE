@@ -1,0 +1,623 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.Compliance
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject ComplianceApi Api
+@inject ToastService Toast
+
+@*
+    The "Add New Document / Request" form card (design screens 02/03/04/06), type-driven: only the chosen
+    type's visible fields, in the design's order and grid, required ones with the red asterisk.
+    New:  Submit Document = create Draft -> upload the files -> submit. A failing upload or submit leaves
+          the Draft (the form switches to editing it) and says why, so pressing Submit again retries.
+    Edit (EditId set): loads the Draft / Rejected certificate; a rejection shows its stage and reason, a
+          renewal shows "Renewal of <type> — previous expiry dd-MM-yyyy" and needs new dates and a new file.
+    Every permission comes from the server's flags (CanEdit, CanSubmit, CanUpload); every refusal is the
+    server's {message}.
+
+        <CmpCertificateForm Types=".." States=".." Specialties=".." EditId="_editId" CanCreate="_canCreate"
+                            TypeNameChanged="..." Changed="ReloadListsAsync" EditClosed="CloseEdit" />
+*@
+
+<section class="cmp-card" aria-labelledby="cmp-form-title">
+    <div class="cmp-card__body cmp-stack">
+        @if (_loadingEdit)
+        {
+            <div class="cmp-stack" aria-busy="true">
+                <span class="cmp-skel" style="width:45%;height:20px"></span>
+                <span class="cmp-skel" style="height:50px"></span>
+                <div class="cmp-grid cmp-grid-2"><span class="cmp-skel" style="height:40px"></span><span class="cmp-skel" style="height:40px"></span></div>
+                <span class="cmp-skel" style="height:120px"></span>
+            </div>
+        }
+        else if (_editError is not null)
+        {
+            <div class="cmp-alert cmp-alert--error" role="alert">
+                <i class="bi bi-exclamation-circle" aria-hidden="true"></i>
+                <span style="flex:1">@_editError</span>
+                <button type="button" class="cmp-btn cmp-btn--ghost cmp-btn--sm" @onclick="CloseEditAsync">Back to new document</button>
+            </div>
+        }
+        else
+        {
+            @if (_cert is not null)
+            {
+                <div class="cmp-alert cmp-alert--info">
+                    <i class="bi bi-pencil-square" aria-hidden="true"></i>
+                    <span style="flex:1">
+                        Editing <b>@_cert.DocumentTypeName</b> · v@(_cert.VersionNo) · <CmpStatusPill Status="_cert.Status" Small="true" />
+                    </span>
+                    <a class="cmp-link" href="@($"/Compliance/Certificates/{_cert.Id}")">Details</a>
+                </div>
+                @if (_cert.IsRenewal)
+                {
+                    <div class="cmp-alert cmp-alert--warn">
+                        <i class="bi bi-arrow-repeat" aria-hidden="true"></i>
+                        <span>
+                            <span class="cmp-alert__title">Renewal of @_cert.DocumentTypeName — previous expiry @CmpText.DateDash(PreviousExpiry)</span>
+                            Enter the new dates and upload the new certificate file. The previous version stays current until this renewal is approved.
+                        </span>
+                    </div>
+                }
+                @if (_cert.Status == ComplianceStatus.Rejected)
+                {
+                    <div class="cmp-alert cmp-alert--error" role="alert">
+                        <i class="bi bi-x-octagon" aria-hidden="true"></i>
+                        <span>
+                            <span class="cmp-alert__title">Rejected at @(_cert.RejectedStage is { } rs ? CmpText.StageTitle(rs) : "approval")</span>
+                            @(_cert.RejectionReason ?? "No reason given.")
+                            <span class="cmp-help" style="display:block">Fix it and press Resubmit Document: approval starts again from the first stage.</span>
+                        </span>
+                    </div>
+                }
+                @if (!_cert.CanEdit)
+                {
+                    <div class="cmp-alert cmp-alert--warn" role="alert">
+                        <i class="bi bi-lock" aria-hidden="true"></i>
+                        <span style="flex:1">This certificate can no longer be edited (only its creator can change a Draft or Rejected certificate).</span>
+                    </div>
+                }
+            }
+
+            <div class="cmp-field">
+                <label class="cmp-section-title cmp-req" id="cmp-form-title" for="cmp-f-type">Document / Application Type</label>
+                <select id="cmp-f-type" class="cmp-select cmp-select--lg @(_errors.ContainsKey(TypeKey) ? "is-invalid" : "")"
+                        disabled="@(_busy || !TypeEditable)" value="@(_m.TypeId?.ToString() ?? "")" @onchange="OnTypeAsync">
+                    <option value="">Select document type</option>
+                    @foreach (var t in Types)
+                    {
+                        <option value="@t.Id">@t.Name</option>
+                    }
+                    @if (_m.TypeId is int tid && Types.All(t => t.Id != tid) && _type is not null)
+                    {
+                        <option value="@tid">@_type.Name</option>
+                    }
+                </select>
+                @Error(TypeKey)
+            </div>
+
+            @if (_type is not null)
+            {
+                var loc = Visible(LocationKeys);
+                var dates = Visible(DateKeys);
+                var richLocation = loc.Any(k => k != ComplianceFieldKey.State);
+                @if (richLocation)
+                {
+                    <div class="cmp-grid cmp-grid-2">
+                        @for (var i = 0; i < loc.Count; i++)
+                        {
+                            var span = i == loc.Count - 1 && loc.Count % 2 == 1;
+                            @FieldBlock(loc[i], span)
+                        }
+                    </div>
+                    @if (dates.Count > 0)
+                    {
+                        <div class="cmp-grid @(dates.Count >= 3 ? "cmp-grid-3" : dates.Count == 2 ? "cmp-grid-2" : "")">
+                            @foreach (var k in dates) { @FieldBlock(k, false) }
+                        </div>
+                    }
+                }
+                else if (loc.Count + dates.Count > 0)
+                {
+                    <div class="cmp-grid cmp-grid-2">
+                        @foreach (var k in loc.Concat(dates)) { @FieldBlock(k, false) }
+                    </div>
+                }
+
+                @if (IsVisible(ComplianceFieldKey.UploadDoc))
+                {
+                    <div class="cmp-field">
+                        <label class="cmp-label @(UploadRequired ? "cmp-req" : "")" for="cmp-f-upload">Upload Doc</label>
+                        @if (_cert is not null && LiveFiles.Count > 0)
+                        {
+                            <ul class="cmp-files" aria-label="Uploaded files">
+                                @foreach (var f in LiveFiles)
+                                {
+                                    <li class="cmp-file">
+                                        <i class="bi bi-paperclip cmp-file__icon" aria-hidden="true"></i>
+                                        <a class="cmp-file__name" href="@Api.FileUrl(f.Id)" target="_blank" rel="noopener" title="Open @f.FileName">@f.FileName</a>
+                                        <span class="cmp-file__meta">@CmpText.FileType(f.FileName) · @CmpText.Size(f.SizeBytes)</span>
+                                        @if (_cert.CanUpload)
+                                        {
+                                            <button type="button" class="cmp-icon-btn cmp-icon-btn--red" title="Remove" aria-label="Remove @f.FileName"
+                                                    disabled="@_busy" @onclick="() => RemoveFileAsync(f)">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        }
+                                    </li>
+                                }
+                            </ul>
+                        }
+                        <CmpFileDrop @ref="_drop" @bind-Files="_files" InputId="cmp-f-upload" Disabled="@(_busy || !CanWrite)"
+                                     Invalid="@_errors.ContainsKey(ComplianceFieldKey.UploadDoc)" />
+                        @Error(ComplianceFieldKey.UploadDoc)
+                    </div>
+                }
+
+                @if (IsVisible(ComplianceFieldKey.Remarks))
+                {
+                    <div class="cmp-field">
+                        <label class="cmp-label @(IsRequired(ComplianceFieldKey.Remarks) ? "cmp-req" : "")" for="cmp-f-remarks">Remarks / Notes</label>
+                        <textarea id="cmp-f-remarks" class="cmp-textarea @Invalid(ComplianceFieldKey.Remarks)" maxlength="2000" rows="4"
+                                  placeholder="Optional Notes or reference instructions for the state manager..."
+                                  disabled="@(_busy || !CanWrite)" @bind="_m.Remarks"></textarea>
+                        @Error(ComplianceFieldKey.Remarks)
+                    </div>
+                }
+            }
+
+            @if (_note is not null)
+            {
+                <div class="cmp-alert cmp-alert--warn" role="alert">
+                    <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                    <span><span class="cmp-alert__title">@_note.Value.Title</span>@_note.Value.Reason</span>
+                </div>
+            }
+
+            <div class="cmp-form-actions">
+                @if (_cert is null)
+                {
+                    <button type="button" class="cmp-btn cmp-btn--ghost" disabled="@_busy" @onclick="ClearForm">Clear Form</button>
+                }
+                else
+                {
+                    <button type="button" class="cmp-btn cmp-btn--ghost" disabled="@_busy" @onclick="CloseEditAsync">Cancel</button>
+                }
+                <span class="cmp-spacer"></span>
+                @if (_type is not null && CanWrite)
+                {
+                    <button type="button" class="cmp-btn cmp-btn--ghost" disabled="@_busy" @onclick="() => SaveAsync(submit: false)">
+                        @if (_busyAction == "draft") { <span class="cmp-spinner" aria-hidden="true"></span> }
+                        else { <i class="bi bi-save" aria-hidden="true"></i> }
+                        Save as draft
+                    </button>
+                    @if (CanSubmitNow)
+                    {
+                        <button type="button" class="cmp-btn cmp-btn--primary" disabled="@_busy" @onclick="() => SaveAsync(submit: true)">
+                            @if (_busyAction == "submit") { <span class="cmp-spinner" aria-hidden="true"></span> <span>@_busyText</span> }
+                            else { <i class="bi bi-play-fill" aria-hidden="true"></i> <span>@(_cert?.Status == ComplianceStatus.Rejected ? "Resubmit Document" : "Submit Document")</span> }
+                        </button>
+                    }
+                }
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter] public List<CmpDocumentTypeDto> Types { get; set; } = new();
+    [Parameter] public List<CmpLookupDto> States { get; set; } = new();
+    [Parameter] public List<CmpSpecialtyDto> Specialties { get; set; } = new();
+    /// <summary>Certificate to edit (Draft / Rejected, incl. a renewal draft); null = new document.</summary>
+    [Parameter] public int? EditId { get; set; }
+    /// <summary>Entry on Certificates (may create a new certificate).</summary>
+    [Parameter] public bool CanCreate { get; set; }
+    /// <summary>Raised with the chosen type's name (header chip), null when none.</summary>
+    [Parameter] public EventCallback<string?> TypeNameChanged { get; set; }
+    /// <summary>Raised after anything was saved (the page reloads its lists).</summary>
+    [Parameter] public EventCallback Changed { get; set; }
+    /// <summary>Raised when editing ends (submitted, cancelled); the page drops ?edit=.</summary>
+    [Parameter] public EventCallback EditClosed { get; set; }
+
+    private const ComplianceFieldKey TypeKey = (ComplianceFieldKey)(-1);
+    private static readonly ComplianceFieldKey[] LocationKeys =
+        { ComplianceFieldKey.State, ComplianceFieldKey.Region, ComplianceFieldKey.HQ, ComplianceFieldKey.Entity, ComplianceFieldKey.Specialty };
+    private static readonly ComplianceFieldKey[] DateKeys =
+        { ComplianceFieldKey.DateOfIssue, ComplianceFieldKey.DateOfExpiry, ComplianceFieldKey.ReminderDays };
+
+    private sealed class Model
+    {
+        public int? TypeId, StateId, RegionId, HqId, DealerId, SpecialtyId, Reminder;
+        public string? DealerText, Remarks;
+        public DateTime? Issue, Expiry;
+    }
+
+    private Model _m = new();
+    private CmpDocumentTypeDto? _type;
+    private CmpCertificateDetailDto? _cert;
+    private List<IBrowserFile> _files = new();
+    private CmpFileDrop? _drop;
+    private List<CmpLookupDto> _regions = new();
+    private List<CmpLookupDto> _hqs = new();
+    private readonly Dictionary<ComplianceFieldKey, string> _errors = new();
+    private (string Title, string Reason)? _note;
+    private bool _busy;
+    private string? _busyAction;
+    private string _busyText = "";
+    private bool _loadingEdit;
+    private string? _editError;
+    private int? _loadedEditId;
+
+    private bool TypeEditable => _cert is null || (_cert.Status == ComplianceStatus.Draft && !_cert.IsRenewal && _cert.CanEdit);
+    private bool CanWrite => _cert is null ? CanCreate : _cert.CanEdit;
+    private bool CanSubmitNow => _cert is null ? CanCreate : _cert.CanSubmit;
+    private List<CmpFileDto> LiveFiles => _cert?.Files.Where(f => !f.IsDeleted).ToList() ?? new();
+    private bool UploadRequired => IsRequired(ComplianceFieldKey.UploadDoc) || _cert?.IsRenewal == true;
+
+    private DateTime? PreviousExpiry => _cert?.Versions.FirstOrDefault(v => v.Id == _cert.PreviousVersionId)?.DateOfExpiry;
+
+    private CmpDocumentTypeFieldDto? FieldOf(ComplianceFieldKey k) => _type?.Fields.FirstOrDefault(f => f.FieldKey == k);
+    private bool IsVisible(ComplianceFieldKey k) => FieldOf(k)?.IsVisible == true;
+    private bool IsRequired(ComplianceFieldKey k) => FieldOf(k) is { IsVisible: true, IsRequired: true }
+        || (_cert?.IsRenewal == true && IsVisible(k) && k is ComplianceFieldKey.DateOfIssue or ComplianceFieldKey.DateOfExpiry);
+    private List<ComplianceFieldKey> Visible(IEnumerable<ComplianceFieldKey> keys) => keys.Where(IsVisible).ToList();
+    private string Invalid(ComplianceFieldKey k) => _errors.ContainsKey(k) ? "is-invalid" : "";
+
+    // ---------------------------------------------------------------- load / edit mode
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (EditId == _loadedEditId) return;
+        _loadedEditId = EditId;
+        if (EditId is int id) await LoadEditAsync(id);
+        else await ResetToNewAsync(keepType: false);
+    }
+
+    private async Task LoadEditAsync(int id)
+    {
+        _loadingEdit = true;
+        _editError = null;
+        _note = null;
+        _errors.Clear();
+        StateHasChanged();
+        var cert = await Api.GetCertificateAsync(id);
+        if (EditId != id) return;   // closed or switched while loading
+        _loadingEdit = false;
+        if (cert is null)
+        {
+            _editError = Api.LastError ?? ComplianceApi.ConnectionText;
+            return;
+        }
+        if (cert.Status is not (ComplianceStatus.Draft or ComplianceStatus.Rejected))
+        {
+            _editError = $"This certificate is {CmpText.Status(cert.Status)} and cannot be edited.";
+            return;
+        }
+        await ApplyCertificateAsync(cert);
+    }
+
+    private async Task ApplyCertificateAsync(CmpCertificateDetailDto cert)
+    {
+        _cert = cert;
+        _type = Types.FirstOrDefault(t => t.Id == cert.DocumentTypeId) ?? FallbackType(cert);
+        _m = new Model
+        {
+            TypeId = cert.DocumentTypeId, StateId = cert.StateId, RegionId = cert.RegionId, HqId = cert.HeadquarterId,
+            DealerId = cert.EntityDealerId, DealerText = cert.EntityDealerId is null ? null : $"{cert.EntityName} — {cert.EntityCode ?? "-"}",
+            SpecialtyId = cert.SpecialtyId, Issue = cert.DateOfIssue, Expiry = cert.DateOfExpiry,
+            Reminder = cert.ReminderDays ?? _type.DefaultReminderDays, Remarks = cert.Remarks
+        };
+        _files = new();
+        _regions = _m.StateId is int s ? await Api.GetRegionsAsync(s) ?? new() : new();
+        _hqs = _m.RegionId is int r ? await Api.GetHeadquartersAsync(r) ?? new() : new();
+        await TypeNameChanged.InvokeAsync(_type.Name);
+    }
+
+    /// <summary>A certificate of a type that is no longer active: show the fields it has values for.</summary>
+    private static CmpDocumentTypeDto FallbackType(CmpCertificateDetailDto c)
+    {
+        var keys = new List<ComplianceFieldKey>();
+        if (c.StateId is not null) keys.Add(ComplianceFieldKey.State);
+        if (c.RegionId is not null) keys.Add(ComplianceFieldKey.Region);
+        if (c.HeadquarterId is not null) keys.Add(ComplianceFieldKey.HQ);
+        if (c.EntityDealerId is not null) keys.Add(ComplianceFieldKey.Entity);
+        if (c.SpecialtyId is not null) keys.Add(ComplianceFieldKey.Specialty);
+        keys.AddRange(new[] { ComplianceFieldKey.DateOfIssue, ComplianceFieldKey.DateOfExpiry, ComplianceFieldKey.ReminderDays,
+            ComplianceFieldKey.UploadDoc, ComplianceFieldKey.Remarks });
+        return new CmpDocumentTypeDto
+        {
+            Id = c.DocumentTypeId, Name = c.DocumentTypeName,
+            Fields = keys.Select(k => new CmpDocumentTypeFieldDto { FieldKey = k, IsVisible = true }).ToList()
+        };
+    }
+
+    private async Task ResetToNewAsync(bool keepType)
+    {
+        var type = keepType ? _type : null;
+        _cert = null;
+        _editError = null;
+        _note = null;
+        _errors.Clear();
+        _files = new();
+        _regions = new();
+        _hqs = new();
+        _type = type;
+        _m = new Model { TypeId = type?.Id, Reminder = type?.DefaultReminderDays };
+        _drop?.Reset();
+        await TypeNameChanged.InvokeAsync(type?.Name);
+    }
+
+    private async Task CloseEditAsync()
+    {
+        // _loadedEditId keeps the closed id: the parent clears EditId and OnParametersSet then resets to a new form.
+        await ResetToNewAsync(keepType: false);
+        await EditClosed.InvokeAsync();
+    }
+
+    /// <summary>Clear Form: empties every field but keeps the chosen type (and its default reminder days).</summary>
+    private Task ClearForm() => ResetToNewAsync(keepType: true);
+
+    private void ClearError(ComplianceFieldKey k) => _errors.Remove(k);
+
+    // ---------------------------------------------------------------- cascades
+
+    private async Task OnTypeAsync(ChangeEventArgs e)
+    {
+        var id = int.TryParse(e.Value?.ToString(), out var v) ? v : (int?)null;
+        _m.TypeId = id;
+        _type = Types.FirstOrDefault(t => t.Id == id);
+        _errors.Clear();
+        _note = null;
+        if (_type is not null && (_cert is null || _m.Reminder is null)) _m.Reminder = _type.DefaultReminderDays;
+        await TypeNameChanged.InvokeAsync(_type?.Name);
+    }
+
+    private async Task OnStateAsync(ChangeEventArgs e)
+    {
+        _m.StateId = int.TryParse(e.Value?.ToString(), out var v) ? v : null;
+        _m.RegionId = _m.HqId = _m.DealerId = null;
+        _m.DealerText = null;
+        _hqs = new();
+        _regions = new();
+        _errors.Remove(ComplianceFieldKey.State);
+        if (_m.StateId is int s && IsVisible(ComplianceFieldKey.Region)) _regions = await Api.GetRegionsAsync(s) ?? new();
+    }
+
+    private async Task OnRegionAsync(ChangeEventArgs e)
+    {
+        _m.RegionId = int.TryParse(e.Value?.ToString(), out var v) ? v : null;
+        _m.HqId = _m.DealerId = null;
+        _m.DealerText = null;
+        _hqs = new();
+        _errors.Remove(ComplianceFieldKey.Region);
+        if (_m.RegionId is int r && IsVisible(ComplianceFieldKey.HQ)) _hqs = await Api.GetHeadquartersAsync(r) ?? new();
+    }
+
+    private void OnHq(ChangeEventArgs e)
+    {
+        _m.HqId = int.TryParse(e.Value?.ToString(), out var v) ? v : null;
+        _m.DealerId = null;
+        _m.DealerText = null;
+        _errors.Remove(ComplianceFieldKey.HQ);
+    }
+
+    private void OnDealer(CmpDealerLookupDto? d)
+    {
+        _m.DealerId = d?.Id;
+        _m.DealerText = d is null ? null : CmpDealerPicker.Display(d);
+        if (d is not null) _errors.Remove(ComplianceFieldKey.Entity);
+    }
+
+    // ---------------------------------------------------------------- fields
+
+    private RenderFragment FieldBlock(ComplianceFieldKey k, bool spanAll) => __builder =>
+    {
+        var id = $"cmp-f-{k.ToString().ToLowerInvariant()}";
+        var disabled = _busy || !CanWrite;
+        <div class="cmp-field @(spanAll ? "cmp-span-all" : "")">
+            <label class="cmp-label @(IsRequired(k) ? "cmp-req" : "")" for="@id">@Label(k)</label>
+            @switch (k)
+            {
+                case ComplianceFieldKey.State:
+                    <select id="@id" class="cmp-select @Invalid(k)" disabled="@disabled" value="@(_m.StateId?.ToString() ?? "")" @onchange="OnStateAsync">
+                        <option value="">Select State</option>
+                        @foreach (var s in States) { <option value="@s.Id">@s.Name</option> }
+                    </select>
+                    break;
+                case ComplianceFieldKey.Region:
+                    <select id="@id" class="cmp-select @Invalid(k)" disabled="@(disabled || (IsVisible(ComplianceFieldKey.State) && _m.StateId is null))"
+                            value="@(_m.RegionId?.ToString() ?? "")" @onchange="OnRegionAsync">
+                        <option value="">@(IsVisible(ComplianceFieldKey.State) && _m.StateId is null ? "Select a state first" : "Select Region")</option>
+                        @foreach (var r in _regions) { <option value="@r.Id">@r.Name</option> }
+                    </select>
+                    break;
+                case ComplianceFieldKey.HQ:
+                    <select id="@id" class="cmp-select @Invalid(k)" disabled="@(disabled || (IsVisible(ComplianceFieldKey.Region) && _m.RegionId is null))"
+                            value="@(_m.HqId?.ToString() ?? "")" @onchange="OnHq">
+                        <option value="">@(IsVisible(ComplianceFieldKey.Region) && _m.RegionId is null ? "Select a region first" : "Select HQ")</option>
+                        @foreach (var h in _hqs) { <option value="@h.Id">@h.Name</option> }
+                    </select>
+                    break;
+                case ComplianceFieldKey.Entity:
+                    <CmpDealerPicker InputId="@id" StateId="_m.StateId" RegionId="_m.RegionId" HqId="_m.HqId" Value="_m.DealerId" Text="@_m.DealerText"
+                                     Selected="OnDealer" Invalid="@_errors.ContainsKey(k)" Disabled="@disabled" />
+                    break;
+                case ComplianceFieldKey.Specialty:
+                    <select id="@id" class="cmp-select @Invalid(k)" disabled="@disabled" value="@(_m.SpecialtyId?.ToString() ?? "")"
+                            @onchange="e => { _m.SpecialtyId = int.TryParse(e.Value?.ToString(), out var v) ? v : null; _errors.Remove(k); }">
+                        <option value="">Select Specialty</option>
+                        @foreach (var s in Specialties) { <option value="@s.Id">@s.Name</option> }
+                        @if (_m.SpecialtyId is int sid && Specialties.All(s => s.Id != sid) && _cert?.SpecialtyName is { } sn)
+                        {
+                            <option value="@sid">@sn</option>
+                        }
+                    </select>
+                    break;
+                case ComplianceFieldKey.DateOfIssue:
+                    <input id="@id" type="date" class="cmp-input @Invalid(k)" disabled="@disabled" @bind="_m.Issue" @bind:after="() => ClearError(k)" />
+                    break;
+                case ComplianceFieldKey.DateOfExpiry:
+                    <input id="@id" type="date" class="cmp-input @Invalid(k)" disabled="@disabled" min="@_m.Issue?.ToString("yyyy-MM-dd")"
+                           @bind="_m.Expiry" @bind:after="() => ClearError(k)" />
+                    break;
+                case ComplianceFieldKey.ReminderDays:
+                    <div class="cmp-input-group">
+                        <input id="@id" type="number" min="0" max="3650" class="cmp-input @Invalid(k)" placeholder="e.g. 30" disabled="@disabled"
+                               @bind="_m.Reminder" @bind:after="() => ClearError(k)" />
+                        <span class="cmp-input-suffix">Days</span>
+                    </div>
+                    break;
+            }
+            @Error(k)
+        </div>
+    };
+
+    private static string Label(ComplianceFieldKey k) => k switch
+    {
+        ComplianceFieldKey.Entity => "Entity",
+        _ => CmpText.Field(k)
+    };
+
+    private RenderFragment Error(ComplianceFieldKey k) => __builder =>
+    {
+        if (_errors.TryGetValue(k, out var msg)) { <p class="cmp-error">@msg</p> }
+    };
+
+    // ---------------------------------------------------------------- validation + save
+
+    private bool Validate(bool submit)
+    {
+        _errors.Clear();
+        if (_type is null) { _errors[TypeKey] = "Choose the document type."; return false; }
+        if (submit)
+        {
+            foreach (var k in CmpText.FieldOrder.Where(IsRequired))
+            {
+                var missing = k switch
+                {
+                    ComplianceFieldKey.State => _m.StateId is null,
+                    ComplianceFieldKey.Region => _m.RegionId is null,
+                    ComplianceFieldKey.HQ => _m.HqId is null,
+                    ComplianceFieldKey.Entity => _m.DealerId is null,
+                    ComplianceFieldKey.Specialty => _m.SpecialtyId is null,
+                    ComplianceFieldKey.DateOfIssue => _m.Issue is null,
+                    ComplianceFieldKey.DateOfExpiry => _m.Expiry is null,
+                    ComplianceFieldKey.ReminderDays => _m.Reminder is null,
+                    ComplianceFieldKey.Remarks => string.IsNullOrWhiteSpace(_m.Remarks),
+                    _ => false
+                };
+                if (missing) _errors[k] = $"{Label(k)} is required.";
+            }
+            if (IsVisible(ComplianceFieldKey.UploadDoc) && UploadRequired && LiveFiles.Count + _files.Count == 0)
+                _errors[ComplianceFieldKey.UploadDoc] = _cert?.IsRenewal == true ? "Upload the renewed certificate file." : "Upload the document.";
+        }
+        if (_m.Issue is { } i && _m.Expiry is { } x && x < i && IsVisible(ComplianceFieldKey.DateOfExpiry))
+            _errors[ComplianceFieldKey.DateOfExpiry] = "Date of Expiry cannot be before the Date of Issue.";
+        if (_m.Reminder is < 0 or > 3650 && IsVisible(ComplianceFieldKey.ReminderDays))
+            _errors[ComplianceFieldKey.ReminderDays] = "Reminder days must be between 0 and 3650.";
+        if (_cert?.IsRenewal == true && submit && _m.Expiry is { } ne && PreviousExpiry is { } pe && ne <= pe)
+            _errors[ComplianceFieldKey.DateOfExpiry] = $"The new expiry must be after the previous expiry ({CmpText.DateDash(pe)}).";
+        if (_errors.Count > 0) Toast.Error("Please check the highlighted fields.");
+        return _errors.Count == 0;
+    }
+
+    private CmpCertificateSaveDto BuildDto() => new()
+    {
+        DocumentTypeId = _m.TypeId ?? 0,
+        StateId = IsVisible(ComplianceFieldKey.State) ? _m.StateId : null,
+        RegionId = IsVisible(ComplianceFieldKey.Region) ? _m.RegionId : null,
+        HeadquarterId = IsVisible(ComplianceFieldKey.HQ) ? _m.HqId : null,
+        EntityDealerId = IsVisible(ComplianceFieldKey.Entity) ? _m.DealerId : null,
+        SpecialtyId = IsVisible(ComplianceFieldKey.Specialty) ? _m.SpecialtyId : null,
+        DateOfIssue = IsVisible(ComplianceFieldKey.DateOfIssue) ? _m.Issue : null,
+        DateOfExpiry = IsVisible(ComplianceFieldKey.DateOfExpiry) ? _m.Expiry : null,
+        ReminderDays = IsVisible(ComplianceFieldKey.ReminderDays) ? _m.Reminder : null,
+        Remarks = IsVisible(ComplianceFieldKey.Remarks) && !string.IsNullOrWhiteSpace(_m.Remarks) ? _m.Remarks.Trim() : null,
+        Submit = false
+    };
+
+    private async Task SaveAsync(bool submit)
+    {
+        if (_busy || !CanWrite) return;
+        _note = null;
+        if (!Validate(submit)) return;
+        _busy = true;
+        _busyAction = submit ? "submit" : "draft";
+        _busyText = "Saving...";
+        var wasNew = _cert is null;
+        try
+        {
+            var saved = _cert is null ? await Api.CreateCertificateAsync(BuildDto()) : await Api.UpdateCertificateAsync(_cert.Id, BuildDto());
+            if (saved is null) return; // nothing saved; the toast has the server's reason
+            _cert = saved; // from here on the form edits this draft, so a retry never creates a second one
+            await Changed.InvokeAsync();
+
+            if (_files.Count > 0)
+            {
+                _busyText = "Uploading...";
+                StateHasChanged();
+                var uploaded = await Api.UploadFilesAsync(saved.Id, _files);
+                if (uploaded is null)
+                {
+                    _note = ("Saved as a draft - the file was not uploaded.", Api.LastError ?? ComplianceApi.ConnectionText);
+                    await RefreshCertAsync();
+                    return;
+                }
+                _files = new();
+                _drop?.Reset();
+                await RefreshCertAsync();
+            }
+
+            if (!submit)
+            {
+                Toast.Success(wasNew ? "Saved as a draft." : "Draft saved.");
+                return;
+            }
+
+            _busyText = "Submitting...";
+            StateHasChanged();
+            var submitted = await Api.SubmitCertificateAsync(saved.Id);
+            if (submitted is null)
+            {
+                _note = ("Saved as a draft - not submitted.", Api.LastError ?? ComplianceApi.ConnectionText);
+                await RefreshCertAsync();
+                return;
+            }
+            Toast.Success(submitted.Status == ComplianceStatus.Approved
+                ? $"{submitted.DocumentTypeName} submitted and approved (no approval needed)."
+                : $"{submitted.DocumentTypeName} submitted - {CmpText.StatusLong(submitted.Status)}.");
+            await Changed.InvokeAsync();
+            var wasEditing = EditId is not null;
+            await ResetToNewAsync(keepType: !wasEditing);
+            if (wasEditing) await EditClosed.InvokeAsync();
+        }
+        finally
+        {
+            _busy = false;
+            _busyAction = null;
+        }
+    }
+
+    private async Task RefreshCertAsync()
+    {
+        if (_cert is null) return;
+        var fresh = await Api.GetCertificateAsync(_cert.Id);
+        if (fresh is not null) _cert = fresh;
+    }
+
+    private async Task RemoveFileAsync(CmpFileDto f)
+    {
+        if (_busy || _cert is null) return;
+        if (!await Toast.ConfirmAsync("Remove this file?", $"\"{f.FileName}\" will be removed from the certificate.", "Remove", danger: true)) return;
+        _busy = true;
+        try
+        {
+            if (await Api.DeleteFileAsync(_cert.Id, f.Id))
+            {
+                Toast.Success("File removed.");
+                await RefreshCertAsync();
+            }
+        }
+        finally { _busy = false; }
+    }
+}

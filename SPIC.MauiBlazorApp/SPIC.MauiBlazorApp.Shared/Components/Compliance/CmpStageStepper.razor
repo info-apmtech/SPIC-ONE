@@ -1,0 +1,65 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.Compliance
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Services
+
+@*
+    Approval chain of one certificate: only the stages it requires (server's Stages list), each with who
+    approved it and when; the pending stage highlighted; a rejected stage red with the reason. Horizontal on
+    desktop, vertical on phone.
+
+        <CmpStageStepper Certificate="_cert" />
+*@
+
+@if (Certificate.Stages.Count == 0)
+{
+    <p class="cmp-muted">
+        <i class="bi bi-info-circle" aria-hidden="true"></i>
+        @(Certificate.Status == ComplianceStatus.Draft
+            ? "This document type needs no approval: it is approved as soon as it is submitted."
+            : "No approval was needed for this certificate.")
+    </p>
+}
+else
+{
+    <ol class="cmp-stepper" aria-label="Approval stages">
+        @for (var i = 0; i < Certificate.Stages.Count; i++)
+        {
+            var s = Certificate.Stages[i];
+            var number = i + 1;
+            var tone = s.State switch { "Approved" => "is-approved", "Pending" => "is-pending", "Rejected" => "is-rejected", _ => "" };
+            <li class="cmp-step @tone" aria-current="@(s.State == "Pending" ? "step" : null)">
+                <span class="cmp-step__dot" aria-hidden="true">
+                    @if (s.State == "Approved") { <i class="bi bi-check-lg"></i> }
+                    else if (s.State == "Rejected") { <i class="bi bi-x-lg"></i> }
+                    else if (s.State == "Pending") { <i class="bi bi-hourglass-split"></i> }
+                    else { <span>@number</span> }
+                </span>
+                <span class="cmp-step__text">
+                    <span class="cmp-step__label">@CmpText.StageTitle(s.Stage)</span>
+                    <span class="cmp-step__state">@StateText(s)</span>
+                    @if (s.ByName is not null || s.At is not null)
+                    {
+                        <span class="cmp-step__meta">@(s.ByName ?? "-")@(s.At is null ? "" : $" · {CmpText.DateAndTime(s.At)}")</span>
+                    }
+                    @if (s.State == "Rejected" && !string.IsNullOrWhiteSpace(s.Comments))
+                    {
+                        <span class="cmp-step__reason">“@s.Comments”</span>
+                    }
+                </span>
+            </li>
+        }
+    </ol>
+}
+
+@code {
+    [Parameter, EditorRequired] public CmpCertificateDetailDto Certificate { get; set; } = default!;
+
+    private string StateText(CmpStageStepDto s) => s.State switch
+    {
+        "Approved" => "Approved",
+        "Pending" => "Waiting for approval",
+        "Rejected" => "Rejected",
+        _ => Certificate.Status == ComplianceStatus.Draft ? "Not submitted yet" : "Not reached yet"
+    };
+}

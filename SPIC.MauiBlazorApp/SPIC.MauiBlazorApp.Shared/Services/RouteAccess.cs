@@ -319,6 +319,14 @@ namespace SPIC.MauiBlazorApp.Shared.Services
                     if (ShellNavigation.ComplianceKeys.Any(k => LoginState.CanAccess(k))) return Allow;
                     return Redirect(LoginState.LandingPage);
                 }
+                // A certificate's details page (/Compliance/Certificates/{id}) is linked from Approvals and the
+                // dashboard too, so it opens to anyone holding any Compliance page; the API decides visibility.
+                if (secondSegment.Equals("Certificates", StringComparison.OrdinalIgnoreCase)
+                    && segments.Length > 2 && int.TryParse(segments[2], out _))
+                {
+                    if (ShellNavigation.ComplianceKeys.Any(k => LoginState.CanAccess(k))) return Allow;
+                    return Redirect(LoginState.LandingPage);
+                }
                 firstSegment = ShellNavigation.ComplianceKeyFor(secondSegment);
             }
 

@@ -1,0 +1,132 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.Compliance
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Services
+@implements IDisposable
+@inject ComplianceApi Api
+
+@*
+    "Submitted Records & Status" card of the Certificates page (design screens 02-06, right): the caller's own
+    most recent certificates (GET certificates?mine=true, newest first), three per page, with the entries chip
+    and Next. Bump Version to reload after a save.
+
+        <CmpRecentRecords Version="_version" />
+*@
+
+<section class="cmp-card" aria-labelledby="cmp-rec-title">
+    <div class="cmp-card__head">
+        <div style="flex:1;min-width:0">
+            <h2 class="cmp-section-title" id="cmp-rec-title">Submitted Records &amp; Status</h2>
+            <p class="cmp-card__sub">Track status updates from the State, Central and Government approvers</p>
+        </div>
+        @if (_page is not null)
+        {
+            <CmpStatusPill Text="@($"{_page.Total} {(_page.Total == 1 ? "Entry" : "Entries")}")" Tone="approved" Dot="false" />
+        }
+    </div>
+    <div class="cmp-card__body cmp-stack">
+        @if (_error is not null)
+        {
+            <div class="cmp-alert cmp-alert--error" role="alert">
+                <i class="bi bi-exclamation-circle" aria-hidden="true"></i>
+                <span style="flex:1">@_error</span>
+                <button type="button" class="cmp-btn cmp-btn--ghost cmp-btn--sm" @onclick="LoadAsync">Try again</button>
+            </div>
+        }
+        else if (_page is null)
+        {
+            @for (var i = 0; i < 3; i++)
+            {
+                <div class="cmp-rec" aria-hidden="true">
+                    <span class="cmp-skel" style="width:55%;height:18px"></span>
+                    <span class="cmp-skel" style="width:35%"></span>
+                    <span class="cmp-skel" style="height:48px"></span>
+                </div>
+            }
+        }
+        else if (_page.Items.Count == 0)
+        {
+            <div class="cmp-empty">
+                <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-inbox"></i></div>
+                <p class="cmp-empty__title">No submissions yet</p>
+                <p class="cmp-empty__msg">Documents you add appear here with their approval status.</p>
+            </div>
+        }
+        else
+        {
+            @foreach (var c in _page.Items)
+            {
+                var file = c.Files.FirstOrDefault(f => !f.IsDeleted);
+                <article class="cmp-rec" @key="c.Id">
+                    <div class="cmp-rec__head">
+                        <h3 class="cmp-rec__title"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> <span>@c.DocumentTypeName</span></h3>
+                        <CmpStatusPill Text="@CmpText.StatusLong(c.Status)" Tone="@CmpText.StatusTone(c.Status)" Small="true" Dot="false" />
+                    </div>
+                    <p class="cmp-rec__sub">
+                        @if (c.EntityName is not null) { <span>@c.EntityName · </span> }
+                        State: @(c.StateName ?? "-")@(c.IsRenewal ? $" · v{c.VersionNo} renewal" : "")
+                    </p>
+                    <div class="cmp-rec__panel">
+                        <div><span class="cmp-rec__k">Expires</span><span class="cmp-rec__v">@CmpText.DateDash(c.DateOfExpiry)</span></div>
+                        <div><span class="cmp-rec__k">Reminder</span><span class="cmp-rec__v cmp-rec__v--green">@(c.ReminderDays is int r ? $"{r} Days" : "-")</span></div>
+                    </div>
+                    <div class="cmp-rec__foot">
+                        <span class="cmp-rec__file" title="@file?.FileName">
+                            <i class="bi bi-paperclip" aria-hidden="true"></i> @(file?.FileName ?? "No file uploaded")
+                        </span>
+                        <a class="cmp-link" href="@($"/Compliance/Certificates/{c.Id}")" aria-label="Details of @c.DocumentTypeName">Details <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+                    </div>
+                </article>
+            }
+            <div class="cmp-row" style="justify-content:flex-end">
+                <CmpPager Compact="true" Page="_pageNo" PageSize="PageSize" Total="_page.Total" Disabled="_loading" PageChanged="GoAsync" Label="Submitted records pages" />
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    private const int PageSize = 3;
+
+    /// <summary>Change to reload (the page bumps it after a save).</summary>
+    [Parameter] public int Version { get; set; }
+
+    private CmpPaged<CmpCertificateRowDto>? _page;
+    private int _pageNo = 1;
+    private string? _error;
+    private bool _loading;
+    private int _loadedVersion = -1;
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Version == _loadedVersion) return;
+        _loadedVersion = Version;
+        _pageNo = 1;
+        await LoadAsync();
+    }
+
+    private async Task GoAsync(int page)
+    {
+        _pageNo = page;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        var page = await Api.GetCertificatesAsync(new CmpCertificateQuery { Mine = true, Page = _pageNo, PageSize = PageSize }, _cts.Token);
+        if (_cts.IsCancellationRequested) return;
+        _loading = false;
+        if (page is null) _error = Api.LastError ?? ComplianceApi.ConnectionText;
+        else _page = page;
+        StateHasChanged();
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

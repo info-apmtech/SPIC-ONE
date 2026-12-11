@@ -1,0 +1,104 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.Compliance
+@using SPIC.MauiBlazorApp.Shared.Services
+
+@*
+    Drag-and-drop / browse box of the Compliance forms (design: "Upload A File Or Drag And Drop").
+    Keeps the picked files in Files (two-way); the page uploads them. The checks mirror the server's
+    (ComplianceApi.Accept types, 10 MB a file, at most 5 files a time, no empty file) so a refused file
+    is explained here before any request; the server still decides.
+
+        <CmpFileDrop @bind-Files="_files" InputId="cmp-upload" Invalid="_uploadMissing" Disabled="_busy" />
+*@
+
+<div class="cmp-drop @(_over ? "is-over" : "") @(Invalid || _error is not null ? "is-invalid" : "") @(Disabled ? "is-disabled" : "")">
+    <InputFile id="@InputId" class="cmp-drop__input" multiple="@Multiple" accept="@ComplianceApi.Accept" disabled="@Disabled"
+               OnChange="PickedAsync" aria-label="@AriaLabel" aria-describedby="@($"{InputId}-hint")"
+               @ondragenter="() => _over = true" @ondragleave="() => _over = false" @ondrop="() => _over = false" />
+    <i class="bi bi-cloud-arrow-up-fill cmp-drop__icon" aria-hidden="true"></i>
+    <span class="cmp-drop__title"><b>Upload A File</b> Or Drag And Drop</span>
+    <span class="cmp-drop__hint" id="@($"{InputId}-hint")">PDF, JPG, PNG, WEBP, DOC or DOCX, up to 10 MB each</span>
+</div>
+@if (_error is not null)
+{
+    <p class="cmp-error" role="alert">@_error</p>
+}
+@if (ShowList && Files.Count > 0)
+{
+    <ul class="cmp-files" aria-label="Files to upload">
+        @foreach (var f in Files)
+        {
+            <li class="cmp-file">
+                <i class="bi bi-paperclip cmp-file__icon" aria-hidden="true"></i>
+                <span class="cmp-file__name" title="@f.Name">@f.Name</span>
+                <span class="cmp-file__meta">@CmpText.FileType(f.Name) · @CmpText.Size(f.Size)</span>
+                <button type="button" class="cmp-icon-btn cmp-icon-btn--red" aria-label="Remove @f.Name" title="Remove" disabled="@Disabled"
+                        @onclick="() => RemoveAsync(f)">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    private static readonly string[] Allowed = ComplianceApi.Accept.Split(',');
+
+    [Parameter] public List<IBrowserFile> Files { get; set; } = new();
+    [Parameter] public EventCallback<List<IBrowserFile>> FilesChanged { get; set; }
+    [Parameter] public bool Multiple { get; set; } = true;
+    [Parameter] public bool Disabled { get; set; }
+    /// <summary>Red border, e.g. when the type requires a file and none is chosen.</summary>
+    [Parameter] public bool Invalid { get; set; }
+    /// <summary>Show the chosen files under the box with size and a remove button (default on).</summary>
+    [Parameter] public bool ShowList { get; set; } = true;
+    [Parameter] public string InputId { get; set; } = "cmp-upload";
+    [Parameter] public string AriaLabel { get; set; } = "Upload a file or drag and drop";
+
+    private bool _over;
+    private string? _error;
+
+    private async Task PickedAsync(InputFileChangeEventArgs e)
+    {
+        _over = false;
+        _error = null;
+        var list = Multiple ? new List<IBrowserFile>(Files) : new List<IBrowserFile>();
+        var refused = new List<string>();
+        IReadOnlyList<IBrowserFile> picked;
+        try { picked = e.GetMultipleFiles(20); }
+        catch (InvalidOperationException) { _error = "Too many files at once. Choose up to 5."; return; }
+
+        foreach (var f in picked)
+        {
+            var ext = Path.GetExtension(f.Name).ToLowerInvariant();
+            if (!Allowed.Contains(ext))
+                refused.Add($"\"{f.Name}\" is not an allowed file type (PDF, JPG, JPEG, PNG, WEBP, DOC or DOCX).");
+            else if (f.Size > ComplianceApi.MaxFileBytes)
+                refused.Add($"\"{f.Name}\" is larger than 10 MB.");
+            else if (f.Size == 0)
+                refused.Add($"\"{f.Name}\" is empty.");
+            else if (list.Count >= ComplianceApi.MaxFilesPerUpload)
+                refused.Add($"\"{f.Name}\" was not added: up to {ComplianceApi.MaxFilesPerUpload} files at a time.");
+            else if (list.Any(x => x.Name == f.Name && x.Size == f.Size))
+                continue;
+            else
+                list.Add(f);
+        }
+        if (refused.Count > 0) _error = string.Join(" ", refused);
+        Files = list;
+        await FilesChanged.InvokeAsync(list);
+    }
+
+    private async Task RemoveAsync(IBrowserFile f)
+    {
+        _error = null;
+        Files = Files.Where(x => x != f).ToList();
+        await FilesChanged.InvokeAsync(Files);
+    }
+
+    /// <summary>Clears the refusal message (the parent calls this on Clear Form).</summary>
+    public void Reset()
+    {
+        _error = null;
+        StateHasChanged();
+    }
+}

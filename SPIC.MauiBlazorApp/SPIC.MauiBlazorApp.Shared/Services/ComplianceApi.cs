@@ -43,6 +43,8 @@ public sealed class ComplianceApi : ApiClientBase, IDisposable
     /// Why the most recent failed load (any Get* method here) returned null: the server's message when it sent
     /// one, <see cref="ForbiddenText"/> for a 403, <see cref="ConnectionText"/> only when the server could not
     /// be reached. Set on failure only, so a page reads it right after its own call came back null.
+    /// Actions (save, submit, upload, approve, ...) also set it: cleared when they start, the server's
+    /// {message} (or the toast text) when they fail.
     /// </summary>
     public string? LastError { get; private set; }
 
@@ -84,6 +86,77 @@ public sealed class ComplianceApi : ApiClientBase, IDisposable
             Toast.Error($"We could not load {what}. {ConnectionText}");
             return null;
         }
+    }
+
+    // ---- action errors (Task 7) ----
+    // Same contract and the same toast texts as ApiClientBase.SendAsync / UploadAsync, plus LastError, so a page
+    // can repeat the server's reason inline (e.g. "saved as a draft, not submitted: <reason>").
+
+    private new async Task<T?> SendAsync<T>(HttpMethod method, string relative, object? body, string what, CancellationToken ct = default) where T : class
+    {
+        LastError = null;
+        try
+        {
+            using var request = new HttpRequestMessage(method, Url(relative));
+            if (body is not null) request.Content = JsonContent.Create(body, body.GetType(), options: Json);
+            var response = await Http.SendAsync(request, ct);
+            if (response.IsSuccessStatusCode) return await response.Content.ReadFromJsonAsync<T>(Json, ct);
+            await ActionFailedAsync(response, what);
+            return null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
+        catch (Exception) { ActionOffline(what); return null; }
+    }
+
+    private new async Task<bool> SendAsync(HttpMethod method, string relative, object? body, string what, CancellationToken ct = default) =>
+        await SendAsync<object>(method, relative, body, what, ct) is not null;
+
+    private async Task<T?> UploadWithReasonAsync<T>(string relative, string field, IReadOnlyList<IBrowserFile> files, long maxBytes, string what) where T : class
+    {
+        LastError = null;
+        using var content = new MultipartFormDataContent();
+        var streams = new List<Stream>();
+        try
+        {
+            foreach (var file in files)
+            {
+                var stream = file.OpenReadStream(maxBytes);
+                streams.Add(stream);
+                var part = new StreamContent(stream);
+                if (!string.IsNullOrWhiteSpace(file.ContentType) && System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(file.ContentType, out var mediaType))
+                    part.Headers.ContentType = mediaType;
+                content.Add(part, field, file.Name);
+            }
+            var response = await Http.PostAsync(Url(relative), content);
+            if (response.IsSuccessStatusCode) return await response.Content.ReadFromJsonAsync<T>(Json);
+            await ActionFailedAsync(response, what);
+            return null;
+        }
+        catch (Exception) { ActionOffline(what); return null; }
+        finally
+        {
+            foreach (var stream in streams) stream.Dispose();
+        }
+    }
+
+    private async Task ActionFailedAsync(HttpResponseMessage response, string what)
+    {
+        var message = await ReadServerMessageAsync(response);
+        LastError = !string.IsNullOrWhiteSpace(message) ? message! : response.StatusCode switch
+        {
+            HttpStatusCode.Unauthorized => "Your session has expired. Please sign in again.",
+            HttpStatusCode.Forbidden => $"You are not allowed to {what}.",
+            HttpStatusCode.NotFound => "That record is no longer available.",
+            HttpStatusCode.ServiceUnavailable => "API server is currently unavailable. Please ensure the backend is running.",
+            _ => $"We could not {what}. Please try again."
+        };
+        Toast.Error(LastError);
+    }
+
+    private void ActionOffline(string what)
+    {
+        LastError = $"We could not {what}. Please check your connection and try again.";
+        Toast.Error(LastError);
     }
 
     private static async Task<string?> ReadServerMessageAsync(HttpResponseMessage response)
@@ -222,7 +295,7 @@ public sealed class ComplianceApi : ApiClientBase, IDisposable
 
     /// <summary>Multipart upload (field "files"), 10 MB per file, pdf/jpg/jpeg/png/webp/doc/docx.</summary>
     public Task<List<CmpFileDto>?> UploadFilesAsync(int certificateId, IReadOnlyList<IBrowserFile> files) =>
-        UploadAsync<List<CmpFileDto>>($"certificates/{certificateId}/files", "files", files, MaxFileBytes, "upload the file");
+        UploadWithReasonAsync<List<CmpFileDto>>($"certificates/{certificateId}/files", "files", files, MaxFileBytes, "upload the file");
 
     public Task<bool> DeleteFileAsync(int certificateId, int fileId) =>
         SendAsync(HttpMethod.Delete, $"certificates/{certificateId}/files/{fileId}", null, "remove the file");
@@ -464,4 +537,37 @@ public static class CmpText
     public static string DateAndTime(DateTime? d) => d is null ? "-" : d.Value.ToString("dd MMM yyyy, hh:mm tt", CultureInfo.InvariantCulture);
     public static string Days(int? days) => days is null ? "-" : days == 1 ? "1 day" : $"{days} days";
     public static string Size(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1024d / 1024d:0.0} MB" : $"{Math.Max(1, bytes / 1024)} KB";
+
+    // ---- Task 7 ----
+
+    /// <summary>Status as the record cards say it: "Pending State Approval", "Approved", ...</summary>
+    public static string StatusLong(ComplianceStatus s) => s switch
+    {
+        ComplianceStatus.PendingState => "Pending State Approval",
+        ComplianceStatus.PendingCentral => "Pending Central Approval",
+        ComplianceStatus.PendingGovernment => "Pending Government Approval",
+        _ => Status(s)
+    };
+
+    /// <summary>"State Approval" / "Central Approval" / "Government Approval" (approval screen titles).</summary>
+    public static string StageTitle(ComplianceStage s) => $"{Stage(s)} Approval";
+
+    /// <summary>dd-MM-yyyy (record cards, approval screens, renewal banner).</summary>
+    public static string DateDash(DateTime? d) => d is null ? "-" : d.Value.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture);
+
+    /// <summary>Upper-case extension for "PDF · 2.4 MB".</summary>
+    public static string FileType(string name)
+    {
+        var ext = Path.GetExtension(name).TrimStart('.');
+        return ext.Length == 0 ? "FILE" : ext.ToUpperInvariant();
+    }
+
+    public static bool IsPreviewable(string name) =>
+        Path.GetExtension(name).ToLowerInvariant() is ".pdf" or ".jpg" or ".jpeg" or ".png" or ".webp";
+
+    public static bool IsImage(string name) =>
+        Path.GetExtension(name).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp";
+
+    /// <summary>Today's date in India (UTC+5:30), the same "today" the server uses for validity.</summary>
+    public static DateTime IndiaToday => DateTime.UtcNow.AddHours(5.5).Date;
 }

@@ -1,0 +1,222 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.Compliance
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject ComplianceApi Api
+@inject ToastService Toast
+
+@*
+    The decision part of the approval screen (design screens 07/09/10): wraps the page's read-only content
+    (ChildContent) in the main card, then the comment boxes - earlier stages read-only, this stage editable
+    (STATE / CENTRAL / GOVERNMENT COMMENTS; Government also CHECK LIST and FEE RECEIPT) - and the bottom bar:
+    Reject (confirm with a required comment, pre-filled from this stage's box) and the server's ApproveLabel
+    ("Approve" or "Approve & Complete"). Decided raises the success message; the page goes back to the list.
+
+        <CmpApprovalPanel Certificate="_c" Stage="stage" Decided="OnDecided"> ...read-only fields... </CmpApprovalPanel>
+*@
+
+<section class="cmp-card">
+    <div class="cmp-card__body cmp-stack">
+        @ChildContent
+
+        <div class="cmp-grid @(Boxes > 1 ? "cmp-grid-2" : "")">
+            @foreach (var s in EarlierStages)
+            {
+                var id = $"cmp-r-{s.ToString().ToLowerInvariant()}";
+                <div class="cmp-field">
+                    <label class="cmp-label" for="@id">@CmpText.Stage(s).ToUpperInvariant() COMMENTS</label>
+                    <textarea id="@id" class="cmp-textarea" readonly rows="4">@(CommentsOf(s) ?? "")</textarea>
+                </div>
+            }
+            <div class="cmp-field">
+                <label class="cmp-label" for="cmp-r-mine">@CmpText.Stage(Stage).ToUpperInvariant() COMMENTS</label>
+                <textarea id="cmp-r-mine" class="cmp-textarea" rows="4" maxlength="2000" disabled="@_busy" @bind="_comments" @bind:event="oninput"
+                          placeholder="Your comments (also used as the reason if you reject)"></textarea>
+            </div>
+            @if (Stage == ComplianceStage.Government)
+            {
+                <div class="cmp-field">
+                    <label class="cmp-label" for="cmp-r-check">CHECK LIST</label>
+                    <textarea id="cmp-r-check" class="cmp-textarea" rows="4" maxlength="2000" disabled="@_busy" @bind="_checkList"></textarea>
+                </div>
+                <div class="cmp-field">
+                    <label class="cmp-label" for="cmp-r-fee">FEE RECEIPT</label>
+                    <input id="cmp-r-fee" type="text" class="cmp-input" maxlength="100" placeholder="Fee receipt number" disabled="@_busy" @bind="_feeReceipt" />
+                </div>
+            }
+        </div>
+
+        @if (_failure is not null)
+        {
+            <div class="cmp-alert cmp-alert--error" role="alert">
+                <i class="bi bi-exclamation-circle" aria-hidden="true"></i><span>@_failure</span>
+            </div>
+        }
+    </div>
+</section>
+
+<section class="cmp-card">
+    <div class="cmp-actionbar">
+        <button type="button" class="cmp-btn cmp-btn--ghost" style="min-width:140px" disabled="@_busy" @onclick="OpenReject">Reject</button>
+        <button type="button" class="cmp-btn cmp-btn--primary" style="min-width:160px" disabled="@_busy" @onclick="ApproveAsync">
+            @if (_busyAction == "approve") { <span class="cmp-spinner" aria-hidden="true"></span> }
+            else { <i class="bi bi-play-fill" aria-hidden="true"></i> }
+            @(Certificate.ApproveLabel ?? "Approve")
+        </button>
+    </div>
+</section>
+
+@if (_rejectOpen)
+{
+    <div class="cmp-modal" role="presentation" @onkeydown="OnModalKey">
+        <div class="cmp-modal__backdrop" @onclick="CloseReject"></div>
+        <div class="cmp-modal__panel" role="alertdialog" aria-modal="true" aria-labelledby="cmp-rej-title" aria-describedby="cmp-rej-help">
+            <div class="cmp-modal__head">
+                <h2 class="cmp-modal__title" id="cmp-rej-title">Reject this certificate?</h2>
+            </div>
+            <div class="cmp-modal__body">
+                <p class="cmp-muted" id="cmp-rej-help">
+                    It goes back to its creator (@(Certificate.CreatedByName ?? "the creator")) with your reason. After a fix it starts again from the first approval stage.
+                </p>
+                <div class="cmp-field">
+                    <label class="cmp-label cmp-req" for="cmp-rej-reason">Reason</label>
+                    <textarea id="cmp-rej-reason" class="cmp-textarea @(_reasonMissing ? "is-invalid" : "")" rows="4" maxlength="2000"
+                              disabled="@_busy" @bind="_reason" @bind:event="oninput" @ref="_reasonBox"></textarea>
+                    @if (_reasonMissing) { <p class="cmp-error">Enter the reason for rejecting.</p> }
+                </div>
+            </div>
+            <div class="cmp-modal__foot">
+                <button type="button" class="cmp-btn cmp-btn--ghost" disabled="@_busy" @onclick="CloseReject">Cancel</button>
+                <button type="button" class="cmp-btn cmp-btn--danger" disabled="@_busy" @onclick="RejectAsync">
+                    @if (_busyAction == "reject") { <span class="cmp-spinner" aria-hidden="true"></span> }
+                    Reject
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public CmpCertificateDetailDto Certificate { get; set; } = default!;
+    /// <summary>The stage being decided (the certificate's pending stage).</summary>
+    [Parameter, EditorRequired] public ComplianceStage Stage { get; set; }
+    /// <summary>Read-only part of the screen, rendered at the top of the main card.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    /// <summary>Raised with a success message after an approve or reject.</summary>
+    [Parameter] public EventCallback<string> Decided { get; set; }
+
+    private string? _comments;
+    private string? _checkList;
+    private string? _feeReceipt;
+    private string? _reason;
+    private bool _rejectOpen;
+    private bool _reasonMissing;
+    private bool _busy;
+    private string? _busyAction;
+    private string? _failure;
+    private ElementReference _reasonBox;
+    private bool _focusReason;
+
+    private IEnumerable<ComplianceStage> EarlierStages => Certificate.Stages.Select(s => s.Stage).Where(s => s < Stage);
+    private int Boxes => EarlierStages.Count() + 1 + (Stage == ComplianceStage.Government ? 2 : 0);
+
+    private string? CommentsOf(ComplianceStage s) => s switch
+    {
+        ComplianceStage.State => Certificate.StateComments,
+        ComplianceStage.Central => Certificate.CentralComments,
+        _ => Certificate.GovernmentComments
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusReason)
+        {
+            _focusReason = false;
+            try { await _reasonBox.FocusAsync(); } catch (Exception) { }
+        }
+    }
+
+    private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    private async Task ApproveAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _busyAction = "approve";
+        _failure = null;
+        try
+        {
+            var dto = new CmpApproveDto { Stage = Stage, Comments = Clean(_comments) };
+            if (Stage == ComplianceStage.Government)
+            {
+                dto.CheckList = Clean(_checkList);
+                dto.FeeReceiptNo = Clean(_feeReceipt);
+            }
+            var result = await Api.ApproveAsync(Certificate.Id, dto);
+            if (result is null)
+            {
+                _failure = Api.LastError;
+                return;
+            }
+            await Decided.InvokeAsync(result.Status == ComplianceStatus.Approved
+                ? $"{result.DocumentTypeName} approved and completed."
+                : $"{CmpText.StageTitle(Stage)} done - {result.DocumentTypeName} is now {CmpText.StatusLong(result.Status)}.");
+        }
+        finally
+        {
+            _busy = false;
+            _busyAction = null;
+        }
+    }
+
+    private void OpenReject()
+    {
+        if (_busy) return;
+        _reason = _comments;
+        _reasonMissing = false;
+        _rejectOpen = true;
+        _focusReason = true;
+    }
+
+    private void CloseReject()
+    {
+        if (_busy) return;
+        _rejectOpen = false;
+    }
+
+    private void OnModalKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") CloseReject();
+    }
+
+    private async Task RejectAsync()
+    {
+        if (_busy) return;
+        if (Clean(_reason) is not { } reason)
+        {
+            _reasonMissing = true;
+            _focusReason = true;
+            return;
+        }
+        _busy = true;
+        _busyAction = "reject";
+        _failure = null;
+        try
+        {
+            var result = await Api.RejectAsync(Certificate.Id, new CmpRejectDto { Stage = Stage, Comments = reason });
+            if (result is null)
+            {
+                _failure = Api.LastError;
+                _rejectOpen = false;
+                return;
+            }
+            _rejectOpen = false;
+            await Decided.InvokeAsync($"{result.DocumentTypeName} rejected and returned to {result.CreatedByName ?? "its creator"}.");
+        }
+        finally
+        {
+            _busy = false;
+            _busyAction = null;
+        }
+    }
+}
