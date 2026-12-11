@@ -118,10 +118,11 @@ namespace SPIC.MauiBlazorApp
 				TelemetrySource.Client));
 
 			// ADD THIS
-			builder.Services.AddSingleton(new PlatformService
-            {
-                IsWeb = false
-            });
+			var platform = new PlatformService { IsWeb = false };
+#if IOS
+			platform.IsIOS = true;
+#endif
+			builder.Services.AddSingleton(platform);
             // Leaf check "Take a photo": MediaPicker on Android, the file input elsewhere (recheck fix U2).
             builder.Services.AddSingleton<INativeCamera, SPIC.MauiBlazorApp.Services.MauiCamera>();
             builder.Services.AddTransient<AuthHttpMessageHandler>();

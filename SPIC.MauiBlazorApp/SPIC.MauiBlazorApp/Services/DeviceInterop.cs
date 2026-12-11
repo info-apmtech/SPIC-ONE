@@ -164,47 +164,28 @@ namespace SPIC.MauiBlazorApp.Services
         public sealed record GeoPosition(double Latitude, double Longitude, string? Error);
 
         /// <summary>
-        /// Starts native background tracking for the given session - window.startBackgroundTracking
-        /// in the WebView, called right after JMDOTrackingApi.StartAsync succeeds (FieldDashboard.
-        /// razor). Requests background location ("Allow all the time" on Android, "Always" on iOS)
-        /// and, on Android, the notification permission the persistent status notification needs -
-        /// both with the OS's own prompt, so the JMDO is explicitly asked and informed, never
-        /// enabled silently. Returns false (never throws) if a permission was declined or the
-        /// platform-specific service failed to start - Live Tracking itself (the server-side
-        /// session) is unaffected either way; this only controls whether it can keep running once
-        /// the app is backgrounded.
+        /// Starts Android's native foreground service for the given session. iOS background
+        /// tracking is intentionally unsupported; the iOS app does not request background location.
         /// </summary>
         [JSInvokable]
-        public static async Task<bool> StartBackgroundTracking(int sessionId)
+        public static Task<bool> StartBackgroundTracking(int sessionId)
         {
-            if (sessionId <= 0) return false;
+            if (sessionId <= 0) return Task.FromResult(false);
 
+#if ANDROID
+            return StartAndroidBackgroundTrackingAsync(sessionId);
+#else
+            return Task.FromResult(false);
+#endif
+        }
+
+#if ANDROID
+        private static async Task<bool> StartAndroidBackgroundTrackingAsync(int sessionId)
+        {
             try
             {
                 return await MainThread.InvokeOnMainThreadAsync(async () =>
                 {
-#if IOS
-                    // Prime the token cache while device is unlocked and in foreground
-                    await JmdoTrackingBackgroundClient.PrimeTokenCacheAsync();
-
-                    // On iOS, background location is fully supported under "When In Use"
-                    // with AllowsBackgroundLocationUpdates = true and ShowsBackgroundLocationIndicator = true.
-                    // Requesting only LocationWhenInUse gives a single, clear permission prompt to the user
-                    // without confusing back-to-back system dialogs.
-                    var whenInUse = await Permissions.CheckStatusAsync<Permissions.LocationWhenInUse>();
-                    if (whenInUse != PermissionStatus.Granted)
-                    {
-                        whenInUse = await Permissions.RequestAsync<Permissions.LocationWhenInUse>();
-                    }
-
-                    if (whenInUse != PermissionStatus.Granted)
-                    {
-                        return false;
-                    }
-
-                    SPIC.MauiBlazorApp.Platforms.iOS.JmdoLocationManager.Start(sessionId);
-                    return true;
-#elif ANDROID
                     var status = await Permissions.CheckStatusAsync<Permissions.LocationAlways>();
                     if (status != PermissionStatus.Granted)
                     {
@@ -255,9 +236,6 @@ namespace SPIC.MauiBlazorApp.Services
                     SPIC.MauiBlazorApp.Platforms.Android.JmdoTrackingForegroundService.EnsureRunning(
                         global::Android.App.Application.Context, sessionId);
                     return true;
-#else
-                    return false;
-#endif
                 });
             }
             catch (Exception ex)
@@ -266,10 +244,9 @@ namespace SPIC.MauiBlazorApp.Services
                 return false;
             }
         }
+#endif
 
-        /// <summary>Stops native background tracking - window.stopBackgroundTracking, called right
-        /// after JMDOTrackingApi.StopAsync succeeds. Safe to call even if background tracking was
-        /// never started (e.g. the permission was declined).</summary>
+        /// <summary>Stops Android background tracking. Safe to call if it was never started.</summary>
         [JSInvokable]
         public static Task<bool> StopBackgroundTracking()
         {
@@ -277,8 +254,6 @@ namespace SPIC.MauiBlazorApp.Services
             {
 #if ANDROID
                 SPIC.MauiBlazorApp.Platforms.Android.JmdoTrackingForegroundService.Stop(global::Android.App.Application.Context);
-#elif IOS
-                SPIC.MauiBlazorApp.Platforms.iOS.JmdoLocationManager.Stop();
 #endif
                 return Task.FromResult(true);
             }

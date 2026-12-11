@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject NavigationManager Nav
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
+@inject SPIC.MauiBlazorApp.Shared.Services.PlatformService AppPlatform
 
 @*
     Phone-only fixed bottom tab bar (<= 767.98px, see tokens.css). Rendered on every
@@ -50,7 +51,7 @@
 
     private void Rebuild()
     {
-        _tabs = SPIC.MauiBlazorApp.Shared.Services.ShellNavigation.GetPhoneTabs(LoginState);
+        _tabs = SPIC.MauiBlazorApp.Shared.Services.ShellNavigation.GetPhoneTabs(LoginState, AppPlatform.IsIOS);
         _activeKey = SPIC.MauiBlazorApp.Shared.Services.ShellNavigation.ActiveKey(Nav.Uri, Nav.BaseUri);
     }
 

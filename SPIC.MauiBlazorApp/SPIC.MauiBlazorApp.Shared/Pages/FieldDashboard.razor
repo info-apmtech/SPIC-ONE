@@ -10,6 +10,7 @@
 @inject SPIC.MauiBlazorApp.Shared.Services.JMDOAttendanceApi AttendanceApi
 @inject SPIC.MauiBlazorApp.Shared.Services.LookupCacheService LookupCache
 @inject SPIC.MauiBlazorApp.Shared.Services.IFormFactor FormFactor
+@inject SPIC.MauiBlazorApp.Shared.Services.PlatformService AppPlatform
 @inject HttpClient Http
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
@@ -88,10 +89,8 @@
 
     </div>
 
-    <!-- Live Tracking: fully independent of attendance/task status now - see
-         JMDOTrackingController's class doc comment. Only ever started/stopped by the JMDO
-         explicitly pressing the buttons below. -->
-    @if (_isLoadingTracking)
+    <!-- JMDO Live Tracking is available on Android, not iOS. -->
+    @if (!AppPlatform.IsIOS && _isLoadingTracking)
     {
         <div class="fd-tracking-banner">
             <div class="fd-tracking-left">
@@ -102,7 +101,7 @@
             </div>
         </div>
     }
-    else if (_activeSession is null)
+    else if (!AppPlatform.IsIOS && _activeSession is null)
     {
         <div class="fd-tracking-banner">
             <div class="fd-tracking-left">
@@ -137,7 +136,7 @@
             }
         </div>
     }
-    else
+    else if (!AppPlatform.IsIOS)
     {
         <div class="fd-tracking-card">
             <div class="fd-tracking-header-row">
@@ -264,8 +263,8 @@
         </div>
     </div>
 
-    <!-- Background location disclosure - must be shown before the OS permission prompt (Play policy) -->
-    @if (ShowBackgroundLocationDisclosure)
+    <!-- Android background-location disclosure, shown before the OS permission prompt. -->
+    @if (!AppPlatform.IsIOS && ShowBackgroundLocationDisclosure)
     {
         <div class="fd-modal-backdrop" @onclick="() => ShowBackgroundLocationDisclosure = false">
             <div class="fd-modal" role="dialog" aria-modal="true" aria-labelledby="fd-bg-location-title" @onclick:stopPropagation="true">
@@ -282,8 +281,7 @@
                 <p class="fd-modal-body-text">
                     If you continue and grant location permission, SPIC ONE records your location while
                     this Live Tracking session is active, including when the app is in the background or
-                    your screen is locked, so your supervisor can confirm your field visits. iOS shows
-                    its location indicator while tracking is active. Android may show a persistent
+                    your screen is locked, so your supervisor can confirm your field visits. Android may show a persistent
                     notification depending on your notification permission. You can stop tracking from
                     the Stop Tracking control in the app.
                 </p>
@@ -299,7 +297,7 @@
     }
 
     <!-- Stop-tracking confirmation -->
-    @if (ShowStopConfirm)
+    @if (!AppPlatform.IsIOS && ShowStopConfirm)
     {
         <div class="fd-modal-backdrop" @onclick="CancelStopTracking">
             <div class="fd-modal" role="dialog" aria-modal="true" aria-labelledby="fd-stop-confirm-title" @onclick:stopPropagation="true">
@@ -333,7 +331,6 @@
             </div>
         </div>
     }
-
 </div>
 
 @code {
@@ -416,16 +413,23 @@
 
     private async Task LoadTrackingStateAsync()
     {
+        if (AppPlatform.IsIOS)
+        {
+            TrackingLoop.Stop();
+            await StopNativeBackgroundTrackingAsync();
+            _activeSession = null;
+            _isLoadingTracking = false;
+            return;
+        }
+
         _isLoadingTracking = true;
         try
         {
             _activeSession = await TrackingApi.GetMineActiveAsync();
             if (_activeSession is not null)
             {
-                // Idempotent - safe whether or not the loop/native service were already running for
-                // this exact session (e.g. a fresh component instance after navigating within the
-                // app, or reopening the app after the OS fully killed it and its foreground service
-                // along with it - this re-arms both).
+                // Idempotent - safe whether or not Android's loop/service were already running for
+                // this session, including after navigating within the app or reopening it.
                 TrackingLoop.Start(_activeSession.Id);
                 await StartNativeBackgroundTrackingAsync(_activeSession.Id);
             }
@@ -444,7 +448,7 @@
 
     private async Task StartLiveTracking()
     {
-        if (!IsNativeApp)
+        if (!IsNativeApp || AppPlatform.IsIOS)
         {
             Toast.Error("Live tracking can only be started from the SPIC mobile app.");
             return;
@@ -489,15 +493,12 @@
         }
     }
 
-    // Belt-and-suspenders: JmdoTrackingClientLoop (above) already keeps posting points as long as
-    // the app process is alive and foregrounded, on every platform - this additionally asks the
-    // native host to keep going once the app is backgrounded/locked, to the extent the OS allows
-    // (see JmdoTrackingForegroundService's own honesty note). A no-op, not an error, on the Web
-    // host - window.startBackgroundTracking/stopBackgroundTracking are native-only (maui-interop.js),
-    // so these are never even attempted there.
+    // On Android, the client loop posts while the app is foregrounded and the native service keeps
+    // tracking when it is backgrounded. iOS intentionally does not start JMDO live tracking.
+    // The Web host has no native background bridge (maui-interop.js).
     private async Task StartNativeBackgroundTrackingAsync(int sessionId)
     {
-        if (!IsNativeApp) return;
+        if (!IsNativeApp || AppPlatform.IsIOS) return;
         try
         {
             await JS.InvokeAsync<bool>("startBackgroundTracking", sessionId);
@@ -684,7 +685,7 @@
 
     private async Task ConfirmStopTracking()
     {
-        if (_stopping) return;
+        if (_stopping || AppPlatform.IsIOS) return;
         _stopping = true;
 
         try

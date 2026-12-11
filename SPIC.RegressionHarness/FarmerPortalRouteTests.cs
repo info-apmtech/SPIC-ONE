@@ -21,6 +21,16 @@ internal static class FarmerPortalRouteTests
 		var farmer = TestLogin.As(AppRole.Farmer, "");
 		Check.Equal("landing: a farmer lands on /farmer", FarmerHome, farmer.LandingPage);
 		Check.Equal("landing: staff landing is unchanged", StaffLanding, TestLogin.As(AppRole.MDO, "Dashboard.View").LandingPage);
+		var jmdo = TestLogin.As(AppRole.JMDO, "MarkAttendance");
+		Check.That("menu: Android JMDO sees Track Playback", ShellNavigation.MoreItems(jmdo).Any(t => t.Key == "TrackPlayback"));
+		Check.That("menu: iOS More sheet hides Track Playback", ShellNavigation.MoreItems(jmdo, isIOS: true).All(t => t.Key != "TrackPlayback"));
+
+		var regionalManager = TestLogin.As(AppRole.RM, "MarkAttendance");
+		Check.That("tabs: Android keeps Track Playback", ShellNavigation.GetPhoneTabs(regionalManager).Any(t => t.Key == "TrackPlayback"));
+		Check.That("tabs: iOS hides Track Playback", ShellNavigation.GetPhoneTabs(regionalManager, isIOS: true).All(t => t.Key != "TrackPlayback"));
+		Check.That("rail: iOS hides Team Tracking", ShellNavigation.GetRailItems(TestLogin.As(AppRole.MDO, "TeamTracking"), isIOS: true).All(t => t.Key != "TeamTracking"));
+		Check.That("menu: Android MDO sees Team Tracking", ShellNavigation.MoreItems(TestLogin.As(AppRole.MDO, "TeamTracking")).Any(t => t.Key == "TeamTracking"));
+		Check.That("menu: iOS More sheet hides Team Tracking", ShellNavigation.MoreItems(TestLogin.As(AppRole.MDO, "TeamTracking"), isIOS: true).All(t => t.Key != "TeamTracking"));
 
 		Expect("farmer opens /farmer", farmer, "/farmer", true, null);
 		Expect("farmer opens onboarding", farmer, "/farmer/onboarding", true, null);

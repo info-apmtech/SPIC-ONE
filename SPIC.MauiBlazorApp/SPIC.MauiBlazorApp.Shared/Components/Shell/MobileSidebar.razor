@@ -4,6 +4,7 @@
 @using SPIC.Core.Entities
 
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
+@inject SPIC.MauiBlazorApp.Shared.Services.PlatformService AppPlatform
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 @inject Microsoft.Extensions.Configuration.IConfiguration Config
@@ -2325,14 +2326,17 @@
                     Mark Attendance
                 </NavLink>
             </li>
-            <li class="submenu-item">
-                <NavLink class="submenu-link" href="/TrackPlayback" Match="NavLinkMatch.All">
-                    <i class="bi bi-map SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                    Track Playback
-                </NavLink>
-            </li>
+            @if (!AppPlatform.IsIOS)
+            {
+                <li class="submenu-item">
+                    <NavLink class="submenu-link" href="/TrackPlayback" Match="NavLinkMatch.All">
+                        <i class="bi bi-map SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                        Track Playback
+                    </NavLink>
+                </li>
+            }
         }
-        @if (LoginState.CanSeeMenu(PagePermission.TeamTracking))
+        @if (!AppPlatform.IsIOS && LoginState.CanSeeMenu(PagePermission.TeamTracking))
         {
             <li class="submenu-item">
                 <NavLink class="submenu-link" href="/TeamTracking" Match="NavLinkMatch.All">
@@ -2355,7 +2359,7 @@
         || LoginState.CanSeeMenu(PagePermission.TasksAllocation)
         || LoginState.CanSeeMenu(PagePermission.MarkAttendance)
         || LoginState.CanSeeMenu(PagePermission.MdoReports)
-        || LoginState.CanSeeMenu(PagePermission.TeamTracking);
+        || (!AppPlatform.IsIOS && LoginState.CanSeeMenu(PagePermission.TeamTracking));
 
     private bool IsJmdoSectionActive()
     {
