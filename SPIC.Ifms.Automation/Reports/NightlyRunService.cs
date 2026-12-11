@@ -645,17 +645,18 @@ namespace SPIC.Ifms.Automation.Reports
 
 			var reason = login.Success ? null : login.FailureReason ?? "Login failed.";
 
-			// An expired password makes the portal reject every login, which then
-			// reads as an unsolvable CAPTCHA. Greenstar spent weeks reported as
-			// "Nobody answered the CAPTCHA prompt" when the real cause was this, and
-			// it was only ever written to the journal. Put it where people look:
-			// the run's error, the alert, and the IFMS Logins page.
+			// The stored expiry is only an estimate (save date + 80 days); the portal
+			// decides. So the real login result stays first and the expiry is a note
+			// after it: SPIC passed its estimate on 7 Dec while the portal still took
+			// the password, and leading with "expired" hid that its OTP never came.
+			// The note still matters: before this, an expiry was only ever written to
+			// the journal, never to the run, the alert or the IFMS Logins page.
 			if (!login.Success && account.PasswordExpired)
 			{
 				reason =
-					$"The stored portal password expired on {account.PasswordExpiresAt:dd MMM yyyy}. " +
-					"Change it on the portal, then update it on the IFMS Logins page. " +
-					$"(Login result: {reason})";
+					$"{reason} Note: the stored password passed its expected expiry on " +
+					$"{account.PasswordExpiresAt:dd MMM yyyy}; if the portal asks for a new " +
+					"password, change it there and save it on the IFMS Logins page.";
 			}
 
 			await WithAccountStoreAsync(async store =>
