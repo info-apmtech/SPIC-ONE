@@ -70,6 +70,15 @@ def detail(s, cid):
     return call(s, "GET", f"certificates/{cid}").json()
 
 
+def row(s, cid, query=""):
+    """The certificate's list row as the caller sees it (None when not listed)."""
+    return next((x for x in call(s, "GET", f"certificates?pageSize=100{query}").json()["items"] if x["id"] == cid), None)
+
+
+def flags(x):
+    return None if x is None else (x["canEdit"], x["canDelete"], x["canRenew"])
+
+
 def actions(d):
     return [h["action"] for h in d["history"]]
 
@@ -201,6 +210,8 @@ try:
        "draft shows the type's chain State -> Government")
     ok(c1["canEdit"] and c1["canDelete"] and not c1["canApprove"] and not c1["canRenew"], "creator flags on a draft")
     ok(c1["canSubmit"] and c1["canUpload"], "creator with Entry: CanSubmit and CanUpload")
+    ok(flags(row(entry, cid, f"&typeId={tid}")) == (True, True, False), "list row (creator's draft): CanEdit, CanDelete, not CanRenew")
+    ok(flags(row(admin, cid, f"&typeId={tid}")) == (True, False, False), "list row (admin, not the creator): CanEdit only, no delete")
     ok(call(entry, "POST", f"certificates/{cid}/submit").status_code == 400, "submit without the required file -> 400")
 
     print("files")
@@ -208,6 +219,21 @@ try:
     ok(r.status_code == 400, f".exe upload -> {r.status_code}")
     r = upload(entry, cid, "big.pdf", PDF + b"0" * (11 * 1024 * 1024))
     ok(r.status_code == 400, f"11 MB upload -> {r.status_code}")
+    stored = lambda: len(os.listdir(os.path.join(A.uploads, str(cid)))) if os.path.isdir(os.path.join(A.uploads, str(cid))) else 0
+    n0 = stored()
+    r = upload(entry, cid, "fake.pdf", b"hello, not a pdf")
+    ok(r.status_code == 400 and r.json().get("message") == "fake.pdf does not look like a valid .pdf file.",
+       f"fake .pdf (wrong first bytes) -> 400 with the message ({r.status_code} {r.text[:120]})")
+    r = call(entry, "POST", f"certificates/{cid}/files", files=[("files", ("good.pdf", PDF, "application/pdf")),
+                                                                ("files", ("photo.png", b"GIF89a....", "image/png"))])
+    ok(r.status_code == 400 and "photo.png" in r.json().get("message", ""), "batch with one fake .png -> 400")
+    ok(detail(entry, cid)["files"] == [] and stored() == n0, "refused uploads store nothing (no row, no file)")
+    for name, data, ctype in (("scan.jpg", b"\xff\xd8\xff\xe0JFIF", "image/jpeg"), ("scan.webp", b"RIFF\x10\x00\x00\x00WEBPVP8 ", "image/webp"),
+                              ("old.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "application/msword")):
+        r = upload(entry, cid, name, data, ctype)
+        ok(r.status_code == 200, f"real {name} header accepted -> {r.status_code}")
+        if r.status_code == 200:
+            call(entry, "DELETE", f"certificates/{cid}/files/{r.json()[0]['id']}")
     r = upload(entry, cid, "licence.pdf", PDF)
     ok(r.status_code == 200 and r.json()[0]["fileName"] == "licence.pdf", "pdf upload -> 200")
     f1 = r.json()[0]["id"]
@@ -233,6 +259,7 @@ try:
     ok(not [n for n in os.listdir(os.path.join(A.uploads, str(cid))) if ".." in n or ":" in n],
        "no stored name contains '..' or ':'")
     r = upload(entry, cid, "extra.png", b"\x89PNG\r\n", "image/png")
+    ok(r.status_code == 200, "real small png accepted -> 200")
     f_extra = r.json()[0]["id"]
     ok(call(entry, "DELETE", f"certificates/{cid}/files/{f_extra}").status_code == 200, "draft: creator removes a file -> 200")
     ok(all(f["id"] != f_extra for f in detail(entry, cid)["files"]), "draft removal is a hard delete (row gone)")
@@ -336,12 +363,15 @@ try:
 
     print("renewal")
     ok(detail(entry, cid)["canRenew"], "CanRenew on the approved current version")
+    ok(flags(row(entry, cid, f"&typeId={tid}")) == (False, False, True), "list row (approved current, creator): CanRenew only")
+    ok(flags(row(gov, cid, f"&typeId={tid}")) in ((False, False, False), None), "list row (another user): no Edit / Delete / Renew")
     r = call(entry, "POST", f"certificates/{cid}/renew")
     ok(r.status_code == 200, f"renew -> {r.status_code}")
     rid = r.json()["id"]
     ok(call(entry, "POST", f"certificates/{cid}/renew").status_code == 400, "second renew while one is open -> 400")
     ok(call(entry, "POST", f"certificates/{rid}/renew").status_code == 400, "renewing the draft renewal -> 400")
     ok(not detail(entry, cid)["canRenew"], "CanRenew false while a renewal is open")
+    ok(flags(row(entry, cid, f"&typeId={tid}")) == (False, False, False), "list row: CanRenew false while a renewal is open (same rule)")
     rd = detail(entry, rid)
     ok(rd["isRenewal"] and rd["versionNo"] == 2 and not rd["isCurrent"] and rd["status"] == DRAFT and rd["previousVersionId"] == cid,
        "renewal: version 2, Draft, not current")

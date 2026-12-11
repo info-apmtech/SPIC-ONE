@@ -6,7 +6,6 @@
 @inject ComplianceApi Api
 @inject ToastService Toast
 @inject NavigationManager Nav
-@inject LoginState Login
 
 @*
     Compliance - Certificates (spec "Pages" 3, design screens 02/03/04/06).
@@ -14,9 +13,8 @@
     (CmpRecentRecords) right; below, the filtered, server-paged certificate table (cards under 768px).
     Edit and Renew open in the same form on this page through ?edit={id} (the form scrolls into view);
     Renew first calls POST certificates/{id}/renew, then edits the new draft.
-    The page never decides rights itself: Edit shows for Draft / Rejected rows of mine (or any for an Admin)
-    and the form then follows the server's CanEdit; the "…" menu loads the certificate's flags (CanRenew,
-    CanDelete) before offering Renew / Delete draft.
+    The page never decides rights itself: Edit, Renew and Delete draft follow the row's server flags
+    (CanEdit / CanRenew / CanDelete), and the form follows the details' CanEdit.
 *@
 
 <div class="cmp-page">
@@ -235,14 +233,8 @@
                 <button type="button" class="cmp-icon-btn" aria-label="Close" @onclick="CloseMenu" @ref="_menuClose"><i class="bi bi-x-lg"></i></button>
             </div>
             <div class="cmp-modal__body">
-                @if (_menuDetail is null)
-                {
-                    <span class="cmp-muted"><span class="cmp-spinner" aria-hidden="true"></span> Checking what you can do...</span>
-                }
-                else
-                {
                     <div class="cmp-menu">
-                        @if (_menuDetail.CanRenew)
+                        @if (_menuRow.CanRenew)
                         {
                             <button type="button" class="cmp-menu__item" disabled="@_menuBusy" @onclick="RenewAsync">
                                 <i class="bi bi-arrow-repeat" aria-hidden="true"></i> Renew
@@ -251,18 +243,17 @@
                         <a class="cmp-menu__item" href="@($"/Compliance/Certificates/{_menuRow.Id}#history")">
                             <i class="bi bi-clock-history" aria-hidden="true"></i> History
                         </a>
-                        @if (_menuDetail.CanDelete)
+                        @if (_menuRow.CanDelete)
                         {
                             <button type="button" class="cmp-menu__item cmp-menu__item--danger" disabled="@_menuBusy" @onclick="DeleteDraftAsync">
                                 <i class="bi bi-trash" aria-hidden="true"></i> Delete draft
                             </button>
                         }
                     </div>
-                    @if (!_menuDetail.CanRenew && !_menuDetail.CanDelete)
+                    @if (!_menuRow.CanRenew && !_menuRow.CanDelete)
                     {
-                        <p class="cmp-help">@MenuHint(_menuDetail)</p>
+                        <p class="cmp-help">@MenuHint(_menuRow)</p>
                     }
-                }
             </div>
         </div>
     </div>
@@ -288,7 +279,6 @@
     private bool _listLoading;
 
     private CmpCertificateRowDto? _menuRow;
-    private CmpCertificateDetailDto? _menuDetail;
     private bool _menuBusy;
     private ElementReference _menuClose;
     private bool _focusMenu;
@@ -397,12 +387,6 @@
 
     // ---------------------------------------------------------------- row parts
 
-    /// <summary>Mirror of the server's edit rule, only to decide whether to show the button; the form follows CanEdit.</summary>
-    private bool ShowEdit(CmpCertificateRowDto c) =>
-        c.Status is ComplianceStatus.Draft or ComplianceStatus.Rejected
-        && (_me?.IsAdmin == true || c.CreatedByUserId == Login.UserId)
-        && (Api.CanEntry(PagePermission.ComplianceCertificates) || Api.CanUpdate(PagePermission.ComplianceCertificates));
-
     private RenderFragment SubLine(CmpCertificateRowDto c) => __builder =>
     {
         var bits = new List<string>();
@@ -422,7 +406,7 @@
             return;
         }
         var f = live[0];
-        <a class="cmp-link" href="@Api.FileUrl(f.Id)" target="_blank" rel="noopener" title="Open @f.FileName" style="font-weight:500;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block">
+        <a class="cmp-link" href="@Api.FileUrl(f.Id)" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" title="Open @f.FileName" style="font-weight:500;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block">
             <i class="bi bi-paperclip" aria-hidden="true"></i> @f.FileName
         </a>
         <span class="cmp-file__meta">@CmpText.FileType(f.FileName) · @CmpText.Size(f.SizeBytes)@(live.Count > 1 ? $" · +{live.Count - 1} more" : "")</span>
@@ -443,12 +427,12 @@
     {
         <div class="cmp-actions">
             <a class="cmp-btn cmp-btn--sm cmp-link" style="min-height:32px" href="@($"/Compliance/Certificates/{c.Id}")" aria-label="View @c.DocumentTypeName">View</a>
-            @if (ShowEdit(c))
+            @if (c.CanEdit)
             {
                 <a class="cmp-btn cmp-btn--sm cmp-link cmp-link--muted" style="min-height:32px" href="@($"/Compliance/Certificates?edit={c.Id}")" aria-label="Edit @c.DocumentTypeName">Edit</a>
             }
             <button type="button" class="cmp-icon-btn" title="More actions" aria-label="More actions for @c.DocumentTypeName" aria-haspopup="dialog"
-                    @onclick="() => OpenMenuAsync(c)">
+                    @onclick="() => OpenMenu(c)">
                 <i class="bi bi-three-dots"></i>
             </button>
         </div>
@@ -456,16 +440,10 @@
 
     // ---------------------------------------------------------------- "…" menu
 
-    private async Task OpenMenuAsync(CmpCertificateRowDto c)
+    private void OpenMenu(CmpCertificateRowDto c)
     {
         _menuRow = c;
-        _menuDetail = null;
         _focusMenu = true;
-        StateHasChanged();
-        var detail = await Api.GetCertificateAsync(c.Id, _cts.Token);
-        if (_menuRow?.Id != c.Id) return;
-        if (detail is null) { CloseMenu(); return; }
-        _menuDetail = detail;
     }
 
     private void OnMenuKey(KeyboardEventArgs e)
@@ -477,10 +455,9 @@
     {
         if (_menuBusy) return;
         _menuRow = null;
-        _menuDetail = null;
     }
 
-    private static string MenuHint(CmpCertificateDetailDto d) => d.Status switch
+    private static string MenuHint(CmpCertificateRowDto d) => d.Status switch
     {
         ComplianceStatus.Approved when !d.IsCurrent => "This version has been replaced by a newer one; renew the current version instead.",
         ComplianceStatus.Approved => "A renewal of this certificate is already in progress, or you do not have the right to renew it.",

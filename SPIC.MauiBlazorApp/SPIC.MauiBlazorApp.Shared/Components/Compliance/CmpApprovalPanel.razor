@@ -156,17 +156,25 @@
             if (result is null)
             {
                 _failure = Api.LastError;
+                EndBusy();
                 return;
             }
+            // Stays busy on success: the page navigates away, so the buttons must not come back.
             await Decided.InvokeAsync(result.Status == ComplianceStatus.Approved
                 ? $"{result.DocumentTypeName} approved and completed."
                 : $"{CmpText.StageTitle(Stage)} done - {result.DocumentTypeName} is now {CmpText.StatusLong(result.Status)}.");
         }
-        finally
+        catch
         {
-            _busy = false;
-            _busyAction = null;
+            EndBusy();
+            throw;
         }
+    }
+
+    private void EndBusy()
+    {
+        _busy = false;
+        _busyAction = null;
     }
 
     private void OpenReject()
@@ -208,15 +216,16 @@
             {
                 _failure = Api.LastError;
                 _rejectOpen = false;
+                EndBusy();
                 return;
             }
             _rejectOpen = false;
             await Decided.InvokeAsync($"{result.DocumentTypeName} rejected and returned to {result.CreatedByName ?? "its creator"}.");
         }
-        finally
+        catch
         {
-            _busy = false;
-            _busyAction = null;
+            EndBusy();
+            throw;
         }
     }
 }

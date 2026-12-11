@@ -135,7 +135,7 @@
                                 {
                                     <li class="cmp-file">
                                         <i class="bi bi-paperclip cmp-file__icon" aria-hidden="true"></i>
-                                        <a class="cmp-file__name" href="@Api.FileUrl(f.Id)" target="_blank" rel="noopener" title="Open @f.FileName">@f.FileName</a>
+                                        <a class="cmp-file__name" href="@Api.FileUrl(f.Id)" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" title="Open @f.FileName">@f.FileName</a>
                                         <span class="cmp-file__meta">@CmpText.FileType(f.FileName) · @CmpText.Size(f.SizeBytes)</span>
                                         @if (_cert.CanUpload)
                                         {
@@ -281,7 +281,11 @@
         _errors.Clear();
         StateHasChanged();
         var cert = await Api.GetCertificateAsync(id);
-        if (EditId != id) return;   // closed or switched while loading
+        if (EditId != id)   // closed or switched while loading
+        {
+            if (EditId is null) _loadingEdit = false;
+            return;
+        }
         _loadingEdit = false;
         if (cert is null)
         {
@@ -369,6 +373,9 @@
         _errors.Clear();
         _note = null;
         if (_type is not null && (_cert is null || _m.Reminder is null)) _m.Reminder = _type.DefaultReminderDays;
+        // The kept State / Region may come from a type that hid Region / HQ: make sure their lists are loaded.
+        if (_m.StateId is int s && _regions.Count == 0) _regions = await Api.GetRegionsAsync(s) ?? new();
+        if (_m.RegionId is int r && _hqs.Count == 0) _hqs = await Api.GetHeadquartersAsync(r) ?? new();
         await TypeNameChanged.InvokeAsync(_type?.Name);
     }
 
@@ -380,7 +387,7 @@
         _hqs = new();
         _regions = new();
         _errors.Remove(ComplianceFieldKey.State);
-        if (_m.StateId is int s && IsVisible(ComplianceFieldKey.Region)) _regions = await Api.GetRegionsAsync(s) ?? new();
+        if (_m.StateId is int s) _regions = await Api.GetRegionsAsync(s) ?? new();
     }
 
     private async Task OnRegionAsync(ChangeEventArgs e)
@@ -390,7 +397,7 @@
         _m.DealerText = null;
         _hqs = new();
         _errors.Remove(ComplianceFieldKey.Region);
-        if (_m.RegionId is int r && IsVisible(ComplianceFieldKey.HQ)) _hqs = await Api.GetHeadquartersAsync(r) ?? new();
+        if (_m.RegionId is int r) _hqs = await Api.GetHeadquartersAsync(r) ?? new();
     }
 
     private void OnHq(ChangeEventArgs e)

@@ -58,7 +58,8 @@ namespace SpicAPI.Controllers.Compliance
         {
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var caller = await _access.CallerAsync(User);
-            var q = _access.VisibleCertificates(caller, (await RightsAsync()).EditRight);
+            var rights = await RightsAsync();
+            var q = _access.VisibleCertificates(caller, rights.EditRight);
 
             if (typeId is > 0) q = q.Where(c => c.DocumentTypeId == typeId);
             if (stateId is > 0) q = q.Where(c => c.StateId == stateId);
@@ -67,7 +68,7 @@ namespace SpicAPI.Controllers.Compliance
             if (mine) q = q.Where(c => c.CreatedByUserId == caller.UserId);
             if (validity is not null) q = ComplianceCertificateService.FilterValidity(q, validity.Value, ComplianceCertificateService.Today());
 
-            return Ok(await _svc.PageAsync(q, page, pageSize));
+            return Ok(await _svc.PageAsync(q, page, pageSize, caller, rights));
         }
 
         [HttpGet("{id:int}")]
@@ -346,7 +347,7 @@ namespace SpicAPI.Controllers.Compliance
             if (files is null || files.Count == 0) return BadRequest(new { message = "No file uploaded." });
             foreach (var f in files)
             {
-                var error = ComplianceCertificateService.FileError(f);
+                var error = ComplianceCertificateService.FileError(f) ?? await ComplianceCertificateService.ContentErrorAsync(f);
                 if (error is not null) return BadRequest(new { message = error });
             }
 

@@ -76,10 +76,10 @@
                 refused.Add($"\"{f.Name}\" is larger than 10 MB.");
             else if (f.Size == 0)
                 refused.Add($"\"{f.Name}\" is empty.");
-            else if (list.Count >= ComplianceApi.MaxFilesPerUpload)
-                refused.Add($"\"{f.Name}\" was not added: up to {ComplianceApi.MaxFilesPerUpload} files at a time.");
             else if (list.Any(x => x.Name == f.Name && x.Size == f.Size))
                 continue;
+            else if (list.Count >= ComplianceApi.MaxFilesPerUpload)
+                refused.Add($"\"{f.Name}\" was not added: up to {ComplianceApi.MaxFilesPerUpload} files at a time.");
             else
                 list.Add(f);
         }

@@ -5,7 +5,9 @@ Compliance dashboard + reports check (LOCAL database only, never the live API).
 
 Inserts a small known data set straight into the LOCAL spicone_dev database (so dates and states are exact), then
 asserts the dashboard for every view and every report, who may see what, and the 403/400 cases. Numbers are compared
-as the difference before/after the insert, so the run does not depend on what else is in the tables.
+as the difference before/after the insert, so the run does not depend on what else is in the tables; lists that are
+capped or ordered by time (attention, recent activity) and the validity filter are read with the run's own type A
+filter, so other certificates (e.g. the demo seed) cannot push the run's rows out or ahead.
 Users: qa.admin (Admin), qa.cmpentry (Entry, state 1, creator), qa.cmpappr (State approver), qa.cmpgov (Government
 approver), qa.cmpwatch (watcher), qa.mo (no Compliance permission). Designations 10-13 carry ComplianceReports.View.
 Everything it creates (types prefixed "CHK Ins", certificates, history, notifications) is removed again and the
@@ -245,17 +247,18 @@ try:
     m0 = month_counts(d0)
     got = {k: v - m0.get(k, 0) for k, v in month_counts(d).items()}
     ok(all(got[k] == exp.get(k, 0) for k in got), f"expiry-by-month counts match the data set {got}")
-    att = [(a["certificateId"], a["kind"]) for a in d["attention"] if a["certificateId"] in C.values()]
+    da = dash(admin, "management", f"&typeId={ta}").json()   # the run's own type: only this data set
+    att = [(a["certificateId"], a["kind"]) for a in da["attention"]]
     ok(att == [(C[1], "Expired"), (C[2], "ExpiringSoon")], f"attention (admin): expired first, then expiring soon, no rejected (not admin's) {att}")
     ok(d["queue"] == [] and len(d["attention"]) <= 10, "management view: empty queue, attention capped at 10")
-    acts = [(a["certificateId"], a["action"]) for a in d["recentActivity"]]
+    acts = [(a["certificateId"], a["action"]) for a in da["recentActivity"]]
     ok(acts[:3] == [(C[7], H["Approved"]), (C[12], H["Rejected"]), (C[8], H["Rejected"])], f"recent activity newest first {acts[:3]}")
     f = dash(admin, "management", f"&typeId={tb}").json()
     ok((cards(f)["total"], cards(f)["valid"], cards(f)["pending"]) == (1, 1, 1), "type filter B: total 1 / valid 1 / pending 1")
-    f = dash(admin, "management", f"&validity={V['Expired']}").json()
-    got = {k: cards(f)[k] - cards(before["admin"])[k] for k in ("total", "valid", "expiringSoon", "expired", "pending")}
-    ok(got == {"total": 1, "valid": 0, "expiringSoon": 0, "expired": 1, "pending": 3}, f"validity=Expired filter narrows the validity cards only {got}")
-    ok([a["certificateId"] for a in f["attention"] if a["certificateId"] in C.values()] == [C[1]] and sum(m["count"] for m in f["expiryByMonth"]) == sum(m["count"] for m in before["admin"]["expiryByMonth"]),
+    f = dash(admin, "management", f"&typeId={ta}&validity={V['Expired']}").json()
+    got = {k: cards(f)[k] for k in ("total", "valid", "expiringSoon", "expired", "pending")}
+    ok(got == {"total": 1, "valid": 0, "expiringSoon": 0, "expired": 1, "pending": 2}, f"validity=Expired filter (type A) narrows the validity cards only {got}")
+    ok([a["certificateId"] for a in f["attention"]] == [C[1]] and sum(m["count"] for m in f["expiryByMonth"]) == 0,
        "validity=Expired: attention holds only the expired one; month series (from today) has none of it")
     f = dash(admin, "management", "&stateId=999999").json()
     ok(all(c["value"] == 0 for c in f["cards"]) and f["stateWise"] == [], "state filter with no certificates: all zero")
@@ -267,16 +270,17 @@ try:
     got = {k: cards(d)[k] - cards(before["entry"])[k] for k in ("total", "valid", "expiringSoon", "expired", "pending", "rejected")}
     ok(got == {"total": 5, "valid": 2, "expiringSoon": 1, "expired": 1, "pending": 3, "rejected": 2}, f"creator cards 5 / 2 / 1 / 1 / 3 / rejected 2 -> {got}")
     ok(cards(d).keys() >= {"total", "rejected"} and d["cards"][0]["label"] == "My certificates", "first card is 'My certificates'")
-    att = [(a["certificateId"], a["kind"], a["canRenew"]) for a in d["attention"] if a["certificateId"] in C.values()]
+    dc = dash(entry, "creator", f"&typeId={ta}").json()   # the run's own type: only this data set
+    att = [(a["certificateId"], a["kind"], a["canRenew"]) for a in dc["attention"]]
     ok([a[:2] for a in att] == [(C[1], "Expired"), (C[2], "ExpiringSoon"), (C[8], "Rejected"), (C[12], "Rejected")]
        or [a[:2] for a in att] == [(C[1], "Expired"), (C[2], "ExpiringSoon"), (C[12], "Rejected"), (C[8], "Rejected")], f"attention (creator): expired, soon, then rejected {att}")
     ok([a[2] for a in att[:2]] == [True, True] and not any(a[2] for a in att[2:]), "renew offered on expired / expiring, not on rejected")
-    rej = next(a for a in d["attention"] if a["certificateId"] == C[8])
+    rej = next(a for a in dc["attention"] if a["certificateId"] == C[8])
     ok(rej["rejectionReason"] == "bad", "rejected attention item carries the reason")
     ok(month_counts(d)[(TODAY.year, TODAY.month)] - month_counts(before["entry"])[(TODAY.year, TODAY.month)] == sum(1 for off in (5, 100, 40) if (TODAY + dt.timedelta(days=off)).month == TODAY.month and (TODAY + dt.timedelta(days=off)).year == TODAY.year),
        "creator expiry-by-month excludes the admin's certificate")
     ok(d["pendingByStage"] == [] and d["stateWise"] == [] and d["queue"] == [], "creator view: no stage funnel, state table or queue")
-    ok(d["recentActivity"][0]["certificateId"] == C[7], "creator recent activity newest first")
+    ok(dc["recentActivity"][0]["certificateId"] == C[7], "creator recent activity newest first")
 
     print("approver dashboards")
     d = dash(appr, "approver").json()
@@ -290,8 +294,9 @@ try:
     ok(all(x["documentTypeName"] and x["stateName"] for x in d["queue"] if x["certificateId"] in C.values()), "queue rows carry type and state names")
     pt = {x["name"]: x["count"] for x in d["pendingByType"]}
     ok(pt.get(f"{PREFIX} A") == 1 and pt.get(f"{PREFIX} B") == 1, f"approver pending by type A 1 / B 1 ({pt})")
-    ok([(a["certificateId"], a["action"]) for a in d["recentActivity"] if a["certificateId"] in C.values()][:2] == [(C[7], H["Approved"]), (C[12], H["Rejected"])],
-       "approver recent decisions: only mine, newest first")
+    dr = dash(appr, "approver", f"&typeId={ta}").json()   # the run's own type: only this data set
+    ok([(a["certificateId"], a["action"]) for a in dr["recentActivity"]][:2] == [(C[7], H["Approved"]), (C[12], H["Rejected"])]
+       and all(a["certificateId"] in (C[7], C[12]) for a in dr["recentActivity"]), "approver recent decisions: only mine, newest first")
     ok(d["attention"] == [] and d["expiryByMonth"] == [] and d["stateWise"] == [], "approver view: no attention list, month series or state table")
     d = dash(gov, "approver").json()
     c, c0 = cards(d), cards(before["gov"])

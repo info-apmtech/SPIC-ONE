@@ -170,7 +170,7 @@
                                 <li class="cmp-file @(f.IsDeleted ? "is-deleted" : "")">
                                     @if (!f.IsDeleted && CmpText.IsImage(f.FileName))
                                     {
-                                        <img class="cmp-file__thumb" src="@Api.FileUrl(f.Id)" alt="" loading="lazy" />
+                                        <img class="cmp-file__thumb" src="@Api.FileUrl(f.Id)" alt="" loading="lazy" referrerpolicy="no-referrer" />
                                     }
                                     else
                                     {
@@ -185,11 +185,11 @@
                                     </span>
                                     @if (CmpText.IsPreviewable(f.FileName))
                                     {
-                                        <a class="cmp-icon-btn cmp-icon-btn--green" href="@Api.FileUrl(f.Id)" target="_blank" rel="noopener" title="Open" aria-label="Open @f.FileName in a new tab">
+                                        <a class="cmp-icon-btn cmp-icon-btn--green" href="@Api.FileUrl(f.Id)" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" title="Open" aria-label="Open @f.FileName in a new tab">
                                             <i class="bi bi-eye"></i>
                                         </a>
                                     }
-                                    <a class="cmp-icon-btn" href="@Api.FileUrl(f.Id, download: true)" target="_blank" rel="noopener" title="Download" aria-label="Download @f.FileName">
+                                    <a class="cmp-icon-btn" href="@Api.FileUrl(f.Id, download: true)" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" title="Download" aria-label="Download @f.FileName">
                                         <i class="bi bi-download"></i>
                                     </a>
                                 </li>

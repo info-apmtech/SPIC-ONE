@@ -17,6 +17,7 @@ Refuses to run twice (it looks for its own remarks marker) unless --force.
 import argparse
 import datetime as dt
 import sys
+import urllib.parse
 
 import requests
 
@@ -25,8 +26,8 @@ P.add_argument("--base", default="http://localhost:5131/")
 P.add_argument("--password", default="QaPass@2026#")
 P.add_argument("--force", action="store_true")
 A = P.parse_args()
-if "localhost" not in A.base and "127.0.0.1" not in A.base:
-    sys.exit("Refusing to run against a non-local API.")
+if urllib.parse.urlparse(A.base).hostname not in ("localhost", "127.0.0.1", "::1"):
+    sys.exit("Refusing to run against a non-local API (host must be localhost, 127.0.0.1 or ::1).")
 BASE = A.base.rstrip("/") + "/api/Compliance/"
 MARK = "(demo)"
 STATE, CENTRAL, GOV = 1, 2, 3

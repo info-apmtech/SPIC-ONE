@@ -93,6 +93,30 @@ public sealed class ComplianceCertificateService
         return states;
     }
 
+    /// <summary>
+    /// The row-level flags (CanEdit / CanDelete / CanRenew), shared by the list rows and the details so both follow
+    /// one rule. <paramref name="hasOpenRenewal"/>: a later, not yet approved version of the same group exists.
+    /// </summary>
+    public static void ApplyRowFlags(CmpCertificateRowDto row, ComplianceCertificate cert, ComplianceCaller c, CmpRights r, bool hasOpenRenewal)
+    {
+        row.CanEdit = CanEdit(c, cert, r);
+        row.CanDelete = CanDelete(c, cert, r);
+        row.CanRenew = r.Entry && ComplianceWorkflow.CanRenew(cert.Status, cert.IsCurrent, hasOpenRenewal);
+    }
+
+    /// <summary>Ids of the given certificates that have an open renewal, in one query (for list rows).</summary>
+    public async Task<HashSet<int>> OpenRenewalIdsAsync(IReadOnlyCollection<ComplianceCertificate> certs)
+    {
+        var candidates = certs.Where(x => x.Status == ComplianceStatus.Approved && x.IsCurrent).ToList();
+        if (candidates.Count == 0) return new();
+        var groups = candidates.Select(x => x.CertificateGroupId).Distinct().ToList();
+        var open = await _db.ComplianceCertificates.AsNoTracking()
+            .Where(x => groups.Contains(x.CertificateGroupId) && x.Status != ComplianceStatus.Approved)
+            .Select(x => new { x.CertificateGroupId, x.VersionNo }).ToListAsync();
+        return candidates.Where(cert => open.Any(o => o.CertificateGroupId == cert.CertificateGroupId && o.VersionNo > cert.VersionNo))
+            .Select(cert => cert.Id).ToHashSet();
+    }
+
     public async Task<bool> HasOpenRenewalAsync(ComplianceCertificate cert) =>
         await _db.ComplianceCertificates.AsNoTracking().AnyAsync(x =>
             x.CertificateGroupId == cert.CertificateGroupId && x.Id != cert.Id
@@ -376,6 +400,45 @@ public sealed class ComplianceCertificateService
     }
 
     /// <summary>
+    /// Error message when the file's first bytes do not match its extension (a renamed or fake file), else null.
+    /// Call after <see cref="FileError"/> (the extension is one of <see cref="AllowedExt"/>).
+    /// </summary>
+    public static async Task<string?> ContentErrorAsync(IFormFile f)
+    {
+        var ext = Path.GetExtension(f.FileName).ToLowerInvariant();
+        var head = new byte[12];
+        var read = 0;
+        await using (var s = f.OpenReadStream())
+        {
+            while (read < head.Length)
+            {
+                var n = await s.ReadAsync(head.AsMemory(read, head.Length - read));
+                if (n == 0) break;
+                read += n;
+            }
+        }
+        return LooksLike(ext, head.AsSpan(0, read)) ? null : $"{DisplayFileName(f.FileName)} does not look like a valid {ext} file.";
+    }
+
+    /// <summary>Signature check by extension: pdf, jpg/jpeg, png, webp, docx (zip), doc (OLE2).</summary>
+    public static bool LooksLike(string ext, ReadOnlySpan<byte> b) => ext switch
+    {
+        ".pdf" => b.StartsWith("%PDF-"u8),
+        ".jpg" or ".jpeg" => b.StartsWith(new byte[] { 0xFF, 0xD8, 0xFF }),
+        ".png" => b.StartsWith(new byte[] { 0x89, 0x50, 0x4E, 0x47 }),
+        ".webp" => b.Length >= 12 && b[..4].SequenceEqual("RIFF"u8) && b.Slice(8, 4).SequenceEqual("WEBP"u8),
+        ".docx" => b.StartsWith(new byte[] { 0x50, 0x4B, 0x03, 0x04 }),
+        ".doc" => b.StartsWith(new byte[] { 0xD0, 0xCF, 0x11, 0xE0 }),
+        _ => false
+    };
+
+    private static string DisplayFileName(string name)
+    {
+        var n = Path.GetFileName(name.Replace('\\', '/'));
+        return string.IsNullOrWhiteSpace(n) ? "The file" : n;
+    }
+
+    /// <summary>
     /// Full disk path of a stored file, or null when it is not "Compliance/{id}/{name}" inside Uploads/Compliance
     /// (checked on the path segments and on the resolved path) or does not exist.
     /// </summary>
@@ -534,21 +597,28 @@ public sealed class ComplianceCertificateService
         }).ToList();
     }
 
-    /// <summary>Maps certificates (with Files loaded) to list rows, keeping their order.</summary>
-    public async Task<List<CmpCertificateRowDto>> ToRowsAsync(IReadOnlyCollection<ComplianceCertificate> certs)
+    /// <summary>
+    /// Maps certificates (with Files loaded) to list rows, keeping their order. With a caller and rights the rows
+    /// also carry CanEdit / CanDelete / CanRenew (one extra query for open renewals, not one per row).
+    /// </summary>
+    public async Task<List<CmpCertificateRowDto>> ToRowsAsync(IReadOnlyCollection<ComplianceCertificate> certs,
+        ComplianceCaller? caller = null, CmpRights? rights = null)
     {
         var n = await NamesAsync(certs);
         var today = Today();
+        var open = caller is not null && rights is not null ? await OpenRenewalIdsAsync(certs) : new HashSet<int>();
         return certs.Select(c =>
         {
             var r = new CmpCertificateRowDto();
             FillRow(r, c, n, today);
+            if (caller is not null && rights is not null) ApplyRowFlags(r, c, caller, rights, open.Contains(c.Id));
             return r;
         }).ToList();
     }
 
     /// <summary>Runs a filtered query to one page of rows (newest change first).</summary>
-    public async Task<CmpPaged<CmpCertificateRowDto>> PageAsync(IQueryable<ComplianceCertificate> q, int? page, int? pageSize)
+    public async Task<CmpPaged<CmpCertificateRowDto>> PageAsync(IQueryable<ComplianceCertificate> q, int? page, int? pageSize,
+        ComplianceCaller? caller = null, CmpRights? rights = null)
     {
         var size = NormalisePageSize(pageSize);
         var p = page is null or < 1 ? 1 : page.Value;
@@ -556,7 +626,7 @@ public sealed class ComplianceCertificateService
         var certs = await q.AsNoTracking().Include(c => c.Files)
             .OrderByDescending(c => c.UpdatedAt ?? c.CreatedAt).ThenByDescending(c => c.Id)
             .Skip((p - 1) * size).Take(size).AsSplitQuery().ToListAsync();
-        return new CmpPaged<CmpCertificateRowDto> { Items = await ToRowsAsync(certs), Total = total, Page = p, PageSize = size };
+        return new CmpPaged<CmpCertificateRowDto> { Items = await ToRowsAsync(certs, caller, rights), Total = total, Page = p, PageSize = size };
     }
 
     /// <summary>Full details plus what the caller may do. <paramref name="cert"/> must have Files and History loaded.</summary>
@@ -637,10 +707,8 @@ public sealed class ComplianceCertificateService
                 DateOfIssue = x.DateOfIssue, DateOfExpiry = x.DateOfExpiry, CreatedAt = x.CreatedAt
             }).ToListAsync();
 
-        d.CanEdit = CanEdit(c, cert, r);
+        ApplyRowFlags(d, cert, c, r, await HasOpenRenewalAsync(cert));
         d.CanSubmit = CanSubmit(c, cert, r);
-        d.CanDelete = CanDelete(c, cert, r);
-        d.CanRenew = r.Entry && ComplianceWorkflow.CanRenew(cert.Status, cert.IsCurrent, await HasOpenRenewalAsync(cert));
         d.CanApprove = CanActOnPending(c, cert);
         d.CanUpload = d.CanEdit || d.CanApprove;
         d.ApproveLabel = d.CanApprove && pending is not null

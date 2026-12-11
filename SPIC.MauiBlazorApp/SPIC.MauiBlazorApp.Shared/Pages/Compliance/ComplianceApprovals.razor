@@ -183,7 +183,7 @@
     private string? _listError;
     private bool _loading;
 
-    private List<ComplianceStage> MyStages => _me is null ? new() : StageOrder.Where(s => _me.IsAdmin || _me.Stages.Contains(s)).ToList();
+    private List<ComplianceStage> MyStages => _me is null ? new() : StageOrder.Where(s => _me.Stages.Contains(s)).ToList();
 
     private int Count(ComplianceStage s) => _counts is null ? 0 : s switch
     {
@@ -234,8 +234,10 @@
     {
         _listError = null;
         _loading = true;
-        var page = await Api.GetApprovalsAsync(_stage, _bucket, _pageNo, PageSize, _cts.Token);
+        var (stage, bucket, pageNo) = (_stage, _bucket, _pageNo);
+        var page = await Api.GetApprovalsAsync(stage, bucket, pageNo, PageSize, _cts.Token);
         if (_cts.IsCancellationRequested) return;
+        if ((stage, bucket, pageNo) != (_stage, _bucket, _pageNo)) return;   // a newer selection is loading
         _loading = false;
         if (page is null) _listError = Api.LastError ?? ComplianceApi.ConnectionText;
         else _page = page;

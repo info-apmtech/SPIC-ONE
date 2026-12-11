@@ -81,6 +81,7 @@
     {
         if (Id == _loadedId) return;
         _loadedId = Id;
+        _stageAtLoad = null;
         await LoadAsync();
     }
 
@@ -178,7 +179,7 @@
                                 <span class="cmp-filebar__name" title="@f.FileName">@f.FileName</span>
                                 <span class="cmp-filebar__meta">@CmpText.FileType(f.FileName) · @CmpText.Size(f.SizeBytes)</span>
                             </div>
-                            <a class="cmp-icon-btn cmp-icon-btn--fill-green" href="@Api.FileUrl(f.Id, download: !CmpText.IsPreviewable(f.FileName))" target="_blank" rel="noopener"
+                            <a class="cmp-icon-btn cmp-icon-btn--fill-green" href="@Api.FileUrl(f.Id, download: !CmpText.IsPreviewable(f.FileName))" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"
                                title="View" aria-label="View @f.FileName"><i class="bi bi-eye-fill"></i></a>
                             @if (c.CanUpload)
                             {

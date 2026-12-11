@@ -177,6 +177,11 @@ public class CmpCertificateRowDto
     public DateTime? UpdatedAt { get; set; }
 
     public List<CmpFileDto> Files { get; set; } = new();
+
+    // What the caller may do with this row (the same server rules as the details; the server enforces them).
+    public bool CanEdit { get; set; }
+    public bool CanDelete { get; set; }
+    public bool CanRenew { get; set; }
 }
 
 /// <summary>One required stage of a certificate's chain. State: Waiting, Pending, Approved or Rejected.</summary>
@@ -229,11 +234,8 @@ public class CmpCertificateDetailDto : CmpCertificateRowDto
     /// <summary>Every version of this certificate the caller may see, newest first.</summary>
     public List<CmpVersionDto> Versions { get; set; } = new();
 
-    // What the caller may do (the server enforces the same rules).
-    public bool CanEdit { get; set; }
+    // What else the caller may do (CanEdit / CanDelete / CanRenew are on the row; the server enforces the same rules).
     public bool CanSubmit { get; set; }
-    public bool CanDelete { get; set; }
-    public bool CanRenew { get; set; }
     public bool CanUpload { get; set; }
     public bool CanApprove { get; set; }
     /// <summary>"Approve" or "Approve & Complete" when CanApprove; otherwise null.</summary>
