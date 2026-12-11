@@ -105,7 +105,7 @@ builder.Services.AddSingleton<SpicAPI.Services.Compliance.ComplianceMailService>
 builder.Services.AddScoped<SpicAPI.Services.Compliance.IComplianceNotifier, SpicAPI.Services.Compliance.ComplianceNotifier>();
 builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceInsightsService>();
 builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceExpiryScanner>();
-// Daily Compliance expiry notices (Compliance:ExpiryJobEnabled, default true).
+// Daily Compliance expiry notices (Compliance:ExpiryJobEnabled, default false: off unless set to true).
 builder.Services.AddHostedService<SpicAPI.Services.Compliance.ComplianceExpiryService>();
 // JWT + refresh token issuing, shared by the username/password login and the farmer OTP login.
 builder.Services.AddScoped<ITokenIssuer, TokenIssuer>();

@@ -167,6 +167,11 @@ Optional: **Limit State approver to states**. Empty = the State approver covers 
 approvers see and act only on certificates of those states (and on certificates with no state). Central, Government,
 watcher and Admin always see every state.
 
+What the API returns for a certificate outside the limit: for a State approver with no other route to it, the
+certificate is left out of lists, queues and counts, and opening, approving or rejecting it returns **404** (not
+found, because it is not visible to them). If the same person can still see it another way, for example because
+their designation also holds the Central stage, then a State-stage approve or reject returns **403** (not allowed).
+
 ### Step 3 — create document types and specialties
 
 On **Document Types**: add each type, tick its fields (Show / Required) and default reminder days. Add specialties on
@@ -176,10 +181,14 @@ the Specialties tab. Then on **Configuration** tick the approval boxes per type.
 
 ## 4. Going live — steps for the owner
 
-None of these were done. Run them yourself, in this order, in a quiet hour.
+None of these were done. Run them yourself, in this order, in a quiet hour. Email and the expiry job stay **off**
+until the very last step, so nobody gets a test email and no real certificate is stamped while you are testing.
 
 1. **Back up the production database** (your usual backup job / `pg_dump`). Confirm the backup file exists.
-2. **Apply the database script** `docs/superpowers/plans/V43_Compliance.sql` to the production database (for example
+2. **Dry-run the database script on a copy first.** Restore the backup (or a recent dump) into a scratch database
+   and run `docs/superpowers/plans/V43_Compliance.sql` against that copy. It must finish without errors; run it a
+   second time and confirm it does nothing. Only then go on to step 3.
+3. **Apply the database script** `docs/superpowers/plans/V43_Compliance.sql` to the production database (for example
    with `psql -f`, or your usual SQL tool).
    - It creates 9 new tables, all named `Compliance…`, with their indexes, and records the migration
      `20261210195737_V43_Compliance` in `__EFMigrationsHistory`.
@@ -188,21 +197,41 @@ None of these were done. Run them yourself, in this order, in a quiet hour.
    - It assumes the earlier migration `20261204065005_ExtendWhatsAppNotificationsForWelfare` is already applied (it is
      the one before it). Check with
      `SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY 1 DESC LIMIT 3;`
-   - **Rollback** (only if needed, and only before real data is entered): drop the nine tables and remove the record:
-     ```sql
-     BEGIN;
-     DROP TABLE "ComplianceCertificateFiles", "ComplianceCertificateHistories", "ComplianceNotifications",
-                "ComplianceCertificates", "ComplianceDocumentTypeFields", "ComplianceDocumentTypes",
-                "ComplianceSettingStates", "ComplianceSettings", "ComplianceSpecialties";
-     DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261210195737_V43_Compliance';
-     COMMIT;
-     ```
-     Or restore the backup from step 1.
-3. **Deploy the API and the web app** the usual way (and the phone app when you next release it).
-4. **Add two settings** to the production API configuration (environment variables shown; the same names with `:` work
-   in `appsettings.Production.json`):
-   - `Compliance__EmailEnabled=true` — turns Compliance email on.
-   - `Compliance__ExpiryJobEnabled=true` — turns the daily expiring / expired notices on.
+4. **Deploy the API and the web app** the usual way (and the phone app when you next release it). Do **not** add the
+   two Compliance settings yet.
+5. **Uploads folder**: files are saved under `Uploads/Compliance/{certificateId}/` inside the API's content folder —
+   the same `Uploads` folder Publicity uses (`Uploads/Publicity/...`). If production already keeps `Uploads` on a
+   persistent disk or mapped folder for Publicity, Compliance files land there too. The `Compliance` sub-folder is created
+   automatically on the first upload. Include it in your file backups.
+6. **Do Section 3** (permissions, approvers, document types).
+7. **10-minute smoke test** (email and the expiry job are still off):
+   - [ ] As Admin, the Compliance menu shows six items; the Dashboard opens without error.
+   - [ ] Designation screen: the six "Compliance …" rows appear; tick and save a test designation.
+   - [ ] Configuration: set the four designations; save; reload; they stay.
+   - [ ] Document Types: add a test type named **"TEST - ignore"** (State + dates + upload), tick State approval on
+         Configuration.
+   - [ ] As a creator: add a certificate of that type with a small PDF, put **"TEST - ignore"** in its remarks, submit;
+         it shows "Pending – State".
+   - [ ] As the State approver: the Approvals State tab shows it; Approve & Complete; the creator's bell shows 1.
+   - [ ] Certificate details show the stage, the file opens, the history lists every step.
+   - [ ] Renew it; the new version is a draft; delete the draft.
+   - [ ] Reports → Register → Excel export downloads.
+   - [ ] API log: `Compliance mail skipped` lines appear — that is correct, email is still off.
+   - [ ] Existing pages still open: Dashboard, Publicity, Alerts.
+   - [ ] **The test certificate stays in production.** Only a Draft can be deleted; a submitted or approved
+         certificate cannot be removed in the app. That is why it is named "TEST - ignore". Switch the "TEST - ignore"
+         document type **off** (a type that has certificates cannot be deleted), so nobody can pick it again. If you
+         want no trace at all, stop the smoke test while the certificate is still a Draft and delete it then. The
+         approval steps are then not tested.
+8. **Last step: turn on email and the expiry job.** Do this only after the smoke test passed and the test certificate
+   is dealt with. Whoever runs the deployment adds two settings to the **production API's environment variables**:
+   - `Compliance__EmailEnabled=true` turns Compliance email on.
+   - `Compliance__ExpiryJobEnabled=true` turns the daily expiring / expired notices on.
+
+   Production configuration comes from environment variables set by `infra/azure/main.bicep` on the API container app
+   (see `docs/azure-deployment.md`). A value typed into the container app by hand is wiped by the next infra deploy, so
+   add these two entries there, the same way the farmer-portal settings were added (see `docs/farmer-portal.md`,
+   "Infra"). Then restart or redeploy the API.
 
    Both are **off by default**. Reason: the shared settings file holds a real SMTP server and a real database address,
    so a developer's machine must never send real email or stamp real certificates by accident. Without these two
@@ -212,25 +241,32 @@ None of these were done. Run them yourself, in this order, in a quiet hour.
    from the environment variable **`Alerts__Email__Password`**, exactly like the Contact Us email. If that section already
    works in production for Contact Us, nothing else is needed. Each recipient needs an email address on their user
    record.
-5. **Uploads folder**: files are saved under `Uploads/Compliance/{certificateId}/` inside the API's content folder —
-   the same `Uploads` folder Publicity uses (`Uploads/Publicity/...`). If production already keeps `Uploads` on a
-   persistent disk or mapped folder for Publicity, Compliance files land there too. The `Compliance` sub-folder is created
-   automatically on the first upload. Include it in your file backups.
-6. **Do Section 3** (permissions, approvers, document types).
-7. **10-minute smoke test**:
-   - [ ] As Admin, the Compliance menu shows six items; the Dashboard opens without error.
-   - [ ] Designation screen: the six "Compliance …" rows appear; tick and save a test designation.
-   - [ ] Configuration: set the four designations; save; reload; they stay.
-   - [ ] Document Types: add a test type (State + dates + upload), tick State approval on Configuration.
-   - [ ] As a creator: add a certificate with a small PDF, submit; it shows "Pending – State".
-   - [ ] As the State approver: the Approvals State tab shows it; Approve & Complete; the creator's bell shows 1.
-   - [ ] Certificate details show the stage, the file opens, the history lists every step.
-   - [ ] Renew it; the new version is a draft; delete the draft.
-   - [ ] Reports → Register → Excel export downloads.
-   - [ ] API log: `Compliance mail skipped` lines mean email is still off; after step 4 there should be none, and the
-         next day `Compliance expiry scan for …` appears once.
-   - [ ] Existing pages still open: Dashboard, Publicity, Alerts.
-   - [ ] Delete the test certificate's type afterwards (switch it off if it has certificates).
+
+   After this step, check the API log: there should be no more `Compliance mail skipped` lines, and on the next day
+   `Compliance expiry scan for …` appears once.
+
+### Rollback
+
+Work in this order:
+
+1. **Put the previous API and web build back** (redeploy the last release before Compliance). If you cannot do that
+   quickly, at least **untick every Compliance permission** on the Designation screen and switch the two settings from
+   step 8 off. Nobody can then reach the module; Admin and SuperAdmin still can.
+2. **Leave the tables in place** unless there is a real reason to remove them. Empty or unused tables do no harm, and
+   the old build simply ignores them.
+3. Only if you must remove them: **take a fresh backup first.** Dropping the Compliance tables deletes **all**
+   Compliance data: every certificate, the file records, approvals and history, notifications, document types and
+   settings. Without a backup this cannot be undone. The uploaded files under `Uploads/Compliance/` stay on disk; remove
+   them separately if wanted.
+   ```sql
+   BEGIN;
+   DROP TABLE "ComplianceCertificateFiles", "ComplianceCertificateHistories", "ComplianceNotifications",
+              "ComplianceCertificates", "ComplianceDocumentTypeFields", "ComplianceDocumentTypes",
+              "ComplianceSettingStates", "ComplianceSettings", "ComplianceSpecialties";
+   DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261210195737_V43_Compliance';
+   COMMIT;
+   ```
+   Or restore the backup from step 1 (this also undoes everything else written since then).
 
 ---
 
@@ -248,7 +284,7 @@ Each of these changes behaviour. If you disagree, the "how to change" column say
 | The old version stays current until the renewal is **fully approved**. | Code change. |
 | **"% valid"** = Valid ÷ (Valid + Expiring soon + Expired) of current approved certificates; pending is not a validity (it has its own funnel). The donut has only those three slices. | Small UI change if you prefer pending in the donut. |
 | **File links** carry the sign-in token in the address (`?access_token=`), as the Publicity, Sample Collection, Community and Lab file links already do. Links are hardened (`noopener noreferrer`, `no-referrer`). | Recommendation: change all modules together to short-lived download links. |
-| **Email and the expiry job are off** until you set the two settings in Section 4. | Set the settings. |
+| **Email and the expiry job are off** until you set the two settings in Section 4 (step 8). | Set the settings. |
 | **Approval turnaround** = days spent **at each stage** (from the previous stage's approval, or from submission for the first) plus total days. It measures the latest round only. | Code change in the reports service. |
 | **Bell**: one badge for Publicity + Compliance; a click opens Publicity first if it has unread, otherwise Compliance. The Alerts link is unchanged. | UI change in `MainLayout.razor`. |
 | Reports **"Created by"** filter is built from the creators in the rows already loaded (client side). If a report hits its 5,000-row cap, the list of creators may be partial. | Needs a user-lookup API. |
@@ -256,6 +292,8 @@ Each of these changes behaviour. If you disagree, the "how to change" column say
 | A **deactivated designation** grants no approver stage and no watcher status. | – |
 | **Stale approve** (the certificate already moved on) returns a clear "no longer pending at this stage" message. | – |
 | The six Compliance permissions are **six separate rows** on the Designation screen (not one grouped "module" row), so each page can be granted on its own. | – |
+| The **Notifications page** (Compliance → bell) has **no permission of its own**. Anyone holding any Compliance page permission can open it, and each person sees only their own notifications. | Code change: add a seventh Compliance permission and check it on the page and API. |
+| The **active switch on the Configuration page** is allowed by **Configuration Update**, not by Document Types Update. (The switch on the Document Types page still needs Document Types Update.) | Code change in `ComplianceSetupController`. |
 
 ---
 
@@ -288,9 +326,11 @@ Each of these changes behaviour. If you disagree, the "how to change" column say
 - Accessibility: the document-type drawer has no focus trap; report tabs have no tab-panel roles.
 - The Approvals page shows "You are not an approver" for a user who has the page but no stage (by design).
 - The check scripts need the shared local QA users; the setup check leaves a deactivated test specialty behind.
-- Not a Compliance issue, but seen while testing: on the local database the Designations id sequence was behind the
-  table (rows had been added by hand), so saving a new designation failed until the sequence was reset. If saving a
-  designation fails with "Something went wrong" on any server, check that sequence.
+- Not a Compliance issue, but seen while testing: on the **local development database only**, the Designations id
+  sequence was behind the table (rows had been added there by hand), so saving a new designation failed until the
+  sequence was re-synced. That re-sync was a local-only fix and **must not be run on production**. Production was
+  not checked and there is no sign of the problem there. If a designation save ever fails with "Something went
+  wrong" on production, ask a developer to look at the API log first rather than changing sequences.
 
 ### Not tested — be aware
 
@@ -339,10 +379,22 @@ python tools/compliance-api-check/compliance_seed_demo.py      --base http://loc
 ```
 
 Every script refuses a non-local address and removes what it creates (except the demo seed).
-Regression harness: `dotnet run --project SPIC.RegressionHarness` — the Compliance section must be all PASS (nine older,
-non-Compliance checks fail on the base branch too).
+Regression harness: `dotnet run --project SPIC.RegressionHarness` — the Compliance section must be all PASS. Nine
+non-Compliance checks fail (PageAuthorization and GpsSettings). As far as observed they fail with and without this
+branch's Compliance changes: this branch does not touch those tests or the code they check. They were not re-run on
+the Satham branch itself.
 
-### Local test users (local database only; shared local QA password, not written here)
+### Local test users (local development database only)
+
+These accounts exist **only in the local development database `spicone_dev`**. They are not in production and must not
+be created there. Their password is not written in this document. They were created by hand in the local database
+during development:
+- Task 3 created the first users.
+- Task 9 created `qa.cmpupd` and `qa.cmpnostage`.
+
+The SQL used is recorded in the task reports under `.superpowers/sdd/2026-12-11-compliance-module/`, which are not
+committed. Each check script's header (`tools/compliance-api-check/*.py`) lists the users it needs. The scripts read
+the shared local QA password from `--password`.
 
 | User | Designation | Role in tests |
 |---|---|---|
@@ -362,7 +414,7 @@ non-Compliance checks fail on the base branch too).
 | 200 | done; body is the result |
 | 400 `{ "message": "…" }` | a rule was broken (missing required field, wrong cascade, stale stage, bad file …); the message is shown to the user |
 | 401 | not signed in |
-| 403 | signed in but not allowed (no page permission, stage not held, outside the State limit) |
+| 403 | signed in but not allowed (no page permission, stage not held, or a State action on a certificate outside the State limit that the user can still see through another stage) |
 | 404 | not found **or not visible to you** (the API does not reveal certificates you may not see) |
 
 ## 8. Help Centre
