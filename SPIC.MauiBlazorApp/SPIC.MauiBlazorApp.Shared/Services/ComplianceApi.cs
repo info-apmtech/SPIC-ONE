@@ -567,7 +567,7 @@ public static class CmpText
 
     /// <summary>Dates arrive as server-local values (dates of issue / expiry at midnight).</summary>
     public static string Date(DateTime? d) => d is null ? "-" : d.Value.ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
-    public static string DateAndTime(DateTime? d) => d is null ? "-" : d.Value.ToString("dd MMM yyyy, hh:mm tt", CultureInfo.InvariantCulture);
+    public static string DateAndTime(DateTime? d) => d is null ? "-" : IndiaTime(d.Value).ToString("dd MMM yyyy, hh:mm tt", CultureInfo.InvariantCulture);
     public static string Days(int? days) => days is null ? "-" : days == 1 ? "1 day" : $"{days} days";
     public static string Size(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1024d / 1024d:0.0} MB" : $"{Math.Max(1, bytes / 1024)} KB";
 
@@ -607,12 +607,24 @@ public static class CmpText
     // ---- Task 8 ----
 
     /// <summary>
-    /// "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago", else the date. Server times are India
-    /// local times (timestamp without time zone), so they are compared with the India clock.
+    /// A server time as India wall-clock time. A UTC instant (sent with "Z": notification and activity times) is
+    /// converted; a time without zone is shown as it came, as before.
+    /// </summary>
+    public static DateTime IndiaTime(DateTime at) => at.Kind switch
+    {
+        DateTimeKind.Utc => DateTime.SpecifyKind(at.AddHours(5.5), DateTimeKind.Unspecified),
+        DateTimeKind.Local => DateTime.SpecifyKind(at.ToUniversalTime().AddHours(5.5), DateTimeKind.Unspecified),
+        _ => at
+    };
+
+    /// <summary>
+    /// "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago", else the date. The API sends these times as
+    /// UTC instants, so the span does not depend on the server's or the device's time zone; days follow India dates.
     /// </summary>
     public static string Ago(DateTime at)
     {
         var now = DateTime.UtcNow.AddHours(5.5);
+        at = IndiaTime(at);
         var span = now - at;
         if (span.TotalSeconds < 60) return "just now";
         if (span.TotalMinutes < 60) return $"{(int)span.TotalMinutes} min ago";

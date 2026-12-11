@@ -31,15 +31,17 @@ public sealed class ComplianceCertificateService
     private readonly ComplianceAccess _access;
     private readonly IComplianceNotifier _notifier;
     private readonly IWebHostEnvironment _env;
+    private readonly IConfiguration _config;
     private readonly ILogger<ComplianceCertificateService> _log;
 
     public ComplianceCertificateService(AppDbContext db, ComplianceAccess access, IComplianceNotifier notifier,
-        IWebHostEnvironment env, ILogger<ComplianceCertificateService> log)
+        IWebHostEnvironment env, IConfiguration config, ILogger<ComplianceCertificateService> log)
     {
         _db = db;
         _access = access;
         _notifier = notifier;
         _env = env;
+        _config = config;
         _log = log;
     }
 
@@ -199,36 +201,37 @@ public sealed class ComplianceCertificateService
         if (issue is not null && expiry is not null && expiry < issue) return "Date of expiry cannot be before the date of issue.";
 
         // Every supplied level must exist and be active, and belong to the nearest supplied ancestor.
-        if (stateId is not null)
-        {
-            if (!await _db.States.AsNoTracking().AnyAsync(s => s.Id == stateId && s.IsActive))
-                return "The selected state does not exist or is inactive.";
-            var mine = MyStates(c);
-            if (!c.IsAdmin && mine.Count > 0 && !mine.Contains(stateId.Value))
-                return "You can only record certificates for your own state.";
-        }
+        if (stateId is not null && !await _db.States.AsNoTracking().AnyAsync(s => s.Id == stateId && s.IsActive))
+            return "The selected state does not exist or is inactive.";
+        int? regionState = null;
         if (regionId is not null)
         {
-            var regionState = await _db.Regions.AsNoTracking().Where(r => r.Id == regionId && r.IsActive)
+            regionState = await _db.Regions.AsNoTracking().Where(r => r.Id == regionId && r.IsActive)
                 .Select(r => (int?)r.StateId).FirstOrDefaultAsync();
             if (regionState is null) return "The selected region does not exist or is inactive.";
             if (stateId is not null && regionState != stateId) return "The selected region does not belong to the selected state.";
         }
+        int? hqState = null;
         if (hqId is not null)
         {
             var hq = await _db.Headquarters.AsNoTracking().Where(h => h.Id == hqId && h.IsActive)
                 .Select(h => new { h.RegionId }).FirstOrDefaultAsync();
             if (hq is null) return "The selected HQ does not exist or is inactive.";
-            if (regionId is not null)
-            {
-                if (hq.RegionId != regionId) return "The selected HQ does not belong to the selected region.";
-            }
-            else if (stateId is not null)
-            {
-                var hqState = await _db.Regions.AsNoTracking().Where(r => r.Id == hq.RegionId)
-                    .Select(r => (int?)r.StateId).FirstOrDefaultAsync();
-                if (hqState != stateId) return "The selected HQ does not belong to the selected state.";
-            }
+            if (regionId is not null && hq.RegionId != regionId) return "The selected HQ does not belong to the selected region.";
+            hqState = await _db.Regions.AsNoTracking().Where(r => r.Id == hq.RegionId)
+                .Select(r => (int?)r.StateId).FirstOrDefaultAsync();
+            if (regionId is null && stateId is not null && hqState != stateId)
+                return "The selected HQ does not belong to the selected state.";
+        }
+
+        // State left out (or hidden by the type) but a Region / HQ sent: the state comes from them, so state scope
+        // (visibility, State approvers, the creator's own-state rule) still applies. No location at all stays null.
+        stateId ??= regionState ?? hqState;
+        if (stateId is not null)
+        {
+            var mine = MyStates(c);
+            if (!c.IsAdmin && mine.Count > 0 && !mine.Contains(stateId.Value))
+                return "You can only record certificates for your own state.";
         }
         if (specialtyId is not null && specialtyId != cert.SpecialtyId
             && !await _db.ComplianceSpecialties.AsNoTracking().AnyAsync(s => s.Id == specialtyId && s.IsActive))
@@ -353,7 +356,21 @@ public sealed class ComplianceCertificateService
 
     // ---------------------------------------------------------------- files
 
-    public string UploadsRoot() => Path.GetFullPath(Path.Combine(_env.ContentRootPath, "Uploads"));
+    /// <summary>
+    /// Folder of the Compliance files: "Compliance" under the API's PRIVATE upload root (default
+    /// ContentRootPath/PrivateUploads, the api-private share in Azure), resolved exactly as the farmer leaf photos are
+    /// (<see cref="SpicAPI.Controllers.FarmerLeafCheckController.SafePrivateRoot"/>). Nothing under the shared Uploads
+    /// tree, so the generic file routes (api/DealerFile/view, api/Community/file, ...) can never serve or delete them;
+    /// they are reached only through this module's own permission-checked routes.
+    /// </summary>
+    public string FilesRoot() => Path.GetFullPath(Path.Combine(
+        SpicAPI.Controllers.FarmerLeafCheckController.SafePrivateRoot(_env.ContentRootPath, _env.WebRootPath,
+            _config["FarmerPortal:LeafPhotoRoot"], out _),
+        "Compliance"));
+
+    /// <summary>Disk-safe stored file name: a timestamp, the full GUID and the cleaned original name.</summary>
+    public static string StoredFileName(string originalName) =>
+        $"{DateTime.UtcNow:yyyyMMddHHmmssfff}_{Guid.NewGuid():N}_{SafeName(originalName)}";
 
     /// <summary>
     /// Disk-safe file name: never contains "..", ":", "\\" or "/" (on any OS), keeps the real (lower-case)
@@ -439,7 +456,7 @@ public sealed class ComplianceCertificateService
     }
 
     /// <summary>
-    /// Full disk path of a stored file, or null when it is not "Compliance/{id}/{name}" inside Uploads/Compliance
+    /// Full disk path of a stored file, or null when it is not "Compliance/{id}/{name}" inside <see cref="FilesRoot"/>
     /// (checked on the path segments and on the resolved path) or does not exist.
     /// </summary>
     public string? ResolveStoredPath(string storedPath)
@@ -449,7 +466,7 @@ public sealed class ComplianceCertificateService
         if (segments.Length != 3 || segments[0] != "Compliance" || !int.TryParse(segments[1], out _)
             || segments.Any(x => x.Length == 0 || x == "." || x == ".." || x.Contains('\\') || x.Contains(':')))
             return null;
-        var root = Path.GetFullPath(Path.Combine(UploadsRoot(), "Compliance")) + Path.DirectorySeparatorChar;
+        var root = FilesRoot() + Path.DirectorySeparatorChar;
         var full = Path.GetFullPath(Path.Combine(root, segments[1], segments[2]));
         if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)
             || Path.GetDirectoryName(full) != Path.GetFullPath(Path.Combine(root, segments[1])))
@@ -470,12 +487,12 @@ public sealed class ComplianceCertificateService
         }
     }
 
-    /// <summary>Removes Uploads/Compliance/{id} when it is empty (after a draft is deleted).</summary>
+    /// <summary>Removes the certificate's folder under <see cref="FilesRoot"/> when it is empty (after a draft is deleted).</summary>
     public void DeleteFolderIfEmpty(int certificateId)
     {
         try
         {
-            var folder = Path.Combine(UploadsRoot(), "Compliance", certificateId.ToString());
+            var folder = Path.Combine(FilesRoot(), certificateId.ToString());
             if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
         }
         catch (Exception ex)

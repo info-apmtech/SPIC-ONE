@@ -20,6 +20,7 @@ import argparse
 import concurrent.futures
 import datetime as dt
 import os
+import re
 import shutil
 import sys
 
@@ -30,7 +31,9 @@ P = argparse.ArgumentParser()
 P.add_argument("--base", default="http://localhost:5131/")
 P.add_argument("--password", default="QaPass@2026#")
 P.add_argument("--db", default="host=localhost port=5432 dbname=spicone_dev user=postgres password=1234")
-P.add_argument("--uploads", default=os.path.join(os.path.dirname(__file__), "..", "..", "SpicAPI", "Uploads", "Compliance"))
+# Compliance files live in the API's PRIVATE upload root (final fix wave #1), never under the shared Uploads tree.
+P.add_argument("--uploads", default=os.path.join(os.path.dirname(__file__), "..", "..", "SpicAPI", "PrivateUploads", "Compliance"))
+P.add_argument("--shared-uploads", default=os.path.join(os.path.dirname(__file__), "..", "..", "SpicAPI", "Uploads"))
 A = P.parse_args()
 if "localhost" not in A.base and "127.0.0.1" not in A.base:
     sys.exit("Refusing to run against a non-local API.")
@@ -207,6 +210,28 @@ try:
     r = call(entry, "POST", "certificates", json=dict(body, regionId=None, submit=False))
     ok(r.status_code == 200 and r.json()["headquarterId"] == hq["id"], "HQ checked against the State when Region is empty -> 200")
     ok(call(entry, "DELETE", f"certificates/{r.json()['id']}").status_code == 200, "that draft deleted")
+    # Final fix wave #2: State left out but Region / HQ sent -> the state is taken from them (and state-checked).
+    r = call(entry, "POST", "certificates", json=dict(body, stateId=None, headquarterId=None, submit=False))
+    ok(r.status_code == 200 and r.json()["stateId"] == sid and r.json()["regionId"] == region["id"],
+       f"State omitted, Region sent -> state derived from the region ({r.status_code} {r.text[:100]})")
+    if r.status_code == 200:
+        call(entry, "DELETE", f"certificates/{r.json()['id']}")
+    r = call(entry, "POST", "certificates", json=dict(body, stateId=None, regionId=None, submit=False))
+    ok(r.status_code == 200 and r.json()["stateId"] == sid and r.json()["headquarterId"] == hq["id"],
+       f"State and Region omitted, HQ sent -> state derived from the HQ ({r.status_code} {r.text[:100]})")
+    if r.status_code == 200:
+        call(entry, "DELETE", f"certificates/{r.json()['id']}")
+    other = next(((st, rg) for st in call(admin, "GET", "lookups/states").json() if st["id"] != sid
+                  for rg in call(admin, "GET", f"lookups/regions?stateId={st['id']}").json()[:1]), None)
+    if other:
+        r = call(entry, "POST", "certificates", json=dict(body, regionId=other[1]["id"], headquarterId=None, submit=False))
+        ok(r.status_code == 400 and "does not belong to the selected state" in r.json().get("message", ""),
+           f"Region of another state than the sent State -> 400 ({r.status_code} {r.text[:100]})")
+        r = call(entry, "POST", "certificates", json=dict(body, stateId=None, regionId=other[1]["id"], headquarterId=None, submit=False))
+        ok(r.status_code == 400 and "own state" in r.json().get("message", ""),
+           f"State omitted, Region outside the creator's state -> 400 own-state rule ({r.status_code} {r.text[:100]})")
+    else:
+        ok(False, "a second state with a region exists for the derived-state checks")
     r = call(entry, "POST", "certificates", json=body)
     ok(r.status_code == 200, f"create (submit=true, file required) -> {r.status_code}")
     c1 = r.json()
@@ -246,6 +271,20 @@ try:
     r = upload(entry, cid, "licence.pdf", PDF)
     ok(r.status_code == 200 and r.json()[0]["fileName"] == "licence.pdf", "pdf upload -> 200")
     f1 = r.json()[0]["id"]
+    # Final fix wave #1: stored under the private root with the full GUID; the generic Uploads routes cannot reach it.
+    names = os.listdir(os.path.join(A.uploads, str(cid))) if os.path.isdir(os.path.join(A.uploads, str(cid))) else []
+    ok(any(re.fullmatch(r"\d{17}_[0-9a-f]{32}_licence\.pdf", n) for n in names),
+       f"file stored in PrivateUploads/Compliance/{cid} with the full 32-character GUID ({names})")
+    ok(not os.path.exists(os.path.join(A.shared_uploads, "Compliance", str(cid))), "nothing stored under the shared Uploads/Compliance")
+    stored_name = next((n for n in names if n.endswith("_licence.pdf")), "x.pdf")
+    raw = A.base.rstrip("/") + "/api/DealerFile/view/"
+    for path in (f"Compliance/{cid}/{stored_name}", f"..%2FPrivateUploads%2FCompliance%2F{cid}%2F{stored_name}"):
+        g = entry.get(raw + path, timeout=60)
+        ok(g.status_code == 404 and g.content != PDF, f"generic api/DealerFile/view/{path[:40]}... cannot serve it -> {g.status_code}")
+    g = entry.request("DELETE", A.base.rstrip("/") + "/api/DealerFile/delete", params={"filePath": f"Compliance/{cid}/{stored_name}"}, timeout=60)
+    ok(os.path.exists(os.path.join(A.uploads, str(cid), stored_name)), f"generic api/DealerFile/delete leaves it on disk ({g.status_code})")
+    g = call(entry, "GET", f"certificates/files/{f1}")
+    ok(g.status_code == 200 and g.content == PDF, "upload -> download through the Compliance route still works")
     for odd in ("a..b.pdf", "x...y.pdf", "scan 10:30.pdf", "..\\..\\evil.pdf", "../up.pdf"):
         r = upload(entry, cid, odd, PDF)
         ok(r.status_code == 200, f"upload '{odd}' -> {r.status_code}")
@@ -297,6 +336,9 @@ try:
        "submit: State approver gets 'Approval needed'")
     ok("State approval" in na[0]["message"] and "CHK Flow State+Gov" in na[0]["message"], f"message names type and stage: {na[0]['message']}")
     ok(len(nw) == 1 and nw[0]["type"] == NT["ApprovalNeeded"], "submit: watcher gets it too")
+    created = dt.datetime.fromisoformat(na[0]["createdAt"][:19]).replace(tzinfo=dt.timezone.utc)
+    ok(na[0]["createdAt"].endswith("Z") and abs((dt.datetime.now(dt.timezone.utc) - created).total_seconds()) < 300,
+       f"notification time is a UTC instant close to now (final fix wave #7: {na[0]['createdAt']})")
     ok(not notes(entry, cid) and not notes(gov, cid), "submit: creator (actor) and Government approver get nothing yet")
     ok(unread(appr) == base_unread["appr"] + 1 and unread(watch) == base_unread["watch"] + 1, "unread counts +1 for State approver and watcher")
     ok(call(plain, "GET", "notifications").status_code == 403 and call(plain, "GET", "notifications/unread-count").status_code == 403,
@@ -399,7 +441,10 @@ try:
     ren = dict(body, dateOfIssue=TODAY.isoformat(), dateOfExpiry=(TODAY + dt.timedelta(days=400)).isoformat(), submit=False)
     ok(call(entry, "PUT", f"certificates/{rid}", json=ren).status_code == 200, "edit renewal dates")
     ok(call(entry, "PUT", f"certificates/{rid}", json=dict(ren, documentTypeId=t0["id"])).status_code == 400, "changing a renewal's type -> 400")
-    upload(entry, rid, "renewed.pdf", PDF)
+    r = upload(entry, rid, "renewed.pdf", PDF)
+    g = call(entry, "GET", f"certificates/files/{r.json()[0]['id']}") if r.status_code == 200 else None
+    ok(g is not None and g.status_code == 200 and g.content == PDF and os.path.isdir(os.path.join(A.uploads, str(rid))),
+       "renewal's file is stored in the private root and opens")
     r = call(entry, "POST", f"certificates/{rid}/submit")
     ok(r.status_code == 200 and r.json()["status"] == P_STATE, "renewal submitted -> PendingState")
     ok(call(appr, "POST", f"approvals/{rid}/approve", json={"stage": STATE, "comments": "renewal state ok"}).json()["status"] == P_GOV,
@@ -469,6 +514,29 @@ try:
     call(entry, "PUT", f"certificates/{rid0}", json={"documentTypeId": t0["id"], "stateId": sid, "dateOfIssue": "2026-02-01",
                                                     "dateOfExpiry": "2027-02-01", "submit": True})
     ok(detail(entry, rid0)["isCurrent"] and not detail(entry, d0["id"])["isCurrent"], "no-approval renewal replaces the old version on submit")
+
+    print("inactive document type (final fix wave #5)")
+    t0_cfg = {"id": t0["id"], "requiresState": False, "requiresCentral": False, "requiresGovernment": False, "reminderDays": 10}
+    r = call(entry, "POST", "certificates", json={"documentTypeId": t0["id"], "stateId": sid, "dateOfIssue": "2026-01-01",
+                                                 "dateOfExpiry": "2027-01-01", "submit": False})
+    ok(r.status_code == 200 and r.json()["status"] == DRAFT, "draft of the no-approval type saved")
+    dx = r.json()["id"]
+    dx_body = {"documentTypeId": t0["id"], "stateId": sid, "dateOfIssue": "2026-01-01", "dateOfExpiry": "2027-01-01"}
+    ok(call(admin, "PUT", f"configuration/{t0['id']}", json=dict(t0_cfg, isActive=False)).status_code == 200, "type switched off")
+    try:
+        r = call(entry, "POST", f"certificates/{dx}/submit")
+        ok(r.status_code == 400 and "inactive" in r.json().get("message", ""), f"submit a draft of an inactive type -> 400 ({r.status_code} {r.text[:100]})")
+        r = call(entry, "PUT", f"certificates/{dx}", json=dict(dx_body, submit=True))
+        ok(r.status_code == 400 and "inactive" in r.json().get("message", ""), f"edit & submit on an inactive type -> 400 ({r.status_code})")
+        ok(detail(entry, dx)["status"] == DRAFT, "still a Draft after the refused submits")
+        ok(call(entry, "PUT", f"certificates/{dx}", json=dict(dx_body, remarks="saved", submit=False)).status_code == 200,
+           "saving (no submit) on an inactive type is still allowed")
+        r = call(entry, "POST", f"certificates/{rid0}/renew")
+        ok(r.status_code == 400 and "inactive" in r.json().get("message", ""), f"renew on an inactive type -> 400 ({r.status_code})")
+    finally:
+        call(admin, "PUT", f"configuration/{t0['id']}", json=dict(t0_cfg, isActive=True))
+    r = call(entry, "POST", f"certificates/{dx}/submit")
+    ok(r.status_code == 200 and r.json()["status"] == APPROVED, "type switched on again: submit -> 200")
 
     print("notifications read state")
     ok(unread(entry) >= 1, f"creator has unread notifications ({unread(entry)})")

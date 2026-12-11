@@ -42,11 +42,14 @@ public sealed class ComplianceExpiryScanner
                                                && c.ExpiringNotifiedAt == null)
             .Select(c => c.Id).ToListAsync(ct);
 
+        // A claim is released in the finally block whenever its notice was not sent: a notifier error, and also a
+        // cancelled pass (host shutting down) between the claim and the notice, so the next pass retries it.
         var expired = 0;
         foreach (var item in expiredIds)
         {
             var id = item.Id;
             var claimed = 0;
+            var sent = false;
             try
             {
                 claimed = await _db.ComplianceCertificates.Where(c => c.Id == id && c.ExpiredNotifiedAt == null)
@@ -55,15 +58,19 @@ public sealed class ComplianceExpiryScanner
                         .SetProperty(c => c.ExpiringNotifiedAt, c => c.ExpiringNotifiedAt ?? stamp), ct);
                 if (claimed == 0) continue;
                 await NotifyAsync(id, ComplianceNotificationType.Expired, ct);
+                sent = true;
                 expired++;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 _log.LogError(ex, "Compliance expiry notice failed for certificate {Id}; releasing the claim so the next pass retries.", id);
-                if (claimed > 0)
+            }
+            finally
+            {
+                if (claimed > 0 && !sent)
                     await ReleaseAsync(() => _db.ComplianceCertificates.Where(c => c.Id == id)
                         .ExecuteUpdateAsync(s => s.SetProperty(c => c.ExpiredNotifiedAt, (DateTime?)null)
-                                                  .SetProperty(c => c.ExpiringNotifiedAt, item.ExpiringNotifiedAt)));
+                                                  .SetProperty(c => c.ExpiringNotifiedAt, item.ExpiringNotifiedAt), CancellationToken.None));
             }
         }
 
@@ -71,20 +78,25 @@ public sealed class ComplianceExpiryScanner
         foreach (var id in soonIds)
         {
             var claimed = 0;
+            var sent = false;
             try
             {
                 claimed = await _db.ComplianceCertificates.Where(c => c.Id == id && c.ExpiringNotifiedAt == null)
                     .ExecuteUpdateAsync(s => s.SetProperty(c => c.ExpiringNotifiedAt, stamp), ct);
                 if (claimed == 0) continue;
                 await NotifyAsync(id, ComplianceNotificationType.ExpiringSoon, ct);
+                sent = true;
                 expiring++;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 _log.LogError(ex, "Compliance reminder notice failed for certificate {Id}; releasing the claim so the next pass retries.", id);
-                if (claimed > 0)
+            }
+            finally
+            {
+                if (claimed > 0 && !sent)
                     await ReleaseAsync(() => _db.ComplianceCertificates.Where(c => c.Id == id)
-                        .ExecuteUpdateAsync(s => s.SetProperty(c => c.ExpiringNotifiedAt, (DateTime?)null)));
+                        .ExecuteUpdateAsync(s => s.SetProperty(c => c.ExpiringNotifiedAt, (DateTime?)null), CancellationToken.None));
             }
         }
 

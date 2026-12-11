@@ -199,10 +199,17 @@ until the very last step, so nobody gets a test email and no real certificate is
      `SELECT "MigrationId" FROM "__EFMigrationsHistory" ORDER BY 1 DESC LIMIT 3;`
 4. **Deploy the API and the web app** the usual way (and the phone app when you next release it). Do **not** add the
    two Compliance settings yet.
-5. **Uploads folder**: files are saved under `Uploads/Compliance/{certificateId}/` inside the API's content folder —
-   the same `Uploads` folder Publicity uses (`Uploads/Publicity/...`). If production already keeps `Uploads` on a
-   persistent disk or mapped folder for Publicity, Compliance files land there too. The `Compliance` sub-folder is created
-   automatically on the first upload. Include it in your file backups.
+5. **Files folder**: files are saved under `PrivateUploads/Compliance/{certificateId}/` inside the API's content
+   folder — the **private** upload root the farmer leaf photos already use (`PrivateUploads/FarmerLeaf/...`), not the
+   shared `Uploads` folder. The generic file routes (`api/DealerFile/view`, `api/DealerFile/delete`,
+   `api/Community/file`, ...) only reach `Uploads`, so they can never serve or delete a Compliance file; Compliance files
+   are reached only through the Compliance routes, which check the certificate's visibility. The root is resolved
+   exactly like the leaf photos: `FarmerPortal:LeafPhotoRoot` if set (refused when it points inside `Uploads` or
+   `wwwroot`), else `<content root>/PrivateUploads`. In Azure that is the `api-private` Azure Files share mounted at
+   `/app/PrivateUploads` (`infra/azure/main.bicep`), already in place for the farmer portal, so nothing new is needed
+   there. On any other host (for example the IIS preview server) make sure `PrivateUploads` next to the API is on a
+   persistent disk and writable by the app pool. The `Compliance` sub-folder is created automatically on the first
+   upload. Include it in your file backups.
 6. **Do Section 3** (permissions, approvers, document types).
 7. **10-minute smoke test** (email and the expiry job are still off):
    - [ ] As Admin, the Compliance menu shows six items; the Dashboard opens without error.
@@ -256,7 +263,7 @@ Work in this order:
    the old build simply ignores them.
 3. Only if you must remove them: **take a fresh backup first.** Dropping the Compliance tables deletes **all**
    Compliance data: every certificate, the file records, approvals and history, notifications, document types and
-   settings. Without a backup this cannot be undone. The uploaded files under `Uploads/Compliance/` stay on disk; remove
+   settings. Without a backup this cannot be undone. The uploaded files under `PrivateUploads/Compliance/` stay on disk; remove
    them separately if wanted.
    ```sql
    BEGIN;

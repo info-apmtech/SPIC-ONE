@@ -30,6 +30,8 @@ namespace SpicAPI.Controllers.Compliance
         }
 
         private static readonly object NotFoundBody = new { message = "Certificate not found." };
+        private static readonly object InactiveTypeBody =
+            new { message = "This document type is inactive, so the certificate cannot be submitted. Ask an administrator to switch the type back on." };
 
         private Task<CmpRights> RightsAsync() => _svc.RightsAsync(User);
 
@@ -161,6 +163,8 @@ namespace SpicAPI.Controllers.Compliance
             if (type is null) return BadRequest(new { message = "Document type not found." });
             if (dto.DocumentTypeId != current.DocumentTypeId && !type.IsActive)
                 return BadRequest(new { message = "Choose an active document type." });
+            // Edit & Resubmit: saving changes to a certificate of a type switched off later is allowed, submitting is not.
+            if (dto.Submit && !type.IsActive) return BadRequest(InactiveTypeBody);
 
             ComplianceStage? first = null;
             ComplianceCertificate cert;
@@ -211,6 +215,7 @@ namespace SpicAPI.Controllers.Compliance
 
             var type = await _svc.LoadTypeAsync(current.DocumentTypeId);
             if (type is null) return BadRequest(new { message = "Document type not found." });
+            if (!type.IsActive) return BadRequest(InactiveTypeBody);
             var settings = await _svc.LoadSettingsAsync();
 
             ComplianceStage? first;
@@ -363,13 +368,13 @@ namespace SpicAPI.Controllers.Compliance
                 if (!ComplianceCertificateService.CanChangeFiles(caller, cert, rights)) return BadRequest(FilesChangedBody);
 
                 var stage = ComplianceWorkflow.StageOf(cert.Status);
-                var folder = Path.Combine(_svc.UploadsRoot(), "Compliance", id.ToString());
+                var folder = Path.Combine(_svc.FilesRoot(), id.ToString());
                 Directory.CreateDirectory(folder);
                 try
                 {
                     foreach (var f in files)
                     {
-                        var safe = $"{DateTime.UtcNow:yyyyMMddHHmmssfff}_{Guid.NewGuid():N}"[..26] + "_" + ComplianceCertificateService.SafeName(f.FileName);
+                        var safe = ComplianceCertificateService.StoredFileName(f.FileName);
                         var row = new ComplianceCertificateFile
                         {
                             CertificateId = id,

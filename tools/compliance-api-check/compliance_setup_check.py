@@ -15,12 +15,19 @@ document types and deactivates specialties left by an earlier interrupted run. S
 import argparse
 import sys
 import time
+
+import psycopg2
 import requests
 
 P = argparse.ArgumentParser()
 P.add_argument("--base", default="http://localhost:5131/")
 P.add_argument("--password", default="QaPass@2026#")
+P.add_argument("--db", default="host=localhost port=5432 dbname=spicone_dev user=postgres password=1234")
 A = P.parse_args()
+if "localhost" not in A.base and "127.0.0.1" not in A.base:
+    sys.exit("Refusing to run against a non-local API.")
+if "host=localhost" not in A.db:
+    sys.exit("Refusing to touch a non-local database.")
 BASE = A.base.rstrip("/") + "/api/Compliance/"
 PASSED, FAILED = [], []
 
@@ -157,6 +164,23 @@ ok(r.status_code == 200 and r.json()["stateApproverStateIds"] == [states[0]["id"
 ok(call(admin, "GET", "settings").json()["stateApproverDesignationId"] == appr_id, "GET settings reads it back")
 ok(call(admin, "PUT", "settings", json={"stateApproverDesignationId": 99999}).status_code == 400, "unknown designation -> 400")
 ok(call(admin, "PUT", "settings", json={"stateApproverStateIds": [99999]}).status_code == 400, "unknown state -> 400")
+# Final fix wave #6: an inactive designation cannot be an approver or the watcher. A temporary inactive designation is
+# inserted in the LOCAL database for the check and removed straight after.
+con = psycopg2.connect(A.db)
+cur = con.cursor()
+cur.execute('INSERT INTO "Designations"("Name","IsActive","CreatedAt","UpdatedAt") VALUES (%s,false,now(),now()) RETURNING "Id"', (f"CHK Inactive {RUN}",))
+inactive_id = cur.fetchone()[0]
+con.commit()
+try:
+    ok(inactive_id not in {x["id"] for x in call(admin, "GET", "lookups/designations").json()}, "inactive designation not in the lookup")
+    for key in ("stateApproverDesignationId", "centralApproverDesignationId", "governmentApproverDesignationId", "watcherDesignationId"):
+        r = call(admin, "PUT", "settings", json={key: inactive_id})
+        ok(r.status_code == 400 and "inactive" in r.json().get("message", ""), f"inactive designation as {key} -> 400 ({r.status_code} {r.text[:100]})")
+    ok(call(admin, "GET", "settings").json()["stateApproverDesignationId"] == appr_id, "refused PUTs changed nothing")
+finally:
+    cur.execute('DELETE FROM "Designations" WHERE "Id" = %s', (inactive_id,))
+    con.commit()
+    con.close()
 m = call(appr, "GET", "me").json()
 ok(m["stages"] == [1] and m["isWatcher"] is False, "approver user me: State stage only")
 r = call(admin, "PUT", "settings", json={"stateApproverDesignationId": appr_id, "centralApproverDesignationId": appr_id, "governmentApproverDesignationId": None, "watcherDesignationId": appr_id, "stateApproverStateIds": []})

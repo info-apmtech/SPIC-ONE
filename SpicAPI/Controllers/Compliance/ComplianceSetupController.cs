@@ -429,9 +429,14 @@ namespace SpicAPI.Controllers.Compliance
             }.Where(i => i.HasValue).Select(i => i!.Value).Distinct().ToList();
             if (designationIds.Count > 0)
             {
-                var found = await _db.Designations.AsNoTracking().CountAsync(d => designationIds.Contains(d.Id));
-                if (found != designationIds.Count)
+                var found = await _db.Designations.AsNoTracking().Where(d => designationIds.Contains(d.Id))
+                    .Select(d => new { d.Name, d.IsActive }).ToListAsync();
+                if (found.Count != designationIds.Count)
                     return BadRequest(new { message = "One of the selected designations does not exist." });
+                // Only active designations can approve or watch (the lookup lists only active ones too).
+                var inactive = found.Where(d => !d.IsActive).Select(d => d.Name).OrderBy(n => n).ToList();
+                if (inactive.Count > 0)
+                    return BadRequest(new { message = $"The designation {string.Join(", ", inactive)} is inactive. Choose an active designation." });
             }
 
             var stateIds = (dto.StateApproverStateIds ?? new List<int>()).Distinct().ToList();

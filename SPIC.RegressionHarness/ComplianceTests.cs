@@ -169,10 +169,12 @@ internal static class ComplianceTests
             PagePermission.ComplianceDashboard, PagePermission.ComplianceDocumentTypes, PagePermission.ComplianceConfiguration,
             PagePermission.ComplianceCertificates, PagePermission.ComplianceApprovals, PagePermission.ComplianceReports
         };
+        // Existence and distinct values only: later modules may append their own members after these.
         var all = Enum.GetValues<PagePermission>();
-        Check.Equal("ComplianceReports is the last PagePermission", PagePermission.ComplianceReports, all[^1]);
-        var tail = all[^6..];
-        Check.That("Compliance members are the last six, in order", tail.SequenceEqual(expected));
+        Check.That("all six Compliance members are defined", expected.All(m => Enum.IsDefined(m) && all.Contains(m)));
+        Check.That("Compliance members have distinct values", expected.Select(m => (int)m).Distinct().Count() == expected.Length);
+        Check.That("Compliance members are consecutive, in order",
+            expected.Select((m, i) => (int)m == (int)PagePermission.ComplianceDashboard + i).All(x => x));
         Check.That("PlantDetection precedes Compliance members", (int)PagePermission.PlantDetection + 1 == (int)PagePermission.ComplianceDashboard);
     }
 }

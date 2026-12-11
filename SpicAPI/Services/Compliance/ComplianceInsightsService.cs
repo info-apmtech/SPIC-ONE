@@ -36,10 +36,17 @@ public sealed class ComplianceInsightsService
 
     // ---------------------------------------------------------------- notifications
 
+    /// <summary>
+    /// A stored time (DateTime.Now of this server, timestamp without time zone) as an unambiguous UTC instant, sent
+    /// with a "Z" so the app's "5 min ago" does not have to guess the server's clock (Azure runs in UTC).
+    /// </summary>
+    public static DateTime ServerTimeToUtc(DateTime stored) =>
+        DateTime.SpecifyKind(stored, DateTimeKind.Local).ToUniversalTime();
+
     private static CmpNotificationDto Map(ComplianceNotification n) => new()
     {
         Id = n.Id, Title = n.Title, Message = n.Message, CertificateId = n.CertificateId, Type = n.Type,
-        CreatedAt = n.CreatedAt, ReadAt = n.ReadAt, IsRead = n.ReadAt != null
+        CreatedAt = ServerTimeToUtc(n.CreatedAt), ReadAt = n.ReadAt, IsRead = n.ReadAt != null
     };
 
     public async Task<CmpPaged<CmpNotificationDto>> NotificationsAsync(string userId, bool unreadOnly, int? page, int? pageSize)
@@ -349,7 +356,7 @@ public sealed class ComplianceInsightsService
             {
                 CertificateId = h.CertificateId, DocumentTypeName = c is null ? string.Empty : Name(types, c.DocumentTypeId) ?? string.Empty,
                 StateName = c is null ? null : Name(states, c.StateId), Action = h.Action, Stage = h.Stage, Comments = h.Comments,
-                ByName = h.ByName, At = h.At
+                ByName = h.ByName, At = ServerTimeToUtc(h.At)
             };
         }).ToList();
     }
