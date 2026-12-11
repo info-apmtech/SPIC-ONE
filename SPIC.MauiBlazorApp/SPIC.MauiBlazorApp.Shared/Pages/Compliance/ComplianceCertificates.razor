@@ -97,9 +97,10 @@
                 </div>
                 <div class="cmp-field">
                     <label class="cmp-label" for="cmp-q-status">Status</label>
-                    <select id="cmp-q-status" class="cmp-select" value="@(((int?)_q.Status)?.ToString() ?? "")"
-                            @onchange="e => SetFilterAsync(() => _q.Status = ToInt(e) is int v ? (ComplianceStatus)v : null)">
+                    <select id="cmp-q-status" class="cmp-select" value="@(_q.PendingOnly ? "pending" : ((int?)_q.Status)?.ToString() ?? "")"
+                            @onchange="e => SetFilterAsync(() => SetStatus(e.Value?.ToString()))">
                         <option value="">All statuses</option>
+                        <option value="pending">Pending (any stage)</option>
                         @foreach (var s in Enum.GetValues<ComplianceStatus>()) { <option value="@((int)s)">@CmpText.Status(s)</option> }
                     </select>
                 </div>
@@ -284,11 +285,31 @@
     private bool _focusMenu;
 
     private bool CanCreate => _me?.CanEntry == true;
-    private bool FiltersOn => _q.TypeId is not null || _q.StateId is not null || _q.Status is not null || _q.Validity is not null || _q.Mine || !_q.CurrentOnly;
+    private bool FiltersOn => _q.TypeId is not null || _q.StateId is not null || _q.Status is not null || _q.PendingOnly || _q.Validity is not null || _q.Mine || !_q.CurrentOnly;
+
+    // Pre-set filters from the dashboard cards (Task 8): ?typeId=&stateId=&status=<int>|pending&validity=<int>&mine=true&current=false
+    [SupplyParameterFromQuery(Name = "typeId")] public int? QTypeId { get; set; }
+    [SupplyParameterFromQuery(Name = "stateId")] public int? QStateId { get; set; }
+    [SupplyParameterFromQuery(Name = "status")] public string? QStatus { get; set; }
+    [SupplyParameterFromQuery(Name = "validity")] public int? QValidity { get; set; }
+    [SupplyParameterFromQuery(Name = "mine")] public bool? QMine { get; set; }
+    [SupplyParameterFromQuery(Name = "current")] public bool? QCurrent { get; set; }
 
     protected override async Task OnInitializedAsync()
     {
+        _q.TypeId = QTypeId is > 0 ? QTypeId : null;
+        _q.StateId = QStateId is > 0 ? QStateId : null;
+        SetStatus(QStatus);
+        _q.Validity = QValidity is int v && Enum.IsDefined(typeof(ComplianceValidity), v) && v != 0 ? (ComplianceValidity)v : null;
+        _q.Mine = QMine == true;
+        if (QCurrent is bool current) _q.CurrentOnly = current;
         await Task.WhenAll(LoadBaseAsync(), LoadListAsync());
+    }
+
+    private void SetStatus(string? value)
+    {
+        _q.PendingOnly = string.Equals(value, "pending", StringComparison.OrdinalIgnoreCase);
+        _q.Status = !_q.PendingOnly && int.TryParse(value, out var s) && Enum.IsDefined(typeof(ComplianceStatus), s) ? (ComplianceStatus)s : null;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

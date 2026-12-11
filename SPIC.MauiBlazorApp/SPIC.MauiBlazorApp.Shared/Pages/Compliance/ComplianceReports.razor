@@ -1,15 +1,583 @@
 @page "/Compliance/Reports"
+@using System.Globalization
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Compliance
+@implements IDisposable
+@inject ComplianceApi Api
 
-@* Placeholder (Compliance Task 6) so the menu link and route guard work; replaced by Task 8. *@
+@*
+    Compliance - Reports (spec "Pages" 7). One shared filter bar and a tab per report, all served by
+    GET api/Compliance/reports/... (visibility, drafts and the 5000-row cap are the server's). Pending approvals
+    is the register route asked once per pending status (State, Central, Government) and merged, oldest first.
+    Each tab is a SpicDataTable, so Copy / CSV / Excel / PDF / Print export what was loaded (ExportColumns).
+*@
 
 <div class="cmp-page">
-    <PageHeader Title="Compliance Reports" Subtitle="Register, expiry, turnaround and renewal reports." />
+    <PageHeader Title="Compliance Reports" Subtitle="Register, expiry, pending approvals, approval turnaround and renewal history." />
 
-    <section class="cmp-card">
-        <div class="cmp-empty">
-            <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-file-earmark-bar-graph"></i></div>
-            <p class="cmp-empty__title">Coming in the next step</p>
-            <p class="cmp-empty__msg">This page is being built. Document types and the approval configuration are ready to use.</p>
+    <div class="cmp-tabs" role="tablist" aria-label="Reports">
+        @foreach (var (key, label, icon) in Tabs)
+        {
+            <button type="button" role="tab" class="cmp-tab @(key == _tab ? "is-active" : "")" aria-selected="@(key == _tab ? "true" : "false")"
+                    @onclick="() => SwitchTabAsync(key)">
+                <i class="bi @icon" aria-hidden="true"></i> @label
+            </button>
+        }
+    </div>
+
+    @* ------------------------------------------------------------ shared filters *@
+    <section class="cmp-card cmp-report-filters" aria-label="Report filters">
+        <div class="cmp-field">
+            <label class="cmp-label" for="cmp-r-type">Document type</label>
+            <select id="cmp-r-type" class="cmp-select" value="@(_typeId?.ToString() ?? "")" @onchange="e => SetAsync(() => _typeId = ToInt(e))">
+                <option value="">All document types</option>
+                @foreach (var t in _types ?? new()) { <option value="@t.Id">@t.Name</option> }
+            </select>
         </div>
+        <div class="cmp-field">
+            <label class="cmp-label" for="cmp-r-state">State</label>
+            <select id="cmp-r-state" class="cmp-select" value="@(_stateId?.ToString() ?? "")" @onchange="e => SetAsync(() => _stateId = ToInt(e))">
+                <option value="">All states</option>
+                @foreach (var s in _states ?? new()) { <option value="@s.Id">@s.Name</option> }
+            </select>
+        </div>
+        @if (_tab == "register")
+        {
+            <div class="cmp-field">
+                <label class="cmp-label" for="cmp-r-status">Status</label>
+                <select id="cmp-r-status" class="cmp-select" value="@(((int?)_status)?.ToString() ?? "")"
+                        @onchange="e => SetAsync(() => _status = ToInt(e) is int v ? (ComplianceStatus)v : null)">
+                    <option value="">All statuses</option>
+                    @foreach (var s in Enum.GetValues<ComplianceStatus>().Where(s => s != ComplianceStatus.Draft)) { <option value="@((int)s)">@CmpText.Status(s)</option> }
+                </select>
+            </div>
+            <div class="cmp-field">
+                <label class="cmp-label" for="cmp-r-validity">Validity</label>
+                <select id="cmp-r-validity" class="cmp-select" value="@(((int?)_validity)?.ToString() ?? "")"
+                        @onchange="e => SetAsync(() => _validity = ToInt(e) is int v ? (ComplianceValidity)v : null)">
+                    <option value="">Any validity</option>
+                    <option value="@((int)ComplianceValidity.Valid)">Valid</option>
+                    <option value="@((int)ComplianceValidity.ExpiringSoon)">Expiring soon</option>
+                    <option value="@((int)ComplianceValidity.Expired)">Expired</option>
+                </select>
+            </div>
+        }
+        <div class="cmp-field">
+            <label class="cmp-label" for="cmp-r-basis">Date range on</label>
+            <select id="cmp-r-basis" class="cmp-select" value="@_basis" @onchange="e => SetAsync(() => _basis = BasisOf(e))">
+                <option value="expiry">Date of expiry</option>
+                <option value="issue">Date of issue</option>
+            </select>
+        </div>
+        <div class="cmp-field">
+            <label class="cmp-label" for="cmp-r-from">From</label>
+            <input id="cmp-r-from" type="date" class="cmp-input @(_dateError is not null ? "is-invalid" : "")" value="@DateValue(_from)"
+                   @onchange="e => SetAsync(() => _from = ToDate(e))" />
+        </div>
+        <div class="cmp-field">
+            <label class="cmp-label" for="cmp-r-to">To</label>
+            <input id="cmp-r-to" type="date" class="cmp-input @(_dateError is not null ? "is-invalid" : "")" value="@DateValue(_to)"
+                   @onchange="e => SetAsync(() => _to = ToDate(e))" aria-describedby="cmp-r-date-err" />
+        </div>
+        <div class="cmp-report-filters__end">
+            @if (_tab == "register")
+            {
+                <label class="cmp-check-label">
+                    <input type="checkbox" class="cmp-check" checked="@_allVersions" @onchange="e => SetAsync(() => _allVersions = e.Value is true)" />
+                    Include old versions
+                </label>
+            }
+            @if (FiltersOn)
+            {
+                <button type="button" class="cmp-btn cmp-btn--ghost cmp-btn--sm" @onclick="ClearAsync">Clear filters</button>
+            }
+        </div>
+        @if (_dateError is not null)
+        {
+            <p id="cmp-r-date-err" class="cmp-error cmp-span-all" role="alert">@_dateError</p>
+        }
     </section>
+
+    @if (_tab == "expiry")
+    {
+        <div class="cmp-row">
+            <div class="cmp-seg" role="group" aria-label="Expiry window">
+                @foreach (var (key, label) in Windows)
+                {
+                    <button type="button" class="cmp-seg__btn @(key == _window ? "is-on" : "")" aria-pressed="@(key == _window ? "true" : "false")"
+                            @onclick="() => SetAsync(() => _window = key)">@label</button>
+                }
+            </div>
+        </div>
+    }
+
+    @* ------------------------------------------------------------ result line *@
+    @if (_error is not null)
+    {
+        <section class="cmp-card">
+            <div class="cmp-empty">
+                <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-exclamation-triangle"></i></div>
+                <p class="cmp-empty__title">Could not load the report</p>
+                <p class="cmp-empty__msg">@_error</p>
+                <button type="button" class="cmp-btn cmp-btn--primary" @onclick="LoadAsync"><i class="bi bi-arrow-clockwise"></i> Try again</button>
+            </div>
+        </section>
+    }
+    else
+    {
+        @if (_meta is not null)
+        {
+            <div class="cmp-report-meta" aria-live="polite">
+                <span class="cmp-report-meta__count">
+                    @if (_loading) { <span class="cmp-spinner" aria-hidden="true"></span> }
+                    <b>@_meta.Rows.ToString("N0", CultureInfo.InvariantCulture)</b> @(_meta.Rows == 1 ? "row" : "rows")
+                    @if (_meta.Truncated)
+                    {
+                        <span class="cmp-pill cmp-pill--expiring cmp-pill--sm" title="The server returns at most 5000 rows">
+                            Showing the first @_meta.Rows.ToString("N0", CultureInfo.InvariantCulture) of @_meta.Total.ToString("N0", CultureInfo.InvariantCulture) — narrow the filters to see the rest
+                        </span>
+                    }
+                </span>
+                @foreach (var (label, value) in _meta.Totals)
+                {
+                    <span class="cmp-total-chip"><span>@label</span> <b>@value</b></span>
+                }
+            </div>
+        }
+
+        <div class="cmp-report-body @(_loading && _meta is not null ? "is-loading" : "")">
+            @switch (_tab)
+            {
+                case "register":
+                    <SpicDataTable @key="@("register")" TItem="CmpReportRowDto" Items="RowsOf(_rows)" IsLoading="@(_rows is null)" Title="Certificate register"
+                                   FileName="Compliance-Register" ExportColumns="RegisterColumns" SearchText="@_search" InitialPageSize="25"
+                                   PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
+                                   EmptyTitle="No certificates match" EmptyMessage="Change or clear the filters to see more.">
+                        <FilterControls>@SearchBox()</FilterControls>
+                        <TableHeader>
+                            <th>Document type</th><th>State</th><th>Entity</th><th>Issue</th><th>Expiry</th><th>Status</th><th>Validity</th><th>Created by</th>
+                        </TableHeader>
+                        <TableRow Context="r">
+                            <td class="cmp-doc-cell">@r.DocumentTypeName @VersionSub(r.VersionNo, r.IsRenewal, r.IsCurrent, r.Status)</td>
+                            <td>@(r.StateName ?? "-")</td>
+                            <td>@(r.EntityName ?? "-")</td>
+                            <td class="cmp-nowrap">@CmpText.DateDash(r.DateOfIssue)</td>
+                            <td class="cmp-nowrap">@CmpText.DateDash(r.DateOfExpiry)</td>
+                            <td><CmpStatusPill Status="r.Status" Small="true" /></td>
+                            <td>@if (r.Validity != ComplianceValidity.NotApplicable) { <CmpStatusPill Validity="r.Validity" Small="true" Dot="false" /> } else { <span class="cmp-muted">-</span> }</td>
+                            <td>@(r.CreatedByName ?? "-")</td>
+                        </TableRow>
+                    </SpicDataTable>
+                    break;
+
+                case "expiry":
+                    <SpicDataTable @key="@("expiry")" TItem="CmpReportRowDto" Items="RowsOf(_rows)" IsLoading="@(_rows is null)" Title="@ExpiryTitle"
+                                   FileName="Compliance-Expiry" ExportColumns="ExpiryColumns" SearchText="@_search" InitialPageSize="25"
+                                   PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
+                                   EmptyTitle="@(_window == "expired" ? "Nothing has expired" : "Nothing expires in this window")" EmptyMessage="Try a longer window or clear the filters.">
+                        <FilterControls>@SearchBox()</FilterControls>
+                        <TableHeader>
+                            <th>Document type</th><th>State</th><th>Entity</th><th>Expiry</th><th>Due</th><th>Reminder</th><th>Created by</th>
+                        </TableHeader>
+                        <TableRow Context="r">
+                            <td class="cmp-doc-cell">@r.DocumentTypeName @VersionSub(r.VersionNo, r.IsRenewal, true, r.Status)</td>
+                            <td>@(r.StateName ?? "-")</td>
+                            <td>@(r.EntityName ?? "-")</td>
+                            <td class="cmp-nowrap">@CmpText.DateDash(r.DateOfExpiry)</td>
+                            <td>@DuePill(r.DaysLeft)</td>
+                            <td class="cmp-nowrap">@CmpText.Days(r.ReminderDays)</td>
+                            <td>@(r.CreatedByName ?? "-")</td>
+                        </TableRow>
+                    </SpicDataTable>
+                    break;
+
+                case "pending":
+                    <SpicDataTable @key="@("pending")" TItem="CmpReportRowDto" Items="RowsOf(_rows)" IsLoading="@(_rows is null)" Title="Pending approvals (oldest first)"
+                                   FileName="Compliance-PendingApprovals" ExportColumns="PendingColumns" SearchText="@_search" InitialPageSize="25"
+                                   PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
+                                   EmptyTitle="Nothing is waiting for approval" EmptyMessage="Certificates in approval appear here with their age.">
+                        <FilterControls>@SearchBox()</FilterControls>
+                        <TableHeader>
+                            <th>Document type</th><th>State</th><th>Entity</th><th>Stage</th><th>Submitted</th><th>Waiting</th><th>Created by</th>
+                        </TableHeader>
+                        <TableRow Context="r">
+                            <td class="cmp-doc-cell">@r.DocumentTypeName @VersionSub(r.VersionNo, r.IsRenewal, true, r.Status)</td>
+                            <td>@(r.StateName ?? "-")</td>
+                            <td>@(r.EntityName ?? "-")</td>
+                            <td><span class="cmp-pill cmp-pill--info cmp-pill--sm">@(r.PendingStage is { } st ? CmpText.Stage(st) : "-")</span></td>
+                            <td class="cmp-nowrap">@CmpText.DateDash(r.SubmittedAt)</td>
+                            <td>@AgePill(AgeDays(r.SubmittedAt))</td>
+                            <td>@(r.CreatedByName ?? "-")</td>
+                        </TableRow>
+                    </SpicDataTable>
+                    break;
+
+                case "turnaround":
+                    <SpicDataTable @key="@("turnaround")" TItem="CmpTurnaroundRowDto" Items="RowsOf(_turn)" IsLoading="@(_turn is null)" Title="Approval turnaround (days)"
+                                   FileName="Compliance-Turnaround" ExportColumns="TurnaroundColumns" SearchText="@_search" InitialPageSize="25"
+                                   PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
+                                   EmptyTitle="No completed approvals" EmptyMessage="Certificates appear here once their last required stage approves them.">
+                        <FilterControls>@SearchBox()</FilterControls>
+                        <TableHeader>
+                            <th>Document type</th><th>State</th><th>Submitted</th><th>Completed</th>
+                            <th class="cmp-num">State</th><th class="cmp-num">Central</th><th class="cmp-num">Government</th><th class="cmp-num">Total</th>
+                        </TableHeader>
+                        <TableRow Context="r">
+                            <td class="cmp-doc-cell">@r.DocumentTypeName @VersionSub(r.VersionNo, r.IsRenewal, true, ComplianceStatus.Approved)@if (r.EntityName is not null) { <small>@r.EntityName</small> }</td>
+                            <td>@(r.StateName ?? "-")</td>
+                            <td class="cmp-nowrap">@CmpText.DateDash(r.SubmittedAt)</td>
+                            <td class="cmp-nowrap">@CmpText.DateDash(r.CompletedAt)</td>
+                            <td class="cmp-num">@Num(r.StateDays)</td>
+                            <td class="cmp-num">@Num(r.CentralDays)</td>
+                            <td class="cmp-num">@Num(r.GovernmentDays)</td>
+                            <td class="cmp-num"><b>@Num(r.TotalDays)</b></td>
+                        </TableRow>
+                    </SpicDataTable>
+                    break;
+
+                case "renewals":
+                    <SpicDataTable @key="@("renewals")" TItem="CmpRenewalRowDto" Items="RowsOf(_ren)" IsLoading="@(_ren is null)" Title="Renewal history"
+                                   FileName="Compliance-Renewals" ExportColumns="RenewalColumns" SearchText="@_search" InitialPageSize="25"
+                                   PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
+                                   EmptyTitle="No renewals yet" EmptyMessage="Renewals started from the certificate list appear here.">
+                        <FilterControls>@SearchBox()</FilterControls>
+                        <TableHeader>
+                            <th>Document type</th><th>State</th><th>Entity</th><th>Previous expiry</th><th>New expiry</th><th>Status</th><th>Completed</th><th>Created by</th>
+                        </TableHeader>
+                        <TableRow Context="r">
+                            <td class="cmp-doc-cell">@r.DocumentTypeName <small>v@(r.VersionNo)@(r.IsCurrent ? " · Current" : "")</small></td>
+                            <td>@(r.StateName ?? "-")</td>
+                            <td>@(r.EntityName ?? "-")</td>
+                            <td class="cmp-nowrap">@CmpText.DateDash(r.PreviousExpiry)</td>
+                            <td class="cmp-nowrap">@CmpText.DateDash(r.DateOfExpiry)</td>
+                            <td><CmpStatusPill Status="r.Status" Small="true" /></td>
+                            <td class="cmp-nowrap">@CmpText.DateDash(r.CompletedAt)</td>
+                            <td>@(r.CreatedByName ?? "-")</td>
+                        </TableRow>
+                    </SpicDataTable>
+                    break;
+            }
+        </div>
+    }
 </div>
+
+@code {
+    private static readonly (string Key, string Label, string Icon)[] Tabs =
+    {
+        ("register", "Certificate register", "bi-journal-text"),
+        ("expiry", "Expiry", "bi-calendar-x"),
+        ("pending", "Pending approvals", "bi-hourglass-split"),
+        ("turnaround", "Approval turnaround", "bi-stopwatch"),
+        ("renewals", "Renewal history", "bi-arrow-repeat")
+    };
+
+    private static readonly (string Key, string Label)[] Windows = { ("30", "Next 30 days"), ("60", "Next 60 days"), ("90", "Next 90 days"), ("expired", "Already expired") };
+
+    private sealed record Meta(int Rows, int Total, bool Truncated, List<(string Label, string Value)> Totals);
+
+    private readonly CancellationTokenSource _cts = new();
+    private string _tab = "register";
+    private string _window = "30";
+    private List<CmpLookupDto>? _states;
+    private List<CmpDocumentTypeDto>? _types;
+
+    private int? _typeId;
+    private int? _stateId;
+    private ComplianceStatus? _status;
+    private ComplianceValidity? _validity;
+    private string _basis = "expiry";
+    private DateTime? _from;
+    private DateTime? _to;
+    private bool _allVersions;
+    private string _search = "";
+    private string? _dateError;
+
+    private List<CmpReportRowDto>? _rows;
+    private List<CmpTurnaroundRowDto>? _turn;
+    private List<CmpRenewalRowDto>? _ren;
+    private Meta? _meta;
+    private string? _error;
+    private bool _loading;
+    private int _seq;
+
+    private bool FiltersOn => _typeId is not null || _stateId is not null || _status is not null || _validity is not null
+                              || _from is not null || _to is not null || _basis != "expiry" || _allVersions;
+
+    private string ExpiryTitle => _window == "expired" ? "Already expired" : $"Expiring in the next {_window} days";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var states = Api.GetStatesAsync(_cts.Token);
+        var types = Api.GetActiveDocumentTypesAsync(_cts.Token);
+        var load = LoadAsync();
+        await Task.WhenAll(states, types);
+        _states = states.Result ?? new();
+        _types = types.Result ?? new();
+        await load;
+    }
+
+    private static IEnumerable<T> RowsOf<T>(List<T>? rows) => rows ?? (IEnumerable<T>)Array.Empty<T>();
+
+    private static int? ToInt(ChangeEventArgs e) => int.TryParse(e.Value?.ToString(), out var v) && v > 0 ? v : null;
+    private static DateTime? ToDate(ChangeEventArgs e) =>
+        DateTime.TryParseExact(e.Value?.ToString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
+    private static string BasisOf(ChangeEventArgs e) => e.Value?.ToString() == "issue" ? "issue" : "expiry";
+    private static string DateValue(DateTime? d) => d?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
+
+    private async Task SetAsync(Action set)
+    {
+        set();
+        await LoadAsync();
+    }
+
+    private async Task ClearAsync()
+    {
+        _typeId = null; _stateId = null; _status = null; _validity = null;
+        _basis = "expiry"; _from = null; _to = null; _allVersions = false;
+        await LoadAsync();
+    }
+
+    private async Task SwitchTabAsync(string tab)
+    {
+        if (tab == _tab) return;
+        _tab = tab;
+        _meta = null;
+        _rows = null; _turn = null; _ren = null;
+        await LoadAsync();
+    }
+
+    private CmpReportFilter Filter() => new()
+    {
+        TypeId = _typeId,
+        StateId = _stateId,
+        Status = _tab == "register" ? _status : null,
+        Validity = _tab == "register" ? _validity : null,
+        DateBasis = _basis,
+        DateFrom = _from,
+        DateTo = _to
+    };
+
+    private async Task LoadAsync()
+    {
+        _dateError = _from is not null && _to is not null && _to < _from ? "The end date must be on or after the start date." : null;
+        if (_dateError is not null) return;
+
+        var seq = ++_seq;
+        var tab = _tab;
+        _error = null;
+        _loading = true;
+        StateHasChanged();
+        var f = Filter();
+        Meta? meta = null;
+        var ok = true;
+
+        switch (tab)
+        {
+            case "register":
+            case "expiry":
+            {
+                var r = tab == "register"
+                    ? await Api.GetRegisterReportAsync(f, _allVersions ? "all" : "latest", _cts.Token)
+                    : await Api.GetExpiryReportAsync(f, _window, _cts.Token);
+                if (Stale(seq)) return;
+                if (r is null) { ok = false; break; }
+                _rows = r.Rows;
+                meta = MetaOf(r.Rows.Count, r.Total, r.Truncated, r.Totals);
+                break;
+            }
+            case "pending":
+            {
+                var calls = new[] { ComplianceStatus.PendingState, ComplianceStatus.PendingCentral, ComplianceStatus.PendingGovernment }
+                    .Select(s => { var pf = Filter(); pf.Status = s; return Api.GetRegisterReportAsync(pf, "latest", _cts.Token); })
+                    .ToArray();
+                var results = await Task.WhenAll(calls);
+                if (Stale(seq)) return;
+                if (results.Any(r => r is null)) { ok = false; break; }
+                _rows = results.SelectMany(r => r!.Rows).OrderBy(r => r.SubmittedAt ?? DateTime.MaxValue).ToList();
+                var totals = new Dictionary<string, double>
+                {
+                    ["pending"] = results.Sum(r => r!.Total),
+                    ["pendingState"] = results[0]!.Total,
+                    ["pendingCentral"] = results[1]!.Total,
+                    ["pendingGovernment"] = results[2]!.Total
+                };
+                meta = MetaOf(_rows.Count, results.Sum(r => r!.Total), results.Any(r => r!.Truncated), totals);
+                break;
+            }
+            case "turnaround":
+            {
+                var r = await Api.GetTurnaroundReportAsync(f, _cts.Token);
+                if (Stale(seq)) return;
+                if (r is null) { ok = false; break; }
+                _turn = r.Rows;
+                meta = MetaOf(r.Rows.Count, r.Total, r.Truncated, r.Totals);
+                break;
+            }
+            case "renewals":
+            {
+                var r = await Api.GetRenewalsReportAsync(f, _cts.Token);
+                if (Stale(seq)) return;
+                if (r is null) { ok = false; break; }
+                _ren = r.Rows;
+                meta = MetaOf(r.Rows.Count, r.Total, r.Truncated, r.Totals);
+                break;
+            }
+        }
+
+        _loading = false;
+        if (!ok) _error = Api.LastError ?? ComplianceApi.ConnectionText;
+        else _meta = meta;
+        StateHasChanged();
+    }
+
+    private bool Stale(int seq) => _cts.IsCancellationRequested || seq != _seq;
+
+    private static readonly (string Key, string Label)[] TotalLabels =
+    {
+        ("total", "Total"), ("valid", "Valid"), ("expiringSoon", "Expiring soon"), ("expired", "Expired"), ("pending", "Pending"),
+        ("pendingState", "At State"), ("pendingCentral", "At Central"), ("pendingGovernment", "At Government"),
+        ("approved", "Approved"), ("rejected", "Rejected"),
+        ("avgStateDays", "Avg State days"), ("avgCentralDays", "Avg Central days"), ("avgGovernmentDays", "Avg Government days"), ("avgTotalDays", "Avg total days")
+    };
+
+    private static Meta MetaOf(int rows, int total, bool truncated, Dictionary<string, double> totals)
+    {
+        var list = new List<(string, string)>();
+        foreach (var (key, label) in TotalLabels)
+            if (totals.TryGetValue(key, out var v) && key != "total")
+                list.Add((label, key.StartsWith("avg") ? v.ToString("0.0", CultureInfo.InvariantCulture) : v.ToString("N0", CultureInfo.InvariantCulture)));
+        return new Meta(rows, total, truncated, list);
+    }
+
+    private RenderFragment SearchBox() => __builder =>
+    {
+        <div class="cmp-input-group" style="min-width:200px">
+            <input class="cmp-input" placeholder="Search these rows..." aria-label="Search the loaded rows" value="@_search"
+                   @oninput="e => _search = e.Value?.ToString() ?? string.Empty" />
+        </div>
+    };
+
+    private static RenderFragment VersionSub(int versionNo, bool isRenewal, bool isCurrent, ComplianceStatus status) => __builder =>
+    {
+        var bits = new List<string>();
+        if (versionNo > 1 || isRenewal) bits.Add($"v{versionNo}{(isRenewal ? " · Renewal" : "")}");
+        if (!isCurrent && status == ComplianceStatus.Approved) bits.Add("Old version");
+        if (bits.Count > 0) { <small>@string.Join(" · ", bits)</small> }
+    };
+
+    private static RenderFragment DuePill(int? days) => __builder =>
+    {
+        if (days is not int d) { <span class="cmp-muted">-</span> return; }
+        var (text, tone) = d switch
+        {
+            < 0 => (d == -1 ? "Expired 1 day ago" : $"Expired {-d} days ago", "expired"),
+            0 => ("Expires today", "expired"),
+            1 => ("1 day left", "expiring"),
+            _ => ($"{d} days left", d <= 30 ? "expiring" : "valid")
+        };
+        <span class="cmp-pill cmp-pill--@tone cmp-pill--sm">@text</span>
+    };
+
+    private static int? AgeDays(DateTime? submitted) => submitted is null ? null : (CmpText.IndiaToday - submitted.Value.Date).Days;
+
+    private static RenderFragment AgePill(int? days) => __builder =>
+    {
+        if (days is not int d) { <span class="cmp-muted">-</span> return; }
+        var tone = d > 7 ? "expired" : d >= 3 ? "expiring" : "valid";
+        <span class="cmp-pill cmp-pill--@tone cmp-pill--sm">@(d <= 0 ? "Today" : d == 1 ? "1 day" : $"{d} days")</span>
+    };
+
+    private static string Num(double? v) => v is null ? "-" : v.Value.ToString("0.0", CultureInfo.InvariantCulture);
+
+    // ---------------------------------------------------------------- export columns (dates dd-MM-yyyy)
+
+    private static string D(DateTime? d) => CmpText.DateDash(d);
+    private static string Version(int no, bool renewal) => $"v{no}{(renewal ? " (renewal)" : "")}";
+    private static string DaysLeftText(int? d) => d is null ? "" : d < 0 ? $"Expired {-d} days ago" : $"{d} days left";
+
+    private static readonly List<ExportColumn<CmpReportRowDto>> RegisterColumns = new()
+    {
+        new() { Header = "Document type", ValueSelector = r => r.DocumentTypeName },
+        new() { Header = "Version", ValueSelector = r => Version(r.VersionNo, r.IsRenewal) },
+        new() { Header = "Current", ValueSelector = r => r.IsCurrent ? "Yes" : "No", HideInCard = true },
+        new() { Header = "State", ValueSelector = r => r.StateName ?? "" },
+        new() { Header = "Region", ValueSelector = r => r.RegionName ?? "", HideInCard = true },
+        new() { Header = "HQ", ValueSelector = r => r.HeadquarterName ?? "", HideInCard = true },
+        new() { Header = "Entity", ValueSelector = r => r.EntityName ?? "" },
+        new() { Header = "Entity code", ValueSelector = r => r.EntityCode ?? "", HideInCard = true },
+        new() { Header = "Specialty", ValueSelector = r => r.SpecialtyName ?? "", HideInCard = true },
+        new() { Header = "Date of issue", ValueSelector = r => D(r.DateOfIssue) },
+        new() { Header = "Date of expiry", ValueSelector = r => D(r.DateOfExpiry) },
+        new() { Header = "Reminder days", ValueSelector = r => r.ReminderDays?.ToString(CultureInfo.InvariantCulture) ?? "", HideInCard = true },
+        new() { Header = "Status", ValueSelector = r => CmpText.StatusLong(r.Status) },
+        new() { Header = "Validity", ValueSelector = r => r.Validity == ComplianceValidity.NotApplicable ? "" : CmpText.Validity(r.Validity) },
+        new() { Header = "Days left", ValueSelector = r => DaysLeftText(r.DaysLeft), HideInCard = true },
+        new() { Header = "Submitted on", ValueSelector = r => D(r.SubmittedAt), HideInCard = true },
+        new() { Header = "Created by", ValueSelector = r => r.CreatedByName ?? "", HideInCard = true },
+        new() { Header = "Remarks", ValueSelector = r => r.Remarks ?? "", HideInCard = true }
+    };
+
+    private static readonly List<ExportColumn<CmpReportRowDto>> ExpiryColumns = new()
+    {
+        new() { Header = "Document type", ValueSelector = r => r.DocumentTypeName },
+        new() { Header = "State", ValueSelector = r => r.StateName ?? "" },
+        new() { Header = "Entity", ValueSelector = r => r.EntityName ?? "" },
+        new() { Header = "Date of issue", ValueSelector = r => D(r.DateOfIssue), HideInCard = true },
+        new() { Header = "Date of expiry", ValueSelector = r => D(r.DateOfExpiry) },
+        new() { Header = "Days left", ValueSelector = r => DaysLeftText(r.DaysLeft) },
+        new() { Header = "Validity", ValueSelector = r => CmpText.Validity(r.Validity) },
+        new() { Header = "Reminder days", ValueSelector = r => r.ReminderDays?.ToString(CultureInfo.InvariantCulture) ?? "", HideInCard = true },
+        new() { Header = "Version", ValueSelector = r => Version(r.VersionNo, r.IsRenewal), HideInCard = true },
+        new() { Header = "Created by", ValueSelector = r => r.CreatedByName ?? "", HideInCard = true }
+    };
+
+    private static readonly List<ExportColumn<CmpReportRowDto>> PendingColumns = new()
+    {
+        new() { Header = "Document type", ValueSelector = r => r.DocumentTypeName },
+        new() { Header = "State", ValueSelector = r => r.StateName ?? "" },
+        new() { Header = "Entity", ValueSelector = r => r.EntityName ?? "" },
+        new() { Header = "Pending stage", ValueSelector = r => r.PendingStage is { } s ? CmpText.Stage(s) : "" },
+        new() { Header = "Submitted on", ValueSelector = r => D(r.SubmittedAt) },
+        new() { Header = "Waiting (days)", ValueSelector = r => AgeDays(r.SubmittedAt)?.ToString(CultureInfo.InvariantCulture) ?? "" },
+        new() { Header = "Version", ValueSelector = r => Version(r.VersionNo, r.IsRenewal), HideInCard = true },
+        new() { Header = "Date of expiry", ValueSelector = r => D(r.DateOfExpiry), HideInCard = true },
+        new() { Header = "Created by", ValueSelector = r => r.CreatedByName ?? "", HideInCard = true }
+    };
+
+    private static readonly List<ExportColumn<CmpTurnaroundRowDto>> TurnaroundColumns = new()
+    {
+        new() { Header = "Document type", ValueSelector = r => r.DocumentTypeName },
+        new() { Header = "State", ValueSelector = r => r.StateName ?? "" },
+        new() { Header = "Entity", ValueSelector = r => r.EntityName ?? "", HideInCard = true },
+        new() { Header = "Version", ValueSelector = r => Version(r.VersionNo, r.IsRenewal), HideInCard = true },
+        new() { Header = "Submitted on", ValueSelector = r => D(r.SubmittedAt) },
+        new() { Header = "Completed on", ValueSelector = r => D(r.CompletedAt) },
+        new() { Header = "State days", ValueSelector = r => Num(r.StateDays) },
+        new() { Header = "Central days", ValueSelector = r => Num(r.CentralDays) },
+        new() { Header = "Government days", ValueSelector = r => Num(r.GovernmentDays) },
+        new() { Header = "Total days", ValueSelector = r => Num(r.TotalDays) }
+    };
+
+    private static readonly List<ExportColumn<CmpRenewalRowDto>> RenewalColumns = new()
+    {
+        new() { Header = "Document type", ValueSelector = r => r.DocumentTypeName },
+        new() { Header = "Version", ValueSelector = r => $"v{r.VersionNo}" },
+        new() { Header = "State", ValueSelector = r => r.StateName ?? "" },
+        new() { Header = "Entity", ValueSelector = r => r.EntityName ?? "", HideInCard = true },
+        new() { Header = "Previous expiry", ValueSelector = r => D(r.PreviousExpiry) },
+        new() { Header = "New issue", ValueSelector = r => D(r.DateOfIssue), HideInCard = true },
+        new() { Header = "New expiry", ValueSelector = r => D(r.DateOfExpiry) },
+        new() { Header = "Status", ValueSelector = r => CmpText.StatusLong(r.Status) },
+        new() { Header = "Current", ValueSelector = r => r.IsCurrent ? "Yes" : "No", HideInCard = true },
+        new() { Header = "Submitted on", ValueSelector = r => D(r.SubmittedAt), HideInCard = true },
+        new() { Header = "Completed on", ValueSelector = r => D(r.CompletedAt), HideInCard = true },
+        new() { Header = "Created by", ValueSelector = r => r.CreatedByName ?? "", HideInCard = true }
+    };
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

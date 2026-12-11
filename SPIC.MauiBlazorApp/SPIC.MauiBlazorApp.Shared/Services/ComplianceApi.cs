@@ -88,6 +88,12 @@ public sealed class ComplianceApi : ApiClientBase, IDisposable
         }
     }
 
+    /// <summary>
+    /// Raised after any action (submit, approve, reject, mark read, ...) succeeded, so listeners such as
+    /// <see cref="ComplianceNotificationState"/> can refresh without every page having to call them.
+    /// </summary>
+    public event Action? Changed;
+
     // ---- action errors (Task 7) ----
     // Same contract and the same toast texts as ApiClientBase.SendAsync / UploadAsync, plus LastError, so a page
     // can repeat the server's reason inline (e.g. "saved as a draft, not submitted: <reason>").
@@ -100,7 +106,12 @@ public sealed class ComplianceApi : ApiClientBase, IDisposable
             using var request = new HttpRequestMessage(method, Url(relative));
             if (body is not null) request.Content = JsonContent.Create(body, body.GetType(), options: Json);
             var response = await Http.SendAsync(request, ct);
-            if (response.IsSuccessStatusCode) return await response.Content.ReadFromJsonAsync<T>(Json, ct);
+            if (response.IsSuccessStatusCode)
+            {
+                var result = await response.Content.ReadFromJsonAsync<T>(Json, ct);
+                Changed?.Invoke();
+                return result;
+            }
             await ActionFailedAsync(response, what);
             return null;
         }
@@ -269,6 +280,7 @@ public sealed class ComplianceApi : ApiClientBase, IDisposable
         GetAsync<CmpPaged<CmpCertificateRowDto>>("certificates" + Query(
             ("typeId", query.TypeId), ("stateId", query.StateId), ("status", (int?)query.Status), ("validity", (int?)query.Validity),
             ("currentOnly", query.CurrentOnly ? "true" : null), ("mine", query.Mine ? "true" : null),
+            ("pending", query.PendingOnly ? "true" : null),
             ("page", query.Page), ("pageSize", query.PageSize)), "the certificates", ct);
 
     public Task<CmpCertificateDetailDto?> GetCertificateAsync(int id, CancellationToken ct = default) =>
@@ -372,6 +384,22 @@ public sealed class ComplianceApi : ApiClientBase, IDisposable
     public Task<CmpUnreadCountDto?> GetUnreadCountAsync(CancellationToken ct = default) =>
         GetAsync<CmpUnreadCountDto>("notifications/unread-count", "the unread count", ct);
 
+    /// <summary>
+    /// The unread count for the header bell: silent (no toast, LastError untouched) and null on any failure,
+    /// so a background refresh can never disturb the page the user is on.
+    /// </summary>
+    public async Task<int?> TryGetUnreadCountAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await Http.GetAsync(Url("notifications/unread-count"), ct);
+            if (!response.IsSuccessStatusCode) return null;
+            var dto = await response.Content.ReadFromJsonAsync<CmpUnreadCountDto>(Json, ct);
+            return dto?.Count;
+        }
+        catch (Exception) { return null; }
+    }
+
     public Task<CmpNotificationDto?> MarkNotificationReadAsync(int id) =>
         SendAsync<CmpNotificationDto>(HttpMethod.Post, $"notifications/{id}/read", null, "mark the notification as read");
 
@@ -433,6 +461,8 @@ public sealed class CmpCertificateQuery
     public ComplianceValidity? Validity { get; set; }
     public bool CurrentOnly { get; set; }
     public bool Mine { get; set; }
+    /// <summary>Pending at any stage (PendingState, PendingCentral or PendingGovernment).</summary>
+    public bool PendingOnly { get; set; }
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 10;
 }
@@ -570,4 +600,23 @@ public static class CmpText
 
     /// <summary>Today's date in India (UTC+5:30), the same "today" the server uses for validity.</summary>
     public static DateTime IndiaToday => DateTime.UtcNow.AddHours(5.5).Date;
+
+    // ---- Task 8 ----
+
+    /// <summary>
+    /// "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago", else the date. Server times are India
+    /// local times (timestamp without time zone), so they are compared with the India clock.
+    /// </summary>
+    public static string Ago(DateTime at)
+    {
+        var now = DateTime.UtcNow.AddHours(5.5);
+        var span = now - at;
+        if (span.TotalSeconds < 60) return "just now";
+        if (span.TotalMinutes < 60) return $"{(int)span.TotalMinutes} min ago";
+        if (span.TotalHours < 24 && at.Date == now.Date) return $"{(int)span.TotalHours} h ago";
+        var days = (now.Date - at.Date).Days;
+        if (days == 1) return "yesterday";
+        if (days < 7) return $"{days} days ago";
+        return Date(at);
+    }
 }

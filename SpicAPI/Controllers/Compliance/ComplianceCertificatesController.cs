@@ -54,7 +54,7 @@ namespace SpicAPI.Controllers.Compliance
         [HttpGet]
         public async Task<IActionResult> List([FromQuery] int? typeId, [FromQuery] int? stateId, [FromQuery] ComplianceStatus? status,
             [FromQuery] ComplianceValidity? validity, [FromQuery] bool currentOnly = false, [FromQuery] bool mine = false,
-            [FromQuery] int? page = 1, [FromQuery] int? pageSize = 10)
+            [FromQuery] int? page = 1, [FromQuery] int? pageSize = 10, [FromQuery] bool pending = false)
         {
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var caller = await _access.CallerAsync(User);
@@ -66,6 +66,9 @@ namespace SpicAPI.Controllers.Compliance
             if (status is not null) q = q.Where(c => c.Status == status);
             if (currentOnly) q = q.Where(c => c.IsCurrent);
             if (mine) q = q.Where(c => c.CreatedByUserId == caller.UserId);
+            // pending=true: waiting at any stage (the dashboards' "Pending approval" card opens this list).
+            if (pending) q = q.Where(c => c.Status == ComplianceStatus.PendingState || c.Status == ComplianceStatus.PendingCentral
+                                          || c.Status == ComplianceStatus.PendingGovernment);
             if (validity is not null) q = ComplianceCertificateService.FilterValidity(q, validity.Value, ComplianceCertificateService.Today());
 
             return Ok(await _svc.PageAsync(q, page, pageSize, caller, rights));
