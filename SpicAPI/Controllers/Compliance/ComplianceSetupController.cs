@@ -360,7 +360,7 @@ namespace SpicAPI.Controllers.Compliance
         }
 
         [HttpPut("configuration/{id:int}")]
-        public async Task<IActionResult> UpdateConfiguration(int id, [FromBody] CmpConfigRowDto dto)
+        public async Task<IActionResult> UpdateConfiguration(int id, [FromBody] CmpConfigUpdateDto dto)
         {
             if (!await Has(PagePermission.ComplianceConfiguration, "Update")) return Forbid();
             if (dto is null) return BadRequest(new { message = "Request body is required." });
@@ -376,7 +376,8 @@ namespace SpicAPI.Controllers.Compliance
             entity.DefaultReminderDays = dto.ReminderDays;
             // The Configuration page's active switch saves here (Configuration Update), so a full row is sent:
             // the flags, the days and IsActive. Document Types keeps its own PATCH document-types/{id}/status.
-            entity.IsActive = dto.IsActive;
+            // A body without isActive leaves the status as it is (it must not silently deactivate the type).
+            if (dto.IsActive is bool active) entity.IsActive = active;
             entity.UpdatedBy = ComplianceAccess.UserIdOf(User);
             entity.UpdatedAt = DateTime.Now;
             await _db.SaveChangesAsync();

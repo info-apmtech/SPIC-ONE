@@ -132,12 +132,15 @@ namespace SPIC.Core.Entities
         PlantDetection,
 
         // Compliance module (2026-12-11). Appended at the END.
-        [PageModule("Compliance")] ComplianceDashboard,
-        [PageModule("Compliance")] ComplianceDocumentTypes,
-        [PageModule("Compliance")] ComplianceConfiguration,
-        [PageModule("Compliance")] ComplianceCertificates,
-        [PageModule("Compliance")] ComplianceApprovals,
-        [PageModule("Compliance")] ComplianceReports
+        // No [PageModule]: on the Designation screen a module collapses into ONE row (its first page) whose ticks
+        // grant every page of the module, so the six Compliance pages could not be granted separately (e.g. Entry
+        // on Certificates without Entry on Document Types). Each is its own row, all named "Compliance ...".
+        ComplianceDashboard,
+        ComplianceDocumentTypes,
+        ComplianceConfiguration,
+        ComplianceCertificates,
+        ComplianceApprovals,
+        ComplianceReports
     }
 }
                                                                                                                                                                                                                                                                                                                                                                                                                             

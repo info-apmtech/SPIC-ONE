@@ -167,11 +167,20 @@ try:
     type_ids.append(t0["id"])
     sp = call(admin, "POST", "specialties", json={"name": f"{PREFIX} Spec"}).json()
     spec_ids.append(sp["id"])
-    states = call(entry, "GET", "lookups/states").json()
-    sid = states[0]["id"]
-    region = call(entry, "GET", f"lookups/regions?stateId={sid}").json()[0]
-    hq = call(entry, "GET", f"lookups/headquarters?regionId={region['id']}").json()[0]
-    dealer = call(entry, "GET", "lookups/dealers").json()[0]
+    # The first state (by name) that has a region, an HQ and a dealer under that HQ: a state added only for other
+    # tests (e.g. one with no dealers) must not be picked just because it sorts first.
+    sid = region = hq = dealer = None
+    for st in call(entry, "GET", "lookups/states").json():
+        for rg in call(entry, "GET", f"lookups/regions?stateId={st['id']}").json():
+            for h in call(entry, "GET", f"lookups/headquarters?regionId={rg['id']}").json():
+                ds = call(entry, "GET", f"lookups/dealers?stateId={st['id']}&regionId={rg['id']}&hqId={h['id']}").json()
+                if ds:
+                    sid, region, hq, dealer = st["id"], rg, h, ds[0]
+                    break
+            if sid: break
+        if sid: break
+    if not sid:
+        sys.exit("No state with a region, an HQ and a dealer in the local database.")
 
     print("access")
     ok(call(plain, "GET", "certificates").status_code == 403, "no-compliance user: list -> 403")

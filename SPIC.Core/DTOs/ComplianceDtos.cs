@@ -63,6 +63,16 @@ public class CmpConfigRowDto
     public bool IsActive { get; set; }
 }
 
+/// <summary>Body of PUT configuration/{id}. A missing IsActive leaves the type's active status unchanged.</summary>
+public class CmpConfigUpdateDto
+{
+    public bool RequiresState { get; set; }
+    public bool RequiresCentral { get; set; }
+    public bool RequiresGovernment { get; set; }
+    public int ReminderDays { get; set; }
+    public bool? IsActive { get; set; }
+}
+
 public class CmpSettingsDto
 {
     public int? StateApproverDesignationId { get; set; }
