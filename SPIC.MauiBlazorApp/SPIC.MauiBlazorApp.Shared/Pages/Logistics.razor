@@ -124,7 +124,7 @@
     }
 
     /* Logistics list -> PDF detail view.
-                       Uses internal Blazor navigation so MAUI authentication state is preserved. */
+                           Uses internal Blazor navigation so MAUI authentication state is preserved. */
     .lm-pdf-view-icon {
         color: #dc3545;
         font-size: 1.18rem;
@@ -635,8 +635,8 @@
     }
 
     /* =========================================================
-                       Logistics list - compact Documents modal
-                       ========================================================= */
+                           Logistics list - compact Documents modal
+                           ========================================================= */
 
     .lm-doc-modal-open-btn {
         display: inline-flex;
@@ -856,8 +856,8 @@
 
 
     /* =========================================================
-                       Logistics list - professional alignment (visual only)
-                       ========================================================= */
+                           Logistics list - professional alignment (visual only)
+                           ========================================================= */
     .lm-professional-list {
         width: 100%;
         min-width: 0;
@@ -1218,9 +1218,9 @@
 
 
     /* =========================================================
-                       Logistics approval / send-back popup
-                       Matches the review workflow pattern used by SavedDealerReview.
-                       ========================================================= */
+                           Logistics approval / send-back popup
+                           Matches the review workflow pattern used by SavedDealerReview.
+                           ========================================================= */
     .lm-flow-modal .modal-dialog {
         max-width: 620px;
     }
@@ -1473,69 +1473,211 @@
 
     /* native: phone */
     @@media (max-width: 767.98px) {
-        .lg-page .lm-page-heading-row { flex-wrap: wrap; margin-bottom: 1rem; }
-        .lg-page .lm-page-heading-row > div { width: 100%; }
-        .lg-page .lm-page-heading-row > div > button { flex: 1 1 0; min-height: var(--tap-min, 44px); justify-content: center; }
-        .lg-page .tab-item { padding: 10px 16px; min-height: var(--tap-min, 44px); display: inline-flex; align-items: center; }
+        .lg-page .lm-page-heading-row {
+            flex-wrap: wrap;
+            margin-bottom: 1rem;
+        }
+
+            .lg-page .lm-page-heading-row > div {
+                width: 100%;
+            }
+
+                .lg-page .lm-page-heading-row > div > button {
+                    flex: 1 1 0;
+                    min-height: var(--tap-min, 44px);
+                    justify-content: center;
+                }
+
+        .lg-page .tab-item {
+            padding: 10px 16px;
+            min-height: var(--tap-min, 44px);
+            display: inline-flex;
+            align-items: center;
+        }
+
         .lg-page .form-control-custom,
-        .lg-page .form-select-custom { min-height: var(--tap-min, 44px); font-size: 16px; }
+        .lg-page .form-select-custom {
+            min-height: var(--tap-min, 44px);
+            font-size: 16px;
+        }
         /* Active / Inactive and the PVT WH / C&F WH / Both selector are the only
-           way to set those fields, so they need a full 44px thumb target. */
-        .lg-page .status-btn-group .btn { min-height: var(--tap-min, 44px); }
-        .lg-page .lm-category-btn { min-height: var(--tap-min, 44px); display: inline-flex; align-items: center; justify-content: center; }
+               way to set those fields, so they need a full 44px thumb target. */
+        .lg-page .status-btn-group .btn {
+            min-height: var(--tap-min, 44px);
+        }
+
+        .lg-page .lm-category-btn {
+            min-height: var(--tap-min, 44px);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
         /* map: 60vh so the pin can be placed with a thumb; 44px location buttons */
         .lg-page .map-box-wrap,
-        .lg-page .leaflet-map-el { height: 60vh; min-height: 60vh; }
-        .lg-page .map-loc-btn { font-size: 0.8rem; min-height: var(--tap-min, 44px); display: inline-flex; align-items: center; gap: 6px; }
-        .lg-page .use-current-loc-btn { min-height: var(--tap-min, 44px); width: 100%; justify-content: center; }
-        .lg-page .primary-location-header { flex-direction: column; align-items: stretch; }
+        .lg-page .leaflet-map-el {
+            height: 60vh;
+            min-height: 60vh;
+        }
+
+        .lg-page .map-loc-btn {
+            font-size: 0.8rem;
+            min-height: var(--tap-min, 44px);
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .lg-page .use-current-loc-btn {
+            min-height: var(--tap-min, 44px);
+            width: 100%;
+            justify-content: center;
+        }
+
+        .lg-page .primary-location-header {
+            flex-direction: column;
+            align-items: stretch;
+        }
         /* uploads: one full-width zone per document */
-        .lg-page .lm-doc-grid { grid-template-columns: 1fr; gap: 10px; }
-        .lg-page .lm-doc-card { min-height: 0; }
-        .lg-page .lm-upload-btn { width: 100%; min-height: var(--tap-min, 44px); }
+        .lg-page .lm-doc-grid {
+            grid-template-columns: 1fr;
+            gap: 10px;
+        }
+
+        .lg-page .lm-doc-card {
+            min-height: 0;
+        }
+
+        .lg-page .lm-upload-btn {
+            width: 100%;
+            min-height: var(--tap-min, 44px);
+        }
         /* three compact metric tiles */
-        .lg-page .row.g-3.mb-4 > .col-md-4 { flex: 0 0 33.333%; max-width: 33.333%; }
-        .lg-page .metric-card { padding: 12px 8px; }
-        .lg-page .metric-title { font-size: 0.72rem; }
-        .lg-page .metric-val { font-size: 1.25rem; }
-        .lg-page .lm-save-row { margin: 0; }
-        .lg-page .table-controls { flex-wrap: wrap; }
-        .lg-page .table-controls .filter-select { flex: 1 1 45%; min-height: var(--tap-min, 44px); }
-        .lg-page .table-controls .search-box { flex: 1 1 100%; }
-        .lg-page .spic-card-actions .btn { flex: 1 1 auto; }
+        .lg-page .row.g-3.mb-4 > .col-md-4 {
+            flex: 0 0 33.333%;
+            max-width: 33.333%;
+        }
+
+        .lg-page .metric-card {
+            padding: 12px 8px;
+        }
+
+        .lg-page .metric-title {
+            font-size: 0.72rem;
+        }
+
+        .lg-page .metric-val {
+            font-size: 1.25rem;
+        }
+
+        .lg-page .lm-save-row {
+            margin: 0;
+        }
+
+        .lg-page .table-controls {
+            flex-wrap: wrap;
+        }
+
+            .lg-page .table-controls .filter-select {
+                flex: 1 1 45%;
+                min-height: var(--tap-min, 44px);
+            }
+
+            .lg-page .table-controls .search-box {
+                flex: 1 1 100%;
+            }
+
+        .lg-page .spic-card-actions .btn {
+            flex: 1 1 auto;
+        }
         /* Card actions: each group on its own full-width row, buttons in a row share it equally
-           (Documents / SPIC PDF / Green Star PDF / Approve + Send Back / Edit + Delete). */
-        .lg-page .spic-card-actions .lg-card-row { display: flex; flex: 1 1 100%; gap: 8px; min-width: 0; }
-        .lg-page .spic-card-actions .lg-card-row--stack { flex-direction: column; }
-        .lg-page .spic-card-actions .lg-card-row--stack .btn { flex: 0 0 auto; width: 100%; }
-        .lg-page .spic-card-actions .lg-card-row .btn { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+               (Documents / SPIC PDF / Green Star PDF / Approve + Send Back / Edit + Delete). */
+        .lg-page .spic-card-actions .lg-card-row {
+            display: flex;
+            flex: 1 1 100%;
+            gap: 8px;
+            min-width: 0;
+        }
+
+        .lg-page .spic-card-actions .lg-card-row--stack {
+            flex-direction: column;
+        }
+
+            .lg-page .spic-card-actions .lg-card-row--stack .btn {
+                flex: 0 0 auto;
+                width: 100%;
+            }
+
+        .lg-page .spic-card-actions .lg-card-row .btn {
+            flex: 1 1 0;
+            min-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
     }
+
     @@media (min-width: 768px) and (max-width: 1199.98px) {
         .lg-page .map-box-wrap,
-        .lg-page .leaflet-map-el { height: 420px; min-height: 420px; }
-        .lg-page .map-loc-btn { font-size: 0.75rem; min-height: var(--tap-min, 44px); display: inline-flex; align-items: center; gap: 6px; }
-        .lg-page .use-current-loc-btn { min-height: var(--tap-min, 44px); }
-        .lg-page .lm-upload-btn { min-height: var(--tap-min, 44px); }
+        .lg-page .leaflet-map-el {
+            height: 420px;
+            min-height: 420px;
+        }
+
+        .lg-page .map-loc-btn {
+            font-size: 0.75rem;
+            min-height: var(--tap-min, 44px);
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .lg-page .use-current-loc-btn {
+            min-height: var(--tap-min, 44px);
+        }
+
+        .lg-page .lm-upload-btn {
+            min-height: var(--tap-min, 44px);
+        }
     }
 
     /* native: keep the pre-existing desktop/tablet spacing of the inline ActionBar */
     @@media (min-width: 768px) {
-        .lg-page .lm-save-row.fb-actionbar { padding-top: 0; padding-bottom: 0; }
+        .lg-page .lm-save-row.fb-actionbar {
+            padding-top: 0;
+            padding-bottom: 0;
+        }
     }
 
     /* native: phone - lift the sticky ActionBar above the shell's bottom tab bar */
     @@media (max-width: 767.98px) {
-        .lg-page { --shell-bottom-offset: calc(var(--shell-tabbar-h, 60px) + var(--safe-bottom, 0px)); }
-        .lg-page .fb-actionbar--sticky { padding-bottom: 10px; } /* tab bar already covers the home-indicator area */
+        .lg-page {
+            --shell-bottom-offset: calc(var(--shell-tabbar-h, 60px) + var(--safe-bottom, 0px));
+        }
 
-        /* The ActionBar's in-flow spacer sat inside the form card and left an empty block
-           under the Documents cards. Drop it and reserve the bar's height at the page end. */
-        .lg-page .fb-actionbar-spacer { display: none !important; }
-        .lg-page { padding-bottom: 80px !important; }
+            .lg-page .fb-actionbar--sticky {
+                padding-bottom: 10px;
+            }
+            /* tab bar already covers the home-indicator area */
+            /* The ActionBar's in-flow spacer sat inside the form card and left an empty block
+               under the Documents cards. Drop it and reserve the bar's height at the page end. */
+            .lg-page .fb-actionbar-spacer {
+                display: none !important;
+            }
+
+        .lg-page {
+            padding-bottom: 80px !important;
+        }
     }
 </style>
 
-@if (PdfViewMode && PdfViewId > 0)
+@if (!CanViewLogistics || (IsInlinePdfView && !CanViewRequestedPdf))
+{
+    <div class="container-fluid py-4 px-0 lg-page">
+        <PageHeader Title="Logistics Master" Subtitle="Warehouses, rake points and ports" CssClass="reg-page-heading" />
+        <div class="alert alert-warning" role="alert">You do not have permission to view this Logistics page.</div>
+    </div>
+}
+else if (IsInlinePdfView)
 {
     <LogisticsPdf RouteTab="@PdfViewTab"
                   RouteId="@PdfViewId"
@@ -1600,7 +1742,7 @@ else
         </div>
 
         <!-- No native <form>. This avoids Blazor's form-name POST issue. -->
-        @if (IsPortTab)
+        @if (CanSaveLogistics && IsPortTab)
         {
             <!-- Existing/old Port functionality moved into the new LogisticsMaster page. -->
             <div>
@@ -1694,22 +1836,21 @@ else
                     </Secondary>
                     <ChildContent>
 
-                    @if ((!_isEditing && LoginState.Can(SPIC.Core.Entities.PagePermission.Logistics, "Entry")) ||
-                                                                     (_isEditing && LoginState.Can(SPIC.Core.Entities.PagePermission.Logistics, "Update")))
-                    {
-                        <button type="button"
-                                class="btn-save"
-                                @onclick="HandleSave"
-                                disabled="@_isSaving">
-                            <i class="bi bi-save"></i>
-                            @(_isSaving ? "Saving..." : (_isEditing ? "Update" : "Save"))
-                        </button>
-                    }
+                        @if (CanSaveLogistics)
+                        {
+                            <button type="button"
+                                    class="btn-save"
+                                    @onclick="HandleSave"
+                                    disabled="@_isSaving">
+                                <i class="bi bi-save"></i>
+                                @(_isSaving ? "Saving..." : (_isEditing ? "Update" : "Save"))
+                            </button>
+                        }
                     </ChildContent>
                 </ActionBar>
             </div>
         }
-        else
+        else if (CanSaveLogistics)
         {
             <div>
                 <!-- Basic Information -->
@@ -3228,17 +3369,16 @@ else
                     </Secondary>
                     <ChildContent>
 
-                    @if ((!_isEditing && LoginState.Can(SPIC.Core.Entities.PagePermission.Logistics, "Entry")) ||
-                                                                 _isEditing)
-                    {
-                        <button type="button"
-                                class="btn-save" data-help="lg-save"
-                                @onclick="HandleSave"
-                                disabled="@(_isSaving || _isUploadingDocuments)">
-                            <i class="bi bi-save"></i>
-                            @(_isUploadingDocuments ? "Uploading Documents..." : (_isSaving ? "Saving..." : (_isEditing ? "Update" : "Save")))
-                        </button>
-                    }
+                        @if (CanSaveLogistics)
+                        {
+                            <button type="button"
+                                    class="btn-save" data-help="lg-save"
+                                    @onclick="HandleSave"
+                                    disabled="@(_isSaving || _isUploadingDocuments)">
+                                <i class="bi bi-save"></i>
+                                @(_isUploadingDocuments ? "Uploading Documents..." : (_isSaving ? "Saving..." : (_isEditing ? "Update" : "Save")))
+                            </button>
+                        }
                     </ChildContent>
                 </ActionBar>
             </div>
@@ -3350,7 +3490,10 @@ else
                             <th class="text-center lm-col-docs">Docs</th>
                         }
                         <th class="text-center lm-col-pdf">PDF</th>
-                        <th class="lm-col-action">Action</th>
+                        @if (CanShowLogisticsActionColumn)
+                        {
+                            <th class="lm-col-action">Action</th>
+                        }
                     }
                 </TableHeader>
 
@@ -3361,11 +3504,20 @@ else
                         <td class="lm-col-state">@GetStateName(item.StateId)</td>
                         <td class="lm-col-district">@GetDistrictName(item.DistrictId)</td>
                         <td class="lm-col-status">
-                            <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
-                                  style="cursor:pointer"
-                                  @onclick="() => ToggleStatus(item)">
-                                @(item.IsActive ? "Active" : "Inactive")
-                            </span>
+                            @if (CanEditLogisticsItem(item))
+                            {
+                                <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
+                                      style="cursor:pointer"
+                                      @onclick="() => ToggleStatus(item)">
+                                    @(item.IsActive ? "Active" : "Inactive")
+                                </span>
+                            }
+                            else
+                            {
+                                <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")">
+                                    @(item.IsActive ? "Active" : "Inactive")
+                                </span>
+                            }
                         </td>
                         <td class="lm-col-createdat">@item.CreatedAt.ToString("yyyy-MM-dd")</td>
                         @*  <td class="text-center lm-col-pdf">
@@ -3384,7 +3536,7 @@ else
                                            @onclick="() => DeleteItem(item)">
                                         </i>
                                     }
-                                    @if (LoginState.Can(SPIC.Core.Entities.PagePermission.Logistics, "Update"))
+                                    @if (CanEditLogisticsItem(item))
                                     {
                                         <i class="bi bi-pencil-square icon-edit lm-row-icon-action lm-edit-action" title="Edit" @onclick="() => EditItem(item)"></i>
                                     }
@@ -3428,11 +3580,20 @@ else
                         <td class="lm-col-district">@GetDistrictName(item.DistrictId)</td>
                         <td class="lm-col-contact">@item.ContactNumber</td>
                         <td class="lm-col-status">
-                            <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
-                                  style="cursor:pointer"
-                                  @onclick="() => ToggleStatus(item)">
-                                @(item.IsActive ? "Active" : "Inactive")
-                            </span>
+                            @if (CanEditLogisticsItem(item))
+                            {
+                                <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
+                                      style="cursor:pointer"
+                                      @onclick="() => ToggleStatus(item)">
+                                    @(item.IsActive ? "Active" : "Inactive")
+                                </span>
+                            }
+                            else
+                            {
+                                <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")">
+                                    @(item.IsActive ? "Active" : "Inactive")
+                                </span>
+                            }
                         </td>
                         <td class="lm-col-createdby">@GetCreatedByDisplay(item)</td>
                         <td class="lm-col-approval">
@@ -3508,30 +3669,39 @@ else
 
                             </div>
                         </td>
-                        <td class="lm-col-action">
-                            <div class="action-icons">
-                                @if (CanApprove(item))
-                                {
-                                    <button type="button"
-                                            class="lm-approve-btn"
-                                            @onclick="() => OpenApproveModal(item)"
-                                            disabled="@(_approvingId == item.Id || _rejectingId == item.Id)">
-                                        <i class="bi bi-check-circle"></i>
-                                        @(_approvingId == item.Id ? "Approving..." : GetApproveButtonText(item))
-                                    </button>
-
-                                    <button type="button"
-                                            class="lm-reject-btn"
-                                            @onclick="() => OpenRejectModal(item)"
-                                            disabled="@(_approvingId == item.Id || _rejectingId == item.Id)">
-                                        <i class="bi bi-arrow-counterclockwise"></i>
-                                        Send Back
-                                    </button>
-                                }
-                                <i class="bi bi-trash icon-del lm-row-icon-action lm-delete-action" title="Delete" @onclick="() => DeleteItem(item)"></i>
-                                <i class="bi bi-pencil-square icon-edit lm-row-icon-action lm-edit-action" title="Edit" @onclick="() => EditItem(item)"></i>
-                            </div>
-                        </td>
+                        @if (CanShowLogisticsActionColumn)
+                        {
+                            <td class="lm-col-action">
+                                <div class="action-icons">
+                                    @if (CanApprove(item))
+                                    {
+                                        <button type="button"
+                                                class="lm-approve-btn"
+                                                @onclick="() => OpenApproveModal(item)"
+                                                disabled="@(_approvingId == item.Id || _rejectingId == item.Id)">
+                                            <i class="bi bi-check-circle"></i>
+                                            @(_approvingId == item.Id ? "Approving..." : GetApproveButtonText(item))
+                                        </button>
+    
+                                        <button type="button"
+                                                class="lm-reject-btn"
+                                                @onclick="() => OpenRejectModal(item)"
+                                                disabled="@(_approvingId == item.Id || _rejectingId == item.Id)">
+                                            <i class="bi bi-arrow-counterclockwise"></i>
+                                            Send Back
+                                        </button>
+                                    }
+                                    @if (CanDeleteLogisticsItem(item))
+                                    {
+                                        <i class="bi bi-trash icon-del lm-row-icon-action lm-delete-action" title="Delete" @onclick="() => DeleteItem(item)"></i>
+                                    }
+                                    @if (CanEditLogisticsItem(item))
+                                    {
+                                        <i class="bi bi-pencil-square icon-edit lm-row-icon-action lm-edit-action" title="Edit" @onclick="() => EditItem(item)"></i>
+                                    }
+                                </div>
+                            </td>
+                        }
                     }
                 </TableRow>
                 <CardActions Context="item">
@@ -3569,17 +3739,26 @@ else
                             </button>
                         </div>
                     }
-                    <div class="lg-card-row">
-                        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => EditItem(item)"><i class="bi bi-pencil-square"></i> Edit</button>
-                        <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => DeleteItem(item)"><i class="bi bi-trash"></i> Delete</button>
-                    </div>
+                    @if (CanEditLogisticsItem(item) || CanDeleteLogisticsItem(item))
+                    {
+                        <div class="lg-card-row">
+                            @if (CanEditLogisticsItem(item))
+                            {
+                                <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => EditItem(item)"><i class="bi bi-pencil-square"></i> Edit</button>
+                            }
+                            @if (CanDeleteLogisticsItem(item))
+                            {
+                                <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => DeleteItem(item)"><i class="bi bi-trash"></i> Delete</button>
+                            }
+                        </div>
+                    }
                 </CardActions>
             </SpicDataTable>
         </div>
     </div>
 
 
-    @if (_showDocumentsModal)
+    @if (_showDocumentsModal && CanViewLogistics)
     {
         <!--
         IMPORTANT:
@@ -3744,7 +3923,7 @@ else
     }
 
 
-    @if (_showDeleteConfirm)
+    @if (_showDeleteConfirm && _deleteTarget != null && CanDeleteLogisticsItem(_deleteTarget))
     {
         <div class="modal-backdrop fade show"></div>
         <div class="modal fade show d-block" tabindex="-1" role="dialog">
@@ -3770,7 +3949,7 @@ else
     }
 
 
-    @if (_showApproveModal)
+    @if (_showApproveModal && _approveTarget != null && CanApprove(_approveTarget))
     {
         <div class="modal-backdrop fade show"></div>
         <div class="modal fade show d-block lm-flow-modal" tabindex="-1" role="dialog" aria-modal="true">
@@ -3855,7 +4034,7 @@ else
     }
 
 
-    @if (_showRejectModal)
+    @if (_showRejectModal && _rejectTarget != null && CanReject(_rejectTarget))
     {
         <div class="modal-backdrop fade show"></div>
         <div class="modal fade show d-block lm-flow-modal" tabindex="-1" role="dialog" aria-modal="true">
@@ -3943,6 +4122,23 @@ else
 }
 
 @code {
+
+    // Designation Master permissions. Keep role and workflow rules as additional restrictions.
+    private bool CanViewLogistics => LoginState.Can(PagePermission.Logistics, "View");
+    private bool CanAccessCurrentTab => CanViewLogistics && (!IsPortTab || CanAccessPortTab);
+    private bool CanAddLogistics => CanAccessCurrentTab && LoginState.Can(PagePermission.Logistics, "Entry");
+    private bool CanEditLogistics => CanAccessCurrentTab && LoginState.Can(PagePermission.Logistics, "Update");
+    private bool CanDeleteLogisticsPermission => CanAccessCurrentTab && LoginState.Can(PagePermission.Logistics, "Delete");
+    private bool CanSaveLogistics => !IsInlinePdfView && (_isEditing ? CanEditLogistics : CanAddLogistics);
+    private bool IsInlinePdfView => PdfViewMode && PdfViewId > 0;
+    // RouteTab keys are the exact keys already emitted by OpenLogisticsPdf.
+    // Port = Rake Point; PortMaster = actual Port, restricted to existing roles.
+    private bool CanViewRequestedPdf => CanViewLogistics && (PdfViewTab switch
+    {
+        "Warehouse" or "Port" => true,
+        "PortMaster" => CanAccessPortTab,
+        _ => false
+    });
 
     // ===============================================================
     // INLINE PDF MODE
@@ -4261,9 +4457,17 @@ else
     private readonly HashSet<string> _downloadingDocumentPaths = new(StringComparer.OrdinalIgnoreCase);
 
     private DotNetObjectReference<Logistics>? _objRef;
+    private bool _mapInitializedForRenderedForm;
+    private bool _focusEditOnRender;
 
     protected override async Task OnInitializedAsync()
     {
+        if (!CanViewLogistics)
+        {
+            _isLoading = false;
+            return;
+        }
+
         _objRef = DotNetObjectReference.Create(this);
 
         try
@@ -4287,15 +4491,29 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
-
-        try
+        var hasMap = CanSaveLogistics && !IsPortTab;
+        if (!hasMap)
+            _mapInitializedForRenderedForm = false;
+        else if (!_mapInitializedForRenderedForm)
         {
-            await JS.InvokeVoidAsync("initLeafletMap", "leafletMap", _objRef);
+            try
+            {
+                _objRef ??= DotNetObjectReference.Create(this);
+                await JS.InvokeVoidAsync("initLeafletMap", "leafletMap", _objRef);
+                _mapInitializedForRenderedForm = true;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Logistics map initialization failed: {ex.Message}");
+            }
         }
-        catch (Exception ex)
+
+        if (_focusEditOnRender && CanSaveLogistics)
         {
-            Console.WriteLine($"Logistics map initialization failed: {ex.Message}");
+            _focusEditOnRender = false;
+            if (hasMap && _mapInitializedForRenderedForm && _form.Latitude.HasValue && _form.Longitude.HasValue)
+                await TriggerMapUpdate(_form.Latitude.Value, _form.Longitude.Value);
+            try { await _firstInputRef.FocusAsync(); } catch { }
         }
     }
 
@@ -4311,6 +4529,8 @@ else
 
     private async Task LoadLookups()
     {
+        if (!CanViewLogistics) return;
+
         try
         {
             var statesTask = Http.GetFromJsonAsync<List<StateDto>>("api/State/all");
@@ -4333,6 +4553,8 @@ else
 
     private async Task LoadUserNamesForExport()
     {
+        if (!CanViewLogistics) return;
+
         try
         {
             var users = await Http.GetFromJsonAsync<List<UserInfoLookupDto>>("api/UserInfo/all") ?? new();
@@ -4363,6 +4585,8 @@ else
 
     private async Task LoadPvtMasters()
     {
+        if (!CanViewLogistics) return;
+
         try
         {
             _pvtMasterAll = await Http.GetFromJsonAsync<List<SapCodeOptionDto>>("api/PVTMaster/all") ?? new();
@@ -4375,6 +4599,8 @@ else
 
     private async Task LoadRakePointMasters()
     {
+        if (!CanViewLogistics) return;
+
         try
         {
             var data = await Http.GetFromJsonAsync<List<RakePointMasterItemDto>>("api/RakePointMaster/all") ?? new();
@@ -4405,6 +4631,12 @@ else
 
     private async Task LoadData()
     {
+        if (!CanAccessCurrentTab)
+        {
+            _isLoading = false;
+            return;
+        }
+
         try
         {
             _isLoading = true;
@@ -4443,8 +4675,15 @@ else
 
     private async Task SetActiveTab(string tabName)
     {
+        if (!CanViewLogistics || (tabName == "PortMaster" && !CanAccessPortTab)) return;
+        if (_isSaving || _isUploadingDocuments || _isDeleting || _approvingId.HasValue || _rejectingId.HasValue) return;
+
         if (ActiveTab == tabName) return;
 
+        CancelDelete();
+        CancelApprove();
+        CancelReject();
+        CloseDocumentsModal();
         ActiveTab = tabName;
         _searchText = "";
         _statusFilter = "All";
@@ -4455,6 +4694,8 @@ else
 
     private void SetWarehouseCategory(LogisticsWarehouseCategory category)
     {
+        if (!CanSaveLogistics) return;
+
         if (!IsWarehouseTab || CurrentWarehouseCategory == category)
             return;
 
@@ -4492,6 +4733,8 @@ else
 
     private void ToggleSpic()
     {
+        if (!CanSaveLogistics) return;
+
         _form.InSpic = !_form.InSpic;
 
         // If SPIC is de-selected, its company-specific document errors should
@@ -4508,6 +4751,8 @@ else
 
     private void ToggleGreenStar()
     {
+        if (!CanSaveLogistics) return;
+
         _form.InGreenStar = !_form.InGreenStar;
 
         // GREEN STAR maps to the GFL rows in the Excel document matrix.
@@ -4523,6 +4768,8 @@ else
 
     private void SetLogisticsStatus(bool isActive)
     {
+        if (!CanSaveLogistics) return;
+
         _form.IsActive = isActive;
 
         if (!isActive)
@@ -4857,6 +5104,13 @@ else
 
     private async Task HandleSave()
     {
+        if (!CanSaveLogistics || (_isEditing && !_editingId.HasValue))
+        {
+            ShowMessage("You do not have permission to save this Logistics record.", true);
+            return;
+        }
+        if (_isSaving || _isUploadingDocuments) return;
+
         if (!Validate()) return;
 
         try
@@ -5115,6 +5369,10 @@ else
 
     private async Task EditItem(LogisticsItemDto item)
     {
+        if (!CanEditLogisticsItem(item) || IsInlinePdfView) return;
+        if (_isSaving || _isUploadingDocuments) return;
+        _focusEditOnRender = true;
+
         _isEditing = true;
         _editingId = item.Id;
         _editingCreatedAt = item.CreatedAt;
@@ -5131,7 +5389,7 @@ else
             _filteredDistricts = _districts.Where(x => x.StateId == _form.StateId).ToList();
             ClearSelectedDocumentFiles();
             _otherDocumentPaths = new();
-            try { await _firstInputRef.FocusAsync(); } catch { }
+            await InvokeAsync(StateHasChanged);
             return;
         }
 
@@ -5192,18 +5450,15 @@ else
         _filteredHeadquarters = _headquarters.Where(x => x.RegionId == _form.RegionId).ToList();
         _filteredDistricts = _districts.Where(x => x.StateId == _form.StateId).ToList();
 
-        if (_form.Latitude.HasValue && _form.Longitude.HasValue)
-            await TriggerMapUpdate(_form.Latitude.Value, _form.Longitude.Value);
         SyncLatitudeLongitudeText();
-
-        try { await _firstInputRef.FocusAsync(); } catch { }
+        await InvokeAsync(StateHasChanged);
     }
 
     private void OpenLogisticsPdf(
         LogisticsItemDto item,
         string? company = null)
     {
-        if (item is null || item.Id <= 0)
+        if (!CanAccessCurrentTab || item is null || item.Id <= 0)
             return;
 
         // Stay on the already-authorized Logistics route.
@@ -5229,7 +5484,7 @@ else
 
     private void DeleteItem(LogisticsItemDto item)
     {
-        if (IsPortTab && !CanDeleteLogisticsItem(item))
+        if (!CanDeleteLogisticsItem(item) || IsInlinePdfView)
             return;
 
         _deleteTarget = item;
@@ -5238,10 +5493,10 @@ else
 
     private async Task ConfirmDelete()
     {
-        if (_deleteTarget is null)
+        if (_deleteTarget is null || _isDeleting)
             return;
 
-        if (IsPortTab && !CanDeleteLogisticsItem(_deleteTarget))
+        if (!CanDeleteLogisticsItem(_deleteTarget) || IsInlinePdfView)
         {
             ShowMessage("You are not allowed to delete this record.", true);
             CancelDelete();
@@ -5292,8 +5547,8 @@ else
 
     // SAP Code / PVT Master shortcut is intentionally limited to admin roles only.
     private bool CanAccessSapCodeMaster =>
-        LoginState.UserRole == AppRole.Admin ||
-        LoginState.UserRole == AppRole.CorporateAdmin;
+        CanViewLogistics && (LoginState.UserRole == AppRole.Admin ||
+        LoginState.UserRole == AppRole.CorporateAdmin);
 
     // Admin roles can edit Warehouse / Rake Point records at any approval stage.
     private bool IsAdminLogisticsEditRole =>
@@ -5308,12 +5563,7 @@ else
 
     private bool CanEditLogisticsItem(LogisticsItemDto item)
     {
-        if (item == null || IsPortTab)
-            return false;
-
-        return LoginState.Can(
-            SPIC.Core.Entities.PagePermission.Logistics,
-            "Update");
+        return item != null && CanEditLogistics;
     }
 
     private void OpenPvtMaster()
@@ -5326,21 +5576,23 @@ else
 
     private void OpenReports()
     {
+        if (!CanViewLogistics) return;
+
         Nav.NavigateTo("/LogisticsReport");
     }
 
     // Port master tab is visible only to admin-level roles.
     private bool CanAccessPortTab =>
-        LoginState.UserRole == AppRole.Admin ||
+        CanViewLogistics && (LoginState.UserRole == AppRole.Admin ||
         LoginState.UserRole == AppRole.CorporateAdmin ||
         LoginState.UserRole == AppRole.AVP ||
-        LoginState.UserRole == AppRole.Director;
+        LoginState.UserRole == AppRole.Director);
 
     // Delete remains restricted to the same existing admin-level roles.
     private bool CanDeleteLogistics => LoginState.UserRole == AppRole.Admin || LoginState.UserRole == AppRole.CorporateAdmin || LoginState.UserRole == AppRole.AVP || LoginState.UserRole == AppRole.Director;
     private bool CanDeleteLogisticsItem(LogisticsItemDto item)
     {
-        if (item == null)
+        if (!CanDeleteLogisticsPermission || item == null)
             return false;
 
         // Existing admin delete
@@ -5386,11 +5638,11 @@ else
     // Do not reserve an empty last column. It is rendered only when at least
     // one currently displayed record has an action for the logged-in role.
     private bool CanShowLogisticsActionColumn =>
-        _filteredItems.Any(HasLogisticsRowAction);
+        (CanEditLogistics || CanDeleteLogisticsPermission) && _filteredItems.Any(HasLogisticsRowAction);
 
     private bool CanApprove(LogisticsItemDto item)
     {
-        if (IsPortTab || item.IsSubmittedForReview != true)
+        if (!CanEditLogistics || IsInlinePdfView || IsPortTab || item.IsSubmittedForReview != true)
             return false;
 
         // RM handles the initial RM review and requests returned by SMM.
@@ -5661,6 +5913,12 @@ else
 
     private async Task ToggleStatus(LogisticsItemDto item)
     {
+        if (!CanEditLogisticsItem(item) || IsInlinePdfView)
+        {
+            ShowMessage("You do not have permission to update Logistics status.", true);
+            return;
+        }
+
         try
         {
             var newStatus = !item.IsActive;
@@ -5990,6 +6248,7 @@ else
         _filteredHeadquarters = new();
         _filteredDistricts = new();
         _isEditing = false;
+        _focusEditOnRender = false;
         _editingId = null;
         _editingCreatedAt = null;
         _locationMessage = null;
@@ -6021,53 +6280,71 @@ else
 
     private void OnGstDocumentSelected(InputFileChangeEventArgs e)
     {
+        if (!CanSaveLogistics) return;
+
         _gstDocumentFile = e.File;
         _errors.Remove("GstDocument");
     }
 
     private void OnGflGstDocumentSelected(InputFileChangeEventArgs e)
     {
+        if (!CanSaveLogistics) return;
+
         _gflGstDocumentFile = e.File;
         _errors.Remove("GflGstDocument");
     }
 
     private void OnTradingDocumentSelected(InputFileChangeEventArgs e)
     {
+        if (!CanSaveLogistics) return;
+
         _tradingDocumentFile = e.File;
     }
 
     private void OnInsuranceDocumentSelected(InputFileChangeEventArgs e)
     {
+        if (!CanSaveLogistics) return;
+
         _insuranceDocumentFile = e.File;
         _errors.Remove("InsuranceDocument");
     }
 
     private void OnFertilizerLicenseDocumentSelected(InputFileChangeEventArgs e)
     {
+        if (!CanSaveLogistics) return;
+
         _fertilizerLicenseDocumentFile = e.File;
         _errors.Remove("FertilizerLicenseDocument");
     }
 
     private void OnGflFertilizerLicenseDocumentSelected(InputFileChangeEventArgs e)
     {
+        if (!CanSaveLogistics) return;
+
         _gflFertilizerLicenseDocumentFile = e.File;
         _errors.Remove("GflFertilizerLicenseDocument");
     }
 
     private void OnSpicInsuranceDocumentSelected(InputFileChangeEventArgs e)
     {
+        if (!CanSaveLogistics) return;
+
         _spicInsuranceDocumentFile = e.File;
         _errors.Remove("SpicInsuranceDocument");
     }
 
     private void OnGflInsuranceDocumentSelected(InputFileChangeEventArgs e)
     {
+        if (!CanSaveLogistics) return;
+
         _gflInsuranceDocumentFile = e.File;
         _errors.Remove("GflInsuranceDocument");
     }
 
     private void OnOtherDocumentsSelected(InputFileChangeEventArgs e)
     {
+        if (!CanSaveLogistics) return;
+
         _otherDocumentFiles = e.GetMultipleFiles(10).ToList();
     }
 
@@ -6075,6 +6352,8 @@ else
     // Existing Save/Update persists these values; upload/API flow is unchanged.
     private void RemoveGstDocument()
     {
+        if (!CanSaveLogistics) return;
+
         _gstDocumentFile = null;
         _form.GstDocumentPath = null;
         _errors.Remove("GstDocument");
@@ -6082,6 +6361,8 @@ else
 
     private void RemoveGflGstDocument()
     {
+        if (!CanSaveLogistics) return;
+
         _gflGstDocumentFile = null;
         RemoveSupplementalDocumentPath(ref _gflGstDocumentPath);
         _errors.Remove("GflGstDocument");
@@ -6089,12 +6370,16 @@ else
 
     private void RemoveTradingDocument()
     {
+        if (!CanSaveLogistics) return;
+
         _tradingDocumentFile = null;
         RemoveSupplementalDocumentPath(ref _tradingDocumentPath);
     }
 
     private void RemoveInsuranceDocument()
     {
+        if (!CanSaveLogistics) return;
+
         _insuranceDocumentFile = null;
 
         if (IsRakePointTab)
@@ -6107,6 +6392,8 @@ else
 
     private void RemoveSpicInsuranceDocument()
     {
+        if (!CanSaveLogistics) return;
+
         _spicInsuranceDocumentFile = null;
         RemoveSupplementalDocumentPath(ref _spicInsuranceDocumentPath);
         _errors.Remove("SpicInsuranceDocument");
@@ -6114,6 +6401,8 @@ else
 
     private void RemoveGflInsuranceDocument()
     {
+        if (!CanSaveLogistics) return;
+
         _gflInsuranceDocumentFile = null;
         RemoveSupplementalDocumentPath(ref _gflInsuranceDocumentPath);
         _errors.Remove("GflInsuranceDocument");
@@ -6121,6 +6410,8 @@ else
 
     private void RemoveFertilizerLicenseDocument()
     {
+        if (!CanSaveLogistics) return;
+
         _fertilizerLicenseDocumentFile = null;
         _form.FertilizerLicenseDocumentPath = null;
         _errors.Remove("FertilizerLicenseDocument");
@@ -6128,6 +6419,8 @@ else
 
     private void RemoveGflFertilizerLicenseDocument()
     {
+        if (!CanSaveLogistics) return;
+
         _gflFertilizerLicenseDocumentFile = null;
         RemoveSupplementalDocumentPath(ref _gflFertilizerLicenseDocumentPath);
         _errors.Remove("GflFertilizerLicenseDocument");
@@ -6135,6 +6428,8 @@ else
 
     private void RemoveOtherDocumentPath(string path)
     {
+        if (!CanSaveLogistics) return;
+
         if (string.IsNullOrWhiteSpace(path))
             return;
 
@@ -6145,6 +6440,8 @@ else
 
     private void RemoveSelectedOtherDocument(IBrowserFile file)
     {
+        if (!CanSaveLogistics) return;
+
         _otherDocumentFiles.Remove(file);
     }
 
@@ -6176,6 +6473,8 @@ else
 
     private async Task<bool> UploadSelectedDocumentsAsync(int recordId)
     {
+        if (!CanSaveLogistics) return false;
+
         try
         {
             var entityType = ActiveTab switch
@@ -6474,7 +6773,7 @@ else
     private void OpenDocumentsModal(
         LogisticsItemDto item)
     {
-        if (item is null)
+        if (!CanAccessCurrentTab || item is null)
             return;
 
         _documentsModalItem =
@@ -6504,6 +6803,8 @@ else
 
     private async Task DownloadSingleDocument(string? path)
     {
+        if (!CanAccessCurrentTab) return;
+
         if (string.IsNullOrWhiteSpace(path)) return;
 
         // Track the exact document being downloaded so only that row/icon shows progress.
@@ -6533,6 +6834,8 @@ else
 
     private async Task ViewSelectedOrSavedDocument(IBrowserFile? selectedFile, string? savedPath)
     {
+        if (!CanAccessCurrentTab) return;
+
         if (selectedFile != null)
         {
             await ViewSelectedDocument(selectedFile);
@@ -6544,6 +6847,8 @@ else
 
     private async Task ViewSelectedDocument(IBrowserFile? file)
     {
+        if (!CanAccessCurrentTab) return;
+
         if (file == null) return;
 
         try
@@ -6570,6 +6875,8 @@ else
 
     private async Task ViewLogisticsDocument(string? path)
     {
+        if (!CanAccessCurrentTab) return;
+
         if (string.IsNullOrWhiteSpace(path)) return;
 
         try
@@ -6602,6 +6909,8 @@ else
 
     private async Task DownloadWarehouseDocuments(LogisticsItemDto item)
     {
+        if (!CanAccessCurrentTab) return;
+
         var paths = GetWarehouseDocumentPaths(item);
         if (paths.Count == 0)
         {
@@ -6801,6 +7110,8 @@ else
     [JSInvokable]
     public void UpdateLocationFromMap(double lat, double lng)
     {
+        if (!CanSaveLogistics) return;
+
         _form.Latitude = lat;
         _form.Longitude = lng;
         SyncLatitudeLongitudeText();
@@ -6812,6 +7123,8 @@ else
 
     private async Task OnPincodeChanged()
     {
+        if (!CanSaveLogistics) return;
+
         _pincodeMessage = null;
         _pincodeSuccess = false;
         _errors.Remove("PrimaryLocation");
@@ -6935,6 +7248,8 @@ else
 
     private async Task OnGoogleMapUrlChanged()
     {
+        if (!CanSaveLogistics) return;
+
         _locationMessage = null;
         _errors.Remove("PrimaryLocation");
         _errors.Remove("GoogleURL");
@@ -7005,6 +7320,8 @@ else
 
     private void OnLatitudeLongitudeChanged(ChangeEventArgs e)
     {
+        if (!CanSaveLogistics) return;
+
         _latitudeLongitudeText = e.Value?.ToString() ?? "";
         _errors.Remove("PrimaryLocation");
         _errors.Remove("GoogleURL");
@@ -7045,6 +7362,8 @@ else
 
     private async Task UseCurrentLocation()
     {
+        if (!CanSaveLogistics) return;
+
         _isGettingLocation = true;
         _locationMessage = null;
         StateHasChanged();

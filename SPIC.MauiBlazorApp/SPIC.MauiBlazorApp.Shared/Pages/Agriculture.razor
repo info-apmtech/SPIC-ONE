@@ -7,17 +7,17 @@
 
 <style>
     /* =====================================================================
-                           PHONE (max-width 767.98px) - see css/tokens.css breakpoint contract.
-                           Scoped to .agri-master-page so the shared .tabs-* / .section-header
-                           rules in css/LocationSaveList.css (used by several other pages) are
-                           untouched. Desktop / tablet are unchanged.
+                               PHONE (max-width 767.98px) - see css/tokens.css breakpoint contract.
+                               Scoped to .agri-master-page so the shared .tabs-* / .section-header
+                               rules in css/LocationSaveList.css (used by several other pages) are
+                               untouched. Desktop / tablet are unchanged.
 
-                           Problem fixed: .tabs-container is `width: fit-content` with no wrap,
-                           so at 392px the seven tabs ran off the screen - Units, Categories,
-                           Product Groups and Products were unreachable and the row was cut at
-                           the viewport edge. Make the strip a real horizontal scroller with
-                           compact, 44px-high tabs that snap.
-                           ===================================================================== */
+                               Problem fixed: .tabs-container is `width: fit-content` with no wrap,
+                               so at 392px the seven tabs ran off the screen - Units, Categories,
+                               Product Groups and Products were unreachable and the row was cut at
+                               the viewport edge. Make the strip a real horizontal scroller with
+                               compact, 44px-high tabs that snap.
+                               ===================================================================== */
     @@media (max-width: 767.98px) {
         .agri-master-page .tabs-wrapper {
             padding: 8px;
@@ -48,7 +48,7 @@
             scroll-snap-align: start;
         }
         /* Title and the Sample Format / Bulk Upload buttons stack; keep the
-                               gap tight so the card does not open with a band of dead space. */
+                                   gap tight so the card does not open with a band of dead space. */
         .agri-master-page .section-header {
             gap: 12px;
             margin-bottom: 16px;
@@ -66,7 +66,7 @@
                 gap: 10px;
             }
         /* The blank label only lines the toggle up with the inputs beside it on
-                               desktop; stacked on a phone it is just an empty line. */
+                                   desktop; stacked on a phone it is just an empty line. */
         .agri-master-page .agri-align-label {
             display: none !important;
         }
@@ -91,7 +91,7 @@
                     font-size: 12px;
                 }
         /* Pagination: one row, "Items Per Page" left and the pager right, only
-                               prev / current / next - same as the other lists. */
+                                   prev / current / next - same as the other lists. */
         .agri-master-page .spic-dt .pagination-container {
             flex-direction: row;
             flex-wrap: nowrap;
@@ -136,8 +136,8 @@
     }
 
     /* Add / Edit form, all sizes: the field row (mb-4), the action row (pt-2 mt-4)
-                           and the buttons (mt-3) stacked ~70px of dead space between the last field
-                           and Cancel / Save. Keep one 20px gap instead. */
+                               and the buttons (mt-3) stacked ~70px of dead space between the last field
+                               and Cancel / Save. Keep one 20px gap instead. */
     .agri-master-page .agri-form-card .section-header {
         margin-bottom: 16px;
         padding-bottom: 0; /* Investment.css adds 12px to every .section-header */
@@ -167,378 +167,401 @@
 
     <PageHeader Title="Agriculture & Product Master" />
 
-    @if (!string.IsNullOrEmpty(_message))
+    @if (!CanViewAgriculture)
     {
-        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show" role="alert">
-            @_message
-            <button type="button" class="btn-close" @onclick="() => _message = null"></button>
-        </div>
+        <div class="alert alert-warning" role="alert">You do not have permission to view Agriculture &amp; Product Master.</div>
     }
+    else
+    {
 
-    <div class="tabs-wrapper">
-        <div class="tabs-container">
-            @foreach (var tab in TabOptions)
-            {
-                <div class="tab-item @(ActiveTab == tab ? "active" : "")" @onclick="() => SetActiveTab(tab)">
-                    @tab
-                </div>
-            }
-        </div>
-    </div>
+        @if (!string.IsNullOrEmpty(_message))
+        {
+            <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show" role="alert">
+                @_message
+                <button type="button" class="btn-close" @onclick="() => _message = null"></button>
+            </div>
+        }
 
-    <div class="main-card agri-form-card">
-        <div class="section-header">
-            <h3 class="section-title">@(_isEditing ? $"Edit {GetSingularName(ActiveTab)}" : $"Add New {GetSingularName(ActiveTab)}")</h3>
-            <div class="d-flex gap-2">
-                @if (LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Entry") && ActiveTab != "Crop Types" && ActiveTab != "Crop Stages")
+        <div class="tabs-wrapper">
+            <div class="tabs-container">
+                @foreach (var tab in TabOptions)
                 {
-                    <button class="btn-outline-green" @onclick="DownloadSampleTemplate">
-                        <i class="bi bi-file-earmark-excel"></i> Sample Format
-                    </button>
-                    <button class="btn-outline-green" @onclick="() => _showUploadModal = true">
-                        <i class="bi bi-cloud-arrow-up"></i> Bulk Upload
-                    </button>
+                    <div class="tab-item @(ActiveTab == tab ? "active" : "")" @onclick="() => SetActiveTab(tab)">
+                        @tab
+                    </div>
                 }
             </div>
         </div>
 
-        <div class="row g-3 mb-4 agri-form-row">
-            @if (ActiveTab == "Categories")
-            {
-                <div class="col-md-4">
-                    <label class="form-label-custom">Category Name <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control-custom w-100" placeholder="Enter Category Name"
-                           @bind="_categoryForm.Name" @ref="_firstInputRef" />
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label-custom">Unit <span class="text-danger">*</span></label>
-                    <select class="form-control-custom w-100" @bind="_categoryForm.UnitId">
-                        <option value="0">Select Unit</option>
-                        @foreach (var u in _unitsAll)
+        @if (CanSaveAgriculture)
+        {
+            <div class="main-card agri-form-card">
+                <div class="section-header">
+                    <h3 class="section-title">@(_isEditing ? $"Edit {GetSingularName(ActiveTab)}" : $"Add New {GetSingularName(ActiveTab)}")</h3>
+                    <div class="d-flex gap-2">
+                        @if (CanDownloadAgricultureTemplate)
                         {
-                            <option value="@u.Id">@u.Name</option>
+                            <button class="btn-outline-green" @onclick="DownloadSampleTemplate">
+                                <i class="bi bi-file-earmark-excel"></i> Sample Format
+                            </button>
                         }
-                    </select>
-                </div>
-                <div class="col-md-6 col-lg-3">
-                    <label class="form-label-custom d-block agri-align-label">&nbsp;</label>
-                    <div class="status-toggle-box @(_categoryForm.IsSpecialityProduct ? "" : "status-toggle-inactive")">
-                        <span>@(_categoryForm.IsSpecialityProduct ? "Speciality" : "Regular")</span>
-                        <label class="switch">
-                            <input type="checkbox" @bind="_categoryForm.IsSpecialityProduct">
-                            <span class="slider"></span>
-                        </label>
+                        @if (CanBulkUploadAgriculture)
+                        {
+                            <button class="btn-outline-green" @onclick="OpenUploadModal">
+                                <i class="bi bi-cloud-arrow-up"></i> Bulk Upload
+                            </button>
+                        }
                     </div>
                 </div>
-            }
-            else if (ActiveTab == "Crop Types" || ActiveTab == "Crop Stages")
-            {
-                <div class="col-md-4">
-                    <label class="form-label-custom">Crop <span class="text-danger">*</span></label>
-                    <select class="form-control-custom w-100" @bind="CurrentCropLinkedForm.CropId" @ref="_firstInputRef">
-                        <option value="0">Select Crop</option>
-                        @foreach (var crop in _cropsAll.Where(x => x.IsActive || x.Id == CurrentCropLinkedForm.CropId))
-                        {
-                            <option value="@crop.Id">@crop.Name</option>
-                        }
-                    </select>
-                </div>
-                <div class="col-md-5">
-                    <label class="form-label-custom">@(ActiveTab == "Crop Stages" ? "Crop Stage Name" : "Crop Type Name") <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control-custom w-100" placeholder="@(ActiveTab == "Crop Stages" ? "Enter Crop Stage Name" : "Enter Crop Type Name")"
-                           @bind="CurrentCropLinkedForm.Name" />
-                </div>
-            }
-            else if (ActiveTab == "Products")
-            {
-                <div class="col-md-3">
-                    <label class="form-label-custom">Category <span class="text-danger">*</span></label>
-                    <select class="form-control-custom w-100" @bind="_productForm.CategoryId" @ref="_firstInputRef">
-                        <option value="0">Select Category</option>
-                        @foreach (var c in _categoriesAll)
-                        {
-                            <option value="@c.Id">@c.Name</option>
-                        }
-                    </select>
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label-custom">Product Name <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control-custom w-100" placeholder="Enter Product Name"
-                           @bind="_productForm.Name" />
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label-custom">Product Group</label>
-                    <select class="form-control-custom w-100" @bind="_productForm.ProductGroupId">
-                        <option value="">Select Product Group</option>
-                        @foreach (var pg in _productGroupsAll)
-                        {
-                            <option value="@pg.Id">@pg.Name</option>
-                        }
-                    </select>
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label-custom">Rate Per Unit (RPU)</label>
-                    <input type="number" step="any" class="form-control-custom w-100" placeholder="Enter Rate Per Unit"
-                           @bind="_productForm.RPU" />
-                </div>
-            }
-            else
-            {
-                <div class="col-md-5">
-                    <label class="form-label-custom">@GetSingularName(ActiveTab) Name <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control-custom w-100" placeholder="Enter @GetSingularName(ActiveTab) Name"
-                           @bind="_simpleForm.Name" @ref="_firstInputRef" />
-                </div>
-            }
 
-            <div class="col-md-6 col-lg-2">
-                <label class="form-label-custom d-block agri-align-label">&nbsp;</label>
-                <div class="status-toggle-box @(CurrentFormIsActive ? "" : "status-toggle-inactive")">
-                    <span>@(CurrentFormIsActive ? "Active" : "Inactive")</span>
-                    <label class="switch">
-                        @if (ActiveTab == "Categories")
-                        {
-                            <input type="checkbox" @bind="_categoryForm.IsActive">
-                        }
-                        else if (ActiveTab == "Crop Types" || ActiveTab == "Crop Stages")
-                        {
-                            <input type="checkbox" @bind="CurrentCropLinkedForm.IsActive">
-                        }
-                        else if (ActiveTab == "Products")
-                        {
-                            <input type="checkbox" @bind="_productForm.IsActive">
-                        }
-                        else
-                        {
-                            <input type="checkbox" @bind="_simpleForm.IsActive">
-                        }
-                        <span class="slider"></span>
-                    </label>
-                </div>
-            </div>
-        </div>
-
-        <div class="d-flex justify-content-end pt-2 mt-4 agri-form-actions">
-            @if (_showUploadModal)
-            {
-                <div class="modal-backdrop fade show"></div>
-                <div class="modal fade show d-block wiz-modal" tabindex="-1" role="dialog">
-                    <div class="modal-dialog modal-dialog-centered" role="document">
-                        <div class="modal-content">
-                            <div class="modal-header">
-                                <h5 class="modal-title">Bulk Upload - @ActiveTab</h5>
-                                <button type="button" class="btn-close" @onclick="CloseUploadModal"></button>
-                            </div>
-                            <div class="modal-body">
-                                @if (_uploadCompleted)
+                <div class="row g-3 mb-4 agri-form-row">
+                    @if (ActiveTab == "Categories")
+                    {
+                        <div class="col-md-4">
+                            <label class="form-label-custom">Category Name <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control-custom w-100" placeholder="Enter Category Name"
+                                   @bind="_categoryForm.Name" @ref="_firstInputRef" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label-custom">Unit <span class="text-danger">*</span></label>
+                            <select class="form-control-custom w-100" @bind="_categoryForm.UnitId">
+                                <option value="0">Select Unit</option>
+                                @foreach (var u in _unitsAll)
                                 {
-                                    <div class="upload-summary">
-                                        <div class="summary-stats mb-3">
-                                            <div>Total Records in File: <strong>@(_uploadResponse?.TotalRecords ?? 0)</strong></div>
-                                            <div class="text-success">Successfully Inserted: <strong>@(_uploadResponse?.InsertedCount ?? 0)</strong></div>
-                                            <div class="text-info">Updated: <strong>@(_uploadResponse?.UpdatedCount ?? 0)</strong></div>
-                                            @if (_uploadResponse?.RejectedCount > 0)
-                                            {
-                                                <div class="text-danger">Rejected Records: <strong>@_uploadResponse.RejectedCount</strong></div>
-                                            }
-                                        </div>
-                                        @if (_uploadResponse?.RejectedRecords?.Any() == true)
-                                        {
-                                            <h6 class="text-danger mb-2">Rejected Records</h6>
-                                            <div style="max-height:250px;overflow-y:auto;">
-                                                <table class="table table-sm table-bordered mb-0" style="font-size:0.85rem;">
-                                                    <thead>
-                                                        <tr>
-                                                            <th>Row No</th>
-                                                            <th>Product Name</th>
-                                                            <th>Reason</th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody>
-                                                        @foreach (var rec in _uploadResponse.RejectedRecords)
-                                                        {
-                                                            <tr>
-                                                                <td>@rec.RowNumber</td>
-                                                                <td>@rec.ProductName</td>
-                                                                <td class="text-danger">@rec.Reason</td>
-                                                            </tr>
-                                                        }
-                                                    </tbody>
-                                                </table>
-                                            </div>
-                                        }
-                                        <div class="mt-3">
-                                            <button class="btn btn-secondary btn-sm" @onclick="CloseUploadModal">Close</button>
-                                        </div>
-                                    </div>
+                                    <option value="@u.Id">@u.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-6 col-lg-3">
+                            <label class="form-label-custom d-block agri-align-label">&nbsp;</label>
+                            <div class="status-toggle-box @(_categoryForm.IsSpecialityProduct ? "" : "status-toggle-inactive")">
+                                <span>@(_categoryForm.IsSpecialityProduct ? "Speciality" : "Regular")</span>
+                                <label class="switch">
+                                    <input type="checkbox" @bind="_categoryForm.IsSpecialityProduct">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                    }
+                    else if (ActiveTab == "Crop Types" || ActiveTab == "Crop Stages")
+                    {
+                        <div class="col-md-4">
+                            <label class="form-label-custom">Crop <span class="text-danger">*</span></label>
+                            <select class="form-control-custom w-100" @bind="CurrentCropLinkedForm.CropId" @ref="_firstInputRef">
+                                <option value="0">Select Crop</option>
+                                @foreach (var crop in _cropsAll.Where(x => x.IsActive || x.Id == CurrentCropLinkedForm.CropId))
+                                {
+                                    <option value="@crop.Id">@crop.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-5">
+                            <label class="form-label-custom">@(ActiveTab == "Crop Stages" ? "Crop Stage Name" : "Crop Type Name") <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control-custom w-100" placeholder="@(ActiveTab == "Crop Stages" ? "Enter Crop Stage Name" : "Enter Crop Type Name")"
+                                   @bind="CurrentCropLinkedForm.Name" />
+                        </div>
+                    }
+                    else if (ActiveTab == "Products")
+                    {
+                        <div class="col-md-3">
+                            <label class="form-label-custom">Category <span class="text-danger">*</span></label>
+                            <select class="form-control-custom w-100" @bind="_productForm.CategoryId" @ref="_firstInputRef">
+                                <option value="0">Select Category</option>
+                                @foreach (var c in _categoriesAll)
+                                {
+                                    <option value="@c.Id">@c.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label-custom">Product Name <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control-custom w-100" placeholder="Enter Product Name"
+                                   @bind="_productForm.Name" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label-custom">Product Group</label>
+                            <select class="form-control-custom w-100" @bind="_productForm.ProductGroupId">
+                                <option value="">Select Product Group</option>
+                                @foreach (var pg in _productGroupsAll)
+                                {
+                                    <option value="@pg.Id">@pg.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label-custom">Rate Per Unit (RPU)</label>
+                            <input type="number" step="any" class="form-control-custom w-100" placeholder="Enter Rate Per Unit"
+                                   @bind="_productForm.RPU" />
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="col-md-5">
+                            <label class="form-label-custom">@GetSingularName(ActiveTab) Name <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control-custom w-100" placeholder="Enter @GetSingularName(ActiveTab) Name"
+                                   @bind="_simpleForm.Name" @ref="_firstInputRef" />
+                        </div>
+                    }
+
+                    <div class="col-md-6 col-lg-2">
+                        <label class="form-label-custom d-block agri-align-label">&nbsp;</label>
+                        <div class="status-toggle-box @(CurrentFormIsActive ? "" : "status-toggle-inactive")">
+                            <span>@(CurrentFormIsActive ? "Active" : "Inactive")</span>
+                            <label class="switch">
+                                @if (ActiveTab == "Categories")
+                                {
+                                    <input type="checkbox" @bind="_categoryForm.IsActive">
+                                }
+                                else if (ActiveTab == "Crop Types" || ActiveTab == "Crop Stages")
+                                {
+                                    <input type="checkbox" @bind="CurrentCropLinkedForm.IsActive">
+                                }
+                                else if (ActiveTab == "Products")
+                                {
+                                    <input type="checkbox" @bind="_productForm.IsActive">
                                 }
                                 else
                                 {
-                                    <InputFile OnChange="OnBulkFileSelected" />
-                                    <div class="upload-result" style="margin-top:10px;">
-                                        @if (_isUploading)
-                                        {
-                                            <p class="text-muted">Uploading...</p>
-                                        }
-                                        else if (!string.IsNullOrEmpty(_uploadResult))
-                                        {
-                                            <p class="text-danger">@_uploadResult</p>
-                                        }
-                                    </div>
+                                    <input type="checkbox" @bind="_simpleForm.IsActive">
                                 }
-                            </div>
+                                <span class="slider"></span>
+                            </label>
                         </div>
                     </div>
                 </div>
-            }
 
-            <button class="btn-cancel mt-3" @onclick="ResetForm"><i class="bi bi-x"></i> Cancel</button>
-            @if ((!_isEditing && LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Entry")) || (_isEditing && LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Update")))
-            {
-                <button class="btn-save mt-3" @onclick="HandleSave" disabled="@_isSaving">
-                    <i class="bi bi-save"></i> @(_isSaving ? "Saving..." : "Save")
-                </button>
-            }
-        </div>
-    </div>
+                <div class="d-flex justify-content-end pt-2 mt-4 agri-form-actions">
+                    @if (CanBulkUploadAgriculture && _showUploadModal)
+                    {
+                        <div class="modal-backdrop fade show"></div>
+                        <div class="modal fade show d-block wiz-modal" tabindex="-1" role="dialog">
+                            <div class="modal-dialog modal-dialog-centered" role="document">
+                                <div class="modal-content">
+                                    <div class="modal-header">
+                                        <h5 class="modal-title">Bulk Upload - @ActiveTab</h5>
+                                        <button type="button" class="btn-close" @onclick="CloseUploadModal"></button>
+                                    </div>
+                                    <div class="modal-body">
+                                        @if (_uploadCompleted)
+                                        {
+                                            <div class="upload-summary">
+                                                <div class="summary-stats mb-3">
+                                                    <div>Total Records in File: <strong>@(_uploadResponse?.TotalRecords ?? 0)</strong></div>
+                                                    <div class="text-success">Successfully Inserted: <strong>@(_uploadResponse?.InsertedCount ?? 0)</strong></div>
+                                                    <div class="text-info">Updated: <strong>@(_uploadResponse?.UpdatedCount ?? 0)</strong></div>
+                                                    @if (_uploadResponse?.RejectedCount > 0)
+                                                    {
+                                                        <div class="text-danger">Rejected Records: <strong>@_uploadResponse.RejectedCount</strong></div>
+                                                    }
+                                                </div>
+                                                @if (_uploadResponse?.RejectedRecords?.Any() == true)
+                                                {
+                                                    <h6 class="text-danger mb-2">Rejected Records</h6>
+                                                    <div style="max-height:250px;overflow-y:auto;">
+                                                        <table class="table table-sm table-bordered mb-0" style="font-size:0.85rem;">
+                                                            <thead>
+                                                                <tr>
+                                                                    <th>Row No</th>
+                                                                    <th>Product Name</th>
+                                                                    <th>Reason</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                @foreach (var rec in _uploadResponse.RejectedRecords)
+                                                                {
+                                                                    <tr>
+                                                                        <td>@rec.RowNumber</td>
+                                                                        <td>@rec.ProductName</td>
+                                                                        <td class="text-danger">@rec.Reason</td>
+                                                                    </tr>
+                                                                }
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                }
+                                                <div class="mt-3">
+                                                    <button class="btn btn-secondary btn-sm" @onclick="CloseUploadModal">Close</button>
+                                                </div>
+                                            </div>
+                                        }
+                                        else
+                                        {
+                                            <InputFile OnChange="OnBulkFileSelected" />
+                                            <div class="upload-result" style="margin-top:10px;">
+                                                @if (_isUploading)
+                                                {
+                                                    <p class="text-muted">Uploading...</p>
+                                                }
+                                                else if (!string.IsNullOrEmpty(_uploadResult))
+                                                {
+                                                    <p class="text-danger">@_uploadResult</p>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    }
 
-    <div class="row g-3 mb-4">
-        <div class="col-md-4">
-            <div class="metric-card bg-blue-light">
-                <div class="metric-header">
-                    <h4 class="metric-title">Total @ActiveTab</h4>
+                    <button class="btn-cancel mt-3" @onclick="ResetForm"><i class="bi bi-x"></i> Cancel</button>
+                    @if (CanSaveAgriculture)
+                    {
+                        <button class="btn-save mt-3" @onclick="HandleSave" disabled="@_isSaving">
+                            <i class="bi bi-save"></i> @(_isSaving ? "Saving..." : "Save")
+                        </button>
+                    }
                 </div>
-                <div class="metric-val">@CurrentAllItems.Count</div>
             </div>
-        </div>
-        <div class="col-md-4">
-            <div class="metric-card bg-mint-light">
-                <div class="metric-header">
-                    <h4 class="metric-title">Active</h4>
-                </div>
-                <div class="metric-val">@CurrentAllItems.Count(x => x.IsActive)</div>
-            </div>
-        </div>
-        <div class="col-md-4">
-            <div class="metric-card bg-gray-light">
-                <div class="metric-header">
-                    <h4 class="metric-title">Inactive</h4>
-                </div>
-                <div class="metric-val">@CurrentAllItems.Count(x => !x.IsActive)</div>
-            </div>
-        </div>
-    </div>
+        }
 
-    <SpicDataTable Items="_filteredItems"
-                   IsLoading="_isLoading"
-                   Title="@($"Existing {ActiveTab}")"
-                   FileName="@ActiveTab"
-                   ExportColumns="GetExportColumns()"
-                   SearchText="@_searchText">
-
-        <FilterControls>
-            <div class="search-box">
-                <i class="bi bi-search"></i>
-                <input type="text" placeholder="Search @ActiveTab.ToLower()..."
-                       @bind="_searchText" @bind:event="oninput" @bind:after="StateHasChanged" />
-            </div>
-            <select class="filter-select" @bind="_statusFilter" @bind:after="ApplyFilter">
-                <option value="All">All Status</option>
-                <option value="Active">Active</option>
-                <option value="Inactive">Inactive</option>
-            </select>
-        </FilterControls>
-
-        <TableHeader>
-            <th>@GetSingularName(ActiveTab) Name</th>
-
-            @if (ActiveTab == "Categories")
-            {
-                <th>Unit</th>
-                <th>Type</th>
-            }
-            else if (ActiveTab == "Crop Types" || ActiveTab == "Crop Stages")
-            {
-                <th>Crop</th>
-            }
-            else if (ActiveTab == "Products")
-            {
-                <th>Category</th>
-                <th>RPU</th>
-                <th>Product Group</th>
-            }
-
-            <th>Status</th>
-            <th>Created At</th>
-            @if (LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Update") || LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Delete"))
-            {
-                <th>Action</th>
-            }
-        </TableHeader>
-
-        <TableRow Context="item">
-            <td>@item.Name</td>
-
-            @if (ActiveTab == "Categories")
-            {
-                <td>@GetUnitName(item.UnitId)</td>
-                <td>
-                    <span class="status-pill @(item.IsSpecialityProduct ? "status-active" : "")">
-                        @(item.IsSpecialityProduct ? "Speciality" : "Regular")
-                    </span>
-                </td>
-            }
-            else if (ActiveTab == "Crop Types" || ActiveTab == "Crop Stages")
-            {
-                <td>@GetCropName(item.CropId)</td>
-            }
-            else if (ActiveTab == "Products")
-            {
-                <td>@GetCategoryName(item.CategoryId)</td>
-                <td>@item.RPU?.ToString("N2")</td>
-                <td>@GetProductGroupName(item.ProductGroupId)</td>
-            }
-
-            <td>
-                <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
-                      style="cursor:pointer"
-                      @onclick="() => ToggleStatus(item)">
-                    @(item.IsActive ? "Active" : "Inactive")
-                </span>
-            </td>
-            <td>@item.CreatedAt.ToString("yyyy-MM-dd")</td>
-            @if (LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Update") || LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Delete"))
-            {
-                <td>
-                    <div class="action-icons">
-                        @if (LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Delete"))
-                        {
-                            <i class="bi bi-trash icon-del" @onclick="() => DeleteItem(item)"></i>
-                        }
-                        @if (LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Update"))
-                        {
-                            <i class="bi bi-pencil-square icon-edit" @onclick="() => EditItem(item)"></i>
-                        }
+        <div class="row g-3 mb-4">
+            <div class="col-md-4">
+                <div class="metric-card bg-blue-light">
+                    <div class="metric-header">
+                        <h4 class="metric-title">Total @ActiveTab</h4>
                     </div>
-                </td>
-            }
-        </TableRow>
+                    <div class="metric-val">@CurrentAllItems.Count</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="metric-card bg-mint-light">
+                    <div class="metric-header">
+                        <h4 class="metric-title">Active</h4>
+                    </div>
+                    <div class="metric-val">@CurrentAllItems.Count(x => x.IsActive)</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="metric-card bg-gray-light">
+                    <div class="metric-header">
+                        <h4 class="metric-title">Inactive</h4>
+                    </div>
+                    <div class="metric-val">@CurrentAllItems.Count(x => !x.IsActive)</div>
+                </div>
+            </div>
+        </div>
 
-        <CardActions Context="item">
-            @if (LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Update"))
-            {
-                <button type="button" class="btn btn-outline-primary btn-sm" @onclick="() => EditItem(item)"><i class="bi bi-pencil-square"></i> Edit</button>
-            }
-            @if (LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Delete"))
-            {
-                <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => DeleteItem(item)"><i class="bi bi-trash"></i> Delete</button>
-            }
-        </CardActions>
-    </SpicDataTable>
+        <SpicDataTable Items="_filteredItems"
+                       IsLoading="_isLoading"
+                       Title="@($"Existing {ActiveTab}")"
+                       FileName="@ActiveTab"
+                       ExportColumns="GetExportColumns()"
+                       SearchText="@_searchText">
+
+            <FilterControls>
+                <div class="search-box">
+                    <i class="bi bi-search"></i>
+                    <input type="text" placeholder="Search @ActiveTab.ToLower()..."
+                           @bind="_searchText" @bind:event="oninput" @bind:after="StateHasChanged" />
+                </div>
+                <select class="filter-select" @bind="_statusFilter" @bind:after="ApplyFilter">
+                    <option value="All">All Status</option>
+                    <option value="Active">Active</option>
+                    <option value="Inactive">Inactive</option>
+                </select>
+            </FilterControls>
+
+            <TableHeader>
+                <th>@GetSingularName(ActiveTab) Name</th>
+
+                @if (ActiveTab == "Categories")
+                {
+                    <th>Unit</th>
+                    <th>Type</th>
+                }
+                else if (ActiveTab == "Crop Types" || ActiveTab == "Crop Stages")
+                {
+                    <th>Crop</th>
+                }
+                else if (ActiveTab == "Products")
+                {
+                    <th>Category</th>
+                    <th>RPU</th>
+                    <th>Product Group</th>
+                }
+
+                <th>Status</th>
+                <th>Created At</th>
+                @if (CanEditAgriculture || CanDeleteAgriculture)
+                {
+                    <th>Action</th>
+                }
+            </TableHeader>
+
+            <TableRow Context="item">
+                <td>@item.Name</td>
+
+                @if (ActiveTab == "Categories")
+                {
+                    <td>@GetUnitName(item.UnitId)</td>
+                    <td>
+                        <span class="status-pill @(item.IsSpecialityProduct ? "status-active" : "")">
+                            @(item.IsSpecialityProduct ? "Speciality" : "Regular")
+                        </span>
+                    </td>
+                }
+                else if (ActiveTab == "Crop Types" || ActiveTab == "Crop Stages")
+                {
+                    <td>@GetCropName(item.CropId)</td>
+                }
+                else if (ActiveTab == "Products")
+                {
+                    <td>@GetCategoryName(item.CategoryId)</td>
+                    <td>@item.RPU?.ToString("N2")</td>
+                    <td>@GetProductGroupName(item.ProductGroupId)</td>
+                }
+
+                <td>
+                    @if (CanEditAgriculture)
+                    {
+                        <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
+                              style="cursor:pointer"
+                              @onclick="() => ToggleStatus(item)">
+                            @(item.IsActive ? "Active" : "Inactive")
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")">
+                            @(item.IsActive ? "Active" : "Inactive")
+                        </span>
+                    }
+                </td>
+                <td>@item.CreatedAt.ToString("yyyy-MM-dd")</td>
+                @if (CanEditAgriculture || CanDeleteAgriculture)
+                {
+                    <td>
+                        <div class="action-icons">
+                            @if (CanDeleteAgriculture)
+                            {
+                                <i class="bi bi-trash icon-del" @onclick="() => DeleteItem(item)"></i>
+                            }
+                            @if (CanEditAgriculture)
+                            {
+                                <i class="bi bi-pencil-square icon-edit" @onclick="() => EditItem(item)"></i>
+                            }
+                        </div>
+                    </td>
+                }
+            </TableRow>
+
+            <CardActions Context="item">
+                @if (CanEditAgriculture)
+                {
+                    <button type="button" class="btn btn-outline-primary btn-sm" @onclick="() => EditItem(item)"><i class="bi bi-pencil-square"></i> Edit</button>
+                }
+                @if (CanDeleteAgriculture)
+                {
+                    <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => DeleteItem(item)"><i class="bi bi-trash"></i> Delete</button>
+                }
+            </CardActions>
+        </SpicDataTable>
+    }
 
 </div>
 
-@if (_showDeleteConfirm)
+@if (CanDeleteAgriculture && _showDeleteConfirm)
 {
     <div class="modal-backdrop fade show"></div>
     <div class="modal fade show d-block wiz-modal" tabindex="-1" role="dialog">
@@ -587,10 +610,28 @@
 
 
 @code {
+    // Designation Master permissions. All operations on this screen require View.
+    private bool CanViewAgriculture =>
+        LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "View");
+    private bool CanAddAgriculture =>
+        CanViewAgriculture && LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Entry");
+    private bool CanEditAgriculture =>
+        CanViewAgriculture && LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Update");
+    private bool CanDeleteAgriculture =>
+        CanViewAgriculture && LoginState.Can(SPIC.Core.Entities.PagePermission.Agriculture, "Delete");
+    private bool CanSaveAgriculture => _isEditing ? CanEditAgriculture : CanAddAgriculture;
+
+    // Keep the original Crop Types / Crop Stages bulk-upload exclusions.
+    private bool CanDownloadAgricultureTemplate =>
+        CanAddAgriculture && ActiveTab != "Crop Types" && ActiveTab != "Crop Stages";
+    // Existing upload response includes both InsertedCount and UpdatedCount.
+    private bool CanBulkUploadAgriculture => CanDownloadAgricultureTemplate && CanEditAgriculture;
+
     private readonly List<string> TabOptions = ["Crops", "Crop Types", "Crop Stages", "Competitors", "Sector", "Units", "Categories", "Product Groups", "Products"];
 
     // Element reference for focusing
     private ElementReference _firstInputRef;
+    private bool _focusEditForm;
 
     // Tab state
     private string ActiveTab { get; set; } = "Crops";
@@ -699,6 +740,12 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (!CanViewAgriculture)
+        {
+            _isLoading = false;
+            return;
+        }
+
         try
         {
             var token = await SessionStore.GetAsync(SessionKeys.Token);
@@ -716,6 +763,12 @@
 
     private async Task LoadAllData()
     {
+        if (!CanViewAgriculture)
+        {
+            _isLoading = false;
+            return;
+        }
+
         try
         {
             _isLoading = true;
@@ -738,6 +791,12 @@
 
     private async Task LoadTabData()
     {
+        if (!CanViewAgriculture)
+        {
+            _isLoading = false;
+            return;
+        }
+
         try
         {
             _isLoading = true;
@@ -771,7 +830,11 @@
 
     private async Task SetActiveTab(string tabName)
     {
-        if (ActiveTab == tabName) return;
+        if (!CanViewAgriculture) return;
+
+        if (ActiveTab == tabName || _isSaving || _isDeleting || _isUploading) return;
+        CancelDelete();
+        CloseUploadModal();
         ActiveTab = tabName;
         _searchText = "";
         _statusFilter = "All";
@@ -810,6 +873,12 @@
     }
     private async Task DownloadSampleTemplate()
     {
+        if (!CanDownloadAgricultureTemplate)
+        {
+            ShowMessage("You do not have permission to download a sample template for this tab.", true);
+            return;
+        }
+
         var typeMap = ActiveTab.ToLowerInvariant();
         if (typeMap == "crops") typeMap = "crop";
         else if (typeMap == "competitors") typeMap = "competitor";
@@ -849,6 +918,18 @@
 
     private async Task HandleSave()
     {
+        if (!CanSaveAgriculture)
+        {
+            ShowMessage("You do not have permission to save this record.", true);
+            return;
+        }
+        if (_isEditing && !_editingId.HasValue)
+        {
+            ShowMessage("No record selected for editing.", true);
+            return;
+        }
+        if (_isSaving) return;
+
         var name = ActiveTab switch
         {
             "Categories" => _categoryForm.Name,
@@ -1116,6 +1197,12 @@
 
     private async Task EditItem(AgriItemDto item)
     {
+        if (!CanEditAgriculture)
+        {
+            ShowMessage("You do not have permission to edit agriculture records.", true);
+            return;
+        }
+
         _isEditing = true;
         _editingId = item.Id;
 
@@ -1155,6 +1242,27 @@
                 break;
         }
 
+        // For an Update-only user the form was hidden until Edit was clicked.
+        // Focus after rendering the newly visible form.
+        if (!CanAddAgriculture)
+        {
+            _focusEditForm = true;
+            return;
+        }
+
+        try
+        {
+            await _firstInputRef.FocusAsync();
+        }
+        catch { }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await base.OnAfterRenderAsync(firstRender);
+        if (!_focusEditForm) return;
+        _focusEditForm = false;
+        if (!_isEditing || !CanEditAgriculture) return;
         try
         {
             await _firstInputRef.FocusAsync();
@@ -1164,6 +1272,13 @@
 
     private void DeleteItem(AgriItemDto item)
     {
+        if (!CanDeleteAgriculture)
+        {
+            ShowMessage("You do not have permission to delete agriculture records.", true);
+            return;
+        }
+        if (_isDeleting) return;
+
         _deleteTarget = item;
         _dependencyWarnings.Clear();
 
@@ -1195,7 +1310,14 @@
 
     private async Task ConfirmDelete()
     {
-        if (_deleteTarget is null) return;
+        if (!CanDeleteAgriculture)
+        {
+            CancelDelete();
+            ShowMessage("You do not have permission to delete agriculture records.", true);
+            return;
+        }
+        // Preserve existing dependency warnings even if the handler is invoked directly.
+        if (_deleteTarget is null || _isDeleting || _dependencyWarnings.Count > 0) return;
 
         try
         {
@@ -1232,6 +1354,12 @@
 
     private async Task ToggleStatus(AgriItemDto item)
     {
+        if (!CanEditAgriculture)
+        {
+            ShowMessage("You do not have permission to update agriculture record status.", true);
+            return;
+        }
+
         try
         {
             var newStatus = !item.IsActive;
@@ -1256,6 +1384,7 @@
 
     private void ResetForm()
     {
+        _focusEditForm = false;
         _simpleForm = new SimpleFormModel();
         _cropTypeForm = new CropTypeFormModel();
         _cropStageForm = new CropTypeFormModel();
@@ -1326,8 +1455,25 @@
         _isError = isError;
     }
 
+    private void OpenUploadModal()
+    {
+        if (!CanBulkUploadAgriculture)
+        {
+            ShowMessage("Bulk Upload requires both Entry and Update permissions and a supported tab.", true);
+            return;
+        }
+        _showUploadModal = true;
+    }
+
     private async Task OnBulkFileSelected(Microsoft.AspNetCore.Components.Forms.InputFileChangeEventArgs e)
     {
+        if (!CanBulkUploadAgriculture)
+        {
+            ShowMessage("Bulk Upload requires both Entry and Update permissions and a supported tab.", true);
+            return;
+        }
+        if (_isUploading) return;
+
         var file = e.File;
         if (file == null) return;
 
@@ -1355,6 +1501,13 @@
             var fileContent = new StreamContent(ms);
             fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(file.ContentType ?? "application/octet-stream");
             content.Add(fileContent, "file", file.Name);
+
+            // Recheck permissions after the asynchronous file read, before sending data.
+            if (!CanBulkUploadAgriculture)
+            {
+                _uploadResult = "Bulk Upload requires both Entry and Update permissions.";
+                return;
+            }
 
             var resp = await Http.PostAsync($"api/agriculturebulkupload/bulk-upload?type={typeMap}", content);
             var body = await resp.Content.ReadAsStringAsync();

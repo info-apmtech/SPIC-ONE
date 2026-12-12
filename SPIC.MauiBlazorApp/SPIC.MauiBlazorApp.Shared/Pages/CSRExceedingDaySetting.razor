@@ -6,111 +6,176 @@
 @inject ISessionStore SessionStore
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
 
-<div class="container-fluid mf-page">
+@if (!CanView)
+{
+    <div class="container-fluid mf-page">
+        <PageHeader Title="CSR Exceeding Day Setting" />
+        <div class="alert alert-warning" role="alert">You do not have permission to view this page.</div>
+    </div>
+}
+else
+{
+    <div class="container-fluid mf-page">
 
-    <PageHeader Title="CSR Exceeding Day Setting" />
-
-
-    @if (!string.IsNullOrWhiteSpace(_message))
-    {
-        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show">
-
-            @_message
-
-            <button type="button"
-                    class="btn-close"
-                    @onclick="() => _message = null">
-            </button>
-
-        </div>
-    }
+        <PageHeader Title="CSR Exceeding Day Setting" />
 
 
-    <!-- ============================================================ -->
-    <!-- FORM -->
-    <!-- ============================================================ -->
-    @if (CanEntry || CanUpdate)
-    {
-        <div class="main-card mf-form-card">
+        @if (!string.IsNullOrWhiteSpace(_message))
+        {
+            <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show">
 
-            <div class="section-header">
+                @_message
 
-                <h3 class="section-title">
-                    @(_isEditing
-                        ? "Edit CSR Exceeding Day Setting"
-                        : "Add CSR Exceeding Day Setting")
-                </h3>
+                <button type="button"
+                        class="btn-close"
+                        @onclick="() => _message = null">
+                </button>
 
             </div>
+        }
 
 
-            <div class="row g-3 mb-4 mf-form-row">
+        <!-- ============================================================ -->
+        <!-- FORM -->
+        <!-- ============================================================ -->
+        @if (CanEditForm)
+        {
+            <div class="main-card mf-form-card">
 
+                <div class="section-header">
 
-                <!-- CSR1 Day -->
-
-                <div class="col-md-4">
-
-                <label class="form-label-custom">
-                    CSR1 Day <span class="text-danger">*</span>
-                </label>
-
-                    <input type="number"
-                           class="form-control-custom w-100"
-                           placeholder="Enter CSR1 Day"
-                           min="1"
-                           max="31"
-                           @bind="_formModel.CSR1Day"
-                           disabled="@(!CanEditForm)" />
+                    <h3 class="section-title">
+                        @(_isEditing
+                            ? "Edit CSR Exceeding Day Setting"
+                            : "Add CSR Exceeding Day Setting")
+                    </h3>
 
                 </div>
 
 
-                <!-- CSR2 Day -->
-
-                <div class="col-md-4">
-
-                <label class="form-label-custom">
-                    CSR2 Day <span class="text-danger">*</span>
-                </label>
-
-                    <input type="number"
-                           class="form-control-custom w-100"
-                           placeholder="Enter CSR2 Day"
-                           min="1"
-                           max="31"
-                           @bind="_formModel.CSR2Day"
-                           disabled="@(!CanEditForm)" />
-
-                </div>
+                <div class="row g-3 mb-4 mf-form-row">
 
 
-                <!-- Active -->
+                    <!-- CSR1 Day -->
 
-                <div class="col-md-4">
+                    <div class="col-md-4">
 
-                    <label class="form-label-custom d-block mf-align-label">
-                        Status
-                    </label>
-
-                    <div class="status-toggle-box @(_formModel.IsActive ? "" : "status-toggle-inactive")">
-
-                        <span>
-                            @(_formModel.IsActive
-                                ? "Active"
-                                : "Inactive")
-                        </span>
-
-                        <label class="switch">
-
-                            <input type="checkbox"
-                                   @bind="_formModel.IsActive"
-                                   disabled="@(!CanEditForm)">
-
-                            <span class="slider"></span>
-
+                        <label class="form-label-custom">
+                            CSR1 Day <span class="text-danger">*</span>
                         </label>
 
+                        <input type="number"
+                               class="form-control-custom w-100"
+                               placeholder="Enter CSR1 Day"
+                               min="1"
+                               max="31"
+                               @bind="_formModel.CSR1Day"
+                               disabled="@(!CanEditForm)" />
+
+                    </div>
+
+
+                    <!-- CSR2 Day -->
+
+                    <div class="col-md-4">
+
+                        <label class="form-label-custom">
+                            CSR2 Day <span class="text-danger">*</span>
+                        </label>
+
+                        <input type="number"
+                               class="form-control-custom w-100"
+                               placeholder="Enter CSR2 Day"
+                               min="1"
+                               max="31"
+                               @bind="_formModel.CSR2Day"
+                               disabled="@(!CanEditForm)" />
+
+                    </div>
+
+
+                    <!-- Active -->
+
+                    <div class="col-md-4">
+
+                        <label class="form-label-custom d-block mf-align-label">
+                            Status
+                        </label>
+
+                        <div class="status-toggle-box @(_formModel.IsActive ? "" : "status-toggle-inactive")">
+
+                            <span>
+                                @(_formModel.IsActive
+                                    ? "Active"
+                                    : "Inactive")
+                            </span>
+
+                            <label class="switch">
+
+                                <input type="checkbox"
+                                       @bind="_formModel.IsActive"
+                                       disabled="@(!CanEditForm)">
+
+                                <span class="slider"></span>
+
+                            </label>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+
+                <div class="d-flex justify-content-end pt-2 mt-4 mf-form-actions">
+
+                    <button type="button"
+                            class="btn-cancel mt-3"
+                            @onclick="ResetForm">
+
+                        <i class="bi bi-x"></i>
+                        Cancel
+
+                    </button>
+
+
+                    <button type="button"
+                            class="btn-save mt-3"
+                            @onclick="HandleSave"
+                            disabled="@(_isSaving || !CanEditForm)">
+
+                        <i class="bi bi-save"></i>
+
+                        @(_isSaving
+                            ? "Saving..."
+                            : "Save")
+
+                    </button>
+
+                </div>
+
+            </div>
+        }
+
+
+        <!-- ============================================================ -->
+        <!-- SUMMARY -->
+        <!-- ============================================================ -->
+
+        <div class="row g-3 mb-4">
+
+            <div class="col-md-4">
+
+                <div class="metric-card bg-blue-light">
+
+                    <div class="metric-header">
+                        <h4 class="metric-title">
+                            Total Count
+                        </h4>
+                    </div>
+
+                    <div class="metric-val">
+                        @_allItems.Count
                     </div>
 
                 </div>
@@ -118,55 +183,39 @@
             </div>
 
 
-            <div class="d-flex justify-content-end pt-2 mt-4 mf-form-actions">
+            <div class="col-md-4">
 
-                <button type="button"
-                        class="btn-cancel mt-3"
-                        @onclick="ResetForm">
+                <div class="metric-card bg-mint-light">
 
-                    <i class="bi bi-x"></i>
-                    Cancel
+                    <div class="metric-header">
+                        <h4 class="metric-title">
+                            Active
+                        </h4>
+                    </div>
 
-                </button>
+                    <div class="metric-val">
+                        @_allItems.Count(x => x.IsActive)
+                    </div>
 
-
-            <button type="button"
-                    class="btn-save mt-3"
-                    @onclick="HandleSave"
-                    disabled="@_isSaving">
-
-                <i class="bi bi-save"></i>
-
-                @(_isSaving
-                    ? "Saving..."
-                    : "Save")
-
-            </button>
+                </div>
 
             </div>
 
-        </div>
-    }
 
+            <div class="col-md-4">
 
-    <!-- ============================================================ -->
-    <!-- SUMMARY -->
-    <!-- ============================================================ -->
+                <div class="metric-card bg-gray-light">
 
-    <div class="row g-3 mb-4">
+                    <div class="metric-header">
+                        <h4 class="metric-title">
+                            Inactive
+                        </h4>
+                    </div>
 
-        <div class="col-md-4">
+                    <div class="metric-val">
+                        @_allItems.Count(x => !x.IsActive)
+                    </div>
 
-            <div class="metric-card bg-blue-light">
-
-                <div class="metric-header">
-                    <h4 class="metric-title">
-                        Total Count
-                    </h4>
-                </div>
-
-                <div class="metric-val">
-                    @_allItems.Count
                 </div>
 
             </div>
@@ -174,217 +223,181 @@
         </div>
 
 
-        <div class="col-md-4">
+        <!-- ============================================================ -->
+        <!-- TABLE -->
+        <!-- ============================================================ -->
 
-            <div class="metric-card bg-mint-light">
+        <SpicDataTable Items="_filteredItems"
+                       IsLoading="_isLoading"
+                       Title="CSR Exceeding Day Settings"
+                       FileName="CSRExceedingDaySettings"
+                       ExportColumns="GetExportColumns()"
+                       SearchText="@_searchText">
 
-                <div class="metric-header">
-                    <h4 class="metric-title">
+
+            <FilterControls>
+
+                <div class="search-box">
+
+                    <i class="bi bi-search"></i>
+
+                    <input type="text"
+                           placeholder="Search..."
+                           @bind="_searchText"
+                           @bind:event="oninput"
+                           @bind:after="ApplyFilter" />
+
+                </div>
+
+
+                <select class="filter-select"
+                        @bind="_statusFilter"
+                        @bind:after="ApplyFilter">
+
+                    <option value="All">
+                        All Status
+                    </option>
+
+                    <option value="Active">
                         Active
-                    </h4>
-                </div>
+                    </option>
 
-                <div class="metric-val">
-                    @_allItems.Count(x => x.IsActive)
-                </div>
-
-            </div>
-
-        </div>
-
-
-        <div class="col-md-4">
-
-            <div class="metric-card bg-gray-light">
-
-                <div class="metric-header">
-                    <h4 class="metric-title">
+                    <option value="Inactive">
                         Inactive
-                    </h4>
-                </div>
+                    </option>
 
-                <div class="metric-val">
-                    @_allItems.Count(x => !x.IsActive)
-                </div>
+                </select>
 
-            </div>
+            </FilterControls>
 
-        </div>
+
+            <TableHeader>
+
+                <th>CSR1 Day</th>
+
+                <th>CSR2 Day</th>
+
+                <th>Status</th>
+
+                <th>Created At</th>
+
+                @if (CanUpdate || CanDelete)
+                {
+                    <th>Action</th>
+                }
+
+            </TableHeader>
+
+
+            <TableRow Context="item">
+
+                <td>
+                    @item.CSR1Day
+                </td>
+
+                <td>
+                    @item.CSR2Day
+                </td>
+
+
+                <td>
+
+                    @if (CanUpdate)
+                    {
+                        <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
+                              style="cursor:pointer"
+                              @onclick="() => ToggleStatus(item)">
+
+                            @(item.IsActive
+                                ? "Active"
+                                : "Inactive")
+
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")">
+                            @(item.IsActive
+                                ? "Active"
+                                : "Inactive")
+                        </span>
+                    }
+
+                </td>
+
+
+                <td>
+                    @item.CreatedAt.ToString("yyyy-MM-dd")
+                </td>
+
+
+                @if (CanUpdate || CanDelete)
+                {
+                    <td>
+
+                        <div class="action-icons">
+
+                            @if (CanDelete)
+                            {
+                                <i class="bi bi-trash icon-del"
+                                   @onclick="() => DeleteItem(item)">
+                                </i>
+                            }
+
+                            @if (CanUpdate)
+                            {
+                                <i class="bi bi-pencil-square icon-edit"
+                                   @onclick="() => EditItem(item)">
+                                </i>
+                            }
+
+                        </div>
+
+                    </td>
+                }
+
+            </TableRow>
+
+
+            <CardActions Context="item">
+
+                @if (CanUpdate)
+                {
+                    <button type="button"
+                            class="btn btn-outline-primary btn-sm"
+                            @onclick="() => EditItem(item)">
+
+                        <i class="bi bi-pencil-square"></i>
+                        Edit
+
+                    </button>
+                }
+
+
+                @if (CanDelete)
+                {
+                    <button type="button"
+                            class="btn btn-outline-danger btn-sm"
+                            @onclick="() => DeleteItem(item)">
+
+                        <i class="bi bi-trash"></i>
+                        Delete
+
+                    </button>
+                }
+
+            </CardActions>
+
+        </SpicDataTable>
 
     </div>
-
-
-    <!-- ============================================================ -->
-    <!-- TABLE -->
-    <!-- ============================================================ -->
-
-    <SpicDataTable Items="_filteredItems"
-                   IsLoading="_isLoading"
-                   Title="CSR Exceeding Day Settings"
-                   FileName="CSRExceedingDaySettings"
-                   ExportColumns="GetExportColumns()"
-                   SearchText="@_searchText">
-
-
-        <FilterControls>
-
-            <div class="search-box">
-
-                <i class="bi bi-search"></i>
-
-                <input type="text"
-                       placeholder="Search..."
-                       @bind="_searchText"
-                       @bind:event="oninput"
-                       @bind:after="ApplyFilter" />
-
-            </div>
-
-
-            <select class="filter-select"
-                    @bind="_statusFilter"
-                    @bind:after="ApplyFilter">
-
-                <option value="All">
-                    All Status
-                </option>
-
-                <option value="Active">
-                    Active
-                </option>
-
-                <option value="Inactive">
-                    Inactive
-                </option>
-
-            </select>
-
-        </FilterControls>
-
-
-        <TableHeader>
-
-            <th>CSR1 Day</th>
-
-            <th>CSR2 Day</th>
-
-            <th>Status</th>
-
-            <th>Created At</th>
-
-            @if (CanUpdate || CanDelete)
-            {
-                <th>Action</th>
-            }
-
-        </TableHeader>
-
-
-        <TableRow Context="item">
-
-            <td>
-                @item.CSR1Day
-            </td>
-
-            <td>
-                @item.CSR2Day
-            </td>
-
-
-            <td>
-
-                @if (LoginState.Can(PagePermission.CSRExceedingDaySetting, "Update"))
-                {
-                    <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
-                          style="cursor:pointer"
-                          @onclick="() => ToggleStatus(item)">
-
-                        @(item.IsActive
-                            ? "Active"
-                            : "Inactive")
-
-                    </span>
-                }
-                else
-                {
-                    <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")">
-                        @(item.IsActive
-                            ? "Active"
-                            : "Inactive")
-                    </span>
-                }
-
-            </td>
-
-
-            <td>
-                @item.CreatedAt.ToString("yyyy-MM-dd")
-            </td>
-
-
-            <td>
-
-                <div class="action-icons">
-
-                    @if (LoginState.Can(PagePermission.CSRExceedingDaySetting, "Delete"))
-                    {
-                        <i class="bi bi-trash icon-del"
-                           @onclick="() => DeleteItem(item)">
-                        </i>
-                    }
-
-                    @if (LoginState.Can(PagePermission.CSRExceedingDaySetting, "Update"))
-                    {
-                        <i class="bi bi-pencil-square icon-edit"
-                           @onclick="() => EditItem(item)">
-                        </i>
-                    }
-
-                </div>
-
-            </td>
-
-        </TableRow>
-
-
-        <CardActions Context="item">
-
-            @if (LoginState.Can(PagePermission.CSRExceedingDaySetting, "Update"))
-            {
-                <button type="button"
-                        class="btn btn-outline-primary btn-sm"
-                        @onclick="() => EditItem(item)">
-
-                    <i class="bi bi-pencil-square"></i>
-                    Edit
-
-                </button>
-            }
-
-
-            @if (LoginState.Can(PagePermission.CSRExceedingDaySetting, "Delete"))
-            {
-                <button type="button"
-                        class="btn btn-outline-danger btn-sm"
-                        @onclick="() => DeleteItem(item)">
-
-                    <i class="bi bi-trash"></i>
-                    Delete
-
-                </button>
-            }
-
-        </CardActions>
-
-    </SpicDataTable>
-
-</div>
+}
 
 
 <!-- ============================================================ -->
 <!-- DELETE CONFIRM -->
 <!-- ============================================================ -->
-@if (_showDeleteConfirm)
+@if (CanDelete && _showDeleteConfirm && _deleteTarget is not null)
 {
     <div class="modal-backdrop fade show">
     </div>
@@ -470,9 +483,10 @@
     private const string ApiBase =
         "api/CSRExceedingDaySetting";
 
-    private bool CanEntry => LoginState.Can(SPIC.Core.Entities.PagePermission.CSRExceedingDaySetting, "Entry");
-    private bool CanUpdate => LoginState.Can(SPIC.Core.Entities.PagePermission.CSRExceedingDaySetting, "Update");
-    private bool CanDelete => LoginState.Can(SPIC.Core.Entities.PagePermission.CSRExceedingDaySetting, "Delete");
+    private bool CanView => LoginState.Can(SPIC.Core.Entities.PagePermission.CSRExceedingDaySetting, "View");
+    private bool CanEntry => CanView && LoginState.Can(SPIC.Core.Entities.PagePermission.CSRExceedingDaySetting, "Entry");
+    private bool CanUpdate => CanView && LoginState.Can(SPIC.Core.Entities.PagePermission.CSRExceedingDaySetting, "Update");
+    private bool CanDelete => CanView && LoginState.Can(SPIC.Core.Entities.PagePermission.CSRExceedingDaySetting, "Delete");
     private bool CanEditForm => _isEditing ? CanUpdate : CanEntry;
 
 
@@ -535,6 +549,12 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (!CanView)
+        {
+            _isLoading = false;
+            return;
+        }
+
         await LoadData();
     }
 
@@ -545,6 +565,12 @@
 
     private async Task LoadData()
     {
+        if (!CanView)
+        {
+            _isLoading = false;
+            return;
+        }
+
         try
         {
             _isLoading = true;
@@ -626,6 +652,12 @@
             ShowMessage("You do not have permission to save this setting.", true);
             return;
         }
+        if (_isEditing && (!_editingId.HasValue || _editingId.Value <= 0))
+        {
+            ShowMessage("Invalid record selected for update.", true);
+            return;
+        }
+
         if (_formModel.CSR1Day < 1 ||
             _formModel.CSR1Day > 31)
         {

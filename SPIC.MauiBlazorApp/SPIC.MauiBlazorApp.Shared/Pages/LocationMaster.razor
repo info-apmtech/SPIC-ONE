@@ -144,462 +144,504 @@
 
 	<PageHeader Title="Location Master" Subtitle="Zones, states, districts, regions and headquarters" />
 
-	@if (!string.IsNullOrEmpty(_message))
+	@if (!CanViewLocation)
 	{
-		<div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show" role="alert">
-			@_message
-			<button type="button" class="btn-close" @onclick="() => _message = null"></button>
-		</div>
+		<div class="alert alert-warning" role="alert">You do not have permission to view Location Master.</div>
 	}
+	else
+	{
 
-	<div class="tabs-wrapper">
-		<div class="tabs-container">
-			@foreach (var tab in TabOptions)
-			{
-				<div class="tab-item @(ActiveTab == tab ? "active" : "")" @onclick="() => SetActiveTab(tab)">
-					@tab
-				</div>
-			}
-		</div>
-	</div>
+		@if (!string.IsNullOrEmpty(_message))
+		{
+			<div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show" role="alert">
+				@_message
+				<button type="button" class="btn-close" @onclick="() => _message = null"></button>
+			</div>
+		}
 
-	<div class="main-card mf-form-card">
-		<div class="section-header">
-			<h3 class="section-title">@(_isEditing ? $"Edit {GetSingularName(ActiveTab)}" : $"Add New {GetSingularName(ActiveTab)}")</h3>
-			<div class="d-flex gap-2">
-				@if (LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Entry"))
+		<div class="tabs-wrapper">
+			<div class="tabs-container">
+				@foreach (var tab in TabOptions)
 				{
-					<button class="btn-outline-green" @onclick="DownloadSampleTemplate">
-						<i class="bi bi-file-earmark-excel"></i> Sample Format
-					</button>
-					<button class="btn-outline-green" @onclick="() => _showUploadModal = true">
-						<i class="bi bi-cloud-arrow-up"></i> Bulk Upload
-					</button>
+					<div class="tab-item @(ActiveTab == tab ? "active" : "")" @onclick="() => SetActiveTab(tab)">
+						@tab
+					</div>
 				}
 			</div>
 		</div>
 
-		<div class="row g-3 mb-4 mf-form-row">
-			@if (ActiveTab == "Zones")
-			{
-				<div class="col-md-6 col-lg-3">
-					<label class="form-label-custom">Zone Name <span class="text-danger">*</span></label>
-					<input type="text" class="form-control-custom w-100" placeholder="Enter Zone Name"
-						   @bind="_zoneForm.ZoneName" @ref="_firstInputRef" />
-				</div>
-				<div class="col-md-6 col-lg-3">
-					<label class="form-label-custom">Zone Code</label>
-					<input type="text" class="form-control-custom w-100" placeholder="Enter Zone Code"
-						   @bind="_zoneForm.ZoneCode" />
-				</div>
-				<div class="col-md-6 col-lg-4">
-					<label class="form-label-custom">Zone Color Code</label>
-					<div class="color-picker-wrapper">
-						<input type="color" class="color-picker-input"
-							   value="@(_zoneForm.ZoneColorCode ?? "#3B82F6")"
-							   @onchange="OnColorChanged" />
-						<input type="text" class="form-control-custom color-picker-text"
-							   placeholder="#3B82F6"
-							   @bind="_zoneForm.ZoneColorCode" />
-					</div>
-				</div>
-			}
-			else if (ActiveTab == "States")
-			{
-				<div class="col-md-4">
-					<label class="form-label-custom">State Name <span class="text-danger">*</span></label>
-					<input type="text" class="form-control-custom w-100" placeholder="Enter State Name"
-						   @bind="_stateForm.StateName" @ref="_firstInputRef" />
-				</div>
-				<div class="col-md-4">
-					<label class="form-label-custom">State Code</label>
-					<input type="text" class="form-control-custom w-100" placeholder="Enter State Code"
-						   maxlength="30" @bind="_stateForm.StateCode" />
-				</div>
-				<div class="col-md-4">
-					<label class="form-label-custom">Zone <span class="text-danger">*</span></label>
-					<div class="position-relative">
-						<input type="text" class="form-control-custom searchable-select-input w-100"
-							   placeholder="-- Select Zone --"
-							   @bind="_stateZoneSearch"
-							   @bind:event="oninput"
-							   @onfocus="() => _showStateZoneDropdown = true"
-							   @onblur="HideStateZoneDropdown" />
-						@if (_showStateZoneDropdown)
+		@if (CanSaveLocation)
+		{
+			<div class="main-card mf-form-card">
+				<div class="section-header">
+					<h3 class="section-title">@(_isEditing ? $"Edit {GetSingularName(ActiveTab)}" : $"Add New {GetSingularName(ActiveTab)}")</h3>
+					<div class="d-flex gap-2">
+						@if (CanAddLocation)
 						{
-							<div class="searchable-dropdown-container">
-								<div class="searchable-dropdown-item" @onmousedown='() => SelectStateZone(0, "")'>
-									-- Select Zone --
-								</div>
-								@foreach (var z in _zonesAll.Where(z => string.IsNullOrWhiteSpace(_stateZoneSearch) ||
-									z.ZoneName.Contains(_stateZoneSearch, StringComparison.OrdinalIgnoreCase)))
-								{
-									<div class="searchable-dropdown-item" @onmousedown='() => SelectStateZone(z.Id, z.ZoneName)'>
-										@z.ZoneName
-									</div>
-								}
-							</div>
+							<button class="btn-outline-green" @onclick="DownloadSampleTemplate">
+								<i class="bi bi-file-earmark-excel"></i> Sample Format
+							</button>
+							<button class="btn-outline-green" @onclick="OpenUploadModal">
+								<i class="bi bi-cloud-arrow-up"></i> Bulk Upload
+							</button>
 						}
 					</div>
 				</div>
-			}
-			else if (ActiveTab == "Districts")
-			{
-				<div class="col-md-4">
-					<label class="form-label-custom">District Name <span class="text-danger">*</span></label>
-					<input type="text" class="form-control-custom w-100" placeholder="Enter District Name"
-						   @bind="_districtForm.DistrictName" @ref="_firstInputRef" />
-				</div>
-				<div class="col-md-4">
-					<label class="form-label-custom">State <span class="text-danger">*</span></label>
-					<div class="position-relative">
-						<input type="text" class="form-control-custom searchable-select-input w-100"
-							   placeholder="-- Select State --"
-							   @bind="_districtStateSearch"
-							   @bind:event="oninput"
-							   @onfocus="() => _showDistrictStateDropdown = true"
-							   @onblur="HideDistrictStateDropdown" />
-						@if (_showDistrictStateDropdown)
-						{
-							<div class="searchable-dropdown-container">
-								<div class="searchable-dropdown-item" @onmousedown='() => SelectDistrictState(0, "")'>
-									-- Select State --
-								</div>
-								@foreach (var s in _statesAll.Where(s => string.IsNullOrWhiteSpace(_districtStateSearch) ||
-									s.StateName.Contains(_districtStateSearch, StringComparison.OrdinalIgnoreCase)))
-								{
-									<div class="searchable-dropdown-item" @onmousedown='() => SelectDistrictState(s.Id, s.StateName)'>
-										@s.StateName
-									</div>
-								}
-							</div>
-						}
-					</div>
-				</div>
-			}
-			else if (ActiveTab == "Sub-Districts")
-			{
-				<div class="col-md-3">
-					<label class="form-label-custom">Sub-District Name <span class="text-danger">*</span></label>
-					<input type="text" class="form-control-custom w-100" placeholder="Enter Sub-District Name"
-						   @bind="_subDistrictForm.SubDistrictName" @ref="_firstInputRef" />
-				</div>
-				<div class="col-md-3">
-					<label class="form-label-custom">State</label>
-					<div class="position-relative">
-						<input type="text" class="form-control-custom searchable-select-input w-100"
-							   placeholder="-- Select State --"
-							   @bind="_subDistrictStateSearch"
-							   @bind:event="oninput"
-							   @onfocus="() => _showSubDistrictStateDropdown = true"
-							   @onblur="HideSubDistrictStateDropdown" />
-						@if (_showSubDistrictStateDropdown)
-						{
-							<div class="searchable-dropdown-container">
-								<div class="searchable-dropdown-item" @onmousedown='() => SelectSubDistrictState(0, "")'>
-									-- Select State --
-								</div>
-								@foreach (var s in _statesAll.Where(s => string.IsNullOrWhiteSpace(_subDistrictStateSearch) ||
-									s.StateName.Contains(_subDistrictStateSearch, StringComparison.OrdinalIgnoreCase)))
-								{
-									<div class="searchable-dropdown-item" @onmousedown='() => SelectSubDistrictState(s.Id, s.StateName)'>
-										@s.StateName
-									</div>
-								}
-							</div>
-						}
-					</div>
-				</div>
-				<div class="col-md-3">
-					<label class="form-label-custom">District <span class="text-danger">*</span></label>
-					<div class="position-relative">
-						<input type="text" class="form-control-custom searchable-select-input w-100"
-							   placeholder="-- Select District --"
-							   @bind="_subDistrictDistrictSearch"
-							   @bind:event="oninput"
-							   @onfocus="() => _showSubDistrictDistrictDropdown = true"
-							   @onblur="HideSubDistrictDistrictDropdown" />
-						@if (_showSubDistrictDistrictDropdown)
-						{
-							<div class="searchable-dropdown-container">
-								<div class="searchable-dropdown-item" @onmousedown='() => SelectSubDistrictDistrict(0, "")'>
-									-- Select District --
-								</div>
-								@foreach (var d in _subDistrictFilteredDistricts.Where(d => string.IsNullOrWhiteSpace(_subDistrictDistrictSearch) ||
-									d.DistrictName.Contains(_subDistrictDistrictSearch, StringComparison.OrdinalIgnoreCase)))
-								{
-									<div class="searchable-dropdown-item" @onmousedown='() => SelectSubDistrictDistrict(d.Id, d.DistrictName)'>
-										@d.DistrictName
-									</div>
-								}
-							</div>
-						}
-					</div>
-				</div>
-			}
-			else if (ActiveTab == "Regions")
-			{
-				<div class="col-md-4">
-					<label class="form-label-custom">Region Name <span class="text-danger">*</span></label>
-					<input type="text" class="form-control-custom w-100" placeholder="Enter Region Name"
-						   @bind="_regionForm.RegionName" @ref="_firstInputRef" />
-				</div>
-				<div class="col-md-4">
-					<label class="form-label-custom">Region Code</label>
-					<input type="text" class="form-control-custom w-100" placeholder="Enter Region Code"
-						   maxlength="30" @bind="_regionForm.RegionCode" />
-				</div>
-				<div class="col-md-4">
-					<label class="form-label-custom">State <span class="text-danger">*</span></label>
-					<div class="position-relative">
-						<input type="text" class="form-control-custom searchable-select-input w-100"
-							   placeholder="-- Select State --"
-							   @bind="_regionStateSearch"
-							   @bind:event="oninput"
-							   @onfocus="() => _showRegionStateDropdown = true"
-							   @onblur="HideRegionStateDropdown" />
-						@if (_showRegionStateDropdown)
-						{
-							<div class="searchable-dropdown-container">
-								<div class="searchable-dropdown-item" @onmousedown='() => SelectRegionState(0, "")'>
-									-- Select State --
-								</div>
-								@foreach (var s in _statesAll.Where(s => string.IsNullOrWhiteSpace(_regionStateSearch) ||
-									s.StateName.Contains(_regionStateSearch, StringComparison.OrdinalIgnoreCase)))
-								{
-									<div class="searchable-dropdown-item" @onmousedown='() => SelectRegionState(s.Id, s.StateName)'>
-										@s.StateName
-									</div>
-								}
-							</div>
-						}
-					</div>
-				</div>
-			}
-			else if (ActiveTab == "Headquarters")
-			{
-				<div class="col-md-4">
-					<label class="form-label-custom">Headquarter Name <span class="text-danger">*</span></label>
-					<input type="text" class="form-control-custom w-100" placeholder="Enter Headquarter Name"
-						   @bind="_headquarterForm.HeadquarterName" @ref="_firstInputRef" />
-				</div>
-				<div class="col-md-4">
-					<label class="form-label-custom">Region <span class="text-danger">*</span></label>
-					<div class="position-relative">
-						<input type="text" class="form-control-custom searchable-select-input w-100"
-							   placeholder="-- Select Region --"
-							   @bind="_headquarterRegionSearch"
-							   @bind:event="oninput"
-							   @onfocus="() => _showHeadquarterRegionDropdown = true"
-							   @onblur="HideHeadquarterRegionDropdown" />
-						@if (_showHeadquarterRegionDropdown)
-						{
-							<div class="searchable-dropdown-container">
-								<div class="searchable-dropdown-item" @onmousedown='() => SelectHeadquarterRegion(0, "")'>
-									-- Select Region --
-								</div>
-								@foreach (var r in _regionsAll.Where(r => string.IsNullOrWhiteSpace(_headquarterRegionSearch) ||
-									r.RegionName.Contains(_headquarterRegionSearch, StringComparison.OrdinalIgnoreCase)))
-								{
-									<div class="searchable-dropdown-item" @onmousedown='() => SelectHeadquarterRegion(r.Id, r.RegionName)'>
-										@r.RegionName
-									</div>
-								}
-							</div>
-						}
-					</div>
-				</div>
-			}
 
-			<div class="col-md-6 col-lg-2">
-				<label class="form-label-custom d-block mf-align-label">&nbsp;</label>
-				<div class="status-toggle-box @(CurrentFormIsActive ? "" : "status-toggle-inactive")">
-					<span>@(CurrentFormIsActive ? "Active" : "Inactive")</span>
-					<label class="switch">
-						@if (ActiveTab == "Zones")
+				<div class="row g-3 mb-4 mf-form-row">
+					@if (ActiveTab == "Zones")
+					{
+						<div class="col-md-6 col-lg-3">
+							<label class="form-label-custom">Zone Name <span class="text-danger">*</span></label>
+							<input type="text" class="form-control-custom w-100" placeholder="Enter Zone Name"
+								   @bind="_zoneForm.ZoneName" @ref="_firstInputRef" />
+						</div>
+						<div class="col-md-6 col-lg-3">
+							<label class="form-label-custom">Zone Code</label>
+							<input type="text" class="form-control-custom w-100" placeholder="Enter Zone Code"
+								   @bind="_zoneForm.ZoneCode" />
+						</div>
+						<div class="col-md-6 col-lg-4">
+							<label class="form-label-custom">Zone Color Code</label>
+							<div class="color-picker-wrapper">
+								<input type="color" class="color-picker-input"
+									   value="@(_zoneForm.ZoneColorCode ?? "#3B82F6")"
+									   @onchange="OnColorChanged" />
+								<input type="text" class="form-control-custom color-picker-text"
+									   placeholder="#3B82F6"
+									   @bind="_zoneForm.ZoneColorCode" />
+							</div>
+						</div>
+					}
+					else if (ActiveTab == "States")
+					{
+						<div class="col-md-4">
+							<label class="form-label-custom">State Name <span class="text-danger">*</span></label>
+							<input type="text" class="form-control-custom w-100" placeholder="Enter State Name"
+								   @bind="_stateForm.StateName" @ref="_firstInputRef" />
+						</div>
+						<div class="col-md-4">
+							<label class="form-label-custom">State Code</label>
+							<input type="text" class="form-control-custom w-100" placeholder="Enter State Code"
+								   maxlength="30" @bind="_stateForm.StateCode" />
+						</div>
+						<div class="col-md-4">
+							<label class="form-label-custom">Zone <span class="text-danger">*</span></label>
+							<div class="position-relative">
+								<input type="text" class="form-control-custom searchable-select-input w-100"
+									   placeholder="-- Select Zone --"
+									   @bind="_stateZoneSearch"
+									   @bind:event="oninput"
+									   @onfocus="() => _showStateZoneDropdown = true"
+									   @onblur="HideStateZoneDropdown" />
+								@if (_showStateZoneDropdown)
+								{
+									<div class="searchable-dropdown-container">
+										<div class="searchable-dropdown-item" @onmousedown='() => SelectStateZone(0, "")'>
+											-- Select Zone --
+										</div>
+										@foreach (var z in _zonesAll.Where(z => string.IsNullOrWhiteSpace(_stateZoneSearch) ||
+											z.ZoneName.Contains(_stateZoneSearch, StringComparison.OrdinalIgnoreCase)))
+										{
+											<div class="searchable-dropdown-item" @onmousedown='() => SelectStateZone(z.Id, z.ZoneName)'>
+												@z.ZoneName
+											</div>
+										}
+									</div>
+								}
+							</div>
+						</div>
+					}
+					else if (ActiveTab == "Districts")
+					{
+						<div class="col-md-4">
+							<label class="form-label-custom">District Name <span class="text-danger">*</span></label>
+							<input type="text" class="form-control-custom w-100" placeholder="Enter District Name"
+								   @bind="_districtForm.DistrictName" @ref="_firstInputRef" />
+						</div>
+						<div class="col-md-4">
+							<label class="form-label-custom">State <span class="text-danger">*</span></label>
+							<div class="position-relative">
+								<input type="text" class="form-control-custom searchable-select-input w-100"
+									   placeholder="-- Select State --"
+									   @bind="_districtStateSearch"
+									   @bind:event="oninput"
+									   @onfocus="() => _showDistrictStateDropdown = true"
+									   @onblur="HideDistrictStateDropdown" />
+								@if (_showDistrictStateDropdown)
+								{
+									<div class="searchable-dropdown-container">
+										<div class="searchable-dropdown-item" @onmousedown='() => SelectDistrictState(0, "")'>
+											-- Select State --
+										</div>
+										@foreach (var s in _statesAll.Where(s => string.IsNullOrWhiteSpace(_districtStateSearch) ||
+											s.StateName.Contains(_districtStateSearch, StringComparison.OrdinalIgnoreCase)))
+										{
+											<div class="searchable-dropdown-item" @onmousedown='() => SelectDistrictState(s.Id, s.StateName)'>
+												@s.StateName
+											</div>
+										}
+									</div>
+								}
+							</div>
+						</div>
+					}
+					else if (ActiveTab == "Sub-Districts")
+					{
+						<div class="col-md-3">
+							<label class="form-label-custom">Sub-District Name <span class="text-danger">*</span></label>
+							<input type="text" class="form-control-custom w-100" placeholder="Enter Sub-District Name"
+								   @bind="_subDistrictForm.SubDistrictName" @ref="_firstInputRef" />
+						</div>
+						<div class="col-md-3">
+							<label class="form-label-custom">State</label>
+							<div class="position-relative">
+								<input type="text" class="form-control-custom searchable-select-input w-100"
+									   placeholder="-- Select State --"
+									   @bind="_subDistrictStateSearch"
+									   @bind:event="oninput"
+									   @onfocus="() => _showSubDistrictStateDropdown = true"
+									   @onblur="HideSubDistrictStateDropdown" />
+								@if (_showSubDistrictStateDropdown)
+								{
+									<div class="searchable-dropdown-container">
+										<div class="searchable-dropdown-item" @onmousedown='() => SelectSubDistrictState(0, "")'>
+											-- Select State --
+										</div>
+										@foreach (var s in _statesAll.Where(s => string.IsNullOrWhiteSpace(_subDistrictStateSearch) ||
+											s.StateName.Contains(_subDistrictStateSearch, StringComparison.OrdinalIgnoreCase)))
+										{
+											<div class="searchable-dropdown-item" @onmousedown='() => SelectSubDistrictState(s.Id, s.StateName)'>
+												@s.StateName
+											</div>
+										}
+									</div>
+								}
+							</div>
+						</div>
+						<div class="col-md-3">
+							<label class="form-label-custom">District <span class="text-danger">*</span></label>
+							<div class="position-relative">
+								<input type="text" class="form-control-custom searchable-select-input w-100"
+									   placeholder="-- Select District --"
+									   @bind="_subDistrictDistrictSearch"
+									   @bind:event="oninput"
+									   @onfocus="() => _showSubDistrictDistrictDropdown = true"
+									   @onblur="HideSubDistrictDistrictDropdown" />
+								@if (_showSubDistrictDistrictDropdown)
+								{
+									<div class="searchable-dropdown-container">
+										<div class="searchable-dropdown-item" @onmousedown='() => SelectSubDistrictDistrict(0, "")'>
+											-- Select District --
+										</div>
+										@foreach (var d in _subDistrictFilteredDistricts.Where(d => string.IsNullOrWhiteSpace(_subDistrictDistrictSearch) ||
+											d.DistrictName.Contains(_subDistrictDistrictSearch, StringComparison.OrdinalIgnoreCase)))
+										{
+											<div class="searchable-dropdown-item" @onmousedown='() => SelectSubDistrictDistrict(d.Id, d.DistrictName)'>
+												@d.DistrictName
+											</div>
+										}
+									</div>
+								}
+							</div>
+						</div>
+					}
+					else if (ActiveTab == "Regions")
+					{
+						<div class="col-md-4">
+							<label class="form-label-custom">Region Name <span class="text-danger">*</span></label>
+							<input type="text" class="form-control-custom w-100" placeholder="Enter Region Name"
+								   @bind="_regionForm.RegionName" @ref="_firstInputRef" />
+						</div>
+						<div class="col-md-4">
+							<label class="form-label-custom">Region Code</label>
+							<input type="text" class="form-control-custom w-100" placeholder="Enter Region Code"
+								   maxlength="30" @bind="_regionForm.RegionCode" />
+						</div>
+						<div class="col-md-4">
+							<label class="form-label-custom">State <span class="text-danger">*</span></label>
+							<div class="position-relative">
+								<input type="text" class="form-control-custom searchable-select-input w-100"
+									   placeholder="-- Select State --"
+									   @bind="_regionStateSearch"
+									   @bind:event="oninput"
+									   @onfocus="() => _showRegionStateDropdown = true"
+									   @onblur="HideRegionStateDropdown" />
+								@if (_showRegionStateDropdown)
+								{
+									<div class="searchable-dropdown-container">
+										<div class="searchable-dropdown-item" @onmousedown='() => SelectRegionState(0, "")'>
+											-- Select State --
+										</div>
+										@foreach (var s in _statesAll.Where(s => string.IsNullOrWhiteSpace(_regionStateSearch) ||
+											s.StateName.Contains(_regionStateSearch, StringComparison.OrdinalIgnoreCase)))
+										{
+											<div class="searchable-dropdown-item" @onmousedown='() => SelectRegionState(s.Id, s.StateName)'>
+												@s.StateName
+											</div>
+										}
+									</div>
+								}
+							</div>
+						</div>
+					}
+					else if (ActiveTab == "Headquarters")
+					{
+						<div class="col-md-4">
+							<label class="form-label-custom">Headquarter Name <span class="text-danger">*</span></label>
+							<input type="text" class="form-control-custom w-100" placeholder="Enter Headquarter Name"
+								   @bind="_headquarterForm.HeadquarterName" @ref="_firstInputRef" />
+						</div>
+						<div class="col-md-4">
+							<label class="form-label-custom">Region <span class="text-danger">*</span></label>
+							<div class="position-relative">
+								<input type="text" class="form-control-custom searchable-select-input w-100"
+									   placeholder="-- Select Region --"
+									   @bind="_headquarterRegionSearch"
+									   @bind:event="oninput"
+									   @onfocus="() => _showHeadquarterRegionDropdown = true"
+									   @onblur="HideHeadquarterRegionDropdown" />
+								@if (_showHeadquarterRegionDropdown)
+								{
+									<div class="searchable-dropdown-container">
+										<div class="searchable-dropdown-item" @onmousedown='() => SelectHeadquarterRegion(0, "")'>
+											-- Select Region --
+										</div>
+										@foreach (var r in _regionsAll.Where(r => string.IsNullOrWhiteSpace(_headquarterRegionSearch) ||
+											r.RegionName.Contains(_headquarterRegionSearch, StringComparison.OrdinalIgnoreCase)))
+										{
+											<div class="searchable-dropdown-item" @onmousedown='() => SelectHeadquarterRegion(r.Id, r.RegionName)'>
+												@r.RegionName
+											</div>
+										}
+									</div>
+								}
+							</div>
+						</div>
+					}
+
+					<div class="col-md-6 col-lg-2">
+						<label class="form-label-custom d-block mf-align-label">&nbsp;</label>
+						<div class="status-toggle-box @(CurrentFormIsActive ? "" : "status-toggle-inactive")">
+							<span>@(CurrentFormIsActive ? "Active" : "Inactive")</span>
+							<label class="switch">
+								@if (ActiveTab == "Zones")
+								{
+									<input type="checkbox" @bind="_zoneForm.IsActive">
+								}
+								else if (ActiveTab == "States")
+								{
+									<input type="checkbox" @bind="_stateForm.IsActive">
+								}
+								else if (ActiveTab == "Districts")
+								{
+									<input type="checkbox" @bind="_districtForm.IsActive">
+								}
+								else if (ActiveTab == "Regions")
+								{
+									<input type="checkbox" @bind="_regionForm.IsActive">
+								}
+								else if (ActiveTab == "Headquarters")
+								{
+									<input type="checkbox" @bind="_headquarterForm.IsActive">
+								}
+								else
+								{
+									<input type="checkbox" @bind="_subDistrictForm.IsActive">
+								}
+								<span class="slider"></span>
+							</label>
+						</div>
+					</div>
+				</div>
+
+				<ActionBar Sticky="false" CssClass="lm-form-actions mf-form-actions pt-2 mt-4">
+					<Secondary>
+						<button class="btn-cancel mt-3" @onclick="ResetForm"><i class="bi bi-x"></i> Cancel</button>
+					</Secondary>
+					<ChildContent>
+						@if (CanSaveLocation)
 						{
-							<input type="checkbox" @bind="_zoneForm.IsActive">
+							<button class="btn-save mt-3" @onclick="HandleSave" disabled="@_isSaving">
+								<i class="bi bi-save"></i> @(_isSaving ? "Saving..." : "Save")
+							</button>
 						}
-						else if (ActiveTab == "States")
-						{
-							<input type="checkbox" @bind="_stateForm.IsActive">
-						}
-						else if (ActiveTab == "Districts")
-						{
-							<input type="checkbox" @bind="_districtForm.IsActive">
-						}
-						else if (ActiveTab == "Regions")
-						{
-							<input type="checkbox" @bind="_regionForm.IsActive">
-						}
-						else if (ActiveTab == "Headquarters")
-						{
-							<input type="checkbox" @bind="_headquarterForm.IsActive">
-						}
-						else
-						{
-							<input type="checkbox" @bind="_subDistrictForm.IsActive">
-						}
-						<span class="slider"></span>
-					</label>
+					</ChildContent>
+				</ActionBar>
+			</div>
+		}
+
+		<div class="row g-3 mb-4">
+			<div class="col-md-4">
+				<div class="metric-card bg-blue-light">
+					<div class="metric-header">
+						<h4 class="metric-title">Total @ActiveTab</h4>
+					</div>
+					<div class="metric-val">@CurrentAllItems.Count</div>
+				</div>
+			</div>
+			<div class="col-md-4">
+				<div class="metric-card bg-mint-light">
+					<div class="metric-header">
+						<h4 class="metric-title">Active</h4>
+					</div>
+					<div class="metric-val">@CurrentAllItems.Count(x => x.IsActive)</div>
+				</div>
+			</div>
+			<div class="col-md-4">
+				<div class="metric-card bg-gray-light">
+					<div class="metric-header">
+						<h4 class="metric-title">Inactive</h4>
+					</div>
+					<div class="metric-val">@CurrentAllItems.Count(x => !x.IsActive)</div>
 				</div>
 			</div>
 		</div>
 
-		<ActionBar Sticky="false" CssClass="lm-form-actions mf-form-actions pt-2 mt-4">
-			<Secondary>
-				<button class="btn-cancel mt-3" @onclick="ResetForm"><i class="bi bi-x"></i> Cancel</button>
-			</Secondary>
-			<ChildContent>
-				@if ((!_isEditing && LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Entry")) || (_isEditing && LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Update")))
+		<SpicDataTable Items="_filteredItems"
+					   IsLoading="_isLoading"
+					   Title="@($"Existing {ActiveTab}")"
+					   FileName="@ActiveTab"
+					   ExportColumns="GetExportColumns()"
+					   SearchText="@_searchText"
+					   EmptyTitle="@($"No {ActiveTab.ToLower()} yet")"
+					   EmptyMessage="@(CanAddLocation ? "Use the form above to add the first record, or bulk upload an Excel file." : "No records match the current filter.")">
+
+			<FilterControls>
+				<div class="search-box">
+					<i class="bi bi-search"></i>
+					<input type="text" placeholder="Search @ActiveTab.ToLower()..."
+						   @bind="_searchText" @bind:event="oninput" @bind:after="StateHasChanged" />
+				</div>
+				<select class="filter-select" @bind="_statusFilter" @bind:after="ApplyFilter">
+					<option value="All">All Status</option>
+					<option value="Active">Active</option>
+					<option value="Inactive">Inactive</option>
+				</select>
+			</FilterControls>
+
+			<TableHeader>
+				<th>@GetSingularName(ActiveTab) Name</th>
+
+				@if (ActiveTab == "Zones")
 				{
-					<button class="btn-save mt-3" @onclick="HandleSave" disabled="@_isSaving">
-						<i class="bi bi-save"></i> @(_isSaving ? "Saving..." : "Save")
-					</button>
+					<th>Zone Code</th>
+					<th>Color</th>
 				}
-			</ChildContent>
-		</ActionBar>
-	</div>
-
-	<div class="row g-3 mb-4">
-		<div class="col-md-4">
-			<div class="metric-card bg-blue-light">
-				<div class="metric-header">
-					<h4 class="metric-title">Total @ActiveTab</h4>
-				</div>
-				<div class="metric-val">@CurrentAllItems.Count</div>
-			</div>
-		</div>
-		<div class="col-md-4">
-			<div class="metric-card bg-mint-light">
-				<div class="metric-header">
-					<h4 class="metric-title">Active</h4>
-				</div>
-				<div class="metric-val">@CurrentAllItems.Count(x => x.IsActive)</div>
-			</div>
-		</div>
-		<div class="col-md-4">
-			<div class="metric-card bg-gray-light">
-				<div class="metric-header">
-					<h4 class="metric-title">Inactive</h4>
-				</div>
-				<div class="metric-val">@CurrentAllItems.Count(x => !x.IsActive)</div>
-			</div>
-		</div>
-	</div>
-
-	<SpicDataTable Items="_filteredItems"
-				   IsLoading="_isLoading"
-				   Title="@($"Existing {ActiveTab}")"
-				   FileName="@ActiveTab"
-				   ExportColumns="GetExportColumns()"
-				   SearchText="@_searchText"
-				   EmptyTitle="@($"No {ActiveTab.ToLower()} yet")"
-				   EmptyMessage="Use the form above to add the first record, or bulk upload an Excel file.">
-
-		<FilterControls>
-			<div class="search-box">
-				<i class="bi bi-search"></i>
-				<input type="text" placeholder="Search @ActiveTab.ToLower()..."
-					   @bind="_searchText" @bind:event="oninput" @bind:after="StateHasChanged" />
-			</div>
-			<select class="filter-select" @bind="_statusFilter" @bind:after="ApplyFilter">
-				<option value="All">All Status</option>
-				<option value="Active">Active</option>
-				<option value="Inactive">Inactive</option>
-			</select>
-		</FilterControls>
-
-		<TableHeader>
-			<th>@GetSingularName(ActiveTab) Name</th>
-
-			@if (ActiveTab == "Zones")
-			{
-				<th>Zone Code</th>
-				<th>Color</th>
-			}
-			else if (ActiveTab == "States")
-			{
-				<th>State Code</th>
-				<th>Zone</th>
-			}
-			else if (ActiveTab == "Districts")
-			{
-				<th>State</th>
-			}
-			else if (ActiveTab == "Sub-Districts")
-			{
-				<th>District</th>
-			}
-			else if (ActiveTab == "Regions")
-			{
-				<th>Region Code</th>
-				<th>State</th>
-			}
-			else if (ActiveTab == "Headquarters")
-			{
-				<th>Region</th>
-			}
-
-			<th>Status</th>
-			<th>Created At</th>
-			@if (LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Update") || LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Delete"))
-			{
-				<th>Action</th>
-			}
-		</TableHeader>
-
-		<TableRow Context="item">
-			<td>
-				@if (ActiveTab == "Zones" && !string.IsNullOrEmpty(item.ZoneColorCode))
+				else if (ActiveTab == "States")
 				{
-					<span class="color-dot" style="background-color: @item.ZoneColorCode;"></span>
+					<th>State Code</th>
+					<th>Zone</th>
 				}
-				@item.Name
-			</td>
+				else if (ActiveTab == "Districts")
+				{
+					<th>State</th>
+				}
+				else if (ActiveTab == "Sub-Districts")
+				{
+					<th>District</th>
+				}
+				else if (ActiveTab == "Regions")
+				{
+					<th>Region Code</th>
+					<th>State</th>
+				}
+				else if (ActiveTab == "Headquarters")
+				{
+					<th>Region</th>
+				}
 
-			@if (ActiveTab == "Zones")
-			{
-				<td>@item.ZoneCode</td>
+				<th>Status</th>
+				<th>Created At</th>
+				@if (CanEditLocation || CanDeleteLocation)
+				{
+					<th>Action</th>
+				}
+			</TableHeader>
+
+			<TableRow Context="item">
 				<td>
-					@if (!string.IsNullOrEmpty(item.ZoneColorCode))
+					@if (ActiveTab == "Zones" && !string.IsNullOrEmpty(item.ZoneColorCode))
 					{
 						<span class="color-dot" style="background-color: @item.ZoneColorCode;"></span>
-						@item.ZoneColorCode
+					}
+					@item.Name
+				</td>
+
+				@if (ActiveTab == "Zones")
+				{
+					<td>@item.ZoneCode</td>
+					<td>
+						@if (!string.IsNullOrEmpty(item.ZoneColorCode))
+						{
+							<span class="color-dot" style="background-color: @item.ZoneColorCode;"></span>
+							@item.ZoneColorCode
+						}
+					</td>
+				}
+				else if (ActiveTab == "States")
+				{
+					<td>@item.StateCode</td>
+					<td>@GetZoneName(item.ZoneId)</td>
+				}
+				else if (ActiveTab == "Districts")
+				{
+					<td>@GetStateName(item.StateId)</td>
+				}
+				else if (ActiveTab == "Sub-Districts")
+				{
+					<td>@GetDistrictName(item.DistrictId)</td>
+				}
+				else if (ActiveTab == "Regions")
+				{
+					<td>@item.RegionCode</td>
+					<td>@GetStateName(item.StateId)</td>
+				}
+				else if (ActiveTab == "Headquarters")
+				{
+					<td>@GetRegionName(item.RegionId)</td>
+				}
+
+				<td>
+					@if (CanEditLocation)
+					{
+						<span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
+							  style="cursor:pointer"
+							  @onclick="() => ToggleStatus(item)">
+							@(item.IsActive ? "Active" : "Inactive")
+						</span>
+					}
+					else
+					{
+						<span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")">
+							@(item.IsActive ? "Active" : "Inactive")
+						</span>
 					}
 				</td>
-			}
-			else if (ActiveTab == "States")
-			{
-				<td>@item.StateCode</td>
-				<td>@GetZoneName(item.ZoneId)</td>
-			}
-			else if (ActiveTab == "Districts")
-			{
-				<td>@GetStateName(item.StateId)</td>
-			}
-			else if (ActiveTab == "Sub-Districts")
-			{
-				<td>@GetDistrictName(item.DistrictId)</td>
-			}
-			else if (ActiveTab == "Regions")
-			{
-				<td>@item.RegionCode</td>
-				<td>@GetStateName(item.StateId)</td>
-			}
-			else if (ActiveTab == "Headquarters")
-			{
-				<td>@GetRegionName(item.RegionId)</td>
-			}
-
-			<td>
-				@if (LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Update"))
+				<td>@item.CreatedAt.ToString("yyyy-MM-dd")</td>
+				@if (CanEditLocation || CanDeleteLocation)
 				{
-					<span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
-						  style="cursor:pointer"
-						  @onclick="() => ToggleStatus(item)">
-						@(item.IsActive ? "Active" : "Inactive")
-					</span>
+					<td>
+						<div class="action-icons">
+							@if (CanDeleteLocation)
+							{
+								<i class="bi bi-trash icon-del" @onclick="() => DeleteItem(item)"></i>
+							}
+							@if (CanEditLocation)
+							{
+								<i class="bi bi-pencil-square icon-edit" @onclick="() => EditItem(item)"></i>
+							}
+						</div>
+					</td>
+				}
+			</TableRow>
+
+			<CardActions Context="item">
+				@if (CanEditLocation)
+				{
+					<button type="button" class="btn btn-sm @(item.IsActive ? "btn-outline-success" : "btn-outline-secondary")" @onclick="() => ToggleStatus(item)">
+						<i class="bi @(item.IsActive ? "bi-toggle-on" : "bi-toggle-off")"></i> @(item.IsActive ? "Active" : "Inactive")
+					</button>
 				}
 				else
 				{
@@ -607,52 +649,21 @@
 						@(item.IsActive ? "Active" : "Inactive")
 					</span>
 				}
-			</td>
-			<td>@item.CreatedAt.ToString("yyyy-MM-dd")</td>
-			@if (LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Update") || LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Delete"))
-			{
-				<td>
-					<div class="action-icons">
-						@if (LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Delete"))
-						{
-							<i class="bi bi-trash icon-del" @onclick="() => DeleteItem(item)"></i>
-						}
-						@if (LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Update"))
-						{
-							<i class="bi bi-pencil-square icon-edit" @onclick="() => EditItem(item)"></i>
-						}
-					</div>
-				</td>
-			}
-		</TableRow>
-
-		<CardActions Context="item">
-			@if (LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Update"))
-			{
-				<button type="button" class="btn btn-sm @(item.IsActive ? "btn-outline-success" : "btn-outline-secondary")" @onclick="() => ToggleStatus(item)">
-					<i class="bi @(item.IsActive ? "bi-toggle-on" : "bi-toggle-off")"></i> @(item.IsActive ? "Active" : "Inactive")
-				</button>
-			}
-			else
-			{
-				<span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")">
-					@(item.IsActive ? "Active" : "Inactive")
-				</span>
-			}
-			@if (LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Update"))
-			{
-				<button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => EditItem(item)"><i class="bi bi-pencil-square"></i> Edit</button>
-			}
-			@if (LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Delete"))
-			{
-				<button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => DeleteItem(item)"><i class="bi bi-trash"></i> Delete</button>
-			}
-		</CardActions>
-	</SpicDataTable>
+				@if (CanEditLocation)
+				{
+					<button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => EditItem(item)"><i class="bi bi-pencil-square"></i> Edit</button>
+				}
+				@if (CanDeleteLocation)
+				{
+					<button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => DeleteItem(item)"><i class="bi bi-trash"></i> Delete</button>
+				}
+			</CardActions>
+		</SpicDataTable>
+	}
 
 </div>
 
-@if (_showDeleteConfirm)
+@if (CanDeleteLocation && _showDeleteConfirm)
 {
 	<div class="modal-backdrop fade show"></div>
 	<div class="modal fade show d-block" tabindex="-1" role="dialog">
@@ -699,7 +710,7 @@
 	</div>
 }
 
-@if (_showUploadModal)
+@if (CanAddLocation && _showUploadModal)
 {
 	<div class="modal-backdrop fade show"></div>
 	<div class="modal fade show d-block" tabindex="-1" role="dialog">
@@ -769,10 +780,18 @@
 }
 
 @code {
+	// Designation screen access: use the existing LocationMaster permission key.
+	private bool CanViewLocation => LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "View");
+	private bool CanAddLocation => CanViewLocation && LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Entry");
+	private bool CanEditLocation => CanViewLocation && LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Update");
+	private bool CanDeleteLocation => CanViewLocation && LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Delete");
+	private bool CanSaveLocation => _isEditing ? CanEditLocation : CanAddLocation;
+
 	private readonly List<string> TabOptions = ["Zones", "States", "Districts", "Sub-Districts", "Regions", "Headquarters"];
 
 	// Element reference for focusing
 	private ElementReference _firstInputRef;
+	private bool _focusEditForm;
 
 	// Tab state
 	private string ActiveTab { get; set; } = "Zones";
@@ -891,6 +910,12 @@
 
 	protected override async Task OnInitializedAsync()
 	{
+		if (!CanViewLocation)
+		{
+			_isLoading = false;
+			return;
+		}
+
 		try
 		{
 			var token = await SessionStore.GetAsync(SessionKeys.Token);
@@ -909,6 +934,12 @@
 
 	private async Task LoadAllLookups()
 	{
+		if (!CanViewLocation)
+		{
+			_isLoading = false;
+			return;
+		}
+
 		try
 		{
 			_isLoading = true;
@@ -928,6 +959,12 @@
 
 	private async Task LoadTabData()
 	{
+		if (!CanViewLocation)
+		{
+			_isLoading = false;
+			return;
+		}
+
 		try
 		{
 			_isLoading = true;
@@ -958,6 +995,7 @@
 
 	private async Task SetActiveTab(string tabName)
 	{
+		if (!CanViewLocation) return;
 		if (ActiveTab == tabName) return;
 		ActiveTab = tabName;
 		CancelDelete();
@@ -1004,6 +1042,12 @@
 	}
 	private async Task DownloadSampleTemplate()
 	{
+		if (!CanAddLocation)
+		{
+			ShowMessage("You do not have permission to download the location sample format.", true);
+			return;
+		}
+
 		var typeMap = ActiveTab.ToLowerInvariant() switch
 		{
 			"zones" => "zone",
@@ -1044,6 +1088,18 @@
 
 	private async Task HandleSave()
 	{
+		if (!CanSaveLocation)
+		{
+			ShowMessage("You do not have permission to save this location.", true);
+			return;
+		}
+
+		if (_isEditing && !_editingId.HasValue)
+		{
+			ShowMessage("No location selected for editing.", true);
+			return;
+		}
+
 		var name = ActiveTab switch
 		{
 			"Zones" => _zoneForm.ZoneName,
@@ -1146,6 +1202,12 @@
 
 	private async Task EditItem(LocationItemDto item)
 	{
+		if (!CanEditLocation)
+		{
+			ShowMessage("You do not have permission to edit locations.", true);
+			return;
+		}
+
 		_isEditing = true;
 		_editingId = item.Id;
 
@@ -1213,6 +1275,25 @@
 				break;
 		}
 
+		if (!CanAddLocation)
+		{
+			_focusEditForm = true;
+			return;
+		}
+
+		try
+		{
+			await _firstInputRef.FocusAsync();
+		}
+		catch { }
+	}
+
+	protected override async Task OnAfterRenderAsync(bool firstRender)
+	{
+		await base.OnAfterRenderAsync(firstRender);
+		if (!_focusEditForm) return;
+		_focusEditForm = false;
+		if (!_isEditing || !CanEditLocation) return;
 		try
 		{
 			await _firstInputRef.FocusAsync();
@@ -1222,6 +1303,12 @@
 
 	private async Task DeleteItem(LocationItemDto item)
 	{
+		if (!CanDeleteLocation)
+		{
+			ShowMessage("You do not have permission to delete locations.", true);
+			return;
+		}
+
 		if (_isCheckingDependencies || _isDeleting) return;
 		_isCheckingDependencies = true;
 		_deleteTarget = item;
@@ -1278,7 +1365,7 @@
 
 			// If the user switched tabs while the API call was running, do not
 			// show a delete confirmation for a record from the previous tab.
-			if (CurrentApiBase != requestedApiBase ||
+			if (!CanDeleteLocation || CurrentApiBase != requestedApiBase ||
 				_deleteApiBase != requestedApiBase ||
 				!ReferenceEquals(_deleteTarget, item))
 			{
@@ -1301,6 +1388,13 @@
 
 	private async Task ConfirmDelete()
 	{
+		if (!CanDeleteLocation)
+		{
+			ShowMessage("You do not have permission to delete locations.", true);
+			CancelDelete();
+			return;
+		}
+
 		// The dialog must not be bypassable when references were discovered.
 		if (_deleteTarget is null || _isDeleting || _isCheckingDependencies ||
 			_dependencyWarnings.Count > 0 || string.IsNullOrWhiteSpace(_deleteApiBase)) return;
@@ -1343,7 +1437,7 @@
 
 	private async Task ToggleStatus(LocationItemDto item)
 	{
-		if (!LoginState.Can(SPIC.Core.Entities.PagePermission.LocationMaster, "Update"))
+		if (!CanEditLocation)
 		{
 			ShowMessage("You do not have permission to update location status.", true);
 			return;
@@ -1373,6 +1467,7 @@
 
 	private void ResetForm()
 	{
+		_focusEditForm = false;
 		_zoneForm = new ZoneFormModel();
 		_stateForm = new StateFormModel();
 		_districtForm = new DistrictFormModel();
@@ -1542,8 +1637,24 @@
 		_isError = isError;
 	}
 
+	private void OpenUploadModal()
+	{
+		if (!CanAddLocation)
+		{
+			ShowMessage("You do not have permission to bulk upload locations.", true);
+			return;
+		}
+		_showUploadModal = true;
+	}
+
 	private async Task OnBulkFileSelected(InputFileChangeEventArgs e)
 	{
+		if (!CanAddLocation)
+		{
+			ShowMessage("You do not have permission to bulk upload locations.", true);
+			return;
+		}
+
 		var file = e.File;
 		if (file == null) return;
 
@@ -1630,6 +1741,7 @@
 
 	private async Task CopyUploadErrors()
 	{
+		if (!CanAddLocation) return;
 		if (_groupedErrors.Count == 0) return;
 		var sb = new System.Text.StringBuilder();
 		foreach (var group in _groupedErrors)

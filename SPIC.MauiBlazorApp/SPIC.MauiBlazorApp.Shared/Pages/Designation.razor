@@ -44,6 +44,8 @@
     private string _deleteName = "";
 
     private ElementReference _firstInputRef;
+    private bool _focusEditForm;
+    private bool _editingWasActive;
 
     private static readonly string[] _actions = { "View", "Entry", "Update", "Delete" };
 
@@ -96,6 +98,8 @@
 
     private void ToggleAction(string page, string action)
     {
+        if (!CanSaveDesignation) return;
+
         var isAdding = !HasAction(page, action);
 
         if (isAdding)
@@ -129,6 +133,8 @@
 
     private void ToggleRowAll(string page)
     {
+        if (!CanSaveDesignation) return;
+
         var isSelecting = !IsRowAll(page);
 
         foreach (var a in _actions)
@@ -159,6 +165,8 @@
 
     private void ToggleAllRoles(ChangeEventArgs? e = null)
     {
+        if (!CanSaveDesignation) return;
+
         bool shouldSelect;
         if (e?.Value is bool isChecked)
         {
@@ -188,6 +196,12 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (!CanViewDesignation)
+        {
+            _isLoading = false;
+            return;
+        }
+
         Loading.Show();
         try
         {
@@ -244,6 +258,12 @@
 
     private async Task LoadDesignations()
     {
+        if (!CanViewDesignation)
+        {
+            _isLoading = false;
+            return;
+        }
+
         try
         {
             _isLoading = true;
@@ -282,8 +302,11 @@
         _filtered = query.OrderBy(d => d.Name).ToList();
     }
 
-    private async Task EditDesignation(DR.Designation d)
+    private void EditDesignation(DR.Designation d)
     {
+        if (!CanEditDesignation) return;
+        _editingWasActive = d.IsActive;
+
         _model = new DR.Designation
         {
             Id = d.Id,
@@ -318,13 +341,26 @@
         _isEditMode = true;
         _message = null;
 
-        // Scroll/focus the first input after a render
-        await Task.Yield();
-        await _firstInputRef.FocusAsync();
+        // Focus after the conditionally rendered edit form exists.
+        _focusEditForm = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusEditForm) return;
+        _focusEditForm = false;
+        if (!CanSaveDesignation) return;
+        try
+        {
+            await _firstInputRef.FocusAsync();
+        }
+        catch { }
     }
 
     private void ResetForm()
     {
+        _focusEditForm = false;
+        _editingWasActive = false;
         _model = new DR.Designation { Name = "", IsActive = true };
         _selectedTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         _pageSearchText = "";
@@ -332,8 +368,31 @@
         _message = null;
     }
 
+    private void ToggleDesignationStatus()
+    {
+        if (!CanToggleDesignationStatus) return;
+        _model.IsActive = !_model.IsActive;
+    }
+
     private async Task SaveDesignation()
     {
+        if (!CanSaveDesignation)
+        {
+            ShowMessage("You do not have permission to save this designation.", true);
+            return;
+        }
+        if (_isSaving) return;
+        if (_isEditMode && _model.Id <= 0)
+        {
+            ShowMessage("Invalid designation selected for update.", true);
+            return;
+        }
+        if (EditingDesignationIsActive && !_model.IsActive && !CanDeleteDesignation)
+        {
+            ShowMessage("Delete permission is required to deactivate a designation.", true);
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(_model.Name))
         {
             ShowMessage("Designation Name is required", true);
@@ -430,6 +489,8 @@
 
     private void OpenDeleteModal(DR.Designation d)
     {
+        if (!CanDeleteDesignation || !d.IsActive) return;
+
         _deleteId = d.Id;
         _deleteName = d.Name;
         _showDeleteModal = true;
@@ -445,6 +506,13 @@
     // Soft delete: deactivate instead of hard DELETE, since UserInfo.DesignationId references this table
     private async Task ConfirmDelete()
     {
+        if (!CanDeleteDesignation)
+        {
+            CancelDelete();
+            ShowMessage("You do not have permission to deactivate this designation.", true);
+            return;
+        }
+
         var target = _designations.FirstOrDefault(x => x.Id == _deleteId);
         if (target == null) { CancelDelete(); return; }
 
@@ -480,6 +548,8 @@
 
     private async Task ReactivateDesignation(DR.Designation d)
     {
+        if (!CanEditDesignation || d.IsActive) return;
+
         try
         {
             d.IsActive = true;
@@ -511,7 +581,7 @@
         _isError = isError;
     }
 
-// Shows each granted page WITH its actions in the list, e.g.
+    // Shows each granted page WITH its actions in the list, e.g.
     // "DashboardAll, RegisterView, RegisterEntry, DesignationUpdate".
     // "All" is used when every action (View/Entry/Update/Delete) is granted.
     private string CompressRoleAccessForDisplay(string roleAccess)
@@ -584,375 +654,910 @@
 
         return parts.Count == 0 ? "-" : string.Join(", ", parts);
     }
-    private bool CanAddDesignation => LoginState.Can("Designation", "Entry");
-    private bool CanEditDesignation => LoginState.Can("Designation", "Update");
-    private bool CanDeleteDesignation => LoginState.Can("Designation", "Delete");
+    // Preserve the existing canonical Designation permission key.
+    private bool CanViewDesignation => LoginState.Can("Designation", "View");
+    private bool CanAddDesignation => CanViewDesignation && LoginState.Can("Designation", "Entry");
+    private bool CanEditDesignation => CanViewDesignation && LoginState.Can("Designation", "Update");
+    private bool CanDeleteDesignation => CanViewDesignation && LoginState.Can("Designation", "Delete");
+    private bool CanSaveDesignation => _isEditMode ? CanEditDesignation : CanAddDesignation;
+    // Check the latest loaded status as well as the original edit snapshot.
+    private bool EditingDesignationIsActive => _isEditMode &&
+        (_designations.FirstOrDefault(d => d.Id == _model.Id)?.IsActive ?? _editingWasActive);
+    // Deactivating an existing active designation is the soft-delete operation.
+    private bool CanToggleDesignationStatus => CanSaveDesignation &&
+        (!EditingDesignationIsActive || !_model.IsActive || CanDeleteDesignation);
 }
 
 <style>
-    .desig-page-title { color: #1F2937; font-weight: 700; font-size: 1.4rem; margin: 24px 0; }
+    .desig-page-title {
+        color: #1F2937;
+        font-weight: 700;
+        font-size: 1.4rem;
+        margin: 24px 0;
+    }
 
     /* --- Add / Edit Card --- */
-    .desig-form-card { background: #fff; border: 1px solid #E5E7EB; border-radius: 14px; padding: 24px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
-    .desig-form-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
-    .desig-form-title { font-size: 1.05rem; font-weight: 700; color: #1F2937; margin: 0; }
-    .desig-form-row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 20px; }
-    .desig-field { display: flex; flex-direction: column; }
-    .desig-field label { font-size: 0.78rem; font-weight: 600; color: #374151; margin-bottom: 6px; }
-    .desig-field input[type="text"] { width: 280px; max-width: 100%; padding: 9px 12px; border: 1px solid #E5E7EB; border-radius: 8px; background: #F9FAFB; font-size: 0.85rem; color: #1F2937; outline: none; transition: border-color .2s; }
-    .desig-field input[type="text"]:focus { border-color: #059669; background: #fff; box-shadow: 0 0 0 2px rgba(5,150,105,.1); }
+    .desig-form-card {
+        background: #fff;
+        border: 1px solid #E5E7EB;
+        border-radius: 14px;
+        padding: 24px;
+        margin-bottom: 24px;
+        box-shadow: 0 1px 3px rgba(0,0,0,.04);
+    }
+
+    .desig-form-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 20px;
+    }
+
+    .desig-form-title {
+        font-size: 1.05rem;
+        font-weight: 700;
+        color: #1F2937;
+        margin: 0;
+    }
+
+    .desig-form-row {
+        display: flex;
+        gap: 16px;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        margin-bottom: 20px;
+    }
+
+    .desig-field {
+        display: flex;
+        flex-direction: column;
+    }
+
+        .desig-field label {
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: #374151;
+            margin-bottom: 6px;
+        }
+
+        .desig-field input[type="text"] {
+            width: 280px;
+            max-width: 100%;
+            padding: 9px 12px;
+            border: 1px solid #E5E7EB;
+            border-radius: 8px;
+            background: #F9FAFB;
+            font-size: 0.85rem;
+            color: #1F2937;
+            outline: none;
+            transition: border-color .2s;
+        }
+
+            .desig-field input[type="text"]:focus {
+                border-color: #059669;
+                background: #fff;
+                box-shadow: 0 0 0 2px rgba(5,150,105,.1);
+            }
 
     /* Active toggle pill */
-    .desig-toggle-pill { display: flex; align-items: center; gap: 10px; background: #ECFDF5; border: 1px solid #D1FAE5; border-radius: 10px; padding: 9px 16px; cursor: pointer; user-select: none; }
-    .desig-toggle-pill.inactive { background: #F3F4F6; border-color: #E5E7EB; }
-    .desig-toggle-label { font-size: 0.85rem; font-weight: 600; color: #065F46; }
-    .desig-toggle-pill.inactive .desig-toggle-label { color: #1f2937; }
-    .desig-switch { position: relative; width: 42px; height: 22px; background: #22C55E; border-radius: 22px; transition: background .2s; flex-shrink: 0; }
-    .desig-toggle-pill.inactive .desig-switch { background: #D1D5DB; }
-    .desig-switch::after { content: ''; position: absolute; top: 2px; left: 22px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left .2s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
-    .desig-toggle-pill.inactive .desig-switch::after { left: 2px; }
+    .desig-toggle-pill {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: #ECFDF5;
+        border: 1px solid #D1FAE5;
+        border-radius: 10px;
+        padding: 9px 16px;
+        cursor: pointer;
+        user-select: none;
+    }
+
+        .desig-toggle-pill.inactive {
+            background: #F3F4F6;
+            border-color: #E5E7EB;
+        }
+
+    .desig-toggle-label {
+        font-size: 0.85rem;
+        font-weight: 600;
+        color: #065F46;
+    }
+
+    .desig-toggle-pill.inactive .desig-toggle-label {
+        color: #1f2937;
+    }
+
+    .desig-switch {
+        position: relative;
+        width: 42px;
+        height: 22px;
+        background: #22C55E;
+        border-radius: 22px;
+        transition: background .2s;
+        flex-shrink: 0;
+    }
+
+    .desig-toggle-pill.inactive .desig-switch {
+        background: #D1D5DB;
+    }
+
+    .desig-switch::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 22px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #fff;
+        transition: left .2s;
+        box-shadow: 0 1px 2px rgba(0,0,0,.2);
+    }
+
+    .desig-toggle-pill.inactive .desig-switch::after {
+        left: 2px;
+    }
 
     /* --- Roles Permission (grid) --- */
-    .desig-roles-box { border: 1px solid #E5E7EB; border-radius: 10px; padding: 16px 20px; margin-bottom: 20px; background: #F8FAFC; }
-    .desig-roles-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-    .desig-roles-title { font-size: 0.88rem; font-weight: 700; color: #1F2937; }
-    .desig-role-all { display: inline-flex; align-items: center; gap: 8px; font-size: 0.82rem; font-weight: 700; color: #065F46; cursor: pointer; user-select: none; }
-    .desig-role-all input { accent-color: #059669; width: 15px; height: 15px; cursor: pointer; }
+    .desig-roles-box {
+        border: 1px solid #E5E7EB;
+        border-radius: 10px;
+        padding: 16px 20px;
+        margin-bottom: 20px;
+        background: #F8FAFC;
+    }
 
-    .desig-perm-scroll { max-height: 460px; overflow-y: auto; border: 1px solid #E5E7EB; border-radius: 8px; background: #fff; }
-    .desig-perm-table { width: 100%; border-collapse: collapse; }
-    .desig-perm-table thead th { position: sticky; top: 0; z-index: 1; background: #F1F5F9; color: #374151; font-weight: 700; font-size: 0.74rem; padding: 10px 8px; border-bottom: 1px solid #E5E7EB; text-align: center; }
-    .desig-perm-table td { padding: 8px; font-size: 0.8rem; color: #4B5563; border-bottom: 1px solid #F3F4F6; text-align: center; }
-    .desig-perm-table tr:last-child td { border-bottom: none; }
-    .desig-perm-table tbody tr:hover td { background: #F9FAFB; }
-    .desig-perm-table input[type="checkbox"] { accent-color: #059669; width: 16px; height: 16px; cursor: pointer; }
-    .desig-perm-page { text-align: left !important; font-weight: 600; color: #1F2937; }
+    .desig-roles-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 12px;
+    }
+
+    .desig-roles-title {
+        font-size: 0.88rem;
+        font-weight: 700;
+        color: #1F2937;
+    }
+
+    .desig-role-all {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.82rem;
+        font-weight: 700;
+        color: #065F46;
+        cursor: pointer;
+        user-select: none;
+    }
+
+        .desig-role-all input {
+            accent-color: #059669;
+            width: 15px;
+            height: 15px;
+            cursor: pointer;
+        }
+
+    .desig-perm-scroll {
+        max-height: 460px;
+        overflow-y: auto;
+        border: 1px solid #E5E7EB;
+        border-radius: 8px;
+        background: #fff;
+    }
+
+    .desig-perm-table {
+        width: 100%;
+        border-collapse: collapse;
+    }
+
+        .desig-perm-table thead th {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            background: #F1F5F9;
+            color: #374151;
+            font-weight: 700;
+            font-size: 0.74rem;
+            padding: 10px 8px;
+            border-bottom: 1px solid #E5E7EB;
+            text-align: center;
+        }
+
+        .desig-perm-table td {
+            padding: 8px;
+            font-size: 0.8rem;
+            color: #4B5563;
+            border-bottom: 1px solid #F3F4F6;
+            text-align: center;
+        }
+
+        .desig-perm-table tr:last-child td {
+            border-bottom: none;
+        }
+
+        .desig-perm-table tbody tr:hover td {
+            background: #F9FAFB;
+        }
+
+        .desig-perm-table input[type="checkbox"] {
+            accent-color: #059669;
+            width: 16px;
+            height: 16px;
+            cursor: pointer;
+        }
+
+    .desig-perm-page {
+        text-align: left !important;
+        font-weight: 600;
+        color: #1F2937;
+    }
 
     /* Form buttons */
-    .desig-form-actions { display: flex; justify-content: flex-end; gap: 12px; }
-    .desig-btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 20px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: .2s; border: 1px solid transparent; }
-    .desig-btn-cancel { background: #fff; border-color: #D1D5DB; color: #4B5563; }
-    .desig-btn-cancel:hover { background: #F9FAFB; }
-    .desig-btn-save { background: #2563EB; color: #fff; }
-    .desig-btn-save:hover { background: #1D4ED8; }
-    .desig-btn-save:disabled { opacity: .6; cursor: not-allowed; }
+    .desig-form-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 12px;
+    }
+
+    .desig-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 9px 20px;
+        border-radius: 8px;
+        font-size: 0.85rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: .2s;
+        border: 1px solid transparent;
+    }
+
+    .desig-btn-cancel {
+        background: #fff;
+        border-color: #D1D5DB;
+        color: #4B5563;
+    }
+
+        .desig-btn-cancel:hover {
+            background: #F9FAFB;
+        }
+
+    .desig-btn-save {
+        background: #2563EB;
+        color: #fff;
+    }
+
+        .desig-btn-save:hover {
+            background: #1D4ED8;
+        }
+
+        .desig-btn-save:disabled {
+            opacity: .6;
+            cursor: not-allowed;
+        }
 
     /* --- Stat Cards --- */
-    .desig-stats-row { display: flex; gap: 16px; margin-bottom: 24px; flex-wrap: wrap; }
-    .desig-stat-card { flex: 1; min-width: 220px; border: 1px solid #E5E7EB; border-radius: 12px; padding: 18px 20px; }
-    .desig-stat-card.total { background: linear-gradient(135deg, #EEF2FF, #F8FAFF); }
-    .desig-stat-card.active { background: linear-gradient(135deg, #ECFDF5, #F0FDFA); }
-    .desig-stat-card.inactive { background: #F3F4F6; }
-    .desig-stat-label { font-size: 0.82rem; color: #1f2937; font-weight: 600; margin-bottom: 8px; }
-    .desig-stat-value { font-size: 1.5rem; font-weight: 700; color: #1F2937; }
+    .desig-stats-row {
+        display: flex;
+        gap: 16px;
+        margin-bottom: 24px;
+        flex-wrap: wrap;
+    }
+
+    .desig-stat-card {
+        flex: 1;
+        min-width: 220px;
+        border: 1px solid #E5E7EB;
+        border-radius: 12px;
+        padding: 18px 20px;
+    }
+
+        .desig-stat-card.total {
+            background: linear-gradient(135deg, #EEF2FF, #F8FAFF);
+        }
+
+        .desig-stat-card.active {
+            background: linear-gradient(135deg, #ECFDF5, #F0FDFA);
+        }
+
+        .desig-stat-card.inactive {
+            background: #F3F4F6;
+        }
+
+    .desig-stat-label {
+        font-size: 0.82rem;
+        color: #1f2937;
+        font-weight: 600;
+        margin-bottom: 8px;
+    }
+
+    .desig-stat-value {
+        font-size: 1.5rem;
+        font-weight: 700;
+        color: #1F2937;
+    }
 
     /* --- Table Styles --- */
-    .desig-roles-cell { max-width: 420px; text-align: left; word-break: break-word; white-space: normal; }
-    .icon-restore { color: #059669; cursor: pointer; }
-    .desig-page .spic-dt { margin-bottom: 40px; }
+    .desig-roles-cell {
+        max-width: 420px;
+        text-align: left;
+        word-break: break-word;
+        white-space: normal;
+    }
+
+    .icon-restore {
+        color: #059669;
+        cursor: pointer;
+    }
+
+    .desig-page .spic-dt {
+        margin-bottom: 40px;
+    }
 
     /* --- Deactivate Modal --- */
-    .desig-modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; z-index: 1055; padding: 1rem; }
-    .desig-modal { background: #fff; border-radius: 12px; padding: 28px; max-width: 420px; width: 100%; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,.15); }
-    .desig-modal-icon { width: 56px; height: 56px; border-radius: 50%; background: #FEE2E2; color: #DC2626; font-size: 1.5rem; display: flex; align-items: center; justify-content: center; margin: 0 auto 16px; }
-    .desig-modal-title { font-size: 1.1rem; font-weight: 700; color: #1F2937; margin-bottom: 8px; }
-    .desig-modal-body { font-size: 0.85rem; color: #1f2937; margin-bottom: 4px; }
-    .desig-modal-warning { font-size: 0.78rem; color: #DC2626; font-weight: 600; margin-bottom: 20px; }
-    .desig-modal-actions { display: flex; gap: 12px; justify-content: center; }
-    .desig-btn-delete { background: #DC2626; color: #fff; }
-    .desig-btn-delete:hover { background: #B91C1C; }
+    .desig-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0,0,0,.4);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1055;
+        padding: 1rem;
+    }
+
+    .desig-modal {
+        background: #fff;
+        border-radius: 12px;
+        padding: 28px;
+        max-width: 420px;
+        width: 100%;
+        text-align: center;
+        box-shadow: 0 8px 24px rgba(0,0,0,.15);
+    }
+
+    .desig-modal-icon {
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        background: #FEE2E2;
+        color: #DC2626;
+        font-size: 1.5rem;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto 16px;
+    }
+
+    .desig-modal-title {
+        font-size: 1.1rem;
+        font-weight: 700;
+        color: #1F2937;
+        margin-bottom: 8px;
+    }
+
+    .desig-modal-body {
+        font-size: 0.85rem;
+        color: #1f2937;
+        margin-bottom: 4px;
+    }
+
+    .desig-modal-warning {
+        font-size: 0.78rem;
+        color: #DC2626;
+        font-weight: 600;
+        margin-bottom: 20px;
+    }
+
+    .desig-modal-actions {
+        display: flex;
+        gap: 12px;
+        justify-content: center;
+    }
+
+    .desig-btn-delete {
+        background: #DC2626;
+        color: #fff;
+    }
+
+        .desig-btn-delete:hover {
+            background: #B91C1C;
+        }
 
     /* native: phone */
-    .desig-perm-cards { display: none; }
+    .desig-perm-cards {
+        display: none;
+    }
+
     @@media (max-width: 767.98px) {
-        .desig-page .desig-form-card { padding: 16px; border-radius: 12px; }
-        .desig-page .desig-field { width: 100%; }
-        .desig-page .desig-field input[type="text"] { width: 100%; min-height: var(--tap-min, 44px); font-size: 16px; }
-        .desig-page .desig-toggle-pill { min-height: var(--tap-min, 44px); width: 100%; justify-content: space-between; }
-        .desig-page .desig-roles-box { padding: 12px; }
-        .desig-page .desig-role-all { min-height: var(--tap-min, 44px); }
-        .desig-page .desig-role-all input { width: 20px; height: 20px; }
+        .desig-page .desig-form-card {
+            padding: 16px;
+            border-radius: 12px;
+        }
 
+        .desig-page .desig-field {
+            width: 100%;
+        }
+
+            .desig-page .desig-field input[type="text"] {
+                width: 100%;
+                min-height: var(--tap-min, 44px);
+                font-size: 16px;
+            }
+
+        .desig-page .desig-toggle-pill {
+            min-height: var(--tap-min, 44px);
+            width: 100%;
+            justify-content: space-between;
+        }
+
+        .desig-page .desig-roles-box {
+            padding: 12px;
+        }
+
+        .desig-page .desig-role-all {
+            min-height: var(--tap-min, 44px);
+        }
+
+            .desig-page .desig-role-all input {
+                width: 20px;
+                height: 20px;
+            }
         /* permission matrix -> one accordion per page group with toggle switches */
-        .desig-page .desig-perm-scroll { display: none; }
-        .desig-page .desig-perm-cards { display: flex; flex-direction: column; gap: 8px; }
-        .desig-perm-acc { border: 1px solid #E5E7EB; border-radius: 10px; background: #fff; overflow: hidden; }
-        .desig-perm-acc-head { display: flex; align-items: center; gap: 10px; min-height: var(--tap-min, 44px); padding: 10px 12px; cursor: pointer; list-style: none; font-weight: 600; font-size: 0.9rem; color: #1F2937; -webkit-tap-highlight-color: transparent; }
-        .desig-perm-acc-head::-webkit-details-marker { display: none; }
-        .desig-perm-acc-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-        .desig-perm-acc-count { font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #FEF3C7; color: #92400E; }
-        .desig-perm-acc-count.all { background: #D1FAE5; color: #065F46; }
-        .desig-perm-acc-count.none { background: #F3F4F6; color: #1f2937; }
-        .desig-perm-acc-chev { transition: transform .2s; color: #1f2937; }
-        .desig-perm-acc[open] .desig-perm-acc-chev { transform: rotate(180deg); }
-        .desig-perm-acc-body { border-top: 1px solid #F3F4F6; padding: 4px 12px 8px; }
-        .desig-perm-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--tap-min, 44px); font-size: 0.88rem; color: #374151; cursor: pointer; position: relative; margin: 0; }
-        .desig-perm-switch-all { font-weight: 700; color: #065F46; border-bottom: 1px solid #F3F4F6; }
-        .desig-perm-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
-        .desig-perm-slider { position: relative; flex-shrink: 0; width: 44px; height: 24px; border-radius: 24px; background: #D1D5DB; transition: background .2s; }
-        .desig-perm-slider::after { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: left .2s; }
-        .desig-perm-switch input:checked + .desig-perm-slider { background: #22C55E; }
-        .desig-perm-switch input:checked + .desig-perm-slider::after { left: 22px; }
-        .desig-perm-switch input:focus-visible + .desig-perm-slider { outline: 2px solid #059669; outline-offset: 2px; }
+        .desig-page .desig-perm-scroll {
+            display: none;
+        }
 
+        .desig-page .desig-perm-cards {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .desig-perm-acc {
+            border: 1px solid #E5E7EB;
+            border-radius: 10px;
+            background: #fff;
+            overflow: hidden;
+        }
+
+        .desig-perm-acc-head {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-height: var(--tap-min, 44px);
+            padding: 10px 12px;
+            cursor: pointer;
+            list-style: none;
+            font-weight: 600;
+            font-size: 0.9rem;
+            color: #1F2937;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+            .desig-perm-acc-head::-webkit-details-marker {
+                display: none;
+            }
+
+        .desig-perm-acc-name {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .desig-perm-acc-count {
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 999px;
+            background: #FEF3C7;
+            color: #92400E;
+        }
+
+            .desig-perm-acc-count.all {
+                background: #D1FAE5;
+                color: #065F46;
+            }
+
+            .desig-perm-acc-count.none {
+                background: #F3F4F6;
+                color: #1f2937;
+            }
+
+        .desig-perm-acc-chev {
+            transition: transform .2s;
+            color: #1f2937;
+        }
+
+        .desig-perm-acc[open] .desig-perm-acc-chev {
+            transform: rotate(180deg);
+        }
+
+        .desig-perm-acc-body {
+            border-top: 1px solid #F3F4F6;
+            padding: 4px 12px 8px;
+        }
+
+        .desig-perm-switch {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            min-height: var(--tap-min, 44px);
+            font-size: 0.88rem;
+            color: #374151;
+            cursor: pointer;
+            position: relative;
+            margin: 0;
+        }
+
+        .desig-perm-switch-all {
+            font-weight: 700;
+            color: #065F46;
+            border-bottom: 1px solid #F3F4F6;
+        }
+
+        .desig-perm-switch input {
+            position: absolute;
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .desig-perm-slider {
+            position: relative;
+            flex-shrink: 0;
+            width: 44px;
+            height: 24px;
+            border-radius: 24px;
+            background: #D1D5DB;
+            transition: background .2s;
+        }
+
+            .desig-perm-slider::after {
+                content: '';
+                position: absolute;
+                top: 2px;
+                left: 2px;
+                width: 20px;
+                height: 20px;
+                border-radius: 50%;
+                background: #fff;
+                box-shadow: 0 1px 2px rgba(0,0,0,.2);
+                transition: left .2s;
+            }
+
+        .desig-perm-switch input:checked + .desig-perm-slider {
+            background: #22C55E;
+        }
+
+            .desig-perm-switch input:checked + .desig-perm-slider::after {
+                left: 22px;
+            }
+
+        .desig-perm-switch input:focus-visible + .desig-perm-slider {
+            outline: 2px solid #059669;
+            outline-offset: 2px;
+        }
         /* form buttons stretch */
-        .desig-page .desig-form-actions { flex-wrap: nowrap; gap: 10px; padding: 8px 0 0; }
-        .desig-page .desig-form-actions .fb-actionbar__secondary,
-        .desig-page .desig-form-actions .fb-actionbar__primary { flex: 1 1 0; min-width: 0; }
-        .desig-page .desig-form-actions .desig-btn { width: 100%; min-height: var(--tap-min, 44px); justify-content: center; }
+        .desig-page .desig-form-actions {
+            flex-wrap: nowrap;
+            gap: 10px;
+            padding: 8px 0 0;
+        }
 
+            .desig-page .desig-form-actions .fb-actionbar__secondary,
+            .desig-page .desig-form-actions .fb-actionbar__primary {
+                flex: 1 1 0;
+                min-width: 0;
+            }
+
+            .desig-page .desig-form-actions .desig-btn {
+                width: 100%;
+                min-height: var(--tap-min, 44px);
+                justify-content: center;
+            }
         /* stats: three compact tiles */
-        .desig-page .desig-stats-row { gap: 8px; flex-wrap: nowrap; margin-bottom: 16px; }
-        .desig-page .desig-stat-card { min-width: 0; padding: 12px 10px; }
-        .desig-page .desig-stat-label { font-size: 0.72rem; margin-bottom: 4px; }
-        .desig-page .desig-stat-value { font-size: 1.25rem; }
+        .desig-page .desig-stats-row {
+            gap: 8px;
+            flex-wrap: nowrap;
+            margin-bottom: 16px;
+        }
 
-        .desig-modal { padding: 20px; }
-        .desig-modal-actions .desig-btn { flex: 1 1 0; min-height: var(--tap-min, 44px); justify-content: center; }
+        .desig-page .desig-stat-card {
+            min-width: 0;
+            padding: 12px 10px;
+        }
+
+        .desig-page .desig-stat-label {
+            font-size: 0.72rem;
+            margin-bottom: 4px;
+        }
+
+        .desig-page .desig-stat-value {
+            font-size: 1.25rem;
+        }
+
+        .desig-modal {
+            padding: 20px;
+        }
+
+        .desig-modal-actions .desig-btn {
+            flex: 1 1 0;
+            min-height: var(--tap-min, 44px);
+            justify-content: center;
+        }
     }
 
     /* native: keep the pre-existing desktop/tablet spacing of the inline ActionBar */
     @@media (min-width: 768px) {
-        .desig-page .desig-form-actions.fb-actionbar { padding-top: 0; padding-bottom: 0; }
+        .desig-page .desig-form-actions.fb-actionbar {
+            padding-top: 0;
+            padding-bottom: 0;
+        }
     }
 </style>
 
-<div class="container-fluid py-2 px-0 desig-page">
+@if (!CanViewDesignation)
+{
+    <div class="container-fluid py-2 px-0 desig-page">
+        <PageHeader Title="Designation Master" Subtitle="Roles and page permissions" CssClass="desig-page-title" />
+        <div class="alert alert-warning" role="alert">You do not have permission to view this page.</div>
+    </div>
+}
+else
+{
+    <div class="container-fluid py-2 px-0 desig-page">
 
-    <PageHeader Title="Designation Master" Subtitle="Roles and page permissions" CssClass="desig-page-title" />
+        <PageHeader Title="Designation Master" Subtitle="Roles and page permissions" CssClass="desig-page-title" />
 
-    @if (!string.IsNullOrEmpty(_message))
-    {
-        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show mb-3" role="alert">
-            @_message
-            <button type="button" class="btn-close" @onclick='() => _message = null'></button>
-        </div>
-    }
-
-    <!-- ============ Add / Edit Designation ============ -->
-    @if (CanAddDesignation || _isEditMode)
-    {
-        <div class="desig-form-card">
-            <div class="desig-form-header">
-                <h3 class="desig-form-title">@(_isEditMode ? $"Edit Designation — {_model.Name}" : "Add New Designation")</h3>
+        @if (!string.IsNullOrEmpty(_message))
+        {
+            <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show mb-3" role="alert">
+                @_message
+                <button type="button" class="btn-close" @onclick='() => _message = null'></button>
             </div>
+        }
 
-            <div class="desig-form-row" data-help="am-des-name">
-                <div class="desig-field">
-                    <label>Designation Name</label>
-                    <input type="text" @bind="_model.Name" placeholder="Enter Designation Name" maxlength="100" @ref="_firstInputRef" />
+        <!-- ============ Add / Edit Designation ============ -->
+        @if (CanSaveDesignation)
+        {
+            <div class="desig-form-card">
+                <div class="desig-form-header">
+                    <h3 class="desig-form-title">@(_isEditMode ? $"Edit Designation — {_model.Name}" : "Add New Designation")</h3>
                 </div>
 
-                <div class="desig-toggle-pill @(_model.IsActive ? "" : "inactive")" @onclick="() => _model.IsActive = !_model.IsActive">
-                    <span class="desig-toggle-label">@(_model.IsActive ? "Active" : "Inactive")</span>
-                    <span class="desig-switch"></span>
-                </div>
-            </div>
-
-        <!-- Role Access grid -->
-        <div class="desig-roles-box">
-               
-            <div class="desig-roles-head">
-                <div class="desig-roles-title">Role Access</div>
-                    <div class="search-box" data-help="am-des-pagesearch">
-                        <i class="bi bi-search"></i>
-                        <input type="text" placeholder="Search PageName..."
-                               @bind="_pageSearchText" @bind:event="oninput" @bind:after="StateHasChanged" />
+                <div class="desig-form-row" data-help="am-des-name">
+                    <div class="desig-field">
+                        <label>Designation Name</label>
+                        <input type="text" @bind="_model.Name" placeholder="Enter Designation Name" maxlength="100" @ref="_firstInputRef" />
                     </div>
-                <label class="desig-role-all">
-                    <input type="checkbox" checked="@IsAllSelected" @onchange="ToggleAllRoles" />
-                    Select All
-                </label>
-            </div>
 
-            <div class="desig-perm-cards phone-only">
-                @foreach (var (page, displayName, _, _) in GetDisplayPages())
-                {
-                    var granted = _actions.Count(a => HasAction(page, a));
-                    <details class="desig-perm-acc">
-                        <summary class="desig-perm-acc-head">
-                            <span class="desig-perm-acc-name">@displayName</span>
-                            <span class="desig-perm-acc-count @(granted == _actions.Length ? "all" : granted == 0 ? "none" : "")">@granted/@_actions.Length</span>
-                            <i class="bi bi-chevron-down desig-perm-acc-chev" aria-hidden="true"></i>
-                        </summary>
-                        <div class="desig-perm-acc-body">
-                            <label class="desig-perm-switch desig-perm-switch-all">
-                                <span>All permissions</span>
-                                <input type="checkbox" role="switch" checked="@IsRowAll(page)" @onchange="() => ToggleRowAll(page)" />
-                                <span class="desig-perm-slider" aria-hidden="true"></span>
-                            </label>
-                            @foreach (var action in _actions)
-                            {
-                                <label class="desig-perm-switch">
-                                    <span>@action</span>
-                                    <input type="checkbox" role="switch" checked="@HasAction(page, action)" @onchange="() => ToggleAction(page, action)" />
-                                    <span class="desig-perm-slider" aria-hidden="true"></span>
-                                </label>
-                            }
+                    @if (CanToggleDesignationStatus)
+                    {
+                        <div class="desig-toggle-pill @(_model.IsActive ? "" : "inactive")" @onclick="ToggleDesignationStatus">
+                            <span class="desig-toggle-label">@(_model.IsActive ? "Active" : "Inactive")</span>
+                            <span class="desig-switch"></span>
                         </div>
-                    </details>
-                }
-            </div>
+                    }
+                    else
+                    {
+                        <div class="desig-toggle-pill @(_model.IsActive ? "" : "inactive")" style="cursor:default" aria-disabled="true" title="Delete permission is required to deactivate an existing designation.">
+                            <span class="desig-toggle-label">@(_model.IsActive ? "Active" : "Inactive")</span>
+                            <span class="desig-switch"></span>
+                        </div>
+                    }
+                </div>
 
-            <div class="desig-perm-scroll" data-help="am-des-grid">
-                <table class="desig-perm-table">
-                    <thead>
-                        <tr>
-                            <th style="width:60px;">S.No</th>
-                            <th style="text-align:left;">Page Name</th>
-                            <th style="width:70px;">ALL</th>
-                            <th style="width:70px;">View</th>
-                            <th style="width:70px;">Entry</th>
-                            <th style="width:70px;">Update</th>
-                            <th style="width:70px;">Delete</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @{ var pno = 1; }
+                <!-- Role Access grid -->
+                <div class="desig-roles-box">
+               
+                    <div class="desig-roles-head">
+                        <div class="desig-roles-title">Role Access</div>
+                        <div class="search-box" data-help="am-des-pagesearch">
+                            <i class="bi bi-search"></i>
+                            <input type="text" placeholder="Search PageName..."
+                                   @bind="_pageSearchText" @bind:event="oninput" @bind:after="StateHasChanged" />
+                        </div>
+                        <label class="desig-role-all">
+                            <input type="checkbox" checked="@IsAllSelected" @onchange="ToggleAllRoles" />
+                            Select All
+                        </label>
+                    </div>
+
+                    <div class="desig-perm-cards phone-only">
                         @foreach (var (page, displayName, _, _) in GetDisplayPages())
                         {
-                            <tr>
-                                <td>@pno</td>
-                                <td class="desig-perm-page">
-                                    @displayName
-                                </td>
-                                <td>
-                                    <input type="checkbox" checked="@IsRowAll(page)"
-                                           @onchange="() => ToggleRowAll(page)" />
-                                </td>
-                                @foreach (var action in _actions)
-                                {
-                                    <td>
-                                        <input type="checkbox" checked="@HasAction(page, action)"
-                                               @onchange="() => ToggleAction(page, action)" />
-                                    </td>
-                                }
-                            </tr>
-                            pno++;
-                        }
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <ActionBar Sticky="false" CssClass="desig-form-actions">
-            <Secondary>
-                <button type="button" class="desig-btn desig-btn-cancel" @onclick="ResetForm">
-                    <i class="bi bi-x-lg"></i> Cancel
-                </button>
-            </Secondary>
-            <ChildContent>
-                <button type="button" class="desig-btn desig-btn-save" data-help="am-des-save" @onclick="SaveDesignation" disabled="@_isSaving">
-                    <i class="bi bi-save"></i> @(_isSaving ? "Saving..." : (_isEditMode ? "Update" : "Save"))
-                </button>
-            </ChildContent>
-        </ActionBar>
-        </div>
-    }
-
-    <!-- ============ Stat Cards ============ -->
-    <div class="desig-stats-row">
-        <div class="desig-stat-card total">
-            <div class="desig-stat-label">Total Count</div>
-            <div class="desig-stat-value">@TotalCount</div>
-        </div>
-        <div class="desig-stat-card active">
-            <div class="desig-stat-label">Active</div>
-            <div class="desig-stat-value">@ActiveCount</div>
-        </div>
-        <div class="desig-stat-card inactive">
-            <div class="desig-stat-label">Inactive</div>
-            <div class="desig-stat-value">@InactiveCount</div>
-        </div>
-    </div>
-
-    <!-- ============ Designation List ============ -->
-    <SpicDataTable Items="_filtered"
-                   IsLoading="_isLoading"
-                   Title="Existing Designations"
-                   FileName="Designations"
-                   ExportColumns="GetExportColumns()"
-                   SearchText="@_searchText">
-
-        <FilterControls>
-            <div class="search-box" data-help="am-des-search">
-                <i class="bi bi-search"></i>
-                <input type="text" placeholder="Search designations..."
-                       @bind="_searchText" @bind:event="oninput" @bind:after="StateHasChanged" />
-            </div>
-            <select class="filter-select" @bind="_statusFilter" @bind:after="ApplyFilter">
-                <option value="All">All Status</option>
-                <option value="Active">Active</option>
-                <option value="Inactive">Inactive</option>
-            </select>
-        </FilterControls>
-
-        <TableHeader>
-            <th>Designation Name</th>
-            <th style="text-align:left;">Roles Permission</th>
-            <th>Status</th>
-            <th>Created At</th>
-            @if (CanEditDesignation || CanDeleteDesignation)
-            {
-                <th>Action</th>
-            }
-        </TableHeader>
-
-        <TableRow Context="d">
-            <td>@d.Name</td>
-            <td class="desig-roles-cell">@CompressRoleAccessForDisplay(d.RoleAccess)</td>
-            <td>
-                <span class="status-pill @(d.IsActive ? "status-active" : "status-inactive")">
-                    @(d.IsActive ? "Active" : "Inactive")
-                </span>
-            </td>
-            <td>@d.CreatedAt.ToString("yyyy-MM-dd")</td>
-            @if (CanEditDesignation || CanDeleteDesignation)
-            {
-                <td>
-                    <div class="action-icons">
-                        @if (d.IsActive)
-                        {
-                            @if (CanDeleteDesignation)
-                            {
-                                <i class="bi bi-slash-circle icon-del" title="Deactivate" @onclick="() => OpenDeleteModal(d)"></i>
-                            }
-                        }
-                        else
-                        {
-                            @if (CanEditDesignation)
-                            {
-                                <i class="bi bi-arrow-counterclockwise icon-restore" title="Activate" @onclick="() => ReactivateDesignation(d)"></i>
-                            }
-                        }
-                        @if (CanEditDesignation)
-                        {
-                            <i class="bi bi-pencil-square icon-edit" title="Edit" @onclick="() => EditDesignation(d)"></i>
+                            var granted = _actions.Count(a => HasAction(page, a));
+                            <details class="desig-perm-acc">
+                                <summary class="desig-perm-acc-head">
+                                    <span class="desig-perm-acc-name">@displayName</span>
+                                    <span class="desig-perm-acc-count @(granted == _actions.Length ? "all" : granted == 0 ? "none" : "")">@granted/@_actions.Length</span>
+                                    <i class="bi bi-chevron-down desig-perm-acc-chev" aria-hidden="true"></i>
+                                </summary>
+                                <div class="desig-perm-acc-body">
+                                    <label class="desig-perm-switch desig-perm-switch-all">
+                                        <span>All permissions</span>
+                                        <input type="checkbox" role="switch" checked="@IsRowAll(page)" @onchange="() => ToggleRowAll(page)" />
+                                        <span class="desig-perm-slider" aria-hidden="true"></span>
+                                    </label>
+                                    @foreach (var action in _actions)
+                                    {
+                                        <label class="desig-perm-switch">
+                                            <span>@action</span>
+                                            <input type="checkbox" role="switch" checked="@HasAction(page, action)" @onchange="() => ToggleAction(page, action)" />
+                                            <span class="desig-perm-slider" aria-hidden="true"></span>
+                                        </label>
+                                    }
+                                </div>
+                            </details>
                         }
                     </div>
-                </td>
-            }
-        </TableRow>
 
-        <CardActions Context="d">
-            @if (CanEditDesignation)
-            {
-                <button type="button" class="btn btn-outline-primary btn-sm" @onclick="() => EditDesignation(d)"><i class="bi bi-pencil-square"></i> Edit</button>
-            }
-            @if (d.IsActive && CanDeleteDesignation)
-            {
-                <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => OpenDeleteModal(d)"><i class="bi bi-slash-circle"></i> Deactivate</button>
-            }
-            else if (!d.IsActive && CanEditDesignation)
-            {
-                <button type="button" class="btn btn-outline-success btn-sm" @onclick="() => ReactivateDesignation(d)"><i class="bi bi-arrow-counterclockwise"></i> Activate</button>
-            }
-        </CardActions>
-    </SpicDataTable>
-</div>
+                    <div class="desig-perm-scroll" data-help="am-des-grid">
+                        <table class="desig-perm-table">
+                            <thead>
+                                <tr>
+                                    <th style="width:60px;">S.No</th>
+                                    <th style="text-align:left;">Page Name</th>
+                                    <th style="width:70px;">ALL</th>
+                                    <th style="width:70px;">View</th>
+                                    <th style="width:70px;">Entry</th>
+                                    <th style="width:70px;">Update</th>
+                                    <th style="width:70px;">Delete</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @{
+                                    var pno = 1;
+                                }
+                                @foreach (var (page, displayName, _, _) in GetDisplayPages())
+                                {
+                                    <tr>
+                                        <td>@pno</td>
+                                        <td class="desig-perm-page">
+                                            @displayName
+                                        </td>
+                                        <td>
+                                            <input type="checkbox" checked="@IsRowAll(page)"
+                                                   @onchange="() => ToggleRowAll(page)" />
+                                        </td>
+                                        @foreach (var action in _actions)
+                                        {
+                                            <td>
+                                                <input type="checkbox" checked="@HasAction(page, action)"
+                                                       @onchange="() => ToggleAction(page, action)" />
+                                            </td>
+                                        }
+                                    </tr>
+                                    pno++;
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <ActionBar Sticky="false" CssClass="desig-form-actions">
+                    <Secondary>
+                        <button type="button" class="desig-btn desig-btn-cancel" @onclick="ResetForm">
+                            <i class="bi bi-x-lg"></i> Cancel
+                        </button>
+                    </Secondary>
+                    <ChildContent>
+                        <button type="button" class="desig-btn desig-btn-save" data-help="am-des-save" @onclick="SaveDesignation" disabled="@_isSaving">
+                            <i class="bi bi-save"></i> @(_isSaving ? "Saving..." : (_isEditMode ? "Update" : "Save"))
+                        </button>
+                    </ChildContent>
+                </ActionBar>
+            </div>
+        }
+
+        <!-- ============ Stat Cards ============ -->
+        <div class="desig-stats-row">
+            <div class="desig-stat-card total">
+                <div class="desig-stat-label">Total Count</div>
+                <div class="desig-stat-value">@TotalCount</div>
+            </div>
+            <div class="desig-stat-card active">
+                <div class="desig-stat-label">Active</div>
+                <div class="desig-stat-value">@ActiveCount</div>
+            </div>
+            <div class="desig-stat-card inactive">
+                <div class="desig-stat-label">Inactive</div>
+                <div class="desig-stat-value">@InactiveCount</div>
+            </div>
+        </div>
+
+        <!-- ============ Designation List ============ -->
+        <SpicDataTable Items="_filtered"
+                       IsLoading="_isLoading"
+                       Title="Existing Designations"
+                       FileName="Designations"
+                       ExportColumns="GetExportColumns()"
+                       SearchText="@_searchText">
+
+            <FilterControls>
+                <div class="search-box" data-help="am-des-search">
+                    <i class="bi bi-search"></i>
+                    <input type="text" placeholder="Search designations..."
+                           @bind="_searchText" @bind:event="oninput" @bind:after="StateHasChanged" />
+                </div>
+                <select class="filter-select" @bind="_statusFilter" @bind:after="ApplyFilter">
+                    <option value="All">All Status</option>
+                    <option value="Active">Active</option>
+                    <option value="Inactive">Inactive</option>
+                </select>
+            </FilterControls>
+
+            <TableHeader>
+                <th>Designation Name</th>
+                <th style="text-align:left;">Roles Permission</th>
+                <th>Status</th>
+                <th>Created At</th>
+                @if (CanEditDesignation || CanDeleteDesignation)
+                {
+                    <th>Action</th>
+                }
+            </TableHeader>
+
+            <TableRow Context="d">
+                <td>@d.Name</td>
+                <td class="desig-roles-cell">@CompressRoleAccessForDisplay(d.RoleAccess)</td>
+                <td>
+                    <span class="status-pill @(d.IsActive ? "status-active" : "status-inactive")">
+                        @(d.IsActive ? "Active" : "Inactive")
+                    </span>
+                </td>
+                <td>@d.CreatedAt.ToString("yyyy-MM-dd")</td>
+                @if (CanEditDesignation || CanDeleteDesignation)
+                {
+                    <td>
+                        <div class="action-icons">
+                            @if (d.IsActive)
+                            {
+                                @if (CanDeleteDesignation)
+                                {
+                                    <i class="bi bi-slash-circle icon-del" title="Deactivate" @onclick="() => OpenDeleteModal(d)"></i>
+                                }
+                            }
+                            else
+                            {
+                                @if (CanEditDesignation)
+                                {
+                                    <i class="bi bi-arrow-counterclockwise icon-restore" title="Activate" @onclick="() => ReactivateDesignation(d)"></i>
+                                }
+                            }
+                            @if (CanEditDesignation)
+                            {
+                                <i class="bi bi-pencil-square icon-edit" title="Edit" @onclick="() => EditDesignation(d)"></i>
+                            }
+                        </div>
+                    </td>
+                }
+            </TableRow>
+
+            <CardActions Context="d">
+                @if (CanEditDesignation)
+                {
+                    <button type="button" class="btn btn-outline-primary btn-sm" @onclick="() => EditDesignation(d)"><i class="bi bi-pencil-square"></i> Edit</button>
+                }
+                @if (d.IsActive && CanDeleteDesignation)
+                {
+                    <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => OpenDeleteModal(d)"><i class="bi bi-slash-circle"></i> Deactivate</button>
+                }
+                else if (!d.IsActive && CanEditDesignation)
+                {
+                    <button type="button" class="btn btn-outline-success btn-sm" @onclick="() => ReactivateDesignation(d)"><i class="bi bi-arrow-counterclockwise"></i> Activate</button>
+                }
+            </CardActions>
+        </SpicDataTable>
+    </div>
+
+}
 
 <!-- ============ Deactivate Confirmation Modal ============ -->
-@if (_showDeleteModal)
+@if (CanDeleteDesignation && _showDeleteModal)
 {
     <div class="desig-modal-backdrop" @onclick="CancelDelete">
         <div class="desig-modal" @onclick:stopPropagation="true">
