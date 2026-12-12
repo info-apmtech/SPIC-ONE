@@ -55,8 +55,9 @@ await _notifications.EnqueueAsync(new NotificationRequest
 - A row left Sending past its lock (the process died) is requeued for Email, and becomes Unknown for SMS, WhatsApp and
   any sensitive row.
 - On shutdown an Email send in flight is cut off and retried later. An SMS, WhatsApp or sensitive send in flight is let
-  finish (bounded by the send timeout, `LockSeconds` - 20) so its real outcome is recorded; if the process is killed
-  first, the stale-lock sweep above makes it Unknown.
+  finish so its real outcome is recorded. In practice it gets as long as the host's shutdown timeout allows (30 s by
+  default in .NET; the send timeout, `LockSeconds` - 20, is the upper bound); if the process exits or is killed first,
+  the stale-lock sweep above makes it Unknown once the lock expires.
 
 ## Statuses
 
