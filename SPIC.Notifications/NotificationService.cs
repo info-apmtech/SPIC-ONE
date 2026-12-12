@@ -19,6 +19,8 @@ namespace SPIC.Notifications;
 /// </summary>
 public sealed class NotificationService : INotificationService
 {
+    /// <summary>The title stored on every sensitive row; the caller's title (an email subject) is used in memory only.</summary>
+    public const string SensitiveTitle = "Sensitive message";
     private const int MaxTitleLength = 200;
     private const int MaxRecipientLength = 200;
 
@@ -84,8 +86,9 @@ public sealed class NotificationService : INotificationService
     /// provider-generated code). Throws <see cref="ArgumentException"/> for an invalid request and lets storage exceptions
     /// (recipient lookup, saving the row) propagate, in which case nothing was sent. A row with the same SourceKey that
     /// already exists is reported as a failed result, not sent again. A provider failure is returned as a result, never thrown.
-    /// The row is written as Sending first (shaped for storage when <c>Sensitive</c>: no body, data, template
-    /// parameters, attachments or key, phone masked); the channel gets the real values and <paramref name="secretText"/>
+    /// The row is written as Sending first (shaped for storage when <c>Sensitive</c>: title replaced by
+    /// <see cref="SensitiveTitle"/>, no body, data, template parameters, attachments or key, phone masked); the channel
+    /// gets the real values (title included) and <paramref name="secretText"/>
     /// in memory only. A failure is never retried by the dispatcher: it is recorded as Failed, except that a send that
     /// was cut off by the timeout or threw without a clear provider answer is recorded as Unknown on SMS and WhatsApp
     /// and on any sensitive row. The returned
@@ -222,8 +225,8 @@ public sealed class NotificationService : INotificationService
     }
 
     /// <summary>
-    /// One Queued row. <paramref name="shapeForStorage"/> applies the sensitive rules (no body, html, data, template
-    /// parameters, attachments or key; phone masked); false gives the in-memory view a channel sends from.
+    /// One Queued row. <paramref name="shapeForStorage"/> applies the sensitive rules (fixed title; no body, html, data,
+    /// template parameters, attachments or key; phone masked); false gives the in-memory view a channel sends from.
     /// </summary>
     private static NotificationMessage NewRow(NotificationRequest r, Candidate c, DateTime now, string? payloadJson, bool shapeForStorage)
     {
@@ -235,7 +238,7 @@ public sealed class NotificationService : INotificationService
             Recipient = hide && IsPhone(c.Channel) ? PhoneNumbers.Mask(c.Recipient) : c.Recipient,
             TargetUserId = c.UserId,
             DeviceId = c.DeviceId,
-            Title = Truncate(r.Title.Trim(), MaxTitleLength),
+            Title = hide ? SensitiveTitle : Truncate(r.Title.Trim(), MaxTitleLength),
             Body = hide ? null : r.Body,
             HtmlBody = hide ? null : r.HtmlBody,
             PayloadJson = payloadJson,

@@ -39,6 +39,68 @@ internal static class NotificationDeviceTests
 		Device_Delete_OtherUsers_404();
 		Device_Delete_Own_Deactivates();
 		Device_Actions_AreFarmerAccessAndAuthorized();
+		RegisterDevice_EleventhDevice_DeactivatesOldest();
+		RegisterDevice_ExistingToken_DoesNotTriggerCap();
+	}
+
+	/// <summary>Registers <paramref name="count"/> tokens for <paramref name="user"/>, then spreads their LastSeenAt (token 0 oldest).</summary>
+	private static void RegisterMany(Fx fx, string user, int count, string prefix = "tok")
+	{
+		for (var i = 0; i < count; i++) Register(fx.As(user), Reg($"{prefix}-{i}"));
+		using var db = fx.NewDb();
+		foreach (var d in db.NotificationDevices.Where(d => d.UserId == user).ToList())
+			d.LastSeenAt = DateTime.UtcNow.AddDays(-30 + TokenIndex(d.TokenHash, prefix, count));
+		db.SaveChanges();
+	}
+
+	private static int TokenIndex(string hash, string prefix, int count) =>
+		Enumerable.Range(0, count).First(i => Sha256Hex($"{prefix}-{i}") == hash);
+
+	private static void RegisterDevice_EleventhDevice_DeactivatesOldest()
+	{
+		Check.Equal("device cap is 10 active devices per user", 10, NotificationsController.MaxActiveDevicesPerUser);
+		var fx = new Fx();
+		RegisterMany(fx, "u1", 10);
+		Register(fx.As("u2"), Reg("other-user"));
+		using (var db = fx.NewDb())
+		{
+			// The oldest by LastSeenAt is token 3, not the first registered (and not the lowest id).
+			var t3 = db.NotificationDevices.Single(d => d.TokenHash == Sha256Hex("tok-3"));
+			t3.LastSeenAt = DateTime.UtcNow.AddDays(-90);
+			db.SaveChanges();
+		}
+		var r = Register(fx.As("u1"), Reg("tok-new"));
+		Check.Equal("11th device: 200", 200, Code(r));
+		using var check = fx.NewDb();
+		var mine = check.NotificationDevices.Where(d => d.UserId == "u1").ToList();
+		Check.Equal("11th device: 11 rows kept", 11, mine.Count);
+		Check.Equal("11th device: still 10 active", 10, mine.Count(d => d.IsActive));
+		var oldest = mine.Single(d => d.TokenHash == Sha256Hex("tok-3"));
+		Check.That("11th device: the oldest by LastSeenAt is deactivated with reason 'limit'",
+			!oldest.IsActive && oldest.DeactivatedReason == "limit" && oldest.DeactivatedAt > DateTime.UtcNow.AddMinutes(-1));
+		Check.That("11th device: the new device is active", mine.Single(d => d.TokenHash == Sha256Hex("tok-new")).IsActive);
+		Check.That("11th device: every other device is still active", mine.Where(d => d.TokenHash != Sha256Hex("tok-3")).All(d => d.IsActive));
+		Check.That("11th device: another user's device is untouched", check.NotificationDevices.Single(d => d.UserId == "u2").IsActive);
+	}
+
+	private static void RegisterDevice_ExistingToken_DoesNotTriggerCap()
+	{
+		var fx = new Fx();
+		RegisterMany(fx, "u1", 10);
+		Check.Equal("existing token: 200", 200, Code(Register(fx.As("u1"), Reg("tok-5"))));
+		using (var db = fx.NewDb())
+		{
+			Check.That("existing token: all 10 still active, nothing deactivated",
+				db.NotificationDevices.Count(d => d.UserId == "u1" && d.IsActive) == 10 && db.NotificationDevices.All(d => d.DeactivatedReason == null));
+			var t0 = db.NotificationDevices.Single(d => d.TokenHash == Sha256Hex("tok-0"));
+			t0.IsActive = false; t0.DeactivatedAt = DateTime.UtcNow; t0.DeactivatedReason = "user";
+			db.SaveChanges();
+		}
+		// Reactivating a known token is a re-registration too: it never deactivates another device.
+		Register(fx.As("u1"), Reg("tok-0"));
+		using (var db = fx.NewDb())
+			Check.That("reactivated existing token: no other device deactivated", db.NotificationDevices.Count(d => d.UserId == "u1" && d.IsActive) == 10
+				&& db.NotificationDevices.Count(d => d.DeactivatedReason == "limit") == 0);
 	}
 
 	private sealed class Monitor<T>(T value) : IOptionsMonitor<T>

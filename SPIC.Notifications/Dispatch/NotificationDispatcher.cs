@@ -10,7 +10,8 @@ namespace SPIC.Notifications.Dispatch;
 /// The outbox loop: recover stale locks, claim a batch (at most <c>PerChannelConcurrency</c> rows per channel), send
 /// every claimed row at once, then sleep until the poll interval or an in-process enqueue. Deliberately thin: the rules live
 /// in <see cref="RetryPolicy"/>, <see cref="INotificationQueue"/> and <see cref="NotificationProcessor"/>.
-/// Every exception is logged and swallowed; the loop ends only on shutdown.
+/// Every exception (the options read included) is logged and swallowed; the loop ends only on shutdown. After failed
+/// passes it backs off (<see cref="BackoffDelay"/>, up to 5 minutes) until a pass succeeds.
 /// </summary>
 public sealed class NotificationDispatcher : BackgroundService
 {
@@ -30,15 +31,26 @@ public sealed class NotificationDispatcher : BackgroundService
         _log = log;
     }
 
+    /// <summary>Longest wait between passes while passes keep failing.</summary>
+    public const int MaxBackoffSeconds = 300;
+
+    /// <summary>Test hook only: the wait between failed passes (default <see cref="Task.Delay(TimeSpan, CancellationToken)"/>).</summary>
+    internal Func<TimeSpan, CancellationToken, Task> BackoffWait { get; set; } = Task.Delay;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var streak = new FailureStreak();
+        var pollSeconds = new NotificationOptions().PollSeconds; // until the options have been read once
         while (!stoppingToken.IsCancellationRequested)
         {
-            var o = _options.CurrentValue;
             var batchWasFull = false;
             try
             {
+                // Read inside the try: a malformed Notifications__* value must fail this pass, never the host.
+                var o = _options.CurrentValue;
+                pollSeconds = o.PollSeconds;
                 if (o.DispatcherEnabled) batchWasFull = await RunOnceAsync(o, stoppingToken);
+                streak.Succeed();
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -46,13 +58,23 @@ public sealed class NotificationDispatcher : BackgroundService
             }
             catch (Exception ex)
             {
-                _log.LogError(ex, "Notification dispatcher pass failed; retrying after the poll interval.");
+                // One line per failed pass: the first of a streak in full, the rest by exception type only.
+                var first = streak.Fail();
+                var wait = streak.Delay(pollSeconds);
+                if (first)
+                    _log.LogError(ex, "Notification dispatcher pass failed; next pass in {Seconds} s.", (int)wait.TotalSeconds);
+                else
+                    _log.LogWarning("Notification dispatcher pass failed again ({Failures} in a row, {Exception}); next pass in {Seconds} s.",
+                        streak.Count, ex.GetType().Name, (int)wait.TotalSeconds);
             }
 
             if (batchWasFull) continue;
             try
             {
-                await _signal.WaitAsync(TimeSpan.FromSeconds(Math.Max(1, o.PollSeconds)), stoppingToken);
+                if (streak.Count > 0)
+                    await BackoffWait(streak.Delay(pollSeconds), stoppingToken); // backing off: an enqueue signal does not cut it short
+                else
+                    await _signal.WaitAsync(streak.Delay(pollSeconds), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -63,6 +85,31 @@ public sealed class NotificationDispatcher : BackgroundService
                 _log.LogError(ex, "Notification dispatcher wait failed.");
             }
         }
+    }
+
+    /// <summary>
+    /// The wait before the next pass: the poll interval (at least 1 s) after a good pass; after
+    /// <paramref name="consecutiveFailures"/> failed passes, poll x 2^failures, at most <see cref="MaxBackoffSeconds"/>.
+    /// </summary>
+    internal static TimeSpan BackoffDelay(int pollSeconds, int consecutiveFailures)
+    {
+        var poll = Math.Max(1, pollSeconds);
+        if (consecutiveFailures <= 0) return TimeSpan.FromSeconds(poll);
+        var seconds = poll * Math.Pow(2, Math.Min(consecutiveFailures, 30));
+        return TimeSpan.FromSeconds(Math.Min(seconds, MaxBackoffSeconds));
+    }
+
+    /// <summary>Consecutive failed passes; a good pass resets it.</summary>
+    internal sealed class FailureStreak
+    {
+        public int Count { get; private set; }
+
+        /// <summary>Counts a failed pass; true when it is the first of its streak.</summary>
+        public bool Fail() => ++Count == 1;
+
+        public void Succeed() => Count = 0;
+
+        public TimeSpan Delay(int pollSeconds) => BackoffDelay(pollSeconds, Count);
     }
 
     /// <summary>

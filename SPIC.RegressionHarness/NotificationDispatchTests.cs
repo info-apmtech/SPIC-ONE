@@ -51,6 +51,192 @@ internal static class NotificationDispatchTests
 		SendNow_ErrorNeverContainsRealRecipientOrSecret();
 		Enqueue_NotifiesSignalOnlyAfterOwnSave();
 		Options_LockSecondsBelow30_IsTreatedAs30();
+		Process_ShutdownDuringNonResendableSend_LetsItFinish_AndRecordsRealOutcome();
+		Process_ShutdownDuringResendableSend_IsCancelled_AsRetryable();
+		Dispatcher_BackoffDelay_DoublesAndCapsAt300s();
+		Dispatcher_BackoffDelay_ResetsAfterSuccess();
+		Dispatcher_QueueFailure_DoesNotStopTheLoop();
+	}
+
+	// ---- shutdown during a send -------------------------------------------------------------------
+
+	/// <summary>A provider that answers after <paramref name="delayMs"/> unless its token is cancelled; records the token it got.</summary>
+	private sealed class SlowChannel(NotificationChannelKind kind, int delayMs) : INotificationChannel
+	{
+		public NotificationChannelKind Kind => kind;
+		public bool IsConfigured => true;
+		public bool ResendAfterCrash => kind is not (NotificationChannelKind.Sms or NotificationChannelKind.WhatsApp);
+		public readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		public CancellationToken Token;
+		public int Calls;
+
+		public async Task<ChannelSendResult> SendAsync(NotificationDelivery delivery, CancellationToken ct)
+		{
+			Calls++;
+			Token = ct;
+			Started.TrySetResult();
+			await Task.Delay(delayMs, ct);
+			return Sent("slow-1");
+		}
+	}
+
+	/// <summary>Claims and processes the row, cancelling the host token once the channel has started sending.</summary>
+	private static void ProcessWithShutdownMidSend(Fx fx, SlowChannel channel, Guid id)
+	{
+		var claim = fx.Claim(id);
+		using var host = new CancellationTokenSource();
+		var run = fx.Processor.ProcessAsync(claim, host.Token);
+		channel.Started.Task.Wait(TimeSpan.FromSeconds(10));
+		host.Cancel(); // the host is stopping while the provider call is on the wire
+		run.Wait(TimeSpan.FromSeconds(10));
+	}
+
+	private static void Process_ShutdownDuringNonResendableSend_LetsItFinish_AndRecordsRealOutcome()
+	{
+		foreach (var kind in new[] { NotificationChannelKind.WhatsApp, NotificationChannelKind.Sms })
+		{
+			var channel = new SlowChannel(kind, 300);
+			using var fx = new Fx(null, channel);
+			var id = fx.AddRow(kind);
+			ProcessWithShutdownMidSend(fx, channel, id);
+			var row = fx.Row(id);
+			Check.That($"{kind} shutdown mid-send: the send finished and is recorded Sent, not Unknown",
+				row.Status == NotificationStatus.Sent && row.ProviderMessageId == "slow-1", $"{row.Status} {row.ErrorMessage}");
+			Check.That($"{kind} shutdown mid-send: the channel's token was not cancelled by the shutdown", !channel.Token.IsCancellationRequested);
+			Check.Equal($"{kind} shutdown mid-send: sent once", 1, channel.Calls);
+		}
+
+		// A sensitive row on a resendable channel (Email) is never resent either, so it also finishes.
+		var email = new SlowChannel(NotificationChannelKind.Email, 300);
+		using var fx2 = new Fx(null, email);
+		var sid = fx2.AddRow(NotificationChannelKind.Email, m => m.Sensitive = true);
+		ProcessWithShutdownMidSend(fx2, email, sid);
+		Check.That("sensitive Email shutdown mid-send: finished and recorded Sent", fx2.Row(sid).Status == NotificationStatus.Sent, fx2.Row(sid).Status.ToString());
+
+		// The send timeout still bounds it.
+		var hung = new FakeChannel(NotificationChannelKind.WhatsApp, _ => Sent(), hang: true);
+		using var fx3 = new Fx(null, hung);
+		fx3.Processor.SendTimeout = TimeSpan.FromMilliseconds(200);
+		var hid = fx3.AddRow(NotificationChannelKind.WhatsApp);
+		var claim = fx3.Claim(hid);
+		using var host = new CancellationTokenSource();
+		var sw = Stopwatch.StartNew();
+		var run = fx3.Processor.ProcessAsync(claim, host.Token);
+		host.Cancel();
+		run.Wait(TimeSpan.FromSeconds(10));
+		var hrow = fx3.Row(hid);
+		Check.That("non-resendable hung send during shutdown: still cut off by the send timeout, Unknown",
+			run.IsCompleted && hrow.Status == NotificationStatus.Unknown && hrow.ErrorMessage == NotificationProcessor.TimedOutReason && sw.ElapsedMilliseconds < 5000,
+			$"{hrow.Status} {hrow.ErrorMessage} {sw.ElapsedMilliseconds} ms");
+	}
+
+	private static void Process_ShutdownDuringResendableSend_IsCancelled_AsRetryable()
+	{
+		var email = new SlowChannel(NotificationChannelKind.Email, 5000);
+		using var fx = new Fx(null, email);
+		var id = fx.AddRow(NotificationChannelKind.Email);
+		var sw = Stopwatch.StartNew();
+		ProcessWithShutdownMidSend(fx, email, id);
+		var row = fx.Row(id);
+		Check.That("Email shutdown mid-send: cancelled at once, not waited for", sw.ElapsedMilliseconds < 4000, $"{sw.ElapsedMilliseconds} ms");
+		Check.That("Email shutdown mid-send: retryable, Queued for later, says shutdown",
+			row.Status == NotificationStatus.Queued && row.ErrorCode == "timeout" && row.ErrorMessage!.Contains("shutdown"), $"{row.Status} {row.ErrorMessage}");
+	}
+
+	// ---- dispatcher loop: back-off ----------------------------------------------------------------
+
+	private static void Dispatcher_BackoffDelay_DoublesAndCapsAt300s()
+	{
+		Check.Equal("back-off: no failure waits the poll interval", TimeSpan.FromSeconds(5), NotificationDispatcher.BackoffDelay(5, 0));
+		Check.Equal("back-off: 1 failure => 10 s", TimeSpan.FromSeconds(10), NotificationDispatcher.BackoffDelay(5, 1));
+		Check.Equal("back-off: 2 failures => 20 s", TimeSpan.FromSeconds(20), NotificationDispatcher.BackoffDelay(5, 2));
+		Check.Equal("back-off: 5 failures => 160 s", TimeSpan.FromSeconds(160), NotificationDispatcher.BackoffDelay(5, 5));
+		Check.Equal("back-off: 6 failures => capped at 300 s", TimeSpan.FromSeconds(300), NotificationDispatcher.BackoffDelay(5, 6));
+		Check.Equal("back-off: 1000 failures => still 300 s (no overflow)", TimeSpan.FromSeconds(300), NotificationDispatcher.BackoffDelay(5, 1000));
+		Check.Equal("back-off: a poll of 0 is treated as 1 s", TimeSpan.FromSeconds(2), NotificationDispatcher.BackoffDelay(0, 1));
+		Check.Equal("back-off: a huge poll is capped at 300 s once failing", TimeSpan.FromSeconds(300), NotificationDispatcher.BackoffDelay(int.MaxValue, 1));
+	}
+
+	private static void Dispatcher_BackoffDelay_ResetsAfterSuccess()
+	{
+		var streak = new NotificationDispatcher.FailureStreak();
+		Check.That("streak: the first failure is the first of its streak", streak.Fail());
+		Check.That("streak: the second is not", !streak.Fail());
+		Check.That("streak: nor the third", !streak.Fail());
+		Check.Equal("streak: after 3 failures the wait is 40 s (poll 5)", TimeSpan.FromSeconds(40), streak.Delay(5));
+		streak.Succeed();
+		Check.Equal("streak: a good pass resets the wait to the poll interval", TimeSpan.FromSeconds(5), streak.Delay(5));
+		Check.That("streak: the next failure starts a new streak", streak.Fail());
+		Check.Equal("streak: ... waiting 10 s again", TimeSpan.FromSeconds(10), streak.Delay(5));
+	}
+
+	private sealed class ThrowsOnceMonitor(NotificationOptions value) : IOptionsMonitor<NotificationOptions>
+	{
+		private int _reads;
+		public NotificationOptions CurrentValue => ++_reads == 1 ? throw new InvalidOperationException("Failed to convert configuration value 'abc' to Int32.") : value;
+		public NotificationOptions Get(string? name) => CurrentValue;
+		public IDisposable? OnChange(Action<NotificationOptions, string?> listener) => null;
+	}
+
+	private sealed class FailingQueue(int failures, CancellationTokenSource stop) : INotificationQueue
+	{
+		public int RecoverCalls;
+		public Task<int> RecoverStaleAsync(IReadOnlySet<NotificationChannelKind> resendableKinds, CancellationToken ct)
+		{
+			if (++RecoverCalls <= failures) throw new InvalidOperationException("relation \"NotificationMessages\" does not exist");
+			stop.Cancel(); // the first good pass ends the test
+			return Task.FromResult(0);
+		}
+		public Task<IReadOnlyList<NotificationClaim>> ClaimBatchAsync(int batchSize, int perChannelLimit, TimeSpan lockFor, CancellationToken ct) =>
+			Task.FromResult<IReadOnlyList<NotificationClaim>>(Array.Empty<NotificationClaim>());
+		public Task<bool> RecordAsync(NotificationClaim claim, ClaimOutcome outcome, CancellationToken ct) => throw new NotSupportedException();
+		public Task<bool> ReleaseAsync(NotificationClaim claim, CancellationToken ct) => throw new NotSupportedException();
+	}
+
+	private sealed class ListLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+	{
+		public readonly List<(Microsoft.Extensions.Logging.LogLevel Level, Exception? Exception, string Message)> Entries = new();
+		public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+		public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+		public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+		{
+			lock (Entries) Entries.Add((logLevel, exception, formatter(state, exception)));
+		}
+	}
+
+	private static void Dispatcher_QueueFailure_DoesNotStopTheLoop()
+	{
+		using var stop = new CancellationTokenSource();
+		var queue = new FailingQueue(failures: 2, stop);
+		var services = new ServiceCollection();
+		services.AddSingleton<INotificationQueue>(queue);
+		using var provider = services.BuildServiceProvider();
+		var log = new ListLogger<NotificationDispatcher>();
+		// The first options read throws (a malformed Notifications__* value), then two passes fail in the queue.
+		var dispatcher = new NotificationDispatcher(provider.GetRequiredService<IServiceScopeFactory>(), new NotificationSignal(),
+			new ThrowsOnceMonitor(new NotificationOptions { PollSeconds = 1 }), Array.Empty<INotificationChannel>(), log);
+		var waits = new List<TimeSpan>();
+		dispatcher.BackoffWait = (delay, _) => { lock (waits) waits.Add(delay); return Task.CompletedTask; };
+
+		dispatcher.StartAsync(stop.Token).GetAwaiter().GetResult();
+		var task = dispatcher.ExecuteTask!;
+		bool finished;
+		try { finished = task.Wait(TimeSpan.FromSeconds(15)); }
+		catch (AggregateException) { finished = true; } // faulted: reported below
+		if (!finished) stop.Cancel();
+		Check.That("loop: a throwing options read and failing passes never fault the loop", finished && !task.IsFaulted,
+			task.Exception?.InnerException?.Message ?? (finished ? null : "still running"));
+		Check.Equal("loop: it went on to the good pass after two queue failures", 3, queue.RecoverCalls);
+		Check.That("loop: the waits between failed passes back off (10 s from the default poll, then 4 s, 8 s at poll 1)",
+			waits.SequenceEqual(new[] { TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8) }), string.Join(", ", waits));
+		List<(Microsoft.Extensions.Logging.LogLevel Level, Exception? Exception, string Message)> entries;
+		lock (log.Entries) entries = log.Entries.ToList();
+		var errors = entries.Where(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Error).ToList();
+		var warnings = entries.Where(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning).ToList();
+		Check.That("loop: the first failure of the streak is one Error with the exception", errors.Count == 1 && errors[0].Exception != null, $"{errors.Count} error(s)");
+		Check.That("loop: later failures are Warnings with the exception type only, one per pass",
+			warnings.Count == 2 && warnings.All(w => w.Exception == null && w.Message.Contains(nameof(InvalidOperationException)) && !w.Message.Contains("does not exist")),
+			string.Join(" | ", warnings.Select(w => w.Message)));
 	}
 
 	// ---- fixture ----------------------------------------------------------------------------------
@@ -545,6 +731,9 @@ internal static class NotificationDispatchTests
 		Check.That("channel got the real template parameters and data",
 			d.Payload.WhatsAppTemplate!.BodyParameters.SequenceEqual(new[] { "PARAM-SECRET" }) && d.Payload.Data!["k"] == "DATA-SECRET");
 		Check.Equal("channel got the secret text", "s3cret", d.SecretText);
+		Check.Equal("sensitive row: the stored title is the fixed text, never the caller's", "Sensitive message", row.Title);
+		Check.Equal("sensitive row: the fixed title is the service's constant", NotificationService.SensitiveTitle, row.Title);
+		Check.Equal("sensitive row: the channel still got the real title", "Login code", d.Message.Title);
 
 		var er = new NotificationRequest
 		{
@@ -556,6 +745,9 @@ internal static class NotificationDispatchTests
 		using (var db = fx.NewDb()) Check.Equal("sensitive email: no attachment rows at all", 0, db.NotificationAttachments.Count());
 		var ed = email.Deliveries.Single();
 		Check.That("sensitive email: channel got the attachment and body in memory", ed.Attachments.Single().Content.Length == 2 && ed.Recipient == "u@x.com" && ed.Message.Body == "BODY-SECRET");
+		Check.Equal("sensitive email: the channel got the real subject", "Reset", ed.Message.Title);
+		using (var db = fx.NewDb())
+			Check.Equal("sensitive email: the stored subject is the fixed text", "Sensitive message", db.NotificationMessages.Single(m => m.Channel == NotificationChannelKind.Email).Title);
 	}
 
 	private static void SendNow_NonSensitive_StoresRowAndFailureIsFailed()

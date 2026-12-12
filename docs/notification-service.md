@@ -34,8 +34,9 @@ await _notifications.EnqueueAsync(new NotificationRequest
 - Options: `Priority` (Normal / High, High is claimed first), `ExpiresAt` (not sent after this, UTC).
 - **OTP and other secrets** go only through `SendNowAsync(request, secretText)`: one recipient, one channel, sent inline,
   returns the provider's answer (including a code the provider generated). The row is written with `Sensitive = true`:
-  no body, data, template parameters or attachments, the phone masked to its last four digits, kept 7 days, never
-  retried. `EnqueueAsync` refuses `Sensitive = true`.
+  the title stored as the fixed text "Sensitive message" (the real title, the email subject, is sent but never
+  stored), no body, data, template parameters or attachments, the phone masked to its last four digits, kept 7 days,
+  never retried. `EnqueueAsync` refuses `Sensitive = true`.
 
 ## Channel rules
 
@@ -43,7 +44,7 @@ await _notifications.EnqueueAsync(new NotificationRequest
 |---|---|---|---|
 | Email | `Alerts:Email` | retried (connection, timeout, SMTP 4xx, login refused); an SMTP 5xx refusal is Failed | retried: a repeat email is harmless |
 | SMS | `Sms` (Log / Msg91 / ApmGateway) | rate limit retried; refused or rejected is Failed | **Unknown**, never resent automatically |
-| WhatsApp | `WhatsApp` | 429 / 5xx and Meta's retryable codes are retried; others Failed | **Unknown**, never resent automatically |
+| WhatsApp | `WhatsApp` | 429 and Meta's retryable codes (130429, 131048, 131056, 131000, 133004, whatever the HTTP status) are retried; other 4xx Failed | **Unknown**, never resent automatically; an HTTP 5xx without a retryable code counts as no clear answer, as for SMS |
 
 - WhatsApp sends templates only unless a module sets `AllowWhatsAppFreeText` (outside callers never can). Meta's delivery
   receipts (webhook) move a WhatsApp row to Delivered, Read or Failed by its provider message id (`WhatsAppReceiptHandler`);
@@ -53,6 +54,9 @@ await _notifications.EnqueueAsync(new NotificationRequest
   Production.
 - A row left Sending past its lock (the process died) is requeued for Email, and becomes Unknown for SMS, WhatsApp and
   any sensitive row.
+- On shutdown an Email send in flight is cut off and retried later. An SMS, WhatsApp or sensitive send in flight is let
+  finish (bounded by the send timeout, `LockSeconds` - 20) so its real outcome is recorded; if the process is killed
+  first, the stale-lock sweep above makes it Unknown.
 
 ## Statuses
 
@@ -75,7 +79,9 @@ about 8.6 hours after the first try.
 
 Other systems (for example IFMS automation) send with an API key in header `X-Notify-Key`. A staff JWT is not accepted
 on these two endpoints, and the key is accepted nowhere else. Device registration (`/api/notifications/devices`) is the
-reverse: signed-in app users with a JWT only.
+reverse: signed-in app users with a JWT only (farmers included).
+A user has at most 10 active devices: registering a new token when 10 are active deactivates the one seen longest ago
+(reason `limit`); re-registering a known token never does.
 
 `POST /api/notifications/send`
 
@@ -92,12 +98,20 @@ Response `200`: `{ "messageIds": [...], "created": 1, "requeued": 0, "alreadyPre
 `GET /api/notifications/{id}` returns `id, channel, status, attemptCount, createdAt, sentAt, deliveredAt, errorCode,
 errorMessage` for a message **this client** created; any other id is `404`.
 
+- Outside callers get a generic `errorMessage` chosen by status, never the provider's text: Failed "The message could
+  not be delivered.", NotSent "The message was not sent after all retries.", Skipped "The channel is not available.",
+  Expired "The message expired before it could be sent.", Unknown "Delivery could not be confirmed. Do not resend
+  automatically.", otherwise null. `errorCode` is returned as stored; the raw text stays in the table for administrators.
+
 - Errors: `401` missing or wrong key, revoked or inactive client; `403` a channel the client may not use, or user ids /
   an audience when the client may not target users; `400` invalid request; `429` over the client's per-minute limit
   (`Retry-After: 60`).
 - Limits: 100 recipients, title 200, body 4000, HTML body 200,000 characters, `sourceKey` 200, `data` 50 entries,
-  attachments 10 MB in total, request 12 MB. `priority` is 0 (Normal) or 1 (High). `expiresAt` must be in the future
+  attachments 10 MB in total, request 16 MB (room for 10 MB of attachments in base64). `priority` is 0 (Normal) or 1 (High). `expiresAt` must be in the future
   (UTC). WhatsApp needs `whatsAppTemplate`. `sensitive` cannot be set.
+- Attachments go to listed `emailAddresses` only: a request with attachments is `400` ("Attachments can be sent to a
+  small number of listed addresses only.") if it also targets user ids or an audience (`toMyAudience` included), or if
+  the number of listed addresses times the decoded attachment bytes exceeds 50 MB (each email row keeps its own copy).
 - A client's messages are recorded with `SourceModule = "ext:id:<client id>"` and `ClientId`, so `sourceKey` is
   idempotent per client. `toMyAudience: true` sends to the client's fixed audience (role and / or permission).
 
@@ -119,9 +133,9 @@ There is no admin screen yet (it is a later plan). For now an administrator crea
 | `DispatcherEnabled` | `true` (`false` in `appsettings.Development.json`) | Run the dispatcher loop and the retention clean-up in this process. |
 | `MaxRetries` | `5` | Retries after the first try; then `NotSent`. |
 | `RetryDelaysMinutes` | `[1, 5, 30, 120, 360]` | Wait before retry n (the last value repeats if there are more retries). |
-| `PollSeconds`, `BatchSize` | `5`, `20` | Loop interval (an enqueue in the same process wakes it at once) and rows per pass. |
+| `PollSeconds`, `BatchSize` | `5`, `20` | Loop interval (an enqueue in the same process wakes it at once) and rows per pass. After a failed pass (database down, migration missing, bad config value) the loop waits `PollSeconds` x 2^failures, at most 5 minutes, logging the first failure as an error and the rest as one warning each, until a pass succeeds. |
 | `LockSeconds` | `120` (at least 30) | How long a claim holds a row; a send is cut off 20 seconds before. |
-| `PerChannelConcurrency` | `4` | Rows of one channel sent at once. |
+| `PerChannelConcurrency` | `4` | Rows of one channel sent at once, per replica (each API replica runs its own dispatcher). |
 | `RetentionDays`, `SensitiveRetentionDays` | `180`, `7` | Daily clean-up of final rows by age (`CreatedAt`). Queued and Sending rows are kept, except a sensitive row stuck Sending whose lock expired over 7 days ago. `0` turns a rule off. Nothing is deleted while `DispatcherEnabled` is false. |
 | `MaxAttachmentBytes` | `10485760` | Attachment total per message. |
 | `ChannelEnabled` | Email, Sms, WhatsApp `true`; push `false` | `false` marks that channel's rows `Skipped`. |

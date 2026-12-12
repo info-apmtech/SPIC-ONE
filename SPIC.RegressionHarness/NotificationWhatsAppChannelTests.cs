@@ -24,7 +24,9 @@ internal static class NotificationWhatsAppChannelTests
 		WhatsApp_Template_Sent_StoresWamid();
 		WhatsApp_NoTemplate_NoFreeTextFlag_IsPermanent();
 		WhatsApp_FreeText_WhenAllowed();
-		WhatsApp_429_And_500_AndRateCodes_AreRetryable();
+		WhatsApp_429_AndRateCodes_AreRetryable();
+		WhatsApp_Http500_Throws_SoTheRowBecomesUnknown();
+		WhatsApp_Http500WithRateLimitCode_IsRetryable();
 		WhatsApp_NoStatusFailure_Throws_SoTheRowBecomesUnknown();
 		WhatsApp_ServiceThrows_Throws();
 		WhatsApp_EmptyRecipient_IsInvalidRecipient_WithoutCallingService();
@@ -164,11 +166,31 @@ internal static class NotificationWhatsAppChannelTests
 		Check.Equal("WA free text: no template call", 0, fx.Meta.Templates.Count);
 	}
 
-	private static void WhatsApp_429_And_500_AndRateCodes_AreRetryable()
+	private static void WhatsApp_Http500_Throws_SoTheRowBecomesUnknown()
+	{
+		foreach (var status in new[] { 500, 502, 503, 504 })
+		{
+			var fx = new Fx { Meta = { Result = WhatsAppMessageResponse.Fail("upstream error at graph.facebook.com", status) } };
+			var ex = SendThrows(fx, Template());
+			Check.That($"WA HTTP {status} without a retryable code throws IOException (no clear answer, like SMS)", ex is IOException, ex?.GetType().Name ?? "no exception");
+			Check.That($"WA HTTP {status} exception is the generic no-clear-answer one",
+				ex != null && ex.Message == "WhatsApp send had no clear provider answer." && !ex.Message.Contains("graph.facebook.com"));
+		}
+		var other = new Fx { Meta = { Result = WhatsAppMessageResponse.Fail("server", 500, 190) } };
+		Check.That("WA HTTP 500 with a non-retryable code still throws", SendThrows(other, Template()) is IOException);
+	}
+
+	private static void WhatsApp_Http500WithRateLimitCode_IsRetryable()
+	{
+		foreach (var code in new[] { 130429, 131048, 131056, 131000, 133004 })
+			Check.Equal($"WA HTTP 500 carrying code {code} is retryable (the code check comes first)", ChannelOutcome.RetryableFailure,
+				OutcomeFor(WhatsAppMessageResponse.Fail("rate", 500, code)));
+		Check.Equal("WA HTTP 503 carrying 133004 is retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("down", 503, 133004)));
+	}
+
+	private static void WhatsApp_429_AndRateCodes_AreRetryable()
 	{
 		Check.Equal("WA 429 retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("slow down", 429)));
-		Check.Equal("WA 500 retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("err", 500)));
-		Check.Equal("WA 503 retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("err", 503)));
 		Check.Equal("WA 130429 rate limit retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("rate", 400, 130429)));
 		Check.Equal("WA 131048 spam rate limit retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("rate", 400, 131048)));
 		Check.Equal("WA 131056 pair rate limit retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("rate", 400, 131056)));

@@ -16,8 +16,9 @@ namespace SPIC.Notifications.Dispatch;
 /// <item>Fenced: it sends only while the row is still the claim's (Sending, same AttemptCount), and records through
 /// <see cref="INotificationQueue.RecordAsync"/>, which writes nothing once another claim owns the row.</item>
 /// <item>Bounded: every send is cut off after <c>EffectiveLockSeconds - 20</c> seconds (at least 10), so it cannot
-/// outlive its lock. A cut-off (or shutdown) send, or one where the channel threw, is retryable on a channel that may
-/// resend, otherwise Unknown. A channel that returns RetryableFailure is retried on every channel.</item>
+/// outlive its lock. Shutdown cuts off only a send on a channel that may resend (and is not sensitive); any other send
+/// in flight is let finish within that timeout. A cut-off send, or one where the channel threw, is retryable on a channel
+/// that may resend, otherwise Unknown. A channel that returns RetryableFailure is retried on every channel.</item>
 /// <item>A claim whose send never started is released back to Queued.</item>
 /// </list>
 /// Logs carry the message id only, never a recipient or a secret.
@@ -134,7 +135,10 @@ public sealed class NotificationProcessor
 
         // A sensitive row is never resent either, so an ambiguous end makes it Unknown on any channel.
         var mayRepeat = plugin.ResendAfterCrash && !m.Sensitive;
-        using var cut = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // Shutdown (ct) cuts off only a send that may be repeated. A send that is never resent (SMS, WhatsApp, any
+        // sensitive row) is let finish so its real outcome is recorded instead of Unknown; the timeout alone bounds it.
+        // If the process is killed first, the row stays Sending and the stale-lock sweep makes it Unknown.
+        using var cut = mayRepeat ? CancellationTokenSource.CreateLinkedTokenSource(ct) : new CancellationTokenSource();
         // EffectiveLockSeconds >= 30, so this is >= 10 s and always shorter than the lock.
         cut.CancelAfter(SendTimeout ?? TimeSpan.FromSeconds(o.EffectiveLockSeconds - 20));
         try
@@ -145,7 +149,7 @@ public sealed class NotificationProcessor
         }
         catch (OperationCanceledException) when (cut.IsCancellationRequested)
         {
-            var why = ct.IsCancellationRequested ? "shutdown" : "timeout";
+            var why = mayRepeat && ct.IsCancellationRequested ? "shutdown" : "timeout";
             if (mayRepeat)
             {
                 _log.LogWarning("Notification {Id}: {Channel} send cut off ({Why}); treated as retryable.", m.Id, m.Channel, why);

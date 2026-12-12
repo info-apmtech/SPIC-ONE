@@ -25,7 +25,7 @@ public sealed class NotificationSendDto
     public List<string>? Cc { get; set; }
     public List<NotificationAttachmentDto>? Attachments { get; set; }
     public NotificationWhatsAppTemplateDto? WhatsAppTemplate { get; set; }
-    /// <summary>Accepted for shape compatibility and ignored: the source module is always "ext:" + the client's name.</summary>
+    /// <summary>Accepted for shape compatibility and ignored: the source module is always "ext:id:" + the client's id.</summary>
     public string? SourceModule { get; set; }
     public string? SourceKey { get; set; }
     public NotificationPriority Priority { get; set; }
@@ -73,6 +73,7 @@ public sealed class NotificationStatusDto
     public DateTime? SentAt { get; set; }
     public DateTime? DeliveredAt { get; set; }
     public string? ErrorCode { get; set; }
+    /// <summary>A fixed, generic text chosen by status (null when the status is not an error); never the stored provider text.</summary>
     public string? ErrorMessage { get; set; }
 }
 

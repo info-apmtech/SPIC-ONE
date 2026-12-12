@@ -31,6 +31,11 @@ namespace SpicAPI.Controllers
 		private const int MaxSourceKey = 200;       // NotificationMessages.SourceKey column
 		private const int MaxRecipientLength = 200; // NotificationMessages.Recipient column
 		private const int MaxDataEntries = 50;
+		/// <summary>Listed email recipients x decoded attachment bytes allowed in one request (each email row keeps its own copy).</summary>
+		public const long MaxAttachmentFanOutBytes = 50L * 1024 * 1024;
+		private const string AttachmentFanOutMessage = "Attachments can be sent to a small number of listed addresses only.";
+		/// <summary>Request body limit of send: the 10 MB attachment maximum is about 13.4 MB in base64, plus the rest of the JSON.</summary>
+		public const int MaxSendRequestBytes = 16 * 1024 * 1024;
 
 		private static readonly NotificationChannelKind[] PushKinds =
 			{ NotificationChannelKind.Fcm, NotificationChannelKind.Apns, NotificationChannelKind.WebPush, NotificationChannelKind.Windows };
@@ -57,7 +62,7 @@ namespace SpicAPI.Controllers
 
 		[HttpPost("send")]
 		[Authorize(AuthenticationSchemes = NotifyKeys.Scheme)]
-		[RequestSizeLimit(12 * 1024 * 1024)]
+		[RequestSizeLimit(MaxSendRequestBytes)]
 		public async Task<IActionResult> Send([FromBody] NotificationSendDto? dto, CancellationToken ct)
 		{
 			var client = await LoadClientAsync(ct);
@@ -124,6 +129,15 @@ namespace SpicAPI.Controllers
 				catch (FormatException) { return Bad("An attachment is not valid base64."); }
 			}
 
+			// Each email row stores its own copy of the attachments, so the door bounds recipients x bytes. A user-id or
+			// audience target cannot be counted here, so it may not carry attachments at all.
+			if (attachments.Count > 0)
+			{
+				var totalBytes = attachments.Sum(a => (long)a.Content.Length);
+				if (audience != null || userIds.Count > 0 || emails.Count * totalBytes > MaxAttachmentFanOutBytes)
+					return Bad(AttachmentFanOutMessage);
+			}
+
 			var request = new NotificationRequest
 			{
 				UserIds = userIds,
@@ -179,26 +193,41 @@ namespace SpicAPI.Controllers
 
 			var row = await _db.NotificationMessages.AsNoTracking()
 				.Where(m => m.Id == id && m.ClientId == client.Id)
-				.Select(m => new NotificationStatusDto
-				{
-					Id = m.Id,
-					Channel = m.Channel.ToString(),
-					Status = m.Status.ToString(),
-					AttemptCount = m.AttemptCount,
-					CreatedAt = m.CreatedAt,
-					SentAt = m.SentAt,
-					DeliveredAt = m.DeliveredAt,
-					ErrorCode = m.ErrorCode,
-					ErrorMessage = m.ErrorMessage,
-				})
+				.Select(m => new { m.Id, m.Channel, m.Status, m.AttemptCount, m.CreatedAt, m.SentAt, m.DeliveredAt, m.ErrorCode })
 				.FirstOrDefaultAsync(ct);
 			// Another client's message is indistinguishable from a missing one.
-			return row == null ? NotFound() : Ok(row);
+			if (row == null) return NotFound();
+			// The stored ErrorMessage is never returned here: it can hold provider text, host names, config keys or the
+			// recipient's address. It stays in the table for the admin screen; outside callers get a fixed message by status.
+			return Ok(new NotificationStatusDto
+			{
+				Id = row.Id,
+				Channel = row.Channel.ToString(),
+				Status = row.Status.ToString(),
+				AttemptCount = row.AttemptCount,
+				CreatedAt = row.CreatedAt,
+				SentAt = row.SentAt,
+				DeliveredAt = row.DeliveredAt,
+				ErrorCode = row.ErrorCode,
+				ErrorMessage = OutsideErrorMessage(row.Status),
+			});
 		}
+
+		/// <summary>The fixed, generic error text an outside caller sees for a status; null for a status that is not an error.</summary>
+		public static string? OutsideErrorMessage(NotificationStatus status) => status switch
+		{
+			NotificationStatus.Failed => "The message could not be delivered.",
+			NotificationStatus.NotSent => "The message was not sent after all retries.",
+			NotificationStatus.Skipped => "The channel is not available.",
+			NotificationStatus.Expired => "The message expired before it could be sent.",
+			NotificationStatus.Unknown => "Delivery could not be confirmed. Do not resend automatically.",
+			_ => null,
+		};
 
 		// ---- device registration (signed-in app users, never the API key) ----------------------------
 
 		public const int MaxDeviceToken = 8192;
+		public const int MaxActiveDevicesPerUser = 10;
 		private const int MaxAppVersion = 50;   // NotificationDevices.AppVersion column
 		private const int MaxDeviceName = 200;  // NotificationDevices.DeviceName column
 
@@ -239,6 +268,20 @@ namespace SpicAPI.Controllers
 					AppVersion = appVersion, DeviceName = deviceName, IsActive = true, CreatedAt = now, LastSeenAt = now,
 				};
 				_db.NotificationDevices.Add(device);
+
+				// A new token never takes a user past MaxActiveDevicesPerUser: the least recently seen device(s) are
+				// deactivated in the same save. Re-registering a known token (below) never does this.
+				var active = await _db.NotificationDevices
+					.Where(d => d.UserId == userId && d.IsActive)
+					.OrderBy(d => d.LastSeenAt).ThenBy(d => d.Id)
+					.ToListAsync(ct);
+				foreach (var old in active.Take(Math.Max(0, active.Count - (MaxActiveDevicesPerUser - 1))))
+				{
+					old.IsActive = false;
+					old.DeactivatedAt = now;
+					old.DeactivatedReason = "limit";
+				}
+
 				try
 				{
 					await _db.SaveChangesAsync(ct);
@@ -247,7 +290,8 @@ namespace SpicAPI.Controllers
 				catch (DbUpdateException)
 				{
 					// Another request registered the same token between our read and our insert (unique TokenHash): take its row instead.
-					_db.Entry(device).State = EntityState.Detached;
+					// Nothing of this attempt is saved, the cap's deactivations included: the token is now a known one.
+					_db.ChangeTracker.Clear();
 					device = await _db.NotificationDevices.FirstOrDefaultAsync(d => d.TokenHash == hash, ct);
 					if (device == null) throw;
 				}

@@ -63,6 +63,10 @@ internal static class NotificationOutsideApiTests
 		Status_OtherClientsMessage_404();
 		Status_ReturnsStateOfOwnMessage();
 		Status_RowOfDeletedSameNameClient_Is404();
+		Status_NeverReturnsRawProviderText();
+		Status_GenericMessage_PerStatus();
+		Send_AttachmentsTimesRecipients_OverBound_Is400();
+		Send_AttachmentsWithAudience_Is400();
 		Door_OnlyAcceptsNotifyKeyScheme();
 		FarmerFilter_LetsNotifyKeyPrincipalThrough();
 	}
@@ -485,8 +489,8 @@ internal static class NotificationOutsideApiTests
 		var r = fx.Controller(ifms).Status(id, CancellationToken.None).GetAwaiter().GetResult();
 		Check.Equal("200", 200, Code(r));
 		var dto = (NotificationStatusDto)((OkObjectResult)r).Value!;
-		Check.That("state is returned as stored", dto.Id == id && dto.Channel == "Sms" && dto.Status == "Sent" && dto.AttemptCount == 2
-			&& dto.SentAt != null && dto.DeliveredAt == null && dto.ErrorCode == "e1" && dto.ErrorMessage == "earlier trouble");
+		Check.That("state is returned as stored (error code as stored, no raw error text)", dto.Id == id && dto.Channel == "Sms" && dto.Status == "Sent" && dto.AttemptCount == 2
+			&& dto.SentAt != null && dto.DeliveredAt == null && dto.ErrorCode == "e1" && dto.ErrorMessage == null);
 		var orphan = SeedMessage(fx, NotificationsController.SourceModuleFor(ifms));
 		Check.Equal("a row with no client id is never readable through this door", 404, Code(fx.Controller(ifms).Status(orphan, CancellationToken.None).GetAwaiter().GetResult()));
 		var props = typeof(NotificationStatusDto).GetProperties().Select(p => p.Name).ToList();
@@ -583,6 +587,104 @@ internal static class NotificationOutsideApiTests
 		Check.Equal("a row stamped with the old name-based module is 404 too", 404, Code(fx.Controller(later).Status(legacy, CancellationToken.None).GetAwaiter().GetResult()));
 	}
 
+	private static Guid SeedWithError(Fx fx, NotificationApiClient client, NotificationStatus status, string? code, string? message)
+	{
+		using var db = fx.NewDb();
+		var m = new NotificationMessage
+		{
+			Id = Guid.NewGuid(), Channel = NotificationChannelKind.Email, Recipient = "user@example.com", Title = "t",
+			SourceModule = NotificationsController.SourceModuleFor(client), ClientId = client.Id, Status = status, AttemptCount = 1,
+			CreatedAt = DateTime.UtcNow, ErrorCode = code, ErrorMessage = message,
+		};
+		db.NotificationMessages.Add(m);
+		db.SaveChanges();
+		return m.Id;
+	}
+
+	private static NotificationStatusDto StatusOf(Fx fx, NotificationApiClient client, Guid id) =>
+		(NotificationStatusDto)((OkObjectResult)fx.Controller(client).Status(id, CancellationToken.None).GetAwaiter().GetResult()).Value!;
+
+	private static void Status_NeverReturnsRawProviderText()
+	{
+		using var fx = new Fx();
+		var (client, _) = fx.AddClient();
+		var raw = "550 5.1.1 <user@example.com>: Recipient address rejected by mx1.mail.example.net (Postfix SMTP banner); Notifications:ChannelEnabled";
+		var id = SeedWithError(fx, client, NotificationStatus.Failed, "550", raw);
+		var dto = StatusOf(fx, client, id);
+		var json = System.Text.Json.JsonSerializer.Serialize(dto);
+		Check.Equal("status: the error code is returned as stored", "550", dto.ErrorCode);
+		Check.Equal("status: a generic message replaces the stored text", "The message could not be delivered.", dto.ErrorMessage);
+		Check.That("status: no email address in the response", !json.Contains("user@example.com"), json);
+		Check.That("status: no host name in the response", !json.Contains("mx1.mail.example.net"), json);
+		Check.That("status: no provider text or config key in the response", !json.Contains("Postfix") && !json.Contains("rejected") && !json.Contains("ChannelEnabled"), json);
+		using var db = fx.NewDb();
+		Check.Equal("status: the raw text stays in the database", raw, db.NotificationMessages.Single(m => m.Id == id).ErrorMessage);
+	}
+
+	private static void Status_GenericMessage_PerStatus()
+	{
+		using var fx = new Fx();
+		var (client, _) = fx.AddClient(c => c.RateLimitPerMinute = 1000);
+		var expected = new Dictionary<NotificationStatus, string?>
+		{
+			[NotificationStatus.Failed] = "The message could not be delivered.",
+			[NotificationStatus.NotSent] = "The message was not sent after all retries.",
+			[NotificationStatus.Skipped] = "The channel is not available.",
+			[NotificationStatus.Expired] = "The message expired before it could be sent.",
+			[NotificationStatus.Unknown] = "Delivery could not be confirmed. Do not resend automatically.",
+			[NotificationStatus.Queued] = null,
+			[NotificationStatus.Sending] = null,
+			[NotificationStatus.Sent] = null,
+			[NotificationStatus.Delivered] = null,
+			[NotificationStatus.Read] = null,
+		};
+		foreach (var (status, message) in expected)
+		{
+			var id = SeedWithError(fx, client, status, "code-" + status, "raw provider text for " + status);
+			var dto = StatusOf(fx, client, id);
+			Check.That($"status {status}: message is {(message == null ? "null" : $"'{message}'")}, code as stored",
+				dto.ErrorMessage == message && dto.ErrorCode == "code-" + status, $"message <{dto.ErrorMessage}>, code <{dto.ErrorCode}>");
+		}
+	}
+
+	// ---- attachments at the door ------------------------------------------------------------------
+
+	private static NotificationAttachmentDto Attachment(int bytes) =>
+		new() { FileName = "a.bin", ContentType = "application/octet-stream", ContentBase64 = Convert.ToBase64String(new byte[bytes]) };
+
+	private static void Send_AttachmentsTimesRecipients_OverBound_Is400()
+	{
+		using var fx = new Fx();
+		var (client, _) = fx.AddClient(c => c.RateLimitPerMinute = 1000);
+		const int nineMb = 9 * 1024 * 1024;
+		var over = Dto("Email"); over.EmailAddresses = Enumerable.Range(0, 6).Select(i => $"u{i}@x.com").ToList(); over.Attachments = new() { Attachment(nineMb) };
+		var r = Send(fx.Controller(client), over);
+		Check.Equal("6 recipients x 9 MB (54 MB) is 400", 400, Code(r));
+		Check.That("the message says why", ((ObjectResult)r).Value!.ToString()!.Contains("Attachments can be sent to a small number of listed addresses only."));
+		Check.Equal("service not called", 0, fx.Service.Requests.Count);
+		var under = Dto("Email"); under.EmailAddresses = Enumerable.Range(0, 5).Select(i => $"u{i}@x.com").ToList(); under.Attachments = new() { Attachment(nineMb) };
+		Check.Equal("5 recipients x 9 MB (45 MB) passes", 200, Code(Send(fx.Controller(client), under)));
+		var many = Dto("Email"); many.EmailAddresses = Enumerable.Range(0, 100).Select(i => $"u{i}@x.com").ToList(); many.Attachments = new() { Attachment(1000) };
+		Check.Equal("100 recipients x a small attachment passes", 200, Code(Send(fx.Controller(client), many)));
+	}
+
+	private static void Send_AttachmentsWithAudience_Is400()
+	{
+		using var fx = new Fx();
+		var (client, _) = fx.AddClient(c => { c.AllowUserTargeting = true; c.FixedAudienceRole = "Admin"; c.RateLimitPerMinute = 1000; });
+		var audience = Dto("Email"); audience.Audience = new NotificationAudienceDto { Role = "SMD" }; audience.Attachments = new() { Attachment(10) };
+		var r = Send(fx.Controller(client), audience);
+		Check.Equal("attachments with an audience: 400", 400, Code(r));
+		Check.That("the message says why", ((ObjectResult)r).Value!.ToString()!.Contains("Attachments can be sent to a small number of listed addresses only."));
+		var users = Dto("Email"); users.UserIds = new() { "u1" }; users.Attachments = new() { Attachment(10) };
+		Check.Equal("attachments with user ids: 400", 400, Code(Send(fx.Controller(client), users)));
+		var mine = Dto("Email"); mine.ToMyAudience = true; mine.Attachments = new() { Attachment(10) };
+		Check.Equal("attachments to the client's fixed audience: 400", 400, Code(Send(fx.Controller(client), mine)));
+		Check.Equal("service not called", 0, fx.Service.Requests.Count);
+		var noAttachment = Dto("Email"); noAttachment.Audience = new NotificationAudienceDto { Role = "SMD" };
+		Check.Equal("an audience without attachments still passes", 200, Code(Send(fx.Controller(client), noAttachment)));
+	}
+
 	// ---- coexistence with JWT and the global farmer filter ----------------------------------------
 
 	private static void Door_OnlyAcceptsNotifyKeyScheme()
@@ -596,7 +698,9 @@ internal static class NotificationOutsideApiTests
 		}
 		var limit = typeof(NotificationsController).GetMethod(nameof(NotificationsController.Send))!.GetCustomAttributes(typeof(RequestSizeLimitAttribute), true).Cast<RequestSizeLimitAttribute>().SingleOrDefault();
 		var bytes = limit == null ? 0L : (long)(typeof(RequestSizeLimitAttribute).GetField("_bytes", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(limit) ?? 0L);
-		Check.Equal("the send action caps the request body at 12 MB", 12L * 1024 * 1024, bytes);
+		Check.Equal("the send action caps the request body at 16 MB", 16L * 1024 * 1024, bytes);
+		var maxEncoded = (long)Math.Ceiling(new NotificationOptions().MaxAttachmentBytes / 3.0) * 4;
+		Check.That("the documented attachment maximum, base64-encoded, fits the request limit with room for the rest", maxEncoded + 1024 * 1024 < bytes, $"{maxEncoded} of {bytes}");
 		Check.That("the controller itself is not [Authorize]d with the default (JWT) scheme", !typeof(NotificationsController).GetCustomAttributes(typeof(AuthorizeAttribute), true).Any());
 	}
 

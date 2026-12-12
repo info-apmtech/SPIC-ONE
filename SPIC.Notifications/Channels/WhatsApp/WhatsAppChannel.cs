@@ -18,10 +18,11 @@ public sealed class WhatsAppChannel : INotificationChannel
     // re-check them against https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes before go-live.
     //   InvalidRecipient : 131026 message undeliverable (recipient not on WhatsApp or cannot receive),
     //                      131021 recipient cannot be the sender.
-    //   Retryable        : a clear provider answer only: HTTP 429, HTTP >= 500, and codes
+    //   Retryable        : a clear provider answer only: HTTP 429, and codes (checked first, whatever the HTTP status)
     //                      130429 rate limit, 131048 spam rate limit, 131056 pair rate limit,
     //                      131000 generic error, 133004 server temporarily unavailable.
-    //   No HTTP status   : ambiguous (timeout, network): thrown, so the row becomes Unknown and is never resent.
+    //   No clear answer  : no HTTP status (timeout, network) or HTTP >= 500 without one of those codes: thrown, so the
+    //                      row becomes Unknown and is never resent (the same rule as SMS).
     //   Permanent        : every other 4xx, including template errors 132000, 132001, 132005, 132007, 132012, 132015, 132016.
     private static readonly HashSet<int> InvalidRecipientCodes = new() { 131026, 131021 };
     private static readonly HashSet<int> RetryableCodes = new() { 130429, 131048, 131056, 131000, 133004 };
@@ -108,8 +109,9 @@ public sealed class WhatsAppChannel : INotificationChannel
             if (InvalidRecipientCodes.Contains(code)) return ChannelOutcome.InvalidRecipient;
             if (RetryableCodes.Contains(code)) return ChannelOutcome.RetryableFailure;
         }
-        if (r.HttpStatusCode is not int http) throw NoClearAnswer();
-        if (http == 429 || http >= 500) return ChannelOutcome.RetryableFailure;
+        // No status, or a server error without one of the codes above: Meta may have accepted the message (as for SMS).
+        if (r.HttpStatusCode is not int http || http >= 500) throw NoClearAnswer();
+        if (http == 429) return ChannelOutcome.RetryableFailure;
         return ChannelOutcome.PermanentFailure;
     }
 }
