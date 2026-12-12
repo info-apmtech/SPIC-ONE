@@ -1,0 +1,254 @@
+using System.Reflection;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Options;
+using SPIC.Core.DTOs;
+using SPIC.Core.Entities;
+using SPIC.Notifications;
+using SPIC.Notifications.Abstractions;
+using Spic.Infrastructure.Data;
+using SpicAPI.Controllers;
+using SpicAPI.Notifications;
+
+namespace SPIC.RegressionHarness;
+
+/// <summary>
+/// Device registration (where the apps register and remove push tokens): own devices only, the user id always from the token,
+/// one token never active for two users, the token never returned. The controller is built directly over an InMemory
+/// <see cref="AppDbContext"/>; no database is touched.
+/// </summary>
+internal static class NotificationDeviceTests
+{
+	public static void Run()
+	{
+		Console.WriteLine("Notification device registration");
+
+		Device_Register_New_Creates();
+		Device_Register_SameTokenSameUser_UpdatesLastSeen_OneRow();
+		Device_Register_SameTokenOtherUser_MovesDevice();
+		Device_Register_ReactivatesDeactivated();
+		Device_Register_BadPlatformOrEmptyOrHugeToken_400();
+		Device_Register_NoSignedInUser_401();
+		Device_List_OnlyOwnActive_AndNoTokenInDto();
+		Device_Delete_OtherUsers_404();
+		Device_Delete_Own_Deactivates();
+		Device_Actions_AreFarmerAccessAndAuthorized();
+	}
+
+	private sealed class Monitor<T>(T value) : IOptionsMonitor<T>
+	{
+		public T CurrentValue { get; } = value;
+		public T Get(string? name) => CurrentValue;
+		public IDisposable? OnChange(Action<T, string?> listener) => null;
+	}
+
+	private sealed class NoService : INotificationService
+	{
+		public Task<NotificationReceipt> EnqueueAsync(NotificationRequest request, AppDbContext? db = null, CancellationToken ct = default) =>
+			throw new InvalidOperationException("Device endpoints never enqueue.");
+		public Task<NotificationSendResult> SendNowAsync(NotificationRequest request, string? secretText = null, CancellationToken ct = default) =>
+			throw new InvalidOperationException("Device endpoints never send.");
+	}
+
+	private sealed class Fx
+	{
+		private readonly string _dbName = Guid.NewGuid().ToString();
+
+		public AppDbContext NewDb() => new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(_dbName)
+			.ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options);
+
+		public NotificationsController As(string? userId)
+		{
+			var http = new DefaultHttpContext();
+			http.User = userId == null
+				? new ClaimsPrincipal(new ClaimsIdentity())
+				: new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, userId) }, "Test"));
+			return new NotificationsController(new NoService(), NewDb(), new NotifyRateLimiter(), new Monitor<NotificationOptions>(new NotificationOptions()))
+			{
+				ControllerContext = new ControllerContext { HttpContext = http },
+			};
+		}
+	}
+
+	private static string Sha256Hex(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant();
+
+	private static int? Code(IActionResult r) => (r as IStatusCodeActionResult)?.StatusCode;
+
+	private static RegisterDeviceDto Reg(string token, string platform = "Android", string? version = "1.0", string? name = "Pixel") =>
+		new() { Platform = platform, Token = token, AppVersion = version, DeviceName = name };
+
+	private static IActionResult Register(NotificationsController c, RegisterDeviceDto? dto) => c.RegisterDevice(dto, CancellationToken.None).GetAwaiter().GetResult();
+	private static IActionResult List(NotificationsController c) => c.ListDevices(CancellationToken.None).GetAwaiter().GetResult();
+	private static IActionResult Delete(NotificationsController c, int id) => c.DeleteDevice(id, CancellationToken.None).GetAwaiter().GetResult();
+
+	private static void Device_Register_New_Creates()
+	{
+		var fx = new Fx();
+		var r = Register(fx.As("u1"), Reg("tok-1", "Android", "2.3", "Pixel 8"));
+		var dto = (r as OkObjectResult)?.Value as DeviceDto;
+		Check.That("register: 200 with a DeviceDto", Code(r) == 200 && dto != null);
+		using var db = fx.NewDb();
+		var row = db.NotificationDevices.Single();
+		Check.Equal("register: owner is the token's user", "u1", row.UserId);
+		Check.Equal("register: platform parsed", NotificationDevicePlatform.Android, row.Platform);
+		Check.Equal("register: token hash is SHA-256 hex", Sha256Hex("tok-1"), row.TokenHash);
+		Check.Equal("register: app version", "2.3", row.AppVersion);
+		Check.Equal("register: device name", "Pixel 8", row.DeviceName);
+		Check.That("register: active, created and last seen set (UTC)", row.IsActive && row.CreatedAt > DateTime.UtcNow.AddMinutes(-1) && row.LastSeenAt > DateTime.UtcNow.AddMinutes(-1));
+		Check.Equal("register: dto id is the row id", row.Id, dto!.Id);
+		Check.Equal("register: dto platform name", "Android", dto.Platform);
+	}
+
+	private static void Device_Register_SameTokenSameUser_UpdatesLastSeen_OneRow()
+	{
+		var fx = new Fx();
+		Register(fx.As("u1"), Reg("tok-1", "Android", "1.0", "Old"));
+		using (var db = fx.NewDb())
+		{
+			var row = db.NotificationDevices.Single();
+			row.LastSeenAt = DateTime.UtcNow.AddDays(-5);
+			db.SaveChanges();
+		}
+		Register(fx.As("u1"), Reg("tok-1", "Android", "1.1", "New"));
+		using var check = fx.NewDb();
+		var rows = check.NotificationDevices.ToList();
+		Check.Equal("same user, same token: one row", 1, rows.Count);
+		Check.That("same user, same token: last seen refreshed", rows[0].LastSeenAt > DateTime.UtcNow.AddMinutes(-1));
+		Check.Equal("same user, same token: app version updated", "1.1", rows[0].AppVersion);
+		Check.Equal("same user, same token: name updated", "New", rows[0].DeviceName);
+	}
+
+	private static void Device_Register_SameTokenOtherUser_MovesDevice()
+	{
+		var fx = new Fx();
+		Register(fx.As("u1"), Reg("tok-1"));
+		Register(fx.As("u2"), Reg("tok-1"));
+		using var db = fx.NewDb();
+		var rows = db.NotificationDevices.ToList();
+		Check.Equal("token moved: still one row", 1, rows.Count);
+		Check.Equal("token moved: now owned by the new user", "u2", rows[0].UserId);
+		Check.That("token moved: active for exactly one user", rows.Count(d => d.IsActive) == 1);
+		Check.Equal("token moved: old user lists nothing", 0, Listed(fx, "u1").Count);
+		Check.Equal("token moved: new user lists it", 1, Listed(fx, "u2").Count);
+	}
+
+	private static List<DeviceDto> Listed(Fx fx, string user) =>
+		((List<DeviceDto>)((OkObjectResult)List(fx.As(user))).Value!);
+
+	private static void Device_Register_ReactivatesDeactivated()
+	{
+		var fx = new Fx();
+		Register(fx.As("u1"), Reg("tok-1"));
+		int id;
+		using (var db = fx.NewDb())
+		{
+			var row = db.NotificationDevices.Single();
+			id = row.Id;
+			row.IsActive = false; row.DeactivatedAt = DateTime.UtcNow; row.DeactivatedReason = "provider rejected";
+			db.SaveChanges();
+		}
+		Register(fx.As("u1"), Reg("tok-1"));
+		using var check = fx.NewDb();
+		var back = check.NotificationDevices.Single();
+		Check.Equal("reactivated: same row", id, back.Id);
+		Check.That("reactivated: active again, deactivation fields cleared", back.IsActive && back.DeactivatedAt == null && back.DeactivatedReason == null);
+	}
+
+	private static void Device_Register_BadPlatformOrEmptyOrHugeToken_400()
+	{
+		var fx = new Fx();
+		var c = fx.As("u1");
+		Check.Equal("unknown platform: 400", 400, Code(Register(c, Reg("t", "Symbian"))));
+		Check.Equal("numeric platform: 400", 400, Code(Register(c, Reg("t", "99"))));
+		Check.Equal("empty platform: 400", 400, Code(Register(c, Reg("t", ""))));
+		Check.Equal("empty token: 400", 400, Code(Register(c, Reg(""))));
+		Check.Equal("blank token: 400", 400, Code(Register(c, Reg("   "))));
+		Check.Equal("null body: 400", 400, Code(Register(c, null)));
+		Check.Equal("8193-character token: 400", 400, Code(Register(c, Reg(new string('a', 8193)))));
+		Check.Equal("8192-character token: accepted", 200, Code(Register(c, Reg(new string('b', 8192)))));
+		Check.Equal("over-long app version: 400", 400, Code(Register(c, Reg("t2", "Android", new string('v', 51)))));
+		Check.Equal("over-long device name: 400", 400, Code(Register(c, Reg("t3", "Android", "1", new string('n', 201)))));
+		using var db = fx.NewDb();
+		Check.Equal("rejected requests stored nothing (only the valid 8192 one)", 1, db.NotificationDevices.Count());
+	}
+
+	private static void Device_Register_NoSignedInUser_401()
+	{
+		var fx = new Fx();
+		Check.Equal("register without a user id: 401", 401, Code(Register(fx.As(null), Reg("t"))));
+		Check.Equal("list without a user id: 401", 401, Code(List(fx.As(null))));
+		Check.Equal("delete without a user id: 401", 401, Code(Delete(fx.As(null), 1)));
+		using var db = fx.NewDb();
+		Check.Equal("nothing stored", 0, db.NotificationDevices.Count());
+	}
+
+	private static void Device_List_OnlyOwnActive_AndNoTokenInDto()
+	{
+		var fx = new Fx();
+		Register(fx.As("u1"), Reg("a", "Android"));
+		Register(fx.As("u1"), Reg("b", "iOS"));
+		Register(fx.As("u1"), Reg("c", "Web"));
+		Register(fx.As("u2"), Reg("d", "Windows"));
+		using (var db = fx.NewDb())
+		{
+			var c = db.NotificationDevices.Single(d => d.TokenHash == Sha256Hex("c"));
+			c.IsActive = false;
+			db.SaveChanges();
+		}
+		var list = Listed(fx, "u1");
+		Check.Equal("list: own active devices only", 2, list.Count);
+		Check.That("list: platforms are the caller's", list.Select(d => d.Platform).OrderBy(x => x).SequenceEqual(new[] { "Android", "iOS" }));
+		var props = typeof(DeviceDto).GetProperties().Select(p => p.Name).ToList();
+		Check.That("DeviceDto has no Token / TokenHash property", !props.Any(n => n.Contains("Token", StringComparison.OrdinalIgnoreCase)));
+		Check.That("DeviceDto is exactly Id, Platform, DeviceName, LastSeenAt", props.OrderBy(x => x).SequenceEqual(new[] { "DeviceName", "Id", "LastSeenAt", "Platform" }));
+		var json = System.Text.Json.JsonSerializer.Serialize(list);
+		Check.That("list json carries no token text", !json.Contains("\"a\"") && !json.Contains(Sha256Hex("a")));
+	}
+
+	private static void Device_Delete_OtherUsers_404()
+	{
+		var fx = new Fx();
+		Register(fx.As("u1"), Reg("tok-1"));
+		int id;
+		using (var db = fx.NewDb()) id = db.NotificationDevices.Single().Id;
+		Check.Equal("delete another user's device: 404", 404, Code(Delete(fx.As("u2"), id)));
+		Check.Equal("delete a missing device: 404", 404, Code(Delete(fx.As("u1"), id + 100)));
+		using var check = fx.NewDb();
+		Check.That("the other user's device is untouched", check.NotificationDevices.Single().IsActive);
+	}
+
+	private static void Device_Delete_Own_Deactivates()
+	{
+		var fx = new Fx();
+		Register(fx.As("u1"), Reg("tok-1"));
+		int id;
+		using (var db = fx.NewDb()) id = db.NotificationDevices.Single().Id;
+		Check.Equal("delete own: 204", 204, Code(Delete(fx.As("u1"), id)));
+		using (var check = fx.NewDb())
+		{
+			var row = check.NotificationDevices.Single();
+			Check.That("delete own: row kept but inactive", !row.IsActive);
+			Check.Equal("delete own: reason is user", "user", row.DeactivatedReason);
+			Check.That("delete own: deactivated time set", row.DeactivatedAt != null);
+		}
+		Check.Equal("deleted device is no longer listed", 0, Listed(fx, "u1").Count);
+		Check.Equal("deleting it again is still fine (idempotent)", 204, Code(Delete(fx.As("u1"), id)));
+	}
+
+	private static void Device_Actions_AreFarmerAccessAndAuthorized()
+	{
+		foreach (var name in new[] { nameof(NotificationsController.RegisterDevice), nameof(NotificationsController.ListDevices), nameof(NotificationsController.DeleteDevice) })
+		{
+			var m = typeof(NotificationsController).GetMethod(name)!;
+			Check.That($"{name}: [FarmerAccess]", m.GetCustomAttribute<FarmerAccessAttribute>() != null);
+			var auth = m.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>();
+			Check.That($"{name}: [Authorize] on the default scheme (not the API key)", auth != null && string.IsNullOrEmpty(auth.AuthenticationSchemes));
+		}
+	}
+}

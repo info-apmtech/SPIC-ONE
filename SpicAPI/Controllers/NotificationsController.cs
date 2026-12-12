@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -185,6 +188,120 @@ namespace SpicAPI.Controllers
 			// Another client's message is indistinguishable from a missing one.
 			return row == null ? NotFound() : Ok(row);
 		}
+
+		// ---- device registration (signed-in app users, never the API key) ----------------------------
+
+		public const int MaxDeviceToken = 8192;
+		private const int MaxAppVersion = 50;   // NotificationDevices.AppVersion column
+		private const int MaxDeviceName = 200;  // NotificationDevices.DeviceName column
+
+		/// <summary>
+		/// Registers or refreshes the caller's push token. The owner is always the token's user. A token already known is updated
+		/// in place: the same user gets a fresh LastSeenAt, a different user takes the device over (one token never delivers to two users).
+		/// </summary>
+		[HttpPost("devices")]
+		[Authorize]
+		[FarmerAccess]
+		[RequestSizeLimit(64 * 1024)]
+		public async Task<IActionResult> RegisterDevice([FromBody] RegisterDeviceDto? dto, CancellationToken ct)
+		{
+			var userId = CurrentUserId();
+			if (userId == null) return Unauthorized();
+			if (dto == null) return Bad("A request body is required.");
+
+			var platformText = dto.Platform?.Trim() ?? "";
+			if (platformText.Length == 0 || char.IsDigit(platformText[0]) || platformText[0] == '-'
+				|| !Enum.TryParse<NotificationDevicePlatform>(platformText, ignoreCase: true, out var platform) || !Enum.IsDefined(platform))
+				return Bad("Platform must be one of: Android, iOS, MacCatalyst, Web, Windows.");
+			if (string.IsNullOrWhiteSpace(dto.Token)) return Bad("Token is required.");
+			if (dto.Token.Length > MaxDeviceToken) return Bad($"Token is longer than {MaxDeviceToken} characters.");
+			if (dto.AppVersion is { Length: > MaxAppVersion }) return Bad($"AppVersion is longer than {MaxAppVersion} characters.");
+			if (dto.DeviceName is { Length: > MaxDeviceName }) return Bad($"DeviceName is longer than {MaxDeviceName} characters.");
+
+			var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dto.Token))).ToLowerInvariant();
+			var appVersion = NullIfBlank(dto.AppVersion);
+			var deviceName = NullIfBlank(dto.DeviceName);
+
+			var device = await _db.NotificationDevices.FirstOrDefaultAsync(d => d.TokenHash == hash, ct);
+			if (device == null)
+			{
+				var now = DateTime.UtcNow;
+				device = new NotificationDevice
+				{
+					UserId = userId, Platform = platform, Token = dto.Token, TokenHash = hash,
+					AppVersion = appVersion, DeviceName = deviceName, IsActive = true, CreatedAt = now, LastSeenAt = now,
+				};
+				_db.NotificationDevices.Add(device);
+				try
+				{
+					await _db.SaveChangesAsync(ct);
+					return Ok(ToDto(device));
+				}
+				catch (DbUpdateException)
+				{
+					// Another request registered the same token between our read and our insert (unique TokenHash): take its row instead.
+					_db.Entry(device).State = EntityState.Detached;
+					device = await _db.NotificationDevices.FirstOrDefaultAsync(d => d.TokenHash == hash, ct);
+					if (device == null) throw;
+				}
+			}
+
+			device.UserId = userId;
+			device.Platform = platform;
+			device.AppVersion = appVersion;
+			device.DeviceName = deviceName;
+			device.LastSeenAt = DateTime.UtcNow;
+			device.IsActive = true;
+			device.DeactivatedAt = null;
+			device.DeactivatedReason = null;
+			await _db.SaveChangesAsync(ct);
+			return Ok(ToDto(device));
+		}
+
+		/// <summary>The caller's active devices. Never includes a token.</summary>
+		[HttpGet("devices")]
+		[Authorize]
+		[FarmerAccess]
+		public async Task<IActionResult> ListDevices(CancellationToken ct)
+		{
+			var userId = CurrentUserId();
+			if (userId == null) return Unauthorized();
+			var rows = await _db.NotificationDevices.AsNoTracking()
+				.Where(d => d.UserId == userId && d.IsActive)
+				.OrderByDescending(d => d.LastSeenAt)
+				.Select(d => new { d.Id, d.Platform, d.DeviceName, d.LastSeenAt })
+				.ToListAsync(ct);
+			return Ok(rows.Select(d => new DeviceDto { Id = d.Id, Platform = d.Platform.ToString(), DeviceName = d.DeviceName, LastSeenAt = d.LastSeenAt }).ToList());
+		}
+
+		/// <summary>Deactivates one of the caller's own devices. Someone else's device is indistinguishable from a missing one (404).</summary>
+		[HttpDelete("devices/{id:int}")]
+		[Authorize]
+		[FarmerAccess]
+		public async Task<IActionResult> DeleteDevice(int id, CancellationToken ct)
+		{
+			var userId = CurrentUserId();
+			if (userId == null) return Unauthorized();
+			var device = await _db.NotificationDevices.FirstOrDefaultAsync(d => d.Id == id && d.UserId == userId, ct);
+			if (device == null) return NotFound();
+			if (device.IsActive)
+			{
+				device.IsActive = false;
+				device.DeactivatedAt = DateTime.UtcNow;
+				device.DeactivatedReason = "user";
+				await _db.SaveChangesAsync(ct);
+			}
+			return NoContent();
+		}
+
+		private string? CurrentUserId()
+		{
+			var id = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+			return string.IsNullOrWhiteSpace(id) ? null : id;
+		}
+
+		private static DeviceDto ToDto(NotificationDevice d) =>
+			new() { Id = d.Id, Platform = d.Platform.ToString(), DeviceName = d.DeviceName, LastSeenAt = d.LastSeenAt };
 
 		// ---- helpers ---------------------------------------------------------------------------
 

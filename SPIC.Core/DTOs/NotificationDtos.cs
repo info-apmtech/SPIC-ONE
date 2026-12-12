@@ -75,3 +75,23 @@ public sealed class NotificationStatusDto
     public string? ErrorCode { get; set; }
     public string? ErrorMessage { get; set; }
 }
+
+/// <summary>An app registering its push token (POST api/notifications/devices). The owner is always the signed-in user, never a field here.</summary>
+public sealed class RegisterDeviceDto
+{
+    /// <summary>Android, iOS, MacCatalyst, Web or Windows.</summary>
+    public string Platform { get; set; } = "";
+    /// <summary>FCM token, APNs token, web-push subscription JSON or WNS channel URI. Never returned by any endpoint.</summary>
+    public string Token { get; set; } = "";
+    public string? AppVersion { get; set; }
+    public string? DeviceName { get; set; }
+}
+
+/// <summary>A registered device as shown back to its owner. Deliberately carries no token.</summary>
+public sealed class DeviceDto
+{
+    public int Id { get; set; }
+    public string Platform { get; set; } = "";
+    public string? DeviceName { get; set; }
+    public DateTime LastSeenAt { get; set; }
+}
