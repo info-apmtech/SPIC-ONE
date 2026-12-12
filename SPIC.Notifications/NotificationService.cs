@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using SPIC.Core.Entities;
 using SPIC.Notifications.Abstractions;
 using SPIC.Notifications.Recipients;
@@ -39,6 +40,10 @@ public sealed class NotificationService : INotificationService
         _log = log;
     }
 
+    /// <summary>
+    /// Saves the request as outbox rows. Throws <see cref="ArgumentException"/> for an invalid request and lets storage
+    /// exceptions propagate (the caller must learn that the message could not be queued); never calls a provider.
+    /// </summary>
     public async Task<NotificationReceipt> EnqueueAsync(NotificationRequest request, AppDbContext? db = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -60,7 +65,7 @@ public sealed class NotificationService : INotificationService
                 await own.SaveChangesAsync(ct);
                 return receipt;
             }
-            catch (DbUpdateException ex) when (attempt < attempts)
+            catch (DbUpdateException ex) when (attempt < attempts && IsUniqueViolation(ex))
             {
                 _log.LogInformation(ex, "Notification enqueue for {Module} hit a duplicate (concurrent caller); re-reading.", request.SourceModule);
             }
@@ -70,10 +75,13 @@ public sealed class NotificationService : INotificationService
     public Task<NotificationSendResult> SendNowAsync(NotificationRequest request, string? secretText = null, CancellationToken ct = default) =>
         throw new NotImplementedException("SendNowAsync arrives with the dispatcher (Task 3).");
 
+    private static bool IsUniqueViolation(DbUpdateException ex) => ex.InnerException is PostgresException { SqlState: "23505" };
+
     // ---- validation ------------------------------------------------------------------------------
 
     private List<NotificationChannelKind> Validate(NotificationRequest r)
     {
+        if (r.Sensitive) throw new ArgumentException("Sensitive content is sent with SendNowAsync, not queued.", nameof(r));
         if (string.IsNullOrWhiteSpace(r.Title)) throw new ArgumentException("Title is required.", nameof(r));
         if (string.IsNullOrWhiteSpace(r.SourceModule)) throw new ArgumentException("SourceModule is required.", nameof(r));
 
@@ -157,7 +165,8 @@ public sealed class NotificationService : INotificationService
                 CreatedAt = now,
                 ExpiresAt = r.ExpiresAt,
             };
-            if (c.Channel == NotificationChannelKind.Email)
+            // Sensitive rows keep no attachments (they are shaped here for SendNowAsync to reuse; EnqueueAsync rejects them).
+            if (c.Channel == NotificationChannelKind.Email && !r.Sensitive)
                 foreach (var a in attachmentBytes)
                     message.Attachments.Add(new NotificationAttachment { MessageId = message.Id, FileName = a.FileName, ContentType = a.ContentType, Content = a.Content });
 
@@ -181,7 +190,7 @@ public sealed class NotificationService : INotificationService
         void Add(NotificationChannelKind channel, string? recipient, string? userId, int? deviceId = null)
         {
             if (string.IsNullOrEmpty(recipient) || recipient.Length > MaxRecipientLength) return;
-            var key = (channel, channel == NotificationChannelKind.Email ? recipient.ToLowerInvariant() : recipient);
+            var key = (channel, recipient);
             if (seen.Add(key)) list.Add(new Candidate(channel, recipient, userId, deviceId));
         }
 
@@ -191,8 +200,8 @@ public sealed class NotificationService : INotificationService
             switch (channel)
             {
                 case NotificationChannelKind.Email:
-                    foreach (var id in userIds) if (contacts.TryGetValue(id, out var ce)) Add(channel, ce.Email, id);
-                    foreach (var e in r.EmailAddresses) Add(channel, e?.Trim(), null);
+                    foreach (var id in userIds) if (contacts.TryGetValue(id, out var ce)) Add(channel, ce.Email?.ToLowerInvariant(), id);
+                    foreach (var e in r.EmailAddresses) Add(channel, e?.Trim().ToLowerInvariant(), null);
                     break;
                 case NotificationChannelKind.Sms:
                 case NotificationChannelKind.WhatsApp:
@@ -288,11 +297,12 @@ public sealed class NotificationService : INotificationService
         var payload = new NotificationPayload
         {
             Route = r.Route,
-            Data = r.Data is { Count: > 0 } ? r.Data : null,
+            Data = !r.Sensitive && r.Data is { Count: > 0 } ? r.Data : null,
             ReplyToEmail = r.ReplyToEmail,
             ReplyToName = r.ReplyToName,
             Cc = r.Cc.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()).ToList(),
-            WhatsAppTemplate = r.WhatsAppTemplate,
+            // A sensitive template keeps its name and language only: the parameters are where the secret goes.
+            WhatsAppTemplate = r.Sensitive && r.WhatsAppTemplate != null ? r.WhatsAppTemplate with { BodyParameters = new() } : r.WhatsAppTemplate,
             AllowWhatsAppFreeText = r.AllowWhatsAppFreeText,
         };
         var empty = payload.Route == null && payload.Data == null && payload.ReplyToEmail == null && payload.ReplyToName == null

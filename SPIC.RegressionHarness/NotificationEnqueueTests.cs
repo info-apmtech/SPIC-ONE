@@ -32,7 +32,8 @@ internal static class NotificationEnqueueTests
 		Enqueue_PushFansOutToActiveDevices();
 		Enqueue_AudienceResolvedToUsers();
 		Enqueue_UserWithoutAddressGetsNoRowForThatChannel();
-		Enqueue_SensitiveStoresNoBodyAndMasksPhone();
+		Enqueue_SensitiveIsRejected();
+		Enqueue_EmailCaseDoesNotDuplicate();
 		Enqueue_WithCallerDb_DoesNotSave();
 		Enqueue_WithCallerDb_SeesUnsavedRowsForIdempotency();
 		Enqueue_DoesNotTouchAnyChannel();
@@ -262,20 +263,25 @@ internal static class NotificationEnqueueTests
 		Check.That("Identity phone used when there is no employee record", rows.Any(x => x.Channel == NotificationChannelKind.Sms && x.TargetUserId == "withphone" && x.Recipient == "919876543210"));
 	}
 
-	private static void Enqueue_SensitiveStoresNoBodyAndMasksPhone()
+	private static void Enqueue_SensitiveIsRejected()
 	{
 		using var fx = new Fx();
 		var r = Req(NotificationChannelKind.Sms);
 		r.PhoneNumbers = new() { "9876543210" };
-		r.HtmlBody = "<b>1234</b>"; r.Sensitive = true; r.SourceKey = "otp-1";
-		Enqueue(fx, r);
-		var row = fx.Rows().Single();
-		Check.That("Body and HtmlBody null", row.Body == null && row.HtmlBody == null);
-		Check.Equal("phone masked", "********3210", row.Recipient);
-		Check.That("SourceKey forced null", row.SourceKey == null);
-		Check.That("Sensitive flag set", row.Sensitive);
-		var again = Enqueue(fx, r);
-		Check.Equal("sensitive requests are never deduplicated", 1, again.Created);
+		r.Sensitive = true;
+		Check.Throws<ArgumentException>("sensitive request is rejected", () => Enqueue(fx, r));
+		Check.Equal("nothing queued", 0, fx.Rows().Count);
+	}
+
+	private static void Enqueue_EmailCaseDoesNotDuplicate()
+	{
+		using var fx = new Fx();
+		NotificationRequest Make(string email) { var r = Req(NotificationChannelKind.Email); r.EmailAddresses = new() { email }; r.SourceKey = "C"; return r; }
+		Enqueue(fx, Make(" A@x.com "));
+		var second = Enqueue(fx, Make("a@x.com"));
+		Check.Equal("one row", 1, fx.Rows().Count);
+		Check.Equal("stored lower-cased and trimmed", "a@x.com", fx.Rows().Single().Recipient);
+		Check.Equal("second AlreadyPresent", 1, second.AlreadyPresent);
 	}
 
 	private static void Enqueue_WithCallerDb_DoesNotSave()
