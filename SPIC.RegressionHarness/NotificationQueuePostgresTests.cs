@@ -28,8 +28,15 @@ internal static class NotificationQueuePostgresTests
 
 		ColumnTypes(cs);
 		Queue_ClaimsOnlyDueQueuedRows(cs);
+		Queue_ClaimReturnsChannelAndAttemptCount(cs);
 		Queue_HighPriorityFirst(cs);
+		Queue_ClaimsAtMostPerChannelLimit(cs);
+		Queue_ClaimRespectsTotalBatchSize(cs);
 		Queue_TwoClaimersNeverShareARow(cs);
+		Queue_RecordIsFenced_StaleClaimCannotOverwrite(cs);
+		Queue_RecordWritesEachOutcome(cs);
+		Queue_ReleaseUnstarted_ReturnsToQueuedAndRestoresAttemptCount(cs);
+		Queue_ReleaseIsFenced(cs);
 		Queue_StaleEmailIsRequeued(cs);
 		Queue_StaleWhatsAppBecomesUnknown(cs);
 		Queue_FreshLockIsLeftAlone(cs);
@@ -46,7 +53,7 @@ internal static class NotificationQueuePostgresTests
 
 		/// <summary>Inserts committed rows. Offsets are seconds from the server's UTC now.</summary>
 		public List<Guid> Insert(int count, NotificationChannelKind channel, NotificationStatus status, NotificationPriority priority = NotificationPriority.Normal,
-			double nextAttemptOffset = -60, double? lockedOffset = null, bool sensitive = false)
+			double nextAttemptOffset = -60, double? lockedOffset = null, bool sensitive = false, int attemptCount = 0)
 		{
 			var ids = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToList();
 			using var conn = new NpgsqlConnection(_cs);
@@ -54,7 +61,7 @@ internal static class NotificationQueuePostgresTests
 			using var cmd = new NpgsqlCommand($"""
 				INSERT INTO "NotificationMessages" ("Id", "Channel", "Recipient", "Title", "SourceModule", "Status", "Priority", "Sensitive",
 				    "AttemptCount", "RequeueCount", "NextAttemptAt", "LockedUntil", "CreatedAt")
-				SELECT id, @channel, 'test-recipient', 'test', @module, @status, @priority, @sensitive, 0, 0,
+				SELECT id, @channel, 'test-recipient', 'test', @module, @status, @priority, @sensitive, @attempts, 0,
 				    {Utc} + make_interval(secs => @next),
 				    CASE WHEN @locked IS NULL THEN NULL ELSE {Utc} + make_interval(secs => @locked) END,
 				    {Utc}
@@ -65,6 +72,7 @@ internal static class NotificationQueuePostgresTests
 			cmd.Parameters.AddWithValue("status", (int)status);
 			cmd.Parameters.AddWithValue("priority", (int)priority);
 			cmd.Parameters.AddWithValue("sensitive", sensitive);
+			cmd.Parameters.AddWithValue("attempts", attemptCount);
 			cmd.Parameters.AddWithValue("next", nextAttemptOffset);
 			cmd.Parameters.Add(new NpgsqlParameter("locked", NpgsqlTypes.NpgsqlDbType.Double) { Value = (object?)lockedOffset ?? DBNull.Value });
 			cmd.Parameters.AddWithValue("ids", ids.ToArray());
@@ -93,14 +101,28 @@ internal static class NotificationQueuePostgresTests
 		finally { tx.Rollback(); }
 	}
 
-	private sealed record RowState(Guid Id, int Status, int AttemptCount, bool Locked, bool DueNow, string? ErrorMessage);
+	private sealed record RowState(Guid Id, int Status, int AttemptCount, bool Locked, bool DueNow, string? ErrorMessage,
+		string? ErrorCode, string? ProviderMessageId, bool HasSentAt, DateTime NextAttemptAt, double SecondsUntilNext);
 
 	private static Dictionary<Guid, RowState> Read(AppDbContext db, string module) =>
 		db.Database.SqlQueryRaw<RowState>($"""
 			SELECT "Id", "Status", "AttemptCount", "LockedUntil" IS NOT NULL AS "Locked",
-			       "NextAttemptAt" <= {Utc} + interval '1 second' AS "DueNow", "ErrorMessage"
+			       "NextAttemptAt" <= {Utc} + interval '1 second' AS "DueNow", "ErrorMessage",
+			       "ErrorCode", "ProviderMessageId", "SentAt" IS NOT NULL AS "HasSentAt", "NextAttemptAt",
+			       EXTRACT(EPOCH FROM ("NextAttemptAt" - {Utc}))::float8 AS "SecondsUntilNext"
 			FROM "NotificationMessages" WHERE "SourceModule" = @module
 			""", new NpgsqlParameter("module", module)).ToList().ToDictionary(r => r.Id);
+
+	private static List<NotificationClaim> ClaimAll(PostgresNotificationQueue q, int batchSize, int perChannelLimit) =>
+		q.ClaimBatchAsync(batchSize, perChannelLimit, Lock, default).GetAwaiter().GetResult().ToList();
+
+	/// <summary>What another replica does after this one's lock was swept: the row is Queued again and claimed anew.</summary>
+	private static NotificationClaim Reclaim(AppDbContext db, PostgresNotificationQueue q, Guid id)
+	{
+		db.Database.ExecuteSqlRaw("""UPDATE "NotificationMessages" SET "Status" = 0, "NextAttemptAt" = (now() AT TIME ZONE 'utc') - interval '3650 days' WHERE "Id" = @id""",
+			new NpgsqlParameter("id", id));
+		return ClaimAll(q, 10_000, 10_000).Single(c => c.Id == id);
+	}
 
 	private static readonly TimeSpan Lock = TimeSpan.FromMinutes(2);
 
@@ -127,13 +149,62 @@ internal static class NotificationQueuePostgresTests
 
 		InRolledBackTx(cs, (db, q) =>
 		{
-			var claimed = q.ClaimBatchAsync(10_000, Lock, default).GetAwaiter().GetResult().ToHashSet();
+			var claimed = ClaimAll(q, 10_000, 10_000).Select(c => c.Id).ToHashSet();
 			var ours = claimed.Where(id => due.Concat(future).Concat(sent).Concat(failed).Contains(id)).ToHashSet();
 			Check.That("exactly the due Queued rows are claimed", ours.SetEquals(due), $"{ours.Count} of ours claimed");
 			var state = Read(db, rows.Module);
 			Check.That("claimed rows: Sending, AttemptCount 1, locked", due.All(id => state[id] is { Status: 1, AttemptCount: 1, Locked: true }));
 			Check.That("unclaimed rows untouched", future.Concat(sent).Concat(failed).All(id => state[id].AttemptCount == 0 && !state[id].Locked));
-			Check.That("a second claim finds none of ours", !q.ClaimBatchAsync(10_000, Lock, default).GetAwaiter().GetResult().Any(due.Contains));
+			Check.That("a second claim finds none of ours", !ClaimAll(q, 10_000, 10_000).Any(c => due.Contains(c.Id)));
+			return 0;
+		});
+	}
+
+	private static void Queue_ClaimReturnsChannelAndAttemptCount(string cs)
+	{
+		using var rows = new Rows(cs);
+		var email = rows.Insert(1, NotificationChannelKind.Email, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0)[0];
+		var sms = rows.Insert(1, NotificationChannelKind.Sms, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0, attemptCount: 2)[0];
+
+		InRolledBackTx(cs, (db, q) =>
+		{
+			var claims = ClaimAll(q, 10_000, 10_000);
+			Check.Equal("Email claim carries its channel and the counted attempt", new NotificationClaim(email, NotificationChannelKind.Email, 1), claims.Single(c => c.Id == email));
+			Check.Equal("Sms claim (two earlier attempts) carries attempt 3", new NotificationClaim(sms, NotificationChannelKind.Sms, 3), claims.Single(c => c.Id == sms));
+			return 0;
+		});
+	}
+
+	private static void Queue_ClaimsAtMostPerChannelLimit(string cs)
+	{
+		using var rows = new Rows(cs);
+		var email = rows.Insert(10, NotificationChannelKind.Email, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0).ToHashSet();
+		var sms = rows.Insert(10, NotificationChannelKind.Sms, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0).ToHashSet();
+
+		InRolledBackTx(cs, (db, q) =>
+		{
+			var claims = ClaimAll(q, 20, 4);
+			Check.Equal("4 Email of ours", 4, claims.Count(c => email.Contains(c.Id)));
+			Check.Equal("4 Sms of ours", 4, claims.Count(c => sms.Contains(c.Id)));
+			Check.That("no channel over its limit", claims.GroupBy(c => c.Channel).All(g => g.Count() <= 4));
+			Check.Equal("the rest stay Queued", 12, Read(db, rows.Module).Values.Count(r => r.Status == 0 && r.AttemptCount == 0));
+			return 0;
+		});
+	}
+
+	private static void Queue_ClaimRespectsTotalBatchSize(string cs)
+	{
+		using var rows = new Rows(cs);
+		var ours = new HashSet<Guid>();
+		foreach (var kind in new[] { NotificationChannelKind.Email, NotificationChannelKind.Sms, NotificationChannelKind.WhatsApp })
+			ours.UnionWith(rows.Insert(3, kind, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0));
+
+		InRolledBackTx(cs, (db, q) =>
+		{
+			var claims = ClaimAll(q, 5, 4);
+			Check.Equal("batch size 5 caps the total over three kinds", 5, claims.Count);
+			Check.That("all five are ours", claims.All(c => ours.Contains(c.Id)));
+			Check.Equal("exactly five rows changed", 5, Read(db, rows.Module).Values.Count(r => r.Status == 1));
 			return 0;
 		});
 	}
@@ -147,7 +218,7 @@ internal static class NotificationQueuePostgresTests
 
 		InRolledBackTx(cs, (db, q) =>
 		{
-			var claimed = q.ClaimBatchAsync(2, Lock, default).GetAwaiter().GetResult();
+			var claimed = ClaimAll(q, 2, 2).Select(c => c.Id).ToList();
 			Check.That("a batch of 2 takes the two High rows, though the Normal ones are older", claimed.ToHashSet().SetEquals(high), string.Join(",", claimed));
 			return 0;
 		});
@@ -172,8 +243,8 @@ internal static class NotificationQueuePostgresTests
 				rounds.SignalAndWait(TimeSpan.FromSeconds(60));
 				while (true)
 				{
-					var batch = q.ClaimBatchAsync(20, Lock, default).GetAwaiter().GetResult();
-					mine.AddRange(batch);
+					var batch = ClaimAll(q, 20, 20);
+					mine.AddRange(batch.Select(c => c.Id));
 					counts[me] = batch.Count;
 					if (!rounds.SignalAndWait(TimeSpan.FromSeconds(60)) || done) break;
 				}
@@ -200,6 +271,111 @@ internal static class NotificationQueuePostgresTests
 		Check.That("no claimer saw a row twice", mineA.Distinct().Count() == mineA.Count && mineB.Distinct().Count() == mineB.Count);
 		Check.Equal("intersection is empty", 0, mineA.Intersect(mineB).Count());
 		Check.That("union is all 200", mineA.Union(mineB).ToHashSet().SetEquals(ids), $"A {mineA.Count}, B {mineB.Count}");
+	}
+
+	private static bool Record(PostgresNotificationQueue q, NotificationClaim claim, ClaimOutcome outcome) =>
+		q.RecordAsync(claim, outcome, default).GetAwaiter().GetResult();
+
+	private static bool Release(PostgresNotificationQueue q, NotificationClaim claim) => q.ReleaseAsync(claim, default).GetAwaiter().GetResult();
+
+	private static void Queue_RecordIsFenced_StaleClaimCannotOverwrite(string cs)
+	{
+		using var rows = new Rows(cs);
+		var id = rows.Insert(1, NotificationChannelKind.Email, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0)[0];
+
+		InRolledBackTx(cs, (db, q) =>
+		{
+			var first = ClaimAll(q, 10_000, 10_000).Single(c => c.Id == id);
+			var second = Reclaim(db, q, id);
+			Check.Equal("the other replica's claim is attempt 2", 2, second.AttemptCount);
+
+			Check.That("recording with the stale claim affects nothing", !Record(q, first, new ClaimOutcome(NotificationStatus.Queued, "E", "stale", RetryAfter: TimeSpan.FromMinutes(1))));
+			var row = Read(db, rows.Module)[id];
+			Check.That("row unchanged by the stale record", row is { Status: 1, AttemptCount: 2, Locked: true, ErrorMessage: null });
+
+			Check.That("recording with the live claim succeeds", Record(q, second, new ClaimOutcome(NotificationStatus.Sent, ProviderMessageId: "p2")));
+			row = Read(db, rows.Module)[id];
+			Check.That("row Sent by the live claim", row is { Status: 2, ProviderMessageId: "p2", HasSentAt: true, Locked: false });
+			Check.That("a record after the outcome is written affects nothing", !Record(q, second, new ClaimOutcome(NotificationStatus.Failed)));
+			return 0;
+		});
+	}
+
+	private static void Queue_RecordWritesEachOutcome(string cs)
+	{
+		using var rows = new Rows(cs);
+		var retry = rows.Insert(1, NotificationChannelKind.Email, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0)[0];
+		var sent = rows.Insert(1, NotificationChannelKind.Email, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0)[0];
+		var invalid = rows.Insert(1, NotificationChannelKind.Fcm, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0)[0];
+		var unknown = rows.Insert(1, NotificationChannelKind.WhatsApp, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0)[0];
+
+		InRolledBackTx(cs, (db, q) =>
+		{
+			// Inside the rolled-back transaction: an attachment for the Sent row, two devices for the invalid one.
+			db.Database.ExecuteSqlRaw("""INSERT INTO "NotificationAttachments" ("MessageId", "FileName", "ContentType", "Content") VALUES (@id, 'a.pdf', 'application/pdf', '0203'::bytea)""",
+				new NpgsqlParameter("id", sent));
+			var deviceId = db.Database.SqlQueryRaw<int>($"""
+				INSERT INTO "NotificationDevices" ("UserId", "Platform", "Token", "TokenHash", "IsActive", "CreatedAt", "LastSeenAt")
+				VALUES ('test-user', 1, 't', @hash, true, {Utc}, {Utc}) RETURNING "Id" AS "Value"
+				""", new NpgsqlParameter("hash", rows.Module)).AsEnumerable().Single();
+			db.Database.ExecuteSqlRaw("""UPDATE "NotificationMessages" SET "DeviceId" = @dev WHERE "Id" = @id""", new NpgsqlParameter("dev", deviceId), new NpgsqlParameter("id", invalid));
+
+			var claims = ClaimAll(q, 10_000, 10_000).Where(c => c.Id == retry || c.Id == sent || c.Id == invalid || c.Id == unknown).ToDictionary(c => c.Id);
+			Check.Equal("four claims of ours", 4, claims.Count);
+			Check.That("all four records apply",
+				Record(q, claims[retry], new ClaimOutcome(NotificationStatus.Queued, "421", "try later", RetryAfter: TimeSpan.FromMinutes(5)))
+				& Record(q, claims[sent], new ClaimOutcome(NotificationStatus.Sent, ProviderMessageId: "mail-1"))
+				& Record(q, claims[invalid], new ClaimOutcome(NotificationStatus.Failed, "UNREGISTERED", "gone", DeactivateDeviceId: deviceId, DeactivatedReason: "UNREGISTERED"))
+				& Record(q, claims[unknown], new ClaimOutcome(NotificationStatus.Unknown, "timeout", "Send timed out; not resent automatically.")));
+
+			var state = Read(db, rows.Module);
+			Check.That("retry: Queued, unlocked, due in 5 minutes (server UTC)", state[retry] is { Status: 0, Locked: false, ErrorCode: "421", ErrorMessage: "try later" }
+				&& Math.Abs(state[retry].SecondsUntilNext - 300) < 30, state[retry].SecondsUntilNext.ToString("0.0"));
+			Check.That("sent: Sent, SentAt, provider id, errors cleared", state[sent] is { Status: 2, HasSentAt: true, ProviderMessageId: "mail-1", ErrorCode: null, Locked: false });
+			var content = db.Database.SqlQueryRaw<int>("""SELECT length("Content") AS "Value" FROM "NotificationAttachments" WHERE "MessageId" = @id""", new NpgsqlParameter("id", sent)).AsEnumerable().Single();
+			Check.Equal("sent: attachment content deleted", 0, content);
+			Check.That("invalid: Failed", state[invalid] is { Status: 5, ErrorCode: "UNREGISTERED" });
+			var device = db.Database.SqlQueryRaw<string>("""SELECT ("IsActive"::text || '|' || coalesce("DeactivatedReason", '') || '|' || ("DeactivatedAt" IS NOT NULL)::text) AS "Value" FROM "NotificationDevices" WHERE "Id" = @dev""",
+				new NpgsqlParameter("dev", deviceId)).AsEnumerable().Single();
+			Check.Equal("invalid: device deactivated with the reason", "false|UNREGISTERED|true", device);
+			Check.That("unknown: Unknown with the reason", state[unknown] is { Status: 9, ErrorMessage: "Send timed out; not resent automatically.", Locked: false });
+			return 0;
+		});
+	}
+
+	private static void Queue_ReleaseUnstarted_ReturnsToQueuedAndRestoresAttemptCount(string cs)
+	{
+		using var rows = new Rows(cs);
+		var id = rows.Insert(1, NotificationChannelKind.Sms, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0, attemptCount: 2)[0];
+
+		InRolledBackTx(cs, (db, q) =>
+		{
+			var before = Read(db, rows.Module)[id].NextAttemptAt;
+			var claim = ClaimAll(q, 10_000, 10_000).Single(c => c.Id == id);
+			Check.That("release succeeds", Release(q, claim));
+			var row = Read(db, rows.Module)[id];
+			Check.That("released: Queued, attempt given back, unlocked, same due time",
+				row is { Status: 0, AttemptCount: 2, Locked: false } && row.NextAttemptAt == before, $"{row.Status} {row.AttemptCount} {row.NextAttemptAt:o} vs {before:o}");
+			return 0;
+		});
+	}
+
+	private static void Queue_ReleaseIsFenced(string cs)
+	{
+		using var rows = new Rows(cs);
+		var id = rows.Insert(1, NotificationChannelKind.Email, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0)[0];
+
+		InRolledBackTx(cs, (db, q) =>
+		{
+			var first = ClaimAll(q, 10_000, 10_000).Single(c => c.Id == id);
+			var second = Reclaim(db, q, id);
+			Check.That("release with a stale claim changes nothing", !Release(q, first));
+			Check.That("row still held by the live claim", Read(db, rows.Module)[id] is { Status: 1, AttemptCount: 2, Locked: true });
+
+			Record(q, second, new ClaimOutcome(NotificationStatus.Sent, ProviderMessageId: "p"));
+			Check.That("release after the outcome is written changes nothing", !Release(q, second) && Read(db, rows.Module)[id].Status == 2);
+			return 0;
+		});
 	}
 
 	private static readonly IReadOnlySet<NotificationChannelKind> Resendable = new HashSet<NotificationChannelKind>

@@ -16,7 +16,8 @@ namespace SPIC.RegressionHarness;
 /// <summary>
 /// Notification dispatch: retry arithmetic, the processor's outcome table and send-now, over an InMemory
 /// <see cref="AppDbContext"/> and fake channels. A claim is simulated by setting <c>Sending</c> and incrementing
-/// <c>AttemptCount</c>, as the real queue does. The claim SQL itself is covered by <see cref="NotificationQueuePostgresTests"/>.
+/// <c>AttemptCount</c>, as the real queue does; the fenced record and release go through <see cref="InMemoryQueue"/>,
+/// a double with the same conditions as the SQL. The real SQL is covered by <see cref="NotificationQueuePostgresTests"/>.
 /// </summary>
 internal static class NotificationDispatchTests
 {
@@ -36,11 +37,16 @@ internal static class NotificationDispatchTests
 		Process_NoPluginForKind_IsSkipped();
 		Process_ChannelThrows_IsRetryable_AndDoesNotThrow();
 		Process_RowChangedOrDeleted_DoesNotThrow();
+		Process_LostClaim_DoesNotSend();
+		Process_Unstarted_IsReleased();
+		Process_SendTimeout_Email_IsRetryable();
+		Process_SendTimeout_WhatsApp_IsUnknown();
 		Process_Expired_NotSent_ChannelNotCalled();
 		SendNow_ReturnsProviderCode_AndStoresNoSecret();
 		SensitiveRow_StoresNoBodyNoDataNoTemplateParametersNoAttachments();
 		SendNow_NonSensitive_StoresRowAndFailureIsFailed();
 		SendNow_MoreThanOneRecipient_Throws();
+		SendNow_ErrorNeverContainsRealRecipientOrSecret();
 		Enqueue_NotifiesSignalOnlyAfterOwnSave();
 	}
 
@@ -59,7 +65,7 @@ internal static class NotificationDispatchTests
 			Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
 	}
 
-	private sealed class FakeChannel(NotificationChannelKind kind, Func<NotificationDelivery, ChannelSendResult> send, bool configured = true) : INotificationChannel
+	private sealed class FakeChannel(NotificationChannelKind kind, Func<NotificationDelivery, ChannelSendResult> send, bool configured = true, bool hang = false) : INotificationChannel
 	{
 		public NotificationChannelKind Kind => kind;
 		public bool IsConfigured => configured;
@@ -67,10 +73,58 @@ internal static class NotificationDispatchTests
 		public readonly List<NotificationDelivery> Deliveries = new();
 		public int Calls => Deliveries.Count;
 
-		public Task<ChannelSendResult> SendAsync(NotificationDelivery delivery, CancellationToken ct)
+		public async Task<ChannelSendResult> SendAsync(NotificationDelivery delivery, CancellationToken ct)
 		{
 			Deliveries.Add(delivery);
-			return Task.FromResult(send(delivery));
+			if (hang) await Task.Delay(Timeout.Infinite, ct); // a provider that never answers
+			return send(delivery);
+		}
+	}
+
+	/// <summary>The fenced record and release of <see cref="PostgresNotificationQueue"/>, with the same conditions, over EF.</summary>
+	private sealed class InMemoryQueue(AppDbContext db) : INotificationQueue
+	{
+		public Task<IReadOnlyList<NotificationClaim>> ClaimBatchAsync(int batchSize, int perChannelLimit, TimeSpan lockFor, CancellationToken ct) =>
+			throw new NotSupportedException("Claims are simulated in these tests.");
+
+		public Task<int> RecoverStaleAsync(IReadOnlySet<NotificationChannelKind> resendableKinds, CancellationToken ct) =>
+			throw new NotSupportedException("Covered by the PostgreSQL tests.");
+
+		public async Task<bool> RecordAsync(NotificationClaim claim, ClaimOutcome outcome, CancellationToken ct)
+		{
+			var row = await db.NotificationMessages.Include(m => m.Attachments).SingleOrDefaultAsync(m => m.Id == claim.Id, ct);
+			if (row == null || row.AttemptCount != claim.AttemptCount || row.Status is not (NotificationStatus.Sending or NotificationStatus.Unknown)) return false;
+			var now = DateTime.UtcNow;
+			row.Status = outcome.Status;
+			row.LockedUntil = null;
+			row.ErrorCode = outcome.ErrorCode;
+			row.ErrorMessage = outcome.ErrorMessage;
+			if (outcome.Status == NotificationStatus.Sent)
+			{
+				row.SentAt = now;
+				row.ProviderMessageId = outcome.ProviderMessageId;
+				foreach (var a in row.Attachments) a.Content = Array.Empty<byte>();
+			}
+			if (outcome.RetryAfter is { } delay) row.NextAttemptAt = now + delay;
+			if (outcome.DeactivateDeviceId is { } deviceId && await db.NotificationDevices.SingleOrDefaultAsync(d => d.Id == deviceId && d.IsActive, ct) is { } device)
+			{
+				device.IsActive = false;
+				device.DeactivatedAt = now;
+				device.DeactivatedReason = outcome.DeactivatedReason;
+			}
+			await db.SaveChangesAsync(ct);
+			return true;
+		}
+
+		public async Task<bool> ReleaseAsync(NotificationClaim claim, CancellationToken ct)
+		{
+			var row = await db.NotificationMessages.SingleOrDefaultAsync(m => m.Id == claim.Id, ct);
+			if (row == null || row.AttemptCount != claim.AttemptCount || row.Status != NotificationStatus.Sending) return false;
+			row.Status = NotificationStatus.Queued;
+			row.AttemptCount--;
+			row.LockedUntil = null;
+			await db.SaveChangesAsync(ct);
+			return true;
 		}
 	}
 
@@ -93,6 +147,7 @@ internal static class NotificationDispatchTests
 			foreach (var c in channels) services.AddSingleton(c);
 			services.AddSingleton<IOptionsMonitor<NotificationOptions>>(new Monitor<NotificationOptions>(Options));
 			services.AddLogging();
+			services.AddScoped<INotificationQueue, InMemoryQueue>();
 			services.AddScoped<NotificationProcessor>();
 			_provider = services.BuildServiceProvider();
 			var scopes = _provider.GetRequiredService<IServiceScopeFactory>();
@@ -122,16 +177,24 @@ internal static class NotificationDispatchTests
 			return m.Id;
 		}
 
-		/// <summary>What the queue's claim does: Sending, one more attempt, locked.</summary>
-		public void Claim(Guid id) => Seed(db =>
+		/// <summary>What the queue's claim does: Sending, one more attempt, locked. Returns the claim (the fence).</summary>
+		public NotificationClaim Claim(Guid id)
 		{
-			var m = db.NotificationMessages.Single(x => x.Id == id);
-			m.Status = NotificationStatus.Sending;
-			m.AttemptCount++;
-			m.LockedUntil = DateTime.UtcNow.AddMinutes(2);
-		});
+			NotificationClaim claim = null!;
+			Seed(db =>
+			{
+				var m = db.NotificationMessages.Single(x => x.Id == id);
+				m.Status = NotificationStatus.Sending;
+				m.AttemptCount++;
+				m.LockedUntil = DateTime.UtcNow.AddMinutes(2);
+				claim = new NotificationClaim(m.Id, m.Channel, m.AttemptCount);
+			});
+			return claim;
+		}
 
-		public void ClaimAndProcess(Guid id) { Claim(id); Processor.ProcessAsync(id, default).GetAwaiter().GetResult(); }
+		public void Process(NotificationClaim claim, CancellationToken ct = default) => Processor.ProcessAsync(claim, ct).GetAwaiter().GetResult();
+
+		public void ClaimAndProcess(Guid id) => Process(Claim(id));
 
 		public void Dispose() => _provider.Dispose();
 	}
@@ -308,12 +371,80 @@ internal static class NotificationDispatchTests
 		Check.That("row deleted during the send: no throw", thrown == null, thrown?.Message);
 		Check.Equal("the send still happened", 1, email.Calls);
 
-		try { fx.Processor.ProcessAsync(Guid.NewGuid(), default).GetAwaiter().GetResult(); } catch (Exception ex) { thrown = ex; }
+		try { fx.Process(new NotificationClaim(Guid.NewGuid(), NotificationChannelKind.Email, 1)); } catch (Exception ex) { thrown = ex; }
 		Check.That("unknown id: no throw", thrown == null, thrown?.Message);
 
 		var notClaimed = fx.AddRow(NotificationChannelKind.Email);
-		fx.Processor.ProcessAsync(notClaimed, default).GetAwaiter().GetResult();
+		fx.Process(new NotificationClaim(notClaimed, NotificationChannelKind.Email, 0));
 		Check.That("a row that is not Sending is left alone", fx.Row(notClaimed).Status == NotificationStatus.Queued && email.Calls == 1);
+	}
+
+	private static void Process_LostClaim_DoesNotSend()
+	{
+		var email = new FakeChannel(NotificationChannelKind.Email, _ => Sent());
+		using var fx = new Fx(null, email);
+		var id = fx.AddRow(NotificationChannelKind.Email);
+		var claim = fx.Claim(id);
+		fx.Process(claim with { AttemptCount = claim.AttemptCount + 1 }); // another replica's later claim owns the row
+		var row = fx.Row(id);
+		Check.Equal("lost claim: channel not called", 0, email.Calls);
+		Check.That("lost claim: row unchanged", row.Status == NotificationStatus.Sending && row.AttemptCount == 1 && row.LockedUntil != null);
+
+		// Re-claimed by another replica while this send was in flight: the late outcome is dropped, not written over.
+		Fx? fxRef = null;
+		var reclaiming = new FakeChannel(NotificationChannelKind.Email, _ =>
+		{
+			fxRef!.Seed(db => db.NotificationMessages.Single(m => m.Id == id).Status = NotificationStatus.Queued);
+			fxRef.Claim(id);
+			return new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorMessage: "late");
+		});
+		using var fx2 = new Fx(null, reclaiming);
+		fxRef = fx2;
+		id = fx2.AddRow(NotificationChannelKind.Email);
+		fx2.ClaimAndProcess(id);
+		var row2 = fx2.Row(id);
+		Check.That("late outcome dropped: the newer claim still holds the row", row2.Status == NotificationStatus.Sending && row2.AttemptCount == 2 && row2.ErrorMessage == null);
+	}
+
+	private static void Process_Unstarted_IsReleased()
+	{
+		var email = new FakeChannel(NotificationChannelKind.Email, _ => Sent());
+		using var fx = new Fx(null, email);
+		var id = fx.AddRow(NotificationChannelKind.Email);
+		var before = fx.Row(id).NextAttemptAt;
+		var claim = fx.Claim(id);
+		using var cts = new CancellationTokenSource();
+		cts.Cancel(); // shutdown before the send started
+		fx.Process(claim, cts.Token);
+		var row = fx.Row(id);
+		Check.Equal("unstarted: channel not called", 0, email.Calls);
+		Check.That("unstarted: released to Queued, attempt given back, unlocked, same due time",
+			row.Status == NotificationStatus.Queued && row.AttemptCount == 0 && row.LockedUntil == null && row.NextAttemptAt == before);
+	}
+
+	private static void Process_SendTimeout_Email_IsRetryable()
+	{
+		var email = new FakeChannel(NotificationChannelKind.Email, _ => Sent(), hang: true);
+		using var fx = new Fx(null, email);
+		fx.Processor.SendTimeout = TimeSpan.FromMilliseconds(50);
+		var id = fx.AddRow(NotificationChannelKind.Email);
+		var sw = Stopwatch.StartNew();
+		fx.ClaimAndProcess(id);
+		var row = fx.Row(id);
+		Check.That("the send was cut off by the timeout", sw.ElapsedMilliseconds < 5000, $"{sw.ElapsedMilliseconds} ms");
+		Check.That("Email timeout: retryable, Queued for later", row.Status == NotificationStatus.Queued && row.ErrorCode == "timeout" && row.NextAttemptAt > DateTime.UtcNow);
+	}
+
+	private static void Process_SendTimeout_WhatsApp_IsUnknown()
+	{
+		var wa = new FakeChannel(NotificationChannelKind.WhatsApp, _ => Sent(), hang: true);
+		using var fx = new Fx(null, wa);
+		fx.Processor.SendTimeout = TimeSpan.FromMilliseconds(50);
+		var id = fx.AddRow(NotificationChannelKind.WhatsApp);
+		fx.ClaimAndProcess(id);
+		var row = fx.Row(id);
+		Check.That("WhatsApp timeout: Unknown, not resent", row.Status == NotificationStatus.Unknown && row.ErrorMessage == "Send timed out; not resent automatically.");
+		Check.Equal("called once", 1, wa.Calls);
 	}
 
 	private static void Process_Expired_NotSent_ChannelNotCalled()
@@ -425,6 +556,22 @@ internal static class NotificationDispatchTests
 		Reject("an audience", r => { r.PhoneNumbers.Clear(); r.Audience = new NotificationAudience("MDO", null, null); });
 		Reject("an invalid phone (no deliverable recipient)", r => r.PhoneNumbers = new() { "12345" });
 		Check.Equal("nothing stored, nothing sent", 0, fx.Rows().Count + sms.Calls);
+	}
+
+	private static void SendNow_ErrorNeverContainsRealRecipientOrSecret()
+	{
+		var sms = new FakeChannel(NotificationChannelKind.Sms, _ =>
+			new ChannelSendResult(ChannelOutcome.PermanentFailure, ErrorCode: "REJ", ErrorMessage: "Number 919876543210 (9876543210) rejected text 'code 123456'"));
+		using var fx = new Fx(null, sms);
+		var r = new NotificationRequest
+		{
+			Title = "OTP", SourceModule = "FarmerOtp", Channels = new() { NotificationChannelKind.Sms }, PhoneNumbers = new() { "9876543210" }, Sensitive = true,
+		};
+		var result = fx.Service.SendNowAsync(r, "123456").GetAwaiter().GetResult();
+		Check.That("failure reported", !result.Success && result.Error != null);
+		Check.That("returned error has neither the phone nor the secret", !result.Error!.Contains("9876543210") && !result.Error.Contains("123456"), result.Error);
+		var row = fx.Rows().Single();
+		Check.That("stored error has neither the phone nor the secret", row.ErrorMessage != null && !row.ErrorMessage.Contains("9876543210") && !row.ErrorMessage.Contains("123456"), row.ErrorMessage);
 	}
 
 	private static void Enqueue_NotifiesSignalOnlyAfterOwnSave()

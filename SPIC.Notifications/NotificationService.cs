@@ -81,10 +81,16 @@ public sealed class NotificationService : INotificationService
 
     /// <summary>
     /// Sends one message to one recipient on one channel inline and returns the provider's answer (including a
-    /// provider-generated code). Throws <see cref="ArgumentException"/> for an invalid request; otherwise never throws.
+    /// provider-generated code). Throws <see cref="ArgumentException"/> for an invalid request and lets storage exceptions
+    /// (recipient lookup, saving the row) propagate, in which case nothing was sent. A row with the same SourceKey that
+    /// already exists is reported as a failed result, not sent again. A provider failure is returned as a result, never thrown.
     /// The row is written as Sending first (shaped for storage when <c>Sensitive</c>: no body, data, template
     /// parameters, attachments or key, phone masked); the channel gets the real values and <paramref name="secretText"/>
-    /// in memory only. A failure is recorded as Failed and is never retried by the dispatcher.
+    /// in memory only. A failure is recorded as Failed and is never retried by the dispatcher. The returned
+    /// <c>Error</c> never contains the secret or the real recipient.
+    /// <para>If the process dies mid-send, the row is left Sending and the stale-lock sweep handles it: a sensitive,
+    /// SMS or WhatsApp row becomes Unknown; a non-sensitive Email row is requeued and may be sent again by the
+    /// dispatcher (accepted: an email repeat is harmless).</para>
     /// </summary>
     public async Task<NotificationSendResult> SendNowAsync(NotificationRequest request, string? secretText = null, CancellationToken ct = default)
     {
@@ -120,11 +126,6 @@ public sealed class NotificationService : INotificationService
         {
             return new NotificationSendResult(Guid.Empty, false, "A message with this SourceKey was already recorded; not sent again.", null);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _log.LogError(ex, "Send-now for {Module}: the log row could not be saved; nothing sent.", request.SourceModule);
-            return new NotificationSendResult(Guid.Empty, false, "The message could not be recorded; nothing was sent.", null);
-        }
 
         // What the channel sees: the same row with the real body, recipient and attachments, never saved.
         var real = NewRow(request, c, now, stored.PayloadJson, shapeForStorage: false);
@@ -137,8 +138,7 @@ public sealed class NotificationService : INotificationService
 
         var result = await scope.ServiceProvider.GetRequiredService<NotificationProcessor>().SendNowAndRecordAsync(real, delivery, ct);
         var ok = result.Outcome == ChannelOutcome.Sent;
-        var error = ok ? null : result.ErrorMessage ?? result.Outcome.ToString();
-        if (error != null && !string.IsNullOrEmpty(secretText)) error = error.Replace(secretText, "***", StringComparison.Ordinal);
+        var error = ok ? null : NotificationProcessor.Clean(result.ErrorMessage ?? result.Outcome.ToString(), int.MaxValue, delivery);
         return new NotificationSendResult(stored.Id, ok, error, result.ProviderGeneratedCode);
     }
 
