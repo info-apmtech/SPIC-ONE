@@ -15,8 +15,7 @@ namespace SPIC.Notifications.Channels.Sms;
 public sealed class SmsChannel(ISmsSender sender, IHostEnvironment environment) : INotificationChannel
 {
     public const string TemplateIdKey = "smsTemplateId";
-    public const string AmbiguousCode = "SmsOutcomeUnknown";
-    public const string AmbiguousMessage = "SMS send had no clear provider answer; not resent.";
+    public const string AmbiguousMessage = "SMS send had no clear provider answer.";
 
     public NotificationChannelKind Kind => NotificationChannelKind.Sms;
 
@@ -49,8 +48,8 @@ public sealed class SmsChannel(ISmsSender sender, IHostEnvironment environment) 
             return new ChannelSendResult(ChannelOutcome.Sent, ProviderGeneratedCode: result.ProviderGeneratedCode);
 
         // A failure the provider may already have acted on must never be retried (a second SMS is a second message).
-        // NotificationProcessor retries any exception a channel throws, so an ambiguous answer is reported as a
-        // permanent failure with a fixed code and text that carry nothing about the send.
+        // For a channel that is not resent after a crash, NotificationProcessor turns an exception into an Unknown
+        // row that is never retried, so an ambiguous answer throws. The message carries nothing about the send.
         ct.ThrowIfCancellationRequested();
         switch (result.FailureKind)
         {
@@ -63,7 +62,7 @@ public sealed class SmsChannel(ISmsSender sender, IHostEnvironment environment) 
             case SmsFailureKind.RateLimited:
                 return new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: "SmsRateLimited", ErrorMessage: result.Error ?? "SMS provider is rate limiting.");
             default:
-                return new ChannelSendResult(ChannelOutcome.PermanentFailure, ErrorCode: AmbiguousCode, ErrorMessage: AmbiguousMessage);
+                throw new IOException(AmbiguousMessage);
         }
     }
 

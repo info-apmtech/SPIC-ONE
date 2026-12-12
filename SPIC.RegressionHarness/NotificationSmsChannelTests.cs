@@ -227,27 +227,38 @@ internal static class NotificationSmsChannelTests
 		Check.Equal("missing credentials is NotConfigured", ChannelOutcome.NotConfigured,
 			Send(Channel(new FakeSender { TextResult = Fail(SmsFailureKind.NotConfigured) }), Delivery()).Outcome);
 
-	private static void Sms_AmbiguousFailure_Throws_SoTheRowBecomesUnknown()
+	private const string NoAnswer = "SMS send had no clear provider answer.";
+
+	/// <summary>The IOException a send throws, or null when it did not throw one.</summary>
+	private static IOException? ThrownIo(SmsChannel ch, NotificationDelivery d)
 	{
-		// NotificationProcessor retries any exception thrown by a channel, so an ambiguous send must not throw:
-		// it is a permanent (never retried) failure with a fixed code and no detail about the send.
-		var r = Send(Channel(new FakeSender { TextResult = Fail(SmsFailureKind.Ambiguous) }), Delivery(recipient: "919876543210"));
-		Check.Equal("ambiguous is not retried", ChannelOutcome.PermanentFailure, r.Outcome);
-		Check.Equal("fixed code", SmsChannel.AmbiguousCode, r.ErrorCode);
-		var text = (r.ErrorCode ?? "") + (r.ErrorMessage ?? "");
-		Check.That("message names no number", !text.Contains("9876543210") && !text.Contains("3210"));
+		try { ch.SendAsync(d, CancellationToken.None).GetAwaiter().GetResult(); }
+		catch (IOException ex) { return ex; }
+		return null;
 	}
 
-	private static void Sms_UnclassifiedFailure_Throws() =>
-		Check.Equal("a failure with no kind is treated as ambiguous", SmsChannel.AmbiguousCode,
-			Send(Channel(new FakeSender { TextResult = new SmsSendResult(false, "boom") }), Delivery()).ErrorCode);
+	private static void Sms_AmbiguousFailure_Throws_SoTheRowBecomesUnknown()
+	{
+		// A channel that is not resent after a crash and throws makes the row Unknown, never retried.
+		var ex = ThrownIo(Channel(new FakeSender { TextResult = Fail(SmsFailureKind.Ambiguous) }), Delivery(recipient: "919876543210"));
+		Check.That("ambiguous failure throws IOException", ex is not null);
+		Check.Equal("fixed message", NoAnswer, ex?.Message);
+		Check.That("message names no number", ex is not null && !ex.Message.Contains("9876543210") && !ex.Message.Contains("3210"));
+	}
+
+	private static void Sms_UnclassifiedFailure_Throws()
+	{
+		var ex = ThrownIo(Channel(new FakeSender { TextResult = new SmsSendResult(false, "boom") }), Delivery());
+		Check.That("a failure with no kind throws IOException", ex is not null);
+		Check.That("message has no provider text", ex is not null && !ex.Message.Contains("boom"));
+	}
 
 	private static void Sms_Otp_AmbiguousFailure_Throws()
 	{
-		var r = Send(Channel(new FakeSender { OtpResult = Fail(SmsFailureKind.Ambiguous) }), Delivery(secret: "111222"));
-		Check.Equal("OTP ambiguous is not retried", ChannelOutcome.PermanentFailure, r.Outcome);
-		Check.Equal("OTP ambiguous code", SmsChannel.AmbiguousCode, r.ErrorCode);
-		Check.That("message has no code", !((r.ErrorMessage ?? "") + (r.ErrorCode ?? "")).Contains("111222"));
+		var ex = ThrownIo(Channel(new FakeSender { OtpResult = Fail(SmsFailureKind.Ambiguous) }), Delivery(secret: "111222"));
+		Check.That("OTP ambiguous throws IOException", ex is not null);
+		Check.Equal("fixed message", NoAnswer, ex?.Message);
+		Check.That("message has no code or number", ex is not null && !ex.Message.Contains("111222") && !ex.Message.Contains("9876543210"));
 		Check.Equal("OTP rejected is permanent", ChannelOutcome.PermanentFailure,
 			Send(Channel(new FakeSender { OtpResult = Fail(SmsFailureKind.Rejected) }), Delivery(secret: "111222")).Outcome);
 	}
