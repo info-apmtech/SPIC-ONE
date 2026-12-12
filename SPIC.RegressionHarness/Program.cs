@@ -80,6 +80,10 @@ internal static class Program
 		GuestHouseFrontOfficeBookingListTests.Run();
 		Console.WriteLine();
 
+		// SDWA remaining corrections: free rooms, multiple food bills, Credit settlement, bill-only guest/GST edit, FO cancel.
+		GuestHouseSdwaCorrectionsTests.Run();
+		Console.WriteLine();
+
 		// GPS Settings entity, DTOs, controller authorization, and role access.
 		GpsSettingsTests.Run();
 		Console.WriteLine();

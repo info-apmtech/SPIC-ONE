@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Spic.Infrastructure.Data;
 using Spic.Infrastructure.Services.MasterData;
 using SPIC.Core.Entities;
+using SpicAPI.Services;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -660,15 +661,31 @@ namespace SpicAPI.Controllers
 			if (!await _db.GuestHouses.AnyAsync(h => h.Id == payload.GuestHouseId))
 				return BadRequest(new { Success = false, Message = "Selected Guest House does not exist." });
 
+			var effectiveQty = payload.AvailableQuantity < 1 ? 1 : payload.AvailableQuantity;
+			var normalizedRoomNumber = NullIfEmpty(payload.RoomNumber);
+			if (payload.IsActive)
+			{
+				var duplicates = await FindDuplicateRoomNumbersInHouseAsync(
+					payload.GuestHouseId, normalizedRoomNumber, effectiveQty);
+				if (duplicates.Count > 0)
+				{
+					return Conflict(new
+					{
+						Success = false,
+						Message = $"Physical room number(s) {string.Join(", ", duplicates)} already exist in this Guest House. Please use unique room numbers within the same Guest House."
+					});
+				}
+			}
+
 			var now = DateTime.UtcNow;
 			var room = new GuestHouseRoom
 			{
 				GuestHouseId = payload.GuestHouseId,
 				RoomTypeId = payload.RoomTypeId > 0 ? payload.RoomTypeId : null,
 				RoomType = payload.RoomType.Trim(),
-				RoomNumber = NullIfEmpty(payload.RoomNumber),
+				RoomNumber = normalizedRoomNumber,
 				PricePerNight = payload.PricePerNight,
-				AvailableQuantity = payload.AvailableQuantity < 1 ? 1 : payload.AvailableQuantity,
+				AvailableQuantity = effectiveQty,
 				IsActive = payload.IsActive,
 				CreatedBy = actorId,
 				CreatedAt = now,
@@ -713,12 +730,28 @@ namespace SpicAPI.Controllers
 			if (!await _db.GuestHouses.AnyAsync(h => h.Id == payload.GuestHouseId))
 				return BadRequest(new { Success = false, Message = "Selected Guest House does not exist." });
 
+			var effectiveQty = payload.AvailableQuantity < 1 ? 1 : payload.AvailableQuantity;
+			var normalizedRoomNumber = NullIfEmpty(payload.RoomNumber);
+			if (payload.IsActive)
+			{
+				var duplicates = await FindDuplicateRoomNumbersInHouseAsync(
+					payload.GuestHouseId, normalizedRoomNumber, effectiveQty, excludeRoomId: id);
+				if (duplicates.Count > 0)
+				{
+					return Conflict(new
+					{
+						Success = false,
+						Message = $"Physical room number(s) {string.Join(", ", duplicates)} already exist in this Guest House. Please use unique room numbers within the same Guest House."
+					});
+				}
+			}
+
 			room.GuestHouseId = payload.GuestHouseId;
 			room.RoomTypeId = payload.RoomTypeId > 0 ? payload.RoomTypeId : null;
 			room.RoomType = payload.RoomType.Trim();
-			room.RoomNumber = NullIfEmpty(payload.RoomNumber);
+			room.RoomNumber = normalizedRoomNumber;
 			room.PricePerNight = payload.PricePerNight;
-			room.AvailableQuantity = payload.AvailableQuantity < 1 ? 1 : payload.AvailableQuantity;
+			room.AvailableQuantity = effectiveQty;
 			room.IsActive = payload.IsActive;
 			room.UpdatedBy = actorId;
 			room.UpdatedAt = DateTime.UtcNow;
@@ -773,6 +806,20 @@ namespace SpicAPI.Controllers
 			var room = await _db.GuestHouseRooms.FindAsync(id);
 			if (room == null)
 				return NotFound(new { Success = false, Message = "Room not found." });
+
+			if (isActive)
+			{
+				var duplicates = await FindDuplicateRoomNumbersInHouseAsync(
+					room.GuestHouseId, room.RoomNumber, room.AvailableQuantity, excludeRoomId: id);
+				if (duplicates.Count > 0)
+				{
+					return Conflict(new
+					{
+						Success = false,
+						Message = $"Cannot activate because physical room number(s) {string.Join(", ", duplicates)} are already active in this Guest House."
+					});
+				}
+			}
 
 			room.IsActive = isActive;
 			room.UpdatedBy = actorId;
@@ -891,6 +938,7 @@ namespace SpicAPI.Controllers
 				.ToHashSet(StringComparer.Ordinal);
 
 			var batchKeys = new HashSet<string>(StringComparer.Ordinal);
+			var batchPhysicalNumbersByHouse = new Dictionary<int, HashSet<string>>();
 			var insertedCount = 0;
 			var updatedCount = 0;
 
@@ -960,6 +1008,21 @@ namespace SpicAPI.Controllers
 							string.Equals(RoomKeyPart(r.RoomType), RoomKeyPart(roomType), StringComparison.OrdinalIgnoreCase) &&
 							string.Equals(RoomKeyPart(r.RoomNumber), RoomKeyPart(roomNumber), StringComparison.OrdinalIgnoreCase));
 
+						if (!string.IsNullOrWhiteSpace(roomNumber))
+						{
+							var dbConflicts = GuestHouseRoomInventory.FindConflictingPhysicalRoomNumbers(
+								roomNumber,
+								noOfRooms,
+								rooms.Where(r => r.GuestHouseId == house.Id && r.Id != existing.Id && r.IsActive));
+							if (dbConflicts.Count > 0 || HasBatchRoomOverlap(batchPhysicalNumbersByHouse, house.Id, roomNumber, noOfRooms))
+							{
+								AddGrouped("Duplicate physical room number in Guest House",
+									$"Room number(s) '{string.Join(", ", dbConflicts.Count > 0 ? dbConflicts : new[] { roomNumber })}' already exist in '{houseName}' (Row {row.RowNumber()})");
+								continue;
+							}
+							TrackBatchRoomNumbers(batchPhysicalNumbersByHouse, house.Id, roomNumber, noOfRooms);
+						}
+
 						existing.RoomType = roomType;
 						existing.RoomNumber = string.IsNullOrWhiteSpace(roomNumber) ? null : roomNumber;
 						existing.PricePerNight = rate;
@@ -972,6 +1035,21 @@ namespace SpicAPI.Controllers
 					}
 					else
 					{
+						if (!string.IsNullOrWhiteSpace(roomNumber))
+						{
+							var dbConflicts = GuestHouseRoomInventory.FindConflictingPhysicalRoomNumbers(
+								roomNumber,
+								noOfRooms,
+								rooms.Where(r => r.GuestHouseId == house.Id && r.IsActive));
+							if (dbConflicts.Count > 0 || HasBatchRoomOverlap(batchPhysicalNumbersByHouse, house.Id, roomNumber, noOfRooms))
+							{
+								AddGrouped("Duplicate physical room number in Guest House",
+									$"Room number(s) '{string.Join(", ", dbConflicts.Count > 0 ? dbConflicts : new[] { roomNumber })}' already exist in '{houseName}' (Row {row.RowNumber()})");
+								continue;
+							}
+							TrackBatchRoomNumbers(batchPhysicalNumbersByHouse, house.Id, roomNumber, noOfRooms);
+						}
+
 						_db.GuestHouseRooms.Add(new GuestHouseRoom
 						{
 							GuestHouseId = house.Id,
@@ -996,6 +1074,60 @@ namespace SpicAPI.Controllers
 			}
 
 			return (insertedCount, updatedCount);
+		}
+
+		private async Task<List<string>> FindDuplicateRoomNumbersInHouseAsync(
+			int guestHouseId,
+			string? roomNumber,
+			int availableQuantity,
+			int? excludeRoomId = null)
+		{
+			if (string.IsNullOrWhiteSpace(roomNumber))
+				return new List<string>();
+
+			var others = await _db.GuestHouseRooms
+				.AsNoTracking()
+				.Where(r => r.GuestHouseId == guestHouseId
+					&& r.IsActive
+					&& r.RoomNumber != null
+					&& (!excludeRoomId.HasValue || r.Id != excludeRoomId.Value))
+				.ToListAsync();
+
+			return GuestHouseRoomInventory.FindConflictingPhysicalRoomNumbers(
+				roomNumber, availableQuantity, others);
+		}
+
+		private static bool HasBatchRoomOverlap(
+			Dictionary<int, HashSet<string>> batchNumbersByHouse,
+			int guestHouseId,
+			string roomNumber,
+			int quantity)
+		{
+			if (!batchNumbersByHouse.TryGetValue(guestHouseId, out var existing))
+				return false;
+			var numbers = GuestHouseRoomInventory.EnumeratePhysicalRoomNumbers(
+				new GuestHouseRoom { RoomNumber = roomNumber.Trim() },
+				Math.Max(1, quantity));
+			return numbers.Any(existing.Contains);
+		}
+
+		private static void TrackBatchRoomNumbers(
+			Dictionary<int, HashSet<string>> batchNumbersByHouse,
+			int guestHouseId,
+			string roomNumber,
+			int quantity)
+		{
+			if (!batchNumbersByHouse.TryGetValue(guestHouseId, out var set))
+			{
+				set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+				batchNumbersByHouse[guestHouseId] = set;
+			}
+			foreach (var num in GuestHouseRoomInventory.EnumeratePhysicalRoomNumbers(
+				new GuestHouseRoom { RoomNumber = roomNumber.Trim() },
+				Math.Max(1, quantity)))
+			{
+				set.Add(num);
+			}
 		}
 
 		private IActionResult? ValidateRoomPayload(GuestHouseRoomPayload payload)

@@ -13,7 +13,11 @@ namespace SpicAPI.Services
     // Values are only ever read from the persisted bill (no GST / billing recalculation).
     internal static class GuestHouseBillPdfHelper
     {
-        public static BillViewDto ToBillViewDto(GuestHouseBill bill, string? companyName = null, string? gstNumber = null)
+        public static BillViewDto ToBillViewDto(
+            GuestHouseBill bill,
+            string? companyName = null,
+            string? gstNumber = null,
+            IReadOnlyList<GuestHouseBookingPayment>? payments = null)
         {
             var lines = bill.LineItems
                 .OrderBy(i => i.Id)
@@ -30,6 +34,39 @@ namespace SpicAPI.Services
                     LineTotal = i.LineTotal
                 }).ToList();
 
+            var settlements = (payments ?? Array.Empty<GuestHouseBookingPayment>())
+                .Where(p => GuestHouseCreditSettlement.IsSettlementForBill(p, bill.Id)
+                    && p.PaymentStatus == GuestHousePaymentStatus.Paid)
+                .OrderBy(p => p.PaymentDate ?? p.CreatedAt)
+                .ThenBy(p => p.Id)
+                .Select(p => new CreditSettlementRecordDto
+                {
+                    PaymentId = p.Id,
+                    CollectionMethod = (int)p.PaymentMethod,
+                    CollectionMethodName = p.PaymentMethod switch
+                    {
+                        GuestHousePaymentMethod.Cash => "Cash",
+                        GuestHousePaymentMethod.UPI => "UPI",
+                        GuestHousePaymentMethod.Card => "Card",
+                        GuestHousePaymentMethod.NetBanking => "Net Banking",
+                        GuestHousePaymentMethod.Razorpay => "Razorpay",
+                        _ => p.PaymentMethod.ToString()
+                    },
+                    PaymentReference = p.TransactionId ?? "",
+                    SettlementDate = p.PaymentDate ?? p.CreatedAt,
+                    Amount = p.Amount,
+                    AuditNote = p.GatewayResponse,
+                    RecordedAt = p.CreatedAt
+                })
+                .ToList();
+
+            var settledAmount = bill.PaymentMethod == GuestHousePaymentMethod.Credit
+                ? Math.Round(settlements.Sum(s => s.Amount), 2, MidpointRounding.AwayFromZero)
+                : (bill.PaymentStatus == GuestHousePaymentStatus.Paid ? bill.BalanceAmount : 0m);
+            var remainingCredit = bill.PaymentMethod == GuestHousePaymentMethod.Credit && bill.PaymentStatus != GuestHousePaymentStatus.Paid
+                ? Math.Max(0m, Math.Round(bill.BalanceAmount - settledAmount, 2, MidpointRounding.AwayFromZero))
+                : 0m;
+
             return new BillViewDto
             {
                 BillId = bill.Id,
@@ -38,8 +75,8 @@ namespace SpicAPI.Services
                 BookingId = bill.GuestHouseBookingId,
                 BillDate = bill.BillDate,
                 GuestName = bill.GuestName,
-                CompanyName = string.IsNullOrWhiteSpace(companyName) ? bill.CompanyName : companyName,
-                GstNumber = string.IsNullOrWhiteSpace(gstNumber) ? bill.GstinNumber : gstNumber,
+                CompanyName = bill.CompanyName ?? companyName,
+                GstNumber = bill.GstinNumber ?? gstNumber,
                 Address = bill.Address,
                 Email = bill.Email,
                 PhoneNumber = bill.PhoneNumber,
@@ -61,6 +98,9 @@ namespace SpicAPI.Services
                 AdvancePayment = bill.AdvancePayment,
                 RoundOff = bill.RoundOff,
                 BalanceAmount = bill.BalanceAmount,
+                SettledAmount = settledAmount,
+                RemainingCreditAmount = remainingCredit,
+                CreditSettlements = settlements,
                 Remarks = bill.Remarks,
                 PaymentStatus = (int)bill.PaymentStatus,
                 PaymentMethod = (int)bill.PaymentMethod

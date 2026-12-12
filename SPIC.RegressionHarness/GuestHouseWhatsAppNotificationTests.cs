@@ -55,7 +55,7 @@ internal static class GuestHouseWhatsAppNotificationTests
 		Step("10. notifier refuses states that are not a real confirmation / cancellation", RefusesWrongStates);
 		Step("11. wiring (source checks)", Wiring);
 		Step("12. Check-Out -> checkout_room to the guest, once, failure-safe", CheckOutNotification);
-		Step("13. Check-In sends no booking confirmation", CheckInSendsNothing);
+		Step("13. Check-In sends its own welcome message", CheckInSendsWelcomeMessage);
 	}
 
 	private static void Step(string name, Func<Task> body)
@@ -117,7 +117,8 @@ internal static class GuestHouseWhatsAppNotificationTests
 		BookingConfirmation = new GuestHouseWhatsAppTemplate { TemplateName = "room_booking_confirmation", LanguageCode = "en" },
 		CancellationTirupathi = new GuestHouseWhatsAppTemplate { TemplateName = "room_cancellation_tirupathi", LanguageCode = "en" },
 		CancellationTNagar = new GuestHouseWhatsAppTemplate { TemplateName = "room_cancellation_tnagar", LanguageCode = "en" },
-		CheckOutRoom = new GuestHouseWhatsAppTemplate { TemplateName = "checkout_room", LanguageCode = "en" }
+		CheckOutRoom = new GuestHouseWhatsAppTemplate { TemplateName = "checkout_room", LanguageCode = "en" },
+		CheckInWelcome = new GuestHouseWhatsAppTemplate { TemplateName = "checkin_welcome", LanguageCode = "en" }
 	};
 
 	private sealed class Fx : IDisposable
@@ -593,15 +594,19 @@ internal static class GuestHouseWhatsAppNotificationTests
 		var coCommit = front.IndexOf("await transaction.CommitAsync();", co, StringComparison.Ordinal);
 		var coNotify = front.IndexOf("NotifyCheckedOutAsync", co, StringComparison.Ordinal);
 		var checkIn = front.IndexOf("public async Task<IActionResult> CheckIn(", StringComparison.Ordinal);
+		var checkInCommit = front.IndexOf("await transaction.CommitAsync();", checkIn, StringComparison.Ordinal);
+		var checkInNotify = front.IndexOf("NotifyCheckedInAsync", checkIn, StringComparison.Ordinal);
 		Check.That("CheckOut: checkout message is sent after the commit", coCommit > 0 && coNotify > coCommit);
-		Check.That("CheckIn never sends a notification", !front.Substring(checkIn, co - checkIn).Contains("Notify"));
+		Check.That("CheckIn: welcome message is sent after the commit", checkInCommit > 0 && checkInNotify > checkInCommit && checkInNotify < co);
 		Check.That("checkout_room is configured", settings.Contains("checkout_room"));
+		Check.That("checkin_welcome is configured", settings.Contains("checkin_welcome"));
 		return Task.CompletedTask;
 	}
 
 	// ---- 13 ---------------------------------------------------------------------------------------
+	// SDWA corrections #4: Check-In now sends its own "checkin_welcome" message (previously sent nothing).
 
-	private static async Task CheckInSendsNothing()
+	private static async Task CheckInSendsWelcomeMessage()
 	{
 		using var fx = new Fx();
 		var res = await fx.Booking().CreateBooking(Req(1, 1, GuestHousePaymentMethod.PayAfterStay));
@@ -617,11 +622,18 @@ internal static class GuestHouseWhatsAppNotificationTests
 		var checkIn = await c.CheckIn(new CheckInRequest { BookingId = id, SelectedRoomNumbers = new List<string> { "101" } });
 		Check.Equal("check-in succeeded", 200, Status(checkIn));
 		Check.Equal("booking is CheckedIn", GuestHouseBookingStatus.CheckedIn, (await fx.Db.GuestHouseBookings.AsNoTracking().SingleAsync(b => b.Id == id)).BookingStatus);
-		Check.Equal("check-in sent no further message of any kind", 1, fx.Meta.Sent.Count);
-		Check.Equal("still a single notification row", 1, (await fx.Rows()).Count);
+		Check.Equal("exactly two messages total: confirmation then welcome", 2, fx.Meta.Sent.Count);
+		var welcome = fx.Meta.Sent[1];
+		Check.Equal("second message template is checkin_welcome", "checkin_welcome", welcome.TemplateName);
+		Check.Equal("still two distinct notification rows", 2, (await fx.Rows()).Count);
+
+		// Repeated check-in-style calls to the notifier: no duplicate welcome message.
+		await fx.Notifier.NotifyCheckedInAsync(id);
+		await fx.Notifier.NotifyCheckedInAsync(id);
+		Check.Equal("still two messages: a CheckedIn booking never re-sends the welcome", 2, fx.Meta.Sent.Count);
 
 		await fx.Notifier.NotifyBookingConfirmedAsync(id);
-		Check.Equal("a CheckedIn booking never re-sends the confirmation", 1, fx.Meta.Sent.Count);
+		Check.Equal("a CheckedIn booking never re-sends the confirmation either", 2, fx.Meta.Sent.Count);
 	}
 
 	// ---- 12 ---------------------------------------------------------------------------------------

@@ -9,6 +9,11 @@ public class WelfareApplicationSubmitDto
     public DateTime? BeneficiaryDateOfBirth { get; set; }
     public string? NomineeName { get; set; }
     public string? NomineeRelationship { get; set; }
+    // Direct Dealer beneficiary group only: the real DealerOwnershipInfo.Id / PartnerFamilyDetails.Id the
+    // client resolved the Nominee/Beneficiary selection to, so the server can re-verify the association
+    // instead of trusting the free-text NomineeName/BeneficiaryName fields above.
+    public int? NomineeOwnershipPartnerId { get; set; }
+    public int? BeneficiaryFamilyMemberId { get; set; }
     public string? BeneficiaryNameAsInCheque { get; set; }
     public string? LeafOrBankPassbook { get; set; }
 

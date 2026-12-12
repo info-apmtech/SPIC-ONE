@@ -47,6 +47,8 @@
     .gb-kv { display: flex; justify-content: space-between; padding: 6px 0; font-size: 0.85rem; }
     .gb-kv-label { color: #1f2937; }
     .gb-kv-value { font-weight: 600; color: #1f2937; }
+    .gb-kv-input { font-weight: 600; color: #1f2937; text-align: right; border: 1px solid #d1d5db; border-radius: 6px; padding: 3px 8px; font-size: 0.85rem; max-width: 220px; }
+    .gb-kv-input:disabled { background: #f3f4f6; color: #6b7280; border-color: transparent; }
     .gb-divider { height: 1px; background: #e5e7eb; margin: 12px 0; }
     .gb-total { color: #2563eb; font-size: 1.05rem; font-weight: 700; }
     .gb-alert-success { background: #ecfdf5; border: 1px solid #a7f3d0; color: #047857; border-radius: 8px; padding: 12px 16px; font-size: 0.85rem; font-weight: 500; margin-bottom: 12px; }
@@ -331,20 +333,36 @@
                     <td class="@cls">@FormatBillDate(bill.CheckInDate)</td>
                     <td class="@cls">@FormatBillDate(bill.CheckOutDate)</td>
                     <td class="@($"bl-strong {cls}")">@FormatMoney(bill.TotalAmount)</td>
-                    <td class="@cls">@FormatMoney(bill.BalanceAmount)</td>
+                    <td class="@cls">
+                        @FormatMoney(bill.BalanceAmount)
+                        @if (bill.PaymentMethod == 7 && bill.RemainingCreditAmount > 0 && bill.RemainingCreditAmount != bill.BalanceAmount)
+                        {
+                            <div class="gb-muted" style="font-size:0.75rem;">Due: @FormatMoney(bill.RemainingCreditAmount)</div>
+                        }
+                    </td>
                     <td class="@cls">
                         <span class="gb-badge @(bill.PaymentStatus == 1 ? "gb-badge-paid" : "gb-badge-pending")">
-                            @(bill.PaymentStatus == 1 ? "Paid" : "Pending")
+                            @(bill.PaymentStatus == 1 ? "Paid" : (bill.PaymentMethod == 7 ? "Credit Pending" : "Pending"))
                         </span>
                     </td>
                     <td class="@cls" style="white-space:nowrap;">
                         <button class="gb-btn gb-btn-view" style="padding:6px 12px;" @onclick="() => OpenBill(bill.BillId)"><i class="bi bi-eye"></i> View</button>
+                        <button class="gb-btn gb-btn-secondary" style="padding:6px 10px;" @onclick="() => OpenEditBillGuest(bill.BillId)" title="Edit Guest Name, Company or GSTIN for this bill only"><i class="bi bi-pencil-square"></i> Edit Info</button>
+                        @if (bill.PaymentMethod == 7 && bill.PaymentStatus != 1 && bill.RemainingCreditAmount > 0)
+                        {
+                            <button class="gb-btn gb-btn-success" style="padding:6px 12px;" @onclick="() => OpenSettleCredit(bill)"><i class="bi bi-cash-coin"></i> Settle</button>
+                        }
                         <button class="gb-btn gb-btn-pdf" style="padding:6px 12px;" @onclick="() => DownloadPdf(bill.BillId, bill.BillNumber)"><i class="bi bi-download"></i> PDF</button>
                     </td>
                 </TableRow>
 
                 <CardActions Context="bill">
                     <button class="gb-btn gb-btn-view" @onclick="() => OpenBill(bill.BillId)"><i class="bi bi-eye"></i> View</button>
+                    <button class="gb-btn gb-btn-secondary" @onclick="() => OpenEditBillGuest(bill.BillId)"><i class="bi bi-pencil-square"></i> Edit Info</button>
+                    @if (bill.PaymentMethod == 7 && bill.PaymentStatus != 1 && bill.RemainingCreditAmount > 0)
+                    {
+                        <button class="gb-btn gb-btn-success" @onclick="() => OpenSettleCredit(bill)"><i class="bi bi-cash-coin"></i> Settle</button>
+                    }
                     <button class="gb-btn gb-btn-pdf" @onclick="() => DownloadPdf(bill.BillId, bill.BillNumber)"><i class="bi bi-download"></i> PDF</button>
                 </CardActions>
             </SpicDataTable>
@@ -365,9 +383,17 @@
             <div class="gb-card-header"><h3 class="gb-card-title"><i class="bi bi-card-heading"></i> Booking Summary</h3></div>
             <div class="gb-card-body">
                 <div class="gb-kv"><span class="gb-kv-label">Booking</span><span class="gb-kv-value">@_draft.BookingReference</span></div>
-                <div class="gb-kv"><span class="gb-kv-label">Guest</span><span class="gb-kv-value">@(string.IsNullOrEmpty(_draft.GuestName) ? "-" : _draft.GuestName)</span></div>
-                <div class="gb-kv"><span class="gb-kv-label">Company Name</span><span class="gb-kv-value">@(string.IsNullOrEmpty(_draft.CompanyName) ? "-" : _draft.CompanyName)</span></div>
-                <div class="gb-kv"><span class="gb-kv-label">GSTIN</span><span class="gb-kv-value">@(string.IsNullOrEmpty(_draft.GstinNumber) ? "-" : _draft.GstinNumber)</span></div>
+                @* Editable for THIS bill only (SDWA corrections #8) - disabled once the bill already
+                   exists (_allLinesLocked), matching every other field on an already-generated bill. *@
+                <div class="gb-kv"><span class="gb-kv-label">Guest</span>
+                    <input class="gb-kv-input" @bind="_editedGuestName" disabled="@_allLinesLocked" placeholder="Guest name on this bill" />
+                </div>
+                <div class="gb-kv"><span class="gb-kv-label">Company Name</span>
+                    <input class="gb-kv-input" @bind="_editedCompanyName" disabled="@_allLinesLocked" placeholder="Company name on this bill" />
+                </div>
+                <div class="gb-kv"><span class="gb-kv-label">GSTIN</span>
+                    <input class="gb-kv-input" @bind="_editedGstin" disabled="@_allLinesLocked" placeholder="GSTIN on this bill" />
+                </div>
                 <div class="gb-kv"><span class="gb-kv-label">Guest House</span><span class="gb-kv-value">@_draft.GuestHouseName</span></div>
                 <div class="gb-kv"><span class="gb-kv-label">Room</span><span class="gb-kv-value">@(_draft.RoomType + (string.IsNullOrEmpty(_draft.RoomNumber) ? "" : " (" + _draft.RoomNumber + ")"))</span></div>
                 <div class="gb-kv"><span class="gb-kv-label">Stay</span><span class="gb-kv-value">@(FormatDate(_draft.CheckInAt)) → @(FormatDate(_draft.CheckOutAt)) (@(_draft.NumberOfNights) night(s))</span></div>
@@ -398,10 +424,22 @@
                             @foreach (var category in _billCategories)
                             {
                                 var rows = _billItems.Where(i => i.Category == category).ToList();
-                                if (rows.Count > 0)
+                                if (rows.Count > 0 || (category == BillItemCategory.Food && !_allLinesLocked))
                                 {
                                     <tr class="gb-band">
-                                        <td colspan="@(_allLinesLocked ? 7 : 8)" class="gb-band-title">@CategoryLabel(category)</td>
+                                        @if (category == BillItemCategory.Food && !_allLinesLocked)
+                                        {
+                                            <td colspan="7" class="gb-band-title">@CategoryLabel(category)</td>
+                                            <td style="text-align:right; white-space:nowrap;">
+                                                <button type="button" class="gb-btn gb-btn-secondary" style="padding:4px 10px; font-size:0.78rem;" @onclick="AddFoodLine">
+                                                    <i class="bi bi-plus-circle"></i> Add Food
+                                                </button>
+                                            </td>
+                                        }
+                                        else
+                                        {
+                                            <td colspan="@(_allLinesLocked ? 7 : 8)" class="gb-band-title">@CategoryLabel(category)</td>
+                                        }
                                     </tr>
                                     @foreach (var line in rows)
                                     {
@@ -513,12 +551,12 @@
                         </div>
                         <div>
                             <label class="gb-label">Payment Method</label>
-                            <select class="gb-input" @bind="_paymentMethod">fe
-                               @*  <option value="0">Razorpay</option> *@
+                            <select class="gb-input" @bind="_paymentMethod" @bind:after="OnPaymentMethodChanged">
+                                <option value="6">Cash</option>
                                 <option value="1">UPI</option>
                                 <option value="2">Card</option>
                                 <option value="3">Net Banking</option>
-                                <option value="4">Cash</option>
+                                <option value="7">Credit</option>
                                 @if (_draft?.IsComplimentary == true)
                                 {
                                     <option value="5">Employee Stay</option>
@@ -526,9 +564,15 @@
                             </select>
                         </div>
                         <div style="display:flex; align-items:center; gap:8px;">
-                            <input type="checkbox" id="gbPaid" style="width:16px; height:16px;" @bind="_paymentReceived" />
+                            <input type="checkbox" id="gbPaid" style="width:16px; height:16px;" checked="@_paymentReceived" disabled="@(_paymentMethod == 7)" @onchange="e => _paymentReceived = (bool)(e.Value ?? false)" />
                             <label for="gbPaid" class="gb-label" style="margin:0;">Payment received</label>
                         </div>
+                        @if (_paymentMethod == 7)
+                        {
+                            <div class="gb-muted" style="font-size:0.8rem; color:#92400e;">
+                                Credit bills remain Pending (unpaid outstanding balance) until settled via Front Office Credit Settlement.
+                            </div>
+                        }
                         <div>
                             <label class="gb-label">Remarks</label>
                             <input class="gb-input" @bind="_remarks" placeholder="Optional" />
@@ -743,11 +787,164 @@
                             </div>
                         </div>
                     </div>
+                    @if (_viewBill.PaymentMethod == 7)
+                    {
+                        <div class="gb-card" style="margin-top:16px; margin-bottom:0;">
+                            <div class="gb-card-header"><h3 class="gb-card-title"><i class="bi bi-cash-coin"></i> Credit Settlement Summary</h3></div>
+                            <div class="gb-card-body">
+                                <div class="gb-kv"><span class="gb-kv-label">Credit Bill Balance</span><span class="gb-kv-value">@FormatMoney(_viewBill.BalanceAmount)</span></div>
+                                <div class="gb-kv"><span class="gb-kv-label">Settled So Far</span><span class="gb-kv-value">@FormatMoney(_viewBill.SettledAmount)</span></div>
+                                <div class="gb-kv"><span class="gb-kv-label">Remaining Unpaid Balance</span><span class="gb-kv-value gb-total">@FormatMoney(_viewBill.RemainingCreditAmount)</span></div>
+                                <div class="gb-kv">
+                                    <span class="gb-kv-label">Status</span>
+                                    <span class="gb-kv-value">
+                                        <span class="gb-badge @(_viewBill.PaymentStatus == 1 ? "gb-badge-paid" : "gb-badge-pending")">
+                                            @(_viewBill.PaymentStatus == 1 ? "Paid" : "Pending")
+                                        </span>
+                                    </span>
+                                </div>
+                                @if (_viewBill.CreditSettlements.Count > 0)
+                                {
+                                    <div class="table-responsive" style="margin-top:10px;">
+                                        <table class="table table-sm mb-0">
+                                            <thead>
+                                                <tr>
+                                                    <th>Date</th>
+                                                    <th>Method</th>
+                                                    <th>Reference</th>
+                                                    <th class="text-end">Amount</th>
+                                                    <th>Audit</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                @foreach (var s in _viewBill.CreditSettlements)
+                                                {
+                                                    <tr>
+                                                        <td>@FormatBillDate(s.SettlementDate)</td>
+                                                        <td>@s.CollectionMethodName</td>
+                                                        <td>@s.PaymentReference</td>
+                                                        <td class="text-end">@FormatMoney(s.Amount)</td>
+                                                        <td style="font-size:0.8rem;">@(s.AuditNote ?? "-")</td>
+                                                    </tr>
+                                                }
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
                 </div>
                 <div class="modal-footer" style="border-top: 1px solid #e5e7eb;">
                     <button class="gb-btn gb-btn-secondary" @onclick="CloseBill">Close</button>
+                    <button class="gb-btn gb-btn-secondary" @onclick="() => OpenEditBillGuest(_viewBill!.BillId)"><i class="bi bi-pencil-square"></i> Edit Info</button>
+                    @if (_viewBill!.PaymentMethod == 7 && _viewBill!.PaymentStatus != 1 && _viewBill!.RemainingCreditAmount > 0)
+                    {
+                        <button class="gb-btn gb-btn-success" @onclick="() => OpenSettleCreditFromView(_viewBill!)"><i class="bi bi-cash-coin"></i> Settle Credit</button>
+                    }
                     <button class="gb-btn gb-btn-pdf" @onclick="() => DownloadPdf(_viewBill!.BillId, _viewBill!.BillNumber)"><i class="bi bi-download"></i> Download PDF</button>
                     <button class="gb-btn gb-btn-pdf" @onclick="() => PrintPdf(_viewBill!.BillId, _viewBill!.BillNumber)"><i class="bi bi-printer"></i> Print</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* ------------------------- EDIT BILL GUEST/COMPANY/GST MODAL ------------------------- *@
+@if (_showEditBillGuest)
+{
+    <div class="modal d-block gb-modal" tabindex="-1" style="background: rgba(0,0,0,0.5); z-index: 1065;">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content" style="border-radius: 14px; border: none; box-shadow: 0 20px 60px rgba(0,0,0,0.2);">
+                <div class="modal-header" style="border-bottom: 1px solid #e5e7eb;">
+                    <h5 class="modal-title" style="font-weight:700;"><i class="bi bi-pencil-square"></i> Edit Bill Info &mdash; @_editBillNumber</h5>
+                    <button type="button" class="btn-close" @onclick="CloseEditBillGuest"></button>
+                </div>
+                <div class="modal-body" style="padding: 20px;">
+                    @if (!string.IsNullOrWhiteSpace(_editBillGuestError))
+                    {
+                        <div class="gb-alert-warning" style="margin-bottom:12px;">@_editBillGuestError</div>
+                    }
+                    <p class="gb-muted" style="font-size:0.85rem; margin-bottom:14px;">
+                        Changes apply to this generated bill only. Original booking/guest records and financial amounts remain unchanged.
+                    </p>
+                    <div style="margin-bottom:12px;">
+                        <label class="gb-label">Guest Name *</label>
+                        <input class="gb-input" @bind="_editBillGuestName" placeholder="Guest name on this bill" />
+                    </div>
+                    <div style="margin-bottom:12px;">
+                        <label class="gb-label">Company Name</label>
+                        <input class="gb-input" @bind="_editBillCompanyName" placeholder="Company name on this bill" />
+                    </div>
+                    <div>
+                        <label class="gb-label">GSTIN</label>
+                        <input class="gb-input" @bind="_editBillGstin" placeholder="GSTIN on this bill" />
+                    </div>
+                </div>
+                <div class="modal-footer" style="border-top: 1px solid #e5e7eb;">
+                    <button class="gb-btn gb-btn-secondary" @onclick="CloseEditBillGuest">Cancel</button>
+                    <button class="gb-btn gb-btn-success" @onclick="SaveEditBillGuestAsync" disabled="@_editBillGuestBusy">
+                        @(_editBillGuestBusy ? "Saving..." : "Save Changes")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* ------------------------- SETTLE CREDIT BILL MODAL ------------------------- *@
+@if (_showSettleCredit && _settleBill != null)
+{
+    <div class="modal d-block gb-modal" tabindex="-1" style="background: rgba(0,0,0,0.5); z-index: 1065;">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content" style="border-radius: 14px; border: none; box-shadow: 0 20px 60px rgba(0,0,0,0.2);">
+                <div class="modal-header" style="border-bottom: 1px solid #e5e7eb;">
+                    <h5 class="modal-title" style="font-weight:700;"><i class="bi bi-cash-coin"></i> Settle Credit Bill &mdash; @_settleBill.BillNumber</h5>
+                    <button type="button" class="btn-close" @onclick="CloseSettleCredit"></button>
+                </div>
+                <div class="modal-body" style="padding: 20px;">
+                    @if (!string.IsNullOrWhiteSpace(_settleError))
+                    {
+                        <div class="gb-alert-warning" style="margin-bottom:12px;">@_settleError</div>
+                    }
+                    <div class="gb-kv"><span class="gb-kv-label">Booking</span><span class="gb-kv-value">@_settleBill.BookingReference</span></div>
+                    <div class="gb-kv"><span class="gb-kv-label">Guest</span><span class="gb-kv-value">@(_settleBill.GuestName ?? "-")</span></div>
+                    <div class="gb-kv"><span class="gb-kv-label">Bill Balance</span><span class="gb-kv-value">@FormatMoney(_settleBill.BalanceAmount)</span></div>
+                    <div class="gb-kv"><span class="gb-kv-label">Settled So Far</span><span class="gb-kv-value">@FormatMoney(_settleBill.SettledAmount)</span></div>
+                    <div class="gb-kv"><span class="gb-kv-label">Remaining Due</span><span class="gb-kv-value gb-total">@FormatMoney(_settleBill.RemainingCreditAmount)</span></div>
+                    <div class="gb-divider"></div>
+                    <div style="margin-bottom:12px;">
+                        <label class="gb-label">Collection Amount (₹) *</label>
+                        <input type="number" class="gb-input" step="0.01" min="0.01" max="@_settleBill.RemainingCreditAmount" @bind="_settleAmount" />
+                    </div>
+                    <div style="margin-bottom:12px;">
+                        <label class="gb-label">Collection Method *</label>
+                        <select class="gb-input" @bind="_settleMethod">
+                            <option value="6">Cash</option>
+                            <option value="1">UPI</option>
+                            <option value="2">Card</option>
+                            <option value="3">Net Banking</option>
+                            <option value="0">Razorpay</option>
+                        </select>
+                    </div>
+                    <div style="margin-bottom:12px;">
+                        <label class="gb-label">Payment Reference *</label>
+                        <input class="gb-input" maxlength="100" @bind="_settleReference" placeholder="Receipt # / UTR / Cheque / Ref ID" />
+                    </div>
+                    <div style="margin-bottom:12px;">
+                        <label class="gb-label">Settlement Date *</label>
+                        <input type="date" class="gb-input" @bind="_settleDate" />
+                    </div>
+                    <div>
+                        <label class="gb-label">Remarks</label>
+                        <input class="gb-input" maxlength="200" @bind="_settleRemarks" placeholder="Optional" />
+                    </div>
+                </div>
+                <div class="modal-footer" style="border-top: 1px solid #e5e7eb;">
+                    <button class="gb-btn gb-btn-secondary" @onclick="CloseSettleCredit">Cancel</button>
+                    <button class="gb-btn gb-btn-success" @onclick="ConfirmSettleCreditAsync" disabled="@_settleBusy">
+                        @(_settleBusy ? "Recording..." : "Record Settlement")
+                    </button>
                 </div>
             </div>
         </div>
@@ -786,9 +983,36 @@
     private decimal? _discount;
     private decimal? _advance;
     private decimal? _roundOff;
-    private int _paymentMethod = 0;
+    private int _paymentMethod = 6;
     private bool _paymentReceived = true;
     private string _remarks = "";
+
+    // Edit bill guest/company/GST modal state
+    private bool _showEditBillGuest;
+    private int _editBillId;
+    private string _editBillNumber = "";
+    private string _editBillGuestName = "";
+    private string _editBillCompanyName = "";
+    private string _editBillGstin = "";
+    private string? _editBillGuestError;
+    private bool _editBillGuestBusy;
+
+    // Credit settlement modal state
+    private bool _showSettleCredit;
+    private BillListItemDto? _settleBill;
+    private decimal _settleAmount;
+    private int _settleMethod = 6;
+    private string _settleReference = "";
+    private DateTime _settleDate = DateTime.Today;
+    private string _settleRemarks = "";
+    private string? _settleError;
+    private bool _settleBusy;
+
+    // SDWA corrections #8: edits here save to this bill only (GuestHouseBill snapshot columns),
+    // never to the booking's own GuestHouseBookingGuest record - see ResetBillInputs/SaveBillAsync.
+    private string _editedGuestName = "";
+    private string _editedCompanyName = "";
+    private string _editedGstin = "";
 
     private bool _allLinesLocked => _draft != null && _draft.ExistingBillId.HasValue;
 
@@ -824,6 +1048,8 @@
                 return "Advance Payment cannot exceed Grand Total.";
             if (balance < 0)
                 return "Balance Payable cannot be negative. Check Discount, Advance Payment and Round Off values.";
+            if (_paymentMethod == 7 && balance <= 0)
+                return "Credit payment method is only valid when Balance Payable is greater than zero.";
 
             return null;
         }
@@ -1073,11 +1299,188 @@
         _discount = 0;
         _advance = _draft?.AdvancePayment ?? 0;
         _roundOff = 0;
-        // A Complimentary booking's bill records Complimentary (5) as its payment method.
-        _paymentMethod = _draft?.IsComplimentary == true ? 5 : 0;
+        // A Complimentary booking's bill records Complimentary (5); normal bills default to Cash (6).
+        _paymentMethod = _draft?.IsComplimentary == true ? 5 : 6;
         _paymentReceived = true;
         _remarks = "";
+        // SDWA corrections #8: Guest Name / Company Name / GSTIN edited here apply to THIS bill only -
+        // seeded from the booking's own record, but never written back to it (see SaveBillAsync).
+        _editedGuestName = _draft?.GuestName ?? "";
+        _editedCompanyName = _draft?.CompanyName ?? "";
+        _editedGstin = _draft?.GstinNumber ?? "";
     }
+
+    private void OnPaymentMethodChanged()
+    {
+        if (_paymentMethod == 7)
+            _paymentReceived = false;
+        else
+            _paymentReceived = true;
+    }
+
+    private async Task OpenEditBillGuest(int billId)
+    {
+        _editBillGuestError = null;
+        try
+        {
+            var dto = _viewBill != null && _viewBill.BillId == billId
+                ? _viewBill
+                : await Http.GetFromJsonAsync<BillViewDto>($"api/GuestHouseFrontOffice/bill/{billId}");
+            if (dto == null) return;
+            _editBillId = dto.BillId;
+            _editBillNumber = dto.BillNumber;
+            _editBillGuestName = dto.GuestName ?? "";
+            _editBillCompanyName = dto.CompanyName ?? "";
+            _editBillGstin = dto.GstNumber ?? "";
+            _showEditBillGuest = true;
+        }
+        catch (Exception)
+        {
+            Toast.Error("Could not load bill details for editing.");
+        }
+    }
+
+    private void CloseEditBillGuest()
+    {
+        _showEditBillGuest = false;
+        _editBillGuestError = null;
+    }
+
+    private async Task SaveEditBillGuestAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_editBillGuestName))
+        {
+            _editBillGuestError = "Guest Name is required.";
+            return;
+        }
+        _editBillGuestBusy = true;
+        _editBillGuestError = null;
+        try
+        {
+            var payload = new
+            {
+                GuestName = _editBillGuestName.Trim(),
+                CompanyName = _editBillCompanyName?.Trim() ?? "",
+                GstinNumber = _editBillGstin?.Trim() ?? ""
+            };
+            var response = await Http.PutAsJsonAsync($"api/GuestHouseFrontOffice/bill/{_editBillId}/guest-details", payload);
+            if (response.IsSuccessStatusCode)
+            {
+                var updated = await response.Content.ReadFromJsonAsync<BillViewDto>();
+                if (_viewBill != null && _viewBill.BillId == _editBillId && updated != null)
+                    _viewBill = updated;
+                _showEditBillGuest = false;
+                Toast.Success($"Bill {_editBillNumber} details updated.");
+                await LoadBillsAsync();
+            }
+            else
+            {
+                var msg = await SafeReadMessage(response);
+                _editBillGuestError = string.IsNullOrWhiteSpace(msg) ? "Could not update bill details." : msg;
+            }
+        }
+        catch (Exception)
+        {
+            _editBillGuestError = "Could not update bill details.";
+        }
+        finally
+        {
+            _editBillGuestBusy = false;
+        }
+    }
+
+    private void OpenSettleCredit(BillListItemDto bill)
+    {
+        _settleBill = bill;
+        _settleAmount = bill.RemainingCreditAmount > 0 ? bill.RemainingCreditAmount : bill.BalanceAmount;
+        _settleMethod = 6;
+        _settleReference = "";
+        _settleDate = DateTime.Today;
+        _settleRemarks = "";
+        _settleError = null;
+        _showSettleCredit = true;
+    }
+
+    private void OpenSettleCreditFromView(BillViewDto bill)
+    {
+        OpenSettleCredit(new BillListItemDto
+        {
+            BillId = bill.BillId,
+            BillNumber = bill.BillNumber,
+            BookingReference = bill.BookingReference,
+            BookingId = bill.BookingId,
+            GuestName = bill.GuestName,
+            BalanceAmount = bill.BalanceAmount,
+            SettledAmount = bill.SettledAmount,
+            RemainingCreditAmount = bill.RemainingCreditAmount,
+            PaymentStatus = bill.PaymentStatus,
+            PaymentMethod = bill.PaymentMethod
+        });
+    }
+
+    private void CloseSettleCredit()
+    {
+        _showSettleCredit = false;
+        _settleBill = null;
+        _settleError = null;
+    }
+
+    private async Task ConfirmSettleCreditAsync()
+    {
+        if (_settleBill == null) return;
+        _settleError = null;
+
+        if (_settleAmount <= 0 || _settleAmount > _settleBill.RemainingCreditAmount)
+        {
+            _settleError = $"Enter an amount between ₹0.01 and ₹{_settleBill.RemainingCreditAmount:0.00}.";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_settleReference))
+        {
+            _settleError = "Payment reference is required.";
+            return;
+        }
+
+        _settleBusy = true;
+        try
+        {
+            var payload = new
+            {
+                Amount = _settleAmount,
+                CollectionMethod = _settleMethod,
+                PaymentReference = _settleReference.Trim(),
+                SettlementDate = _settleDate,
+                Remarks = string.IsNullOrWhiteSpace(_settleRemarks) ? null : _settleRemarks.Trim()
+            };
+            var response = await Http.PostAsJsonAsync($"api/GuestHouseFrontOffice/bill/{_settleBill.BillId}/settle-credit", payload);
+            var result = await response.Content.ReadFromJsonAsync<GenerateBillResult>();
+            if (response.IsSuccessStatusCode && result?.Success == true)
+            {
+                var settledId = _settleBill.BillId;
+                _showSettleCredit = false;
+                _settleBill = null;
+                Toast.Success(result.Message ?? "Credit bill settlement recorded.");
+                await LoadBillsAsync();
+                if (_viewBill != null && _viewBill.BillId == settledId)
+                    await OpenBill(settledId);
+            }
+            else
+            {
+                _settleError = result?.Message ?? "Could not record credit settlement.";
+            }
+        }
+        catch (Exception)
+        {
+            _settleError = "Could not record credit settlement.";
+        }
+        finally
+        {
+            _settleBusy = false;
+        }
+    }
+
+    private decimal _billingCgstPercent;
+    private decimal _billingSgstPercent;
 
     private void AddLine()
     {
@@ -1141,6 +1544,8 @@
         // never a hard-coded value, so the two system lines always tax identically.
         var billingCgstPercent = room.CgstPercent;
         var billingSgstPercent = room.SgstPercent;
+        _billingCgstPercent = billingCgstPercent;
+        _billingSgstPercent = billingSgstPercent;
 
         if (existingBill)
         {
@@ -1154,28 +1559,41 @@
             return;
         }
 
+        var persistedFoodLines = new List<BillItemRow>();
         var extraOthers = new List<BillItemRow>();
         foreach (var serverLine in _draft.LineItems)
         {
             var desc = serverLine.Description ?? "";
             if (IsRoomLine(desc) || IsBedsLine(desc)) continue;
-            extraOthers.Add(FromServerLine(serverLine, BillItemCategory.LaundryOther, editable: false));
+            if (serverLine.IsFoodBill)
+                persistedFoodLines.Add(FromServerLine(serverLine, BillItemCategory.Food, editable: false));
+            else
+                extraOthers.Add(FromServerLine(serverLine, BillItemCategory.LaundryOther, editable: false));
         }
 
         _billItems.Add(room);
 
-        _billItems.Add(new BillItemRow
+        if (persistedFoodLines.Count > 0)
         {
-            Category = BillItemCategory.Food,
-            Description = "Food Bill",
-            Quantity = 1,
-            Rate = 0,
-            CgstPercent = billingCgstPercent,
-            SgstPercent = billingSgstPercent,
-            IsEditable = true,
-            IsSystemLine = true,
-            IsGstEditable = false
-        });
+            _billItems.AddRange(persistedFoodLines);
+        }
+        else
+        {
+            _billItems.Add(new BillItemRow
+            {
+                Category = BillItemCategory.Food,
+                Description = "Food Bill",
+                Quantity = 1,
+                Rate = 0,
+                CgstPercent = billingCgstPercent,
+                SgstPercent = billingSgstPercent,
+                IsEditable = true,
+                CanRemove = true,
+                IsSystemLine = false,
+                IsGstEditable = false,
+                IsFoodBill = true
+            });
+        }
 
         if (bedsRow != null)
         {
@@ -1202,6 +1620,24 @@
         _billItems.AddRange(extraOthers);
     }
 
+    private void AddFoodLine()
+    {
+        _billItems.Add(new BillItemRow
+        {
+            Category = BillItemCategory.Food,
+            Description = "",
+            Quantity = 1,
+            Rate = 0,
+            CgstPercent = _billingCgstPercent,
+            SgstPercent = _billingSgstPercent,
+            IsEditable = true,
+            CanRemove = true,
+            IsSystemLine = false,
+            IsGstEditable = false,
+            IsFoodBill = true
+        });
+    }
+
     private static bool IsRoomLine(string description) => description.Contains("Room Charge", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsBedsLine(string description) => description.Contains("Additional Beds", StringComparison.OrdinalIgnoreCase) || description.Contains("Extra Cot", StringComparison.OrdinalIgnoreCase);
@@ -1219,7 +1655,8 @@
             IsEditable = editable,
             CanRemove = false,
             IsSystemLine = true,
-            IsGstEditable = false
+            IsGstEditable = false,
+            IsFoodBill = serverLine.IsFoodBill
         };
     }
 
@@ -1255,19 +1692,25 @@
                     .Where(l => l.Amount != 0 || (_draft.IsComplimentary && l.Category == BillItemCategory.Room))
                     .Select(l => new
                     {
-                        Description = l.Description,
+                        Description = l.Category == BillItemCategory.Food && string.IsNullOrWhiteSpace(l.Description)
+                            ? "Food Bill"
+                            : l.Description,
                         Quantity = l.Quantity,
                         Rate = l.Rate,
                         CgstPercent = l.CgstPercent,
                         SgstPercent = l.SgstPercent,
-                        IsEditable = l.IsEditable
+                        IsEditable = l.IsEditable,
+                        IsFoodBill = l.IsFoodBill || l.Category == BillItemCategory.Food
                     }).ToList(),
                 Discount = _discount,
                 AdvancePayment = _advance,
                 RoundOff = EffectiveRoundOff,
-                PaymentReceived = _paymentReceived,
+                PaymentReceived = _paymentMethod == 7 ? false : _paymentReceived,
                 PaymentMethod = _paymentMethod,
-                Remarks = string.IsNullOrWhiteSpace(_remarks) ? null : _remarks
+                Remarks = string.IsNullOrWhiteSpace(_remarks) ? null : _remarks,
+                GuestName = string.IsNullOrWhiteSpace(_editedGuestName) ? null : _editedGuestName,
+                CompanyName = _editedCompanyName ?? "",
+                GstinNumber = _editedGstin ?? ""
             };
 
             var response = await Http.PostAsJsonAsync("api/GuestHouseFrontOffice/generate-bill", payload);
@@ -1356,7 +1799,7 @@
             new() { Header = "Check-out", ValueSelector = b => FormatBillDate(b.CheckOutDate) },
             new() { Header = "Total", ValueSelector = b => FormatMoney(b.TotalAmount) },
             new() { Header = "Balance", ValueSelector = b => FormatMoney(b.BalanceAmount) },
-            new() { Header = "Payment", ValueSelector = b => b.PaymentStatus == 1 ? "Paid" : "Pending" },
+            new() { Header = "Payment", ValueSelector = b => b.PaymentStatus == 1 ? "Paid" : (b.PaymentMethod == 7 ? "Credit Pending" : "Pending") },
         };
     }
 
@@ -1375,6 +1818,8 @@
         2 => "Card",
         3 => "Net Banking",
         5 => "Employee Stay",
+        6 => "Cash",
+        7 => "Credit",
         _ => method.ToString()
     };
 
@@ -1454,6 +1899,7 @@
         public bool CanRemove { get; set; }
         public bool IsSystemLine { get; set; }
         public bool IsGstEditable { get; set; }
+        public bool IsFoodBill { get; set; }
 
         public decimal Amount => Math.Round(Quantity * Rate, 2, MidpointRounding.AwayFromZero);
         public decimal CgstAmount => Math.Round(Amount * (CgstPercent / 100m), 2, MidpointRounding.AwayFromZero);
@@ -1469,6 +1915,7 @@
         public decimal CgstPercent { get; set; }
         public decimal SgstPercent { get; set; }
         public bool IsEditable { get; set; } = true;
+        public bool IsFoodBill { get; set; }
     }
 
     public class BillDraftDto
@@ -1543,8 +1990,22 @@
         public DateTime? CheckOutDate { get; set; }
         public decimal TotalAmount { get; set; }
         public decimal BalanceAmount { get; set; }
+        public decimal SettledAmount { get; set; }
+        public decimal RemainingCreditAmount { get; set; }
         public int PaymentStatus { get; set; }
         public int PaymentMethod { get; set; }
+    }
+
+    public class CreditSettlementRecordDto
+    {
+        public int PaymentId { get; set; }
+        public int CollectionMethod { get; set; }
+        public string CollectionMethodName { get; set; } = "";
+        public string PaymentReference { get; set; } = "";
+        public DateTime SettlementDate { get; set; }
+        public decimal Amount { get; set; }
+        public string? AuditNote { get; set; }
+        public DateTime RecordedAt { get; set; }
     }
 
     public class BillViewLineItemDto
@@ -1589,6 +2050,9 @@
         public decimal AdvancePayment { get; set; }
         public decimal RoundOff { get; set; }
         public decimal BalanceAmount { get; set; }
+        public decimal SettledAmount { get; set; }
+        public decimal RemainingCreditAmount { get; set; }
+        public List<CreditSettlementRecordDto> CreditSettlements { get; set; } = new();
         public string? Remarks { get; set; }
         public int PaymentStatus { get; set; }
         public int PaymentMethod { get; set; }

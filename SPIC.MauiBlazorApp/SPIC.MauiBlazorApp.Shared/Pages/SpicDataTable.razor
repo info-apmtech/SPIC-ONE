@@ -414,7 +414,9 @@
         var sb = new StringBuilder();
         sb.AppendLine(string.Join(",", ExportColumns.Select(c => $"\"{c.Header.Replace("\"", "\"\"")}\"")));
         foreach (var item in data) sb.AppendLine(string.Join(",", ExportColumns.Select(c => $"\"{c.ValueSelector(item)?.Replace("\"", "\"\"")}\"")));
-        var bytes = Encoding.UTF8.GetBytes(sb.ToString());
+        // UTF-8 WITH BOM: without it, Excel opens the file using the system codepage and renders any
+        // non-ASCII character (e.g. "₹") as mojibake, even though the bytes themselves are valid UTF-8.
+        var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray();
         await DownloadFile(bytes, "text/csv", $"{FileName}_{DateTime.Now:yyyyMMdd}.csv");
     }
 
@@ -427,7 +429,27 @@
         var worksheet = workbook.Worksheets.Add(FileName.Length > 31 ? FileName.Substring(0, 31) : FileName);
         for (int c = 0; c < columns.Count; c++) worksheet.Cell(1, c + 1).Value = columns[c].Header;
         for (int r = 0; r < data.Count; r++)
-            for (int c = 0; c < columns.Count; c++) worksheet.Cell(r + 2, c + 1).Value = columns[c].ValueSelector(data[r]);
+        {
+            for (int c = 0; c < columns.Count; c++)
+            {
+                var col = columns[c];
+                var cell = worksheet.Cell(r + 2, c + 1);
+                // A column with a NumericSelector writes a real numeric cell (with its own number
+                // format, e.g. INR) instead of the text ValueSelector produces - so money stays
+                // numeric/sortable/summable in Excel rather than becoming a text string. Every other
+                // column (NumericSelector left null, the default) is completely unaffected.
+                var numeric = col.NumericSelector?.Invoke(data[r]);
+                if (numeric.HasValue)
+                {
+                    cell.Value = numeric.Value;
+                    cell.Style.NumberFormat.Format = col.NumberFormat;
+                }
+                else
+                {
+                    cell.Value = col.ValueSelector(data[r]);
+                }
+            }
+        }
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
         await DownloadFile(stream.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"{FileName}_{DateTime.Now:yyyyMMdd}.xlsx");
@@ -470,7 +492,9 @@
             sb.Append("</tr>");
         }
         sb.Append("</tbody></table>");
-        var html = $"<html><head><title>{FileName}</title><style>body{{font-family:Arial,sans-serif;}} table{{border-collapse:collapse;width:100%;margin-top:20px;}} th,td{{border:1px solid #ddd;padding:8px;text-align:left;}} th{{background-color:#f2f2f2;}} h2{{text-align:center;}}</style></head><body><h2>{FileName}</h2>{sb}</body></html>";
+        // Explicit UTF-8 charset: without it, some browsers can mis-guess the encoding of a
+        // window.document.write()'d string and mangle non-ASCII characters (e.g. "₹").
+        var html = $"<html><head><meta charset=\"UTF-8\"><title>{FileName}</title><style>body{{font-family:Arial,sans-serif;}} table{{border-collapse:collapse;width:100%;margin-top:20px;}} th,td{{border:1px solid #ddd;padding:8px;text-align:left;}} th{{background-color:#f2f2f2;}} h2{{text-align:center;}}</style></head><body><h2>{FileName}</h2>{sb}</body></html>";
         // openPrintableHtml (location.js) opens a print window on the Web; the MAUI host
         // bridges it to the system browser, since a WebView cannot open a popup window.
         await JSRuntime.InvokeVoidAsync("openPrintableHtml", html);

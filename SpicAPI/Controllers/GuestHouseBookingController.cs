@@ -60,6 +60,43 @@ namespace SpicAPI.Controllers
 			_logger = logger;
 		}
 
+		// The API container runs on UTC; "today" for the past-date gate below must be India's own day,
+		// same fallback chain as JMDOAttendanceController.IndiaNow() / FarmReportController.IndiaNow().
+		private static DateTime IndiaNow() => GuestHouseRoomInventory.IndiaNow();
+
+		// Server-side backstop for the booking-window rules (never rely on the frontend alone):
+		// check-in cannot be in the past, check-out must be after check-in, and - for Dealer bookings
+		// only (SDWA corrections #9; other authorized roles keep their existing, uncapped stay length) -
+		// the full date+time interval cannot exceed 48 hours (2 days). Time-aware so e.g. 10 Dec 10:00 ->
+		// 12 Dec 12:00 (50h) is correctly rejected even though it is only 2 calendar days apart.
+		private bool TryValidateStayWindow(DateTime checkIn, DateTime checkOut, out string? error)
+		{
+			if (checkIn.Date < IndiaNow().Date)
+			{
+				error = "Check-in date cannot be in the past.";
+				return false;
+			}
+			if (checkOut <= checkIn)
+			{
+				error = "Check-out must be after check-in.";
+				return false;
+			}
+			if (IsActingDealer() && checkOut - checkIn > TimeSpan.FromHours(48))
+			{
+				error = "Booking duration cannot exceed 2 days (48 hours) for Dealer bookings.";
+				return false;
+			}
+			error = null;
+			return true;
+		}
+
+		// Role is read from the authenticated JWT's own claim - never the URL or request body - same
+		// pattern already used for the employee-pay-after-stay decision below.
+		private bool IsActingDealer() =>
+			User.Identity?.IsAuthenticated == true
+			&& Enum.TryParse<AppRole>(User.FindFirstValue(ClaimTypes.Role), out var role)
+			&& role == AppRole.Dealer;
+
 		// True unless the signed-in user is a Receptionist and the guest house is outside their state
 		// (GuestHouseReceptionistScope: null = unrestricted, so every other role is unaffected).
 		private async Task<bool> IsGuestHouseInScopeAsync(int guestHouseId)
@@ -109,46 +146,122 @@ namespace SpicAPI.Controllers
 		// as a ContentRoot-relative path (e.g. "GuestHouse/1/cover_....jpg") under
 		// the ContentRoot Uploads folder. Resolve against BOTH real storage roots so
 		// every historically stored value and every new upload is served correctly.
-		[Authorize]
-		[HttpGet("image/{*filePath}")]
-		public IActionResult ViewImage(string filePath)
+		private bool TryResolveImagePhysicalPath(string? filePath, out string? fullPath)
 		{
+			fullPath = null;
 			if (string.IsNullOrWhiteSpace(filePath) ||
 				filePath.Contains("..", StringComparison.Ordinal) ||
 				filePath.IndexOf(':') >= 0)
 			{
-				return NotFound("Image not found.");
+				return false;
 			}
 
-			var normalized = filePath.TrimStart('\\', '/').Replace('/', Path.DirectorySeparatorChar);
+			var clean = filePath.Trim().Replace('\\', '/').TrimStart('~', '/');
+			if (string.IsNullOrWhiteSpace(clean))
+				return false;
 
-			var roots = new[] { GetUploadsRoot(), GetWebRoot() };
-
-			foreach (var root in roots)
+			var candidates = new List<(string Root, string Relative)>
 			{
-				var fullPath = Path.GetFullPath(Path.Combine(root, normalized));
+				(GetUploadsRoot(), clean),
+				(GetWebRoot(), clean)
+			};
 
+			if (clean.StartsWith("Uploads/", StringComparison.OrdinalIgnoreCase))
+				candidates.Add((GetUploadsRoot(), clean["Uploads/".Length..]));
+			if (clean.StartsWith("wwwroot/", StringComparison.OrdinalIgnoreCase))
+				candidates.Add((GetWebRoot(), clean["wwwroot/".Length..]));
+
+			foreach (var (root, rel) in candidates)
+			{
+				var osRelative = rel.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+				if (string.IsNullOrWhiteSpace(osRelative))
+					continue;
+
+				var resolved = Path.GetFullPath(Path.Combine(root, osRelative));
 				var rootWithSep = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
 					+ Path.DirectorySeparatorChar;
-				if (!fullPath.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+				if (!resolved.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
 					continue;
 
-				if (!System.IO.File.Exists(fullPath))
-					continue;
-
-				var ext = Path.GetExtension(fullPath).ToLowerInvariant();
-				var contentType = ext switch
+				if (System.IO.File.Exists(resolved))
 				{
-					".jpg" or ".jpeg" => "image/jpeg",
-					".png" => "image/png",
-					".webp" => "image/webp",
-					_ => "application/octet-stream"
-				};
-
-				return PhysicalFile(fullPath, contentType);
+					fullPath = resolved;
+					return true;
+				}
 			}
 
-			return NotFound("Image not found.");
+			return false;
+		}
+
+		private string? PickBestCoverImage(
+			IEnumerable<(string FilePath, bool IsPrimary, int DisplayOrder, int Id)> candidates)
+		{
+			var ordered = candidates
+				.Where(c => !string.IsNullOrWhiteSpace(c.FilePath))
+				.OrderBy(c => c.IsPrimary ? 0 : 1)
+				.ThenBy(c => c.DisplayOrder)
+				.ThenBy(c => c.Id)
+				.Select(c => c.FilePath.Trim())
+				.ToList();
+
+			if (ordered.Count == 0)
+				return null;
+
+			foreach (var path in ordered)
+			{
+				if (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+					|| path.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+					|| path.StartsWith("_content/", StringComparison.OrdinalIgnoreCase)
+					|| path.StartsWith("/_content/", StringComparison.OrdinalIgnoreCase)
+					|| TryResolveImagePhysicalPath(path, out _))
+				{
+					return path;
+				}
+			}
+
+			return ordered[0];
+		}
+
+		private string? ResolveBookingCoverImage(
+			int guestHouseRoomId,
+			int guestHouseId,
+			IReadOnlyDictionary<int, List<GuestHouseRoomImage>> roomImagesByRoomId,
+			IReadOnlyDictionary<int, List<GuestHouseImage>> houseImagesByHouseId)
+		{
+			if (roomImagesByRoomId.TryGetValue(guestHouseRoomId, out var roomImgs))
+			{
+				var roomCover = PickBestCoverImage(roomImgs.Select(i => (i.FilePath, i.IsPrimary, i.DisplayOrder, i.Id)));
+				if (!string.IsNullOrWhiteSpace(roomCover))
+					return roomCover;
+			}
+
+			if (houseImagesByHouseId.TryGetValue(guestHouseId, out var houseImgs))
+			{
+				var houseCover = PickBestCoverImage(houseImgs.Select(i => (i.FilePath, i.IsPrimary, i.DisplayOrder, i.Id)));
+				if (!string.IsNullOrWhiteSpace(houseCover))
+					return houseCover;
+			}
+
+			return null;
+		}
+
+		[Authorize]
+		[HttpGet("image/{*filePath}")]
+		public IActionResult ViewImage(string filePath)
+		{
+			if (!TryResolveImagePhysicalPath(filePath, out var fullPath) || string.IsNullOrEmpty(fullPath))
+				return NotFound("Image not found.");
+
+			var ext = Path.GetExtension(fullPath).ToLowerInvariant();
+			var contentType = ext switch
+			{
+				".jpg" or ".jpeg" => "image/jpeg",
+				".png" => "image/png",
+				".webp" => "image/webp",
+				_ => "application/octet-stream"
+			};
+
+			return PhysicalFile(fullPath, contentType);
 		}
 
 		// POST /api/GuestHouseBooking/documents/upload-temp
@@ -354,8 +467,8 @@ namespace SpicAPI.Controllers
 		[HttpGet("availability")]
 		public async Task<IActionResult> GetAvailability([FromQuery] int guestHouseId, [FromQuery] DateTime checkIn, [FromQuery] DateTime checkOut)
 		{
-			if (checkOut.Date <= checkIn.Date)
-				return BadRequest(new { Success = false, Message = "Check-out must be after check-in." });
+			if (!TryValidateStayWindow(checkIn, checkOut, out var stayError))
+				return BadRequest(new { Success = false, Message = stayError });
 
 			// A Receptionist's other-state guest house is "not found" (Front Office pattern).
 			if (!await IsGuestHouseInScopeAsync(guestHouseId))
@@ -524,8 +637,8 @@ namespace SpicAPI.Controllers
 
             var checkIn = request.CheckInDate.Value.Date.Add(request.CheckInTime ?? TimeSpan.FromHours(14));
             var checkOut = request.CheckOutDate.Value.Date.Add(request.CheckOutTime ?? TimeSpan.FromHours(12));
-            if (checkOut <= checkIn)
-                return BadRequest(new { Success = false, Message = "Check-out must be after check-in." });
+            if (!TryValidateStayWindow(checkIn, checkOut, out var stayError))
+                return BadRequest(new { Success = false, Message = stayError });
 
             var numberOfNights = (checkOut.Date - checkIn.Date).Days;
             if (numberOfNights < 1)
@@ -588,7 +701,13 @@ namespace SpicAPI.Controllers
             if (booker.IsBound && booker.Code is null)
                 return BadRequest(new { Success = false, Message = booker.Error });
             var submittedCode = string.IsNullOrWhiteSpace(request.EmployeeOrDealerCode) ? null : request.EmployeeOrDealerCode.Trim();
-            var employeeOrDealerCode = booker.IsBound ? (submittedCode ?? booker.Code) : request.EmployeeOrDealerCode;
+            // Dealer Code is never editable, even as "this booking's guest detail": the page hides its
+            // edit icon entirely, and this is the server-side backstop - a Dealer's submitted value is
+            // always ignored in favour of their own resolved code. Complimentary employee roles keep the
+            // existing per-booking edit allowance (submittedCode overrides); NotBound roles are unaffected.
+            var employeeOrDealerCode = booker.Kind == BookerCodeKind.Dealer
+                ? booker.Code
+                : booker.IsBound ? (submittedCode ?? booker.Code) : request.EmployeeOrDealerCode;
 
             // Pricing (5% GST per the Guest House requirement).
             var roomPrice = room.PricePerNight;
@@ -689,7 +808,7 @@ namespace SpicAPI.Controllers
             }
             catch (Exception ex) when (GuestHouseRoomInventory.IsSerializationFailure(ex))
             {
-                await transaction.RollbackAsync();
+                await GuestHouseRoomInventory.SafeRollbackAsync(transaction);
                 return Conflict(new
                 {
                     Success = false,
@@ -808,7 +927,7 @@ namespace SpicAPI.Controllers
             }
             catch (Exception ex) when (GuestHouseRoomInventory.IsSerializationFailure(ex))
             {
-                await transaction.RollbackAsync();
+                await GuestHouseRoomInventory.SafeRollbackAsync(transaction);
                 return Conflict(new
                 {
                     Success = false,
@@ -1095,7 +1214,7 @@ namespace SpicAPI.Controllers
             }
             catch (Exception ex) when (GuestHouseRoomInventory.IsSerializationFailure(ex))
             {
-                await transaction.RollbackAsync();
+                await GuestHouseRoomInventory.SafeRollbackAsync(transaction);
                 return Conflict(new { Success = false, Message = "Could not confirm this booking right now. Please try again." });
             }
 
@@ -1164,7 +1283,7 @@ namespace SpicAPI.Controllers
             }
             catch (Exception ex) when (GuestHouseRoomInventory.IsSerializationFailure(ex))
             {
-                await transaction.RollbackAsync();
+                await GuestHouseRoomInventory.SafeRollbackAsync(transaction);
                 return Conflict(new { Success = false, Message = "Could not confirm this booking right now. Please try again." });
             }
 
@@ -1338,12 +1457,24 @@ namespace SpicAPI.Controllers
 				.ToListAsync();
 
 			var houseIds = bookings.Select(b => b.GuestHouseId).Distinct().ToList();
-			var images = houseIds.Count > 0
-				? await _db.GuestHouseImages
+			var imagesByHouse = houseIds.Count > 0
+				? (await _db.GuestHouseImages
 					.AsNoTracking()
 					.Where(i => houseIds.Contains(i.GuestHouseId) && i.IsActive)
-					.ToListAsync()
-				: new List<GuestHouseImage>();
+					.ToListAsync())
+					.GroupBy(i => i.GuestHouseId)
+					.ToDictionary(g => g.Key, g => g.ToList())
+				: new Dictionary<int, List<GuestHouseImage>>();
+
+			var roomIds = bookings.Select(b => b.GuestHouseRoomId).Where(id => id > 0).Distinct().ToList();
+			var imagesByRoom = roomIds.Count > 0
+				? (await _db.Set<GuestHouseRoomImage>()
+					.AsNoTracking()
+					.Where(i => roomIds.Contains(i.GuestHouseRoomId) && i.IsActive)
+					.ToListAsync())
+					.GroupBy(i => i.GuestHouseRoomId)
+					.ToDictionary(g => g.Key, g => g.ToList())
+				: new Dictionary<int, List<GuestHouseRoomImage>>();
 
 			// Bookings whose bill has been generated (a GuestHouseBill exists) - same fact Booking Details reports
 			// as HasInvoice. Display only: an Employee Stay badge turns Paid once its bill exists.
@@ -1356,7 +1487,7 @@ namespace SpicAPI.Controllers
 					.ToListAsync()).ToHashSet()
 				: new HashSet<int>();
 
-			var today = DateTime.Today;
+			var today = GuestHouseRoomInventory.IndiaToday();
 			var summary = new BookingSummaryDto
 			{
 				Total = bookings.Count
@@ -1371,12 +1502,7 @@ namespace SpicAPI.Controllers
 
 			var items = bookings.Select(b =>
 			{
-				var cover = images
-					.Where(i => i.GuestHouseId == b.GuestHouseId)
-					.OrderBy(i => i.IsPrimary ? 0 : 1)
-					.ThenBy(i => i.DisplayOrder)
-					.Select(i => i.FilePath)
-					.FirstOrDefault();
+				var cover = ResolveBookingCoverImage(b.GuestHouseRoomId, b.GuestHouseId, imagesByRoom, imagesByHouse);
 
 				var guest = b.Guests.FirstOrDefault();
 				var numberOfGuests = b.NumberOfPersons
@@ -1443,11 +1569,18 @@ namespace SpicAPI.Controllers
 			if (booking == null || !IsBookingOwner(booking.CreatedBy))
 				return NotFound(new { Success = false, Message = "Booking not found." });
 
-			var cover = booking.GuestHouse?.Images
-				.OrderBy(i => i.IsPrimary ? 0 : 1)
-				.ThenBy(i => i.DisplayOrder)
-				.Select(i => i.FilePath)
-				.FirstOrDefault();
+			var roomImages = booking.GuestHouseRoomId > 0
+				? await _db.Set<GuestHouseRoomImage>()
+					.AsNoTracking()
+					.Where(i => i.GuestHouseRoomId == booking.GuestHouseRoomId && i.IsActive)
+					.ToListAsync()
+				: new List<GuestHouseRoomImage>();
+			var houseImages = booking.GuestHouse?.Images?.ToList() ?? new List<GuestHouseImage>();
+			var cover = ResolveBookingCoverImage(
+				booking.GuestHouseRoomId,
+				booking.GuestHouseId,
+				roomImages.Count > 0 ? new Dictionary<int, List<GuestHouseRoomImage>> { [booking.GuestHouseRoomId] = roomImages } : new Dictionary<int, List<GuestHouseRoomImage>>(),
+				houseImages.Count > 0 ? new Dictionary<int, List<GuestHouseImage>> { [booking.GuestHouseId] = houseImages } : new Dictionary<int, List<GuestHouseImage>>());
 
 			var guest = booking.Guests.FirstOrDefault();
 			var payment = booking.Payments.FirstOrDefault();
@@ -1620,11 +1753,18 @@ namespace SpicAPI.Controllers
 
 			var calc = await GuestHouseCancellationHelper.CalculateAsync(_db, booking);
 			var guest = booking.Guests.FirstOrDefault();
-			var cover = booking.GuestHouse?.Images
-				.OrderBy(i => i.IsPrimary ? 0 : 1)
-				.ThenBy(i => i.DisplayOrder)
-				.Select(i => i.FilePath)
-				.FirstOrDefault();
+			var roomImages = booking.GuestHouseRoomId > 0
+				? await _db.Set<GuestHouseRoomImage>()
+					.AsNoTracking()
+					.Where(i => i.GuestHouseRoomId == booking.GuestHouseRoomId && i.IsActive)
+					.ToListAsync()
+				: new List<GuestHouseRoomImage>();
+			var houseImages = booking.GuestHouse?.Images?.ToList() ?? new List<GuestHouseImage>();
+			var cover = ResolveBookingCoverImage(
+				booking.GuestHouseRoomId,
+				booking.GuestHouseId,
+				roomImages.Count > 0 ? new Dictionary<int, List<GuestHouseRoomImage>> { [booking.GuestHouseRoomId] = roomImages } : new Dictionary<int, List<GuestHouseRoomImage>>(),
+				houseImages.Count > 0 ? new Dictionary<int, List<GuestHouseImage>> { [booking.GuestHouseId] = houseImages } : new Dictionary<int, List<GuestHouseImage>>());
 
 			return Ok(new CancellationPreviewDto
 			{
@@ -1814,7 +1954,7 @@ namespace SpicAPI.Controllers
 			}
 			catch (DbUpdateException)
 			{
-				await tx.RollbackAsync();
+				await GuestHouseRoomInventory.SafeRollbackAsync(tx);
 				// Unique-index race: someone else's concurrent request won - return that one.
 				var raced = await _db.Set<GuestHouseBookingCancellation>()
 					.AsNoTracking()
@@ -1993,6 +2133,8 @@ namespace SpicAPI.Controllers
 				GuestHousePaymentMethod.NetBanking => "Net Banking",
 				GuestHousePaymentMethod.PayAfterStay => "Pay After Stay",
 				GuestHousePaymentMethod.Complimentary => "Employee Stay",
+				GuestHousePaymentMethod.Cash => "Cash",
+				GuestHousePaymentMethod.Credit => "Credit",
 				_ => method.ToString()
 			};
 		}

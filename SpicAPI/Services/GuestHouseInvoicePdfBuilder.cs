@@ -253,6 +253,8 @@ namespace SpicAPI.Services
             GuestHousePaymentMethod.Card => "Card",
             GuestHousePaymentMethod.NetBanking => "Net Banking",
             GuestHousePaymentMethod.Complimentary => "Employee Stay",
+            GuestHousePaymentMethod.Cash => "Cash",
+            GuestHousePaymentMethod.Credit => "Credit",
             _ => method.ToString()
         };
 

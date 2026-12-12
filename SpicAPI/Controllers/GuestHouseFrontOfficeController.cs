@@ -111,7 +111,7 @@ namespace SpicAPI.Controllers
 				.ThenBy(r => r.RoomNumber)
 				.ToListAsync();
 
-			var todayStart = DateTime.Today;
+			var todayStart = BusinessDate().Date;
 			var todayEnd = todayStart.AddDays(1);
 
 			// Every inventory-holding booking overlapping today: Cancelled/Completed never hold
@@ -291,6 +291,7 @@ namespace SpicAPI.Controllers
 			// Receptionist state scope (null = unrestricted), same rule as GetRooms.
 			var scope = await GetGuestHouseScopeAsync();
 			var today = BusinessDate();
+			var now = Clock();
 
 			var bookings = await _db.GuestHouseBookings
 				.AsNoTracking()
@@ -306,6 +307,20 @@ namespace SpicAPI.Controllers
 				.Include(b => b.Payments)
 				.ToListAsync();
 
+			// Batch-resolved, export-only context: never one query per row (avoids N+1 over the
+			// whole active list). Codes/ids are collected first, then each lookup runs exactly once.
+			var bookingIds = bookings.Select(b => b.Id).ToList();
+			var codes = bookings.Select(b => b.Guests.FirstOrDefault()?.EmployeeOrDealerCode).ToList();
+			var locations = await ResolveCodeLocationsAsync(codes);
+			var billRows = await _db.GuestHouseBills
+				.AsNoTracking()
+				.Include(bl => bl.LineItems)
+				.Where(bl => bookingIds.Contains(bl.GuestHouseBookingId))
+				.ToListAsync();
+			var bills = billRows
+				.GroupBy(bl => bl.GuestHouseBookingId)
+				.ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.Id).First());
+
 			var rows = bookings
 				.Select(b =>
 				{
@@ -313,35 +328,222 @@ namespace SpicAPI.Controllers
 						&& b.CheckInDate.HasValue && b.CheckInDate.Value.Date > today;
 					var roomNumber = AllocatedRoomNumber(b);
 					var guest = b.Guests.FirstOrDefault();
+					var checkInAt = CombineDateTime(b.CheckInDate, b.CheckInTime);
+					var checkOutAt = CombineDateTime(b.CheckOutDate, b.CheckOutTime);
+					var (priority, actionAt) = ResolveActionPriority(b, now, checkInAt, checkOutAt);
+
+					var verifiedPayment = b.Payments
+						.Where(p => p.PaymentStatus == GuestHousePaymentStatus.Paid)
+						.OrderByDescending(p => p.PaymentDate ?? p.UpdatedAt)
+						.ThenByDescending(p => p.Id)
+						.FirstOrDefault();
+					bills.TryGetValue(b.Id, out var bill);
+					locations.TryGetValue((guest?.EmployeeOrDealerCode ?? "").Trim(), out var location);
+
 					return new FrontOfficeActiveBookingDto
 					{
 						BookingId = b.Id,
 						BookingReference = b.BookingReference ?? $"BK{b.Id}",
+						BookingCreatedAt = b.CreatedAt,
 						GuestHouseId = b.GuestHouseId,
 						GuestHouseName = b.GuestHouse?.Name ?? "",
+						GuestHouseLocation = b.GuestHouse?.Address,
 						RoomType = b.GuestHouseRoom?.RoomType ?? "Room",
 						NumberOfRooms = Math.Max(1, b.NumberOfRooms ?? 1),
 						RoomNumber = roomNumber,
+						RoomNumbers = b.RoomAllocations
+							.Select(a => a.RoomNumber)
+							.Where(n => !string.IsNullOrWhiteSpace(n))
+							.Distinct(StringComparer.OrdinalIgnoreCase)
+							.OrderBy(n => n)
+							.ToList(),
 						IsRoomAssigned = roomNumber != null,
 						GuestName = guest?.GuestName,
+						PhoneNumber = guest?.PhoneNumber,
+						Email = guest?.Email,
+						EmployeeOrDealerCode = guest?.EmployeeOrDealerCode,
+						CompanyName = guest?.CompanyName,
+						Designation = location.Designation,
+						StateName = location.State,
+						RegionName = location.Region,
+						HeadquartersName = location.Hq,
 						NumberOfPersons = b.NumberOfPersons ?? guest?.NumberOfPersons,
+						ExtraBeds = b.ExtraCotQuantity ?? 0,
+						NumberOfNights = b.NumberOfNights,
 						CheckInDate = b.CheckInDate,
+						CheckInTime = b.CheckInTime,
 						CheckOutDate = b.CheckOutDate,
+						CheckOutTime = b.CheckOutTime,
+						ActualCheckInAt = b.ActualCheckInAt,
+						ActualCheckOutAt = b.ActualCheckOutAt,
 						BookingStatus = b.BookingStatus,
 						StatusText = b.BookingStatus == GuestHouseBookingStatus.CheckedIn ? "Checked-In" : "Confirmed",
 						PaymentStatus = b.PaymentStatus,
 						// The booking's original payment method (display only: lets the list show an Employee Stay
 						// as "Booked"). Never the signed-in user's role.
 						PaymentMethod = MainPayment(b)?.PaymentMethod,
-						Period = isUpcoming ? FrontOfficeBookingPeriod.Upcoming : FrontOfficeBookingPeriod.Today
+						Period = isUpcoming ? FrontOfficeBookingPeriod.Upcoming : FrontOfficeBookingPeriod.Today,
+						ActionPriority = priority,
+						ActionDateTime = actionAt,
+						RoomCharges = b.SubTotal,
+						GstAmount = b.TaxAmount,
+						FoodCharges = bill != null
+							? Math.Round(bill.LineItems
+								.Where(li => (li.Description ?? "").Contains("Food", StringComparison.OrdinalIgnoreCase))
+								.Sum(li => li.Amount), 2, MidpointRounding.AwayFromZero)
+							: 0m,
+						// Discount/Other Charges/Balance only ever exist once a bill has been generated for
+						// this booking (rare on this screen - it only lists Confirmed/CheckedIn bookings, and
+						// a bill is normally generated at/after Check-Out); null/"N/A" otherwise, never guessed.
+						OtherCharges = bill != null ? bill.RoundOff : null,
+						Discount = bill?.Discount,
+						BalanceAmount = bill?.BalanceAmount,
+						TotalAmount = bill?.TotalAmount ?? b.TotalAmount,
+						AdvanceAmount = verifiedPayment?.Amount,
+						PaymentReference = verifiedPayment?.TransactionId ?? verifiedPayment?.PaymentReference,
+						// This endpoint never returns a Cancelled booking (see the WHERE clause above), so
+						// every row here is, by definition, not cancelled.
+						CancellationStatus = "Not Cancelled"
 					};
 				})
-				.OrderBy(r => r.Period)
-				.ThenBy(r => r.CheckInDate)
+				// SDWA corrections #11 (superseded by the enhancement below): rows needing action first,
+				// then by the relevant scheduled date/time, earliest first.
+				//
+				// Priority groups (ActionPriority, computed from persisted status + actual IST date/time,
+				// never only from StatusText): 0 Action Required/overdue, 1 Pending Check-In, 2 Pending
+				// Check-Out, 3 Other. Within a group, ActionDateTime (the one scheduled date/time that
+				// matters for that group) breaks the tie, earliest first; BookingId is the final tiebreaker.
+				.OrderBy(r => r.ActionPriority)
+				.ThenBy(r => r.ActionDateTime)
 				.ThenBy(r => r.BookingId)
 				.ToList();
 
 			return Ok(rows);
+		}
+
+		// Combines a nullable scheduled date with a nullable time-of-day into one DateTime, in the
+		// same India business-date space BusinessDate()/Clock() already operate in. Falls back to
+		// midnight on the date when no time was recorded (legacy bookings predating CheckInTime/
+		// CheckOutTime), and to DateTime.MaxValue when there is no date at all (so an unscheduled row
+		// never outranks a genuinely due one in the "earliest first" ordering).
+		private static DateTime CombineDateTime(DateTime? date, TimeSpan? time) =>
+			date.HasValue ? date.Value.Date.Add(time ?? TimeSpan.Zero) : DateTime.MaxValue;
+
+		// Action-Required/overdue, Pending Check-In, Pending Check-Out, Other - from the booking's own
+		// persisted BookingStatus and actual scheduled date/time, never from StatusText alone.
+		private static (FrontOfficeActionPriority Priority, DateTime? ActionAt) ResolveActionPriority(
+			GuestHouseBooking b, DateTime now, DateTime checkInAt, DateTime checkOutAt)
+		{
+			if (b.BookingStatus == GuestHouseBookingStatus.CheckedIn)
+			{
+				return checkOutAt < now
+					? (FrontOfficeActionPriority.ActionRequired, checkOutAt)   // overdue check-out
+					: (FrontOfficeActionPriority.PendingCheckOut, checkOutAt);
+			}
+			if (b.BookingStatus == GuestHouseBookingStatus.Confirmed)
+			{
+				return checkInAt < now
+					? (FrontOfficeActionPriority.ActionRequired, checkInAt)    // guest has not arrived yet, overdue
+					: (FrontOfficeActionPriority.PendingCheckIn, checkInAt);
+			}
+			return (FrontOfficeActionPriority.Other, checkInAt != DateTime.MaxValue ? checkInAt : (checkOutAt != DateTime.MaxValue ? checkOutAt : (DateTime?)null));
+		}
+
+		// State/Region/Headquarters (+ Designation, employees only) for every distinct Employee/Dealer
+		// Code in the current list, resolved in a fixed, small number of batch queries - never one
+		// query per booking. Uses exactly the same verified join paths as
+		// GuestHouseBookerIdentity/GuestHouseBillPdfHelper.ResolveGuestCompanyAndGstAsync: a Dealer
+		// Code matches DealerRegistrations.DealerCode (StateId/Region/HQ live directly on that row); an
+		// Employee Code matches EmployeeInformation.EmployeeCode -> EmployeeInformationID ->
+		// Employeelogin.StateId/RegionId/HeadquartersId/DesignationId.
+		private async Task<Dictionary<string, (string? State, string? Region, string? Hq, string? Designation)>> ResolveCodeLocationsAsync(IEnumerable<string?> codes)
+		{
+			var result = new Dictionary<string, (string?, string?, string?, string?)>();
+			var distinctCodes = codes.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c!.Trim()).Distinct().ToList();
+			if (distinctCodes.Count == 0) return result;
+
+			var dealerRows = await _db.DealerRegistrations
+				.AsNoTracking()
+				.Where(d => d.DealerCode != null && distinctCodes.Contains(d.DealerCode))
+				.OrderByDescending(d => d.Id)
+				.Select(d => new { d.DealerCode, d.StateId, d.Region, d.HQ })
+				.ToListAsync();
+			var dealerByCode = dealerRows
+				.Where(d => d.DealerCode != null)
+				.GroupBy(d => d.DealerCode!)
+				.ToDictionary(g => g.Key, g => g.First());
+
+			var employeeInfoRows = await _db.EmployeeInformation
+				.AsNoTracking()
+				.Where(e => e.EmployeeCode != null && distinctCodes.Contains(e.EmployeeCode))
+				.Select(e => new { e.EmployeeCode, e.Id })
+				.ToListAsync();
+			var infoIdByCode = employeeInfoRows
+				.GroupBy(e => e.EmployeeCode)
+				.ToDictionary(g => g.Key, g => g.First().Id);
+			var infoIds = infoIdByCode.Values.Distinct().ToList();
+			var loginRows = infoIds.Count == 0
+				? new List<SPIC.Core.Entities.EmployeeRegistration.Employeelogin>()
+				: await _db.Employeelogins
+					.AsNoTracking()
+					.Where(l => infoIds.Contains(l.EmployeeInformationID))
+					.ToListAsync();
+			var loginByInfoId = loginRows
+				.GroupBy(l => l.EmployeeInformationID)
+				.ToDictionary(g => g.Key, g => g.First());
+
+			// Designation is not on Employeelogin itself - it lives on the Identity user
+			// (UserInfo.DesignationId), reached via Employeelogin.UserId, same join used for the
+			// JMDO tracking Team roster (JMDOTrackingController.Team).
+			var userIds = loginByInfoId.Values.Select(l => l.UserId).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
+			var designationIdByUserId = userIds.Count == 0
+				? new Dictionary<string, int?>()
+				: await _db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DesignationId);
+
+			var stateIds = new HashSet<int>();
+			var regionIds = new HashSet<int>();
+			var hqIds = new HashSet<int>();
+			var designationIds = new HashSet<int>();
+			foreach (var d in dealerByCode.Values) { stateIds.Add(d.StateId); regionIds.Add(d.Region); hqIds.Add(d.HQ); }
+			foreach (var l in loginByInfoId.Values)
+			{
+				stateIds.Add(l.StateId);
+				regionIds.Add(l.RegionId);
+				hqIds.Add(l.HeadquartersId);
+				if (designationIdByUserId.TryGetValue(l.UserId, out var did) && did.HasValue) designationIds.Add(did.Value);
+			}
+
+			var stateNames = await _db.States.AsNoTracking().Where(s => stateIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.StateName);
+			var regionNames = await _db.Regions.AsNoTracking().Where(r => regionIds.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.RegionName);
+			var hqNames = await _db.Headquarters.AsNoTracking().Where(h => hqIds.Contains(h.Id)).ToDictionaryAsync(h => h.Id, h => h.HeadquarterName);
+			var designationNames = designationIds.Count == 0
+				? new Dictionary<int, string>()
+				: await _db.Designations.AsNoTracking().Where(d => designationIds.Contains(d.Id)).ToDictionaryAsync(d => d.Id, d => d.Name);
+
+			foreach (var code in distinctCodes)
+			{
+				if (dealerByCode.TryGetValue(code, out var dealer))
+				{
+					result[code] = (
+						stateNames.GetValueOrDefault(dealer.StateId),
+						regionNames.GetValueOrDefault(dealer.Region),
+						hqNames.GetValueOrDefault(dealer.HQ),
+						null); // Dealers have no Designation in this codebase.
+				}
+				else if (infoIdByCode.TryGetValue(code, out var infoId) && loginByInfoId.TryGetValue(infoId, out var login))
+				{
+					string? designation = null;
+					if (designationIdByUserId.TryGetValue(login.UserId, out var did) && did.HasValue)
+						designation = designationNames.GetValueOrDefault(did.Value);
+
+					result[code] = (
+						stateNames.GetValueOrDefault(login.StateId),
+						regionNames.GetValueOrDefault(login.RegionId),
+						hqNames.GetValueOrDefault(login.HeadquartersId),
+						designation);
+				}
+			}
+			return result;
 		}
 
 		// India (IST) business date used by the Booking Details list. Asia/Kolkata (IANA) then
@@ -349,24 +551,7 @@ namespace SpicAPI.Controllers
 		// Settable so the regression harness can pin "today".
 		internal Func<DateTime> BusinessDate { get; set; } = () => IndiaToday();
 
-		private static readonly TimeZoneInfo? IndiaTimeZone = FindIndiaTimeZone();
-
-		internal static DateTime IndiaToday()
-		{
-			var utcNow = DateTime.UtcNow;
-			var local = IndiaTimeZone is { } tz ? TimeZoneInfo.ConvertTimeFromUtc(utcNow, tz) : utcNow.AddHours(5.5);
-			return DateTime.SpecifyKind(local.Date, DateTimeKind.Unspecified);
-		}
-
-		private static TimeZoneInfo? FindIndiaTimeZone()
-		{
-			foreach (var id in new[] { "Asia/Kolkata", "India Standard Time" })
-			{
-				try { return TimeZoneInfo.FindSystemTimeZoneById(id); }
-				catch (Exception) { /* try the next id */ }
-			}
-			return null;
-		}
+		internal static DateTime IndiaToday() => GuestHouseRoomInventory.IndiaToday();
 
 		// GET /api/GuestHouseFrontOffice/bookings/{bookingId}
 		// Returns the details needed to display the Check-In form and validates that
@@ -381,6 +566,16 @@ namespace SpicAPI.Controllers
 			var checkInState = CheckInEligibility(booking);
 			var guest = booking.Guests.FirstOrDefault();
 			var payment = booking.Payments.FirstOrDefault();
+
+			// Advance Paid / Payment ID must reflect an actually verified (Paid) payment, not a
+			// Pending row created at booking time (e.g. Pay-After-Stay/Cash/Credit never collect an
+			// advance, and a Razorpay/UPI/Card booking's payment only becomes Paid once verified).
+			// When a booking has more than one payment attempt, the most recently paid one wins.
+			var verifiedPayment = booking.Payments
+				.Where(p => p.PaymentStatus == GuestHousePaymentStatus.Paid)
+				.OrderByDescending(p => p.PaymentDate ?? p.UpdatedAt)
+				.ThenByDescending(p => p.Id)
+				.FirstOrDefault();
 
 			// The exact physical room numbers the Front Office may allocate for this stay:
 			// everything free for the booked type over the booked dates (excluding any room
@@ -416,6 +611,8 @@ namespace SpicAPI.Controllers
 				CanCheckOut = booking.BookingStatus == GuestHouseBookingStatus.CheckedIn,
 				TotalAmount = booking.TotalAmount,
 				ActualCheckInAt = booking.ActualCheckInAt,
+				AdvanceAmount = verifiedPayment?.Amount,
+				PaymentReference = verifiedPayment?.TransactionId ?? verifiedPayment?.PaymentReference,
 				AvailableRoomNumbers = freeRooms.Free,
 				AllocatedRoomNumbers = freeRooms.Occupied,
 				RequiredRoomNumbers = Math.Max(1, booking.NumberOfRooms ?? 1),
@@ -488,75 +685,63 @@ namespace SpicAPI.Controllers
 			// race into SqlState 40001 at commit time, which we surface as a friendly message.
 			await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
 
-			// Inventory record each selected room is assigned on. A single-record booking: every room
-			// on its GuestHouseRoomId, exactly as before. A multi-record booking: the record that owns
-			// the number, keeping the number of rooms it holds on each record.
+			// Inventory record each selected room is assigned on across all active compatible room
+			// records for this Guest House and Room Type (supports single-room and multi-room check-in
+			// choosing any free physical room number of that Room Type).
 			var recordByNumber = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 			GuestHouseRoomInventory.FreeRoomsResult freeRooms;
 			try
 			{
-				if (!GuestHouseRoomInventory.IsMultiRecordBooking(booking.GuestHouseRoomId, booking.RoomAllocations))
+				// Re-check latest persisted booking status inside the serializable transaction so
+				// duplicate/concurrent Check-In requests for the same booking fail cleanly.
+				var latestState = await _db.GuestHouseBookings
+					.AsNoTracking()
+					.Where(b => b.Id == booking.Id)
+					.Select(b => new { b.BookingStatus, b.ActualCheckInAt })
+					.FirstOrDefaultAsync();
+				if (latestState == null || latestState.BookingStatus != GuestHouseBookingStatus.Confirmed || latestState.ActualCheckInAt.HasValue)
 				{
-					freeRooms = await GetFreePhysicalRoomsAsync(booking.GuestHouseRoomId, booking.CheckInDate.Value.Date, booking.CheckOutDate.Value.Date, booking.Id);
-					foreach (var number in selected)
-						recordByNumber[number] = booking.GuestHouseRoomId;
+					await transaction.RollbackAsync();
+					return Conflict(new { Success = false, Message = "This booking has already been checked in or updated. Please refresh and try again." });
 				}
-				else
+
+				var todayIst = BusinessDate();
+				var compatibleFree = await GuestHouseRoomInventory.GetCompatibleFreePhysicalRoomsAsync(
+					_db, booking, PendingPaymentHoldCutoff, todayIst);
+				freeRooms = new GuestHouseRoomInventory.FreeRoomsResult(compatibleFree.Free, compatibleFree.Occupied);
+				foreach (var number in selected)
 				{
-					var reservedByRecord = booking.RoomAllocations
-						.GroupBy(a => a.GuestHouseRoomId)
-						.ToDictionary(g => g.Key, g => g.Count());
-					var recordIds = reservedByRecord.Keys.ToList();
-					var records = await _db.GuestHouseRooms
-						.AsNoTracking()
-						.Where(r => recordIds.Contains(r.Id))
-						.ToListAsync();
-					var numbersByRecord = records.ToDictionary(
-						r => r.Id,
-						r => EnumeratePhysicalRoomNumbers(r, r.AvailableQuantity));
+					if (compatibleFree.RecordByFreeNumber.TryGetValue(number, out var resolvedRecordId))
+						recordByNumber[number] = resolvedRecordId;
+				}
 
-					foreach (var number in selected)
+				// Explicit allocation overlap revalidation across compatible records right before
+				// persisting GuestHouseRoomAllocation rows.
+				var targetRecordIds = recordByNumber.Values.Distinct().ToList();
+				if (targetRecordIds.Count > 0)
+				{
+					var conflictingAllocations = await GuestHouseRoomInventory.FindOverlappingAllocatedRoomsAsync(
+						_db,
+						targetRecordIds,
+						selected,
+						booking.CheckInDate.Value.Date,
+						booking.CheckOutDate.Value.Date,
+						booking.Id,
+						todayIst);
+					if (conflictingAllocations.Count > 0)
 					{
-						var owners = numbersByRecord.Where(kv => ContainsNumber(kv.Value, number)).Select(kv => kv.Key).ToList();
-						if (owners.Count != 1)
+						await transaction.RollbackAsync();
+						return Conflict(new
 						{
-							await transaction.RollbackAsync();
-							return BadRequest(new
-							{
-								Success = false,
-								Message = owners.Count == 0
-									? $"Room {number} is not one of the rooms reserved for this booking."
-									: $"Room {number} matches more than one room record of this booking. Please contact the administrator."
-							});
-						}
-						recordByNumber[number] = owners[0];
+							Success = false,
+							Message = $"Room(s) {string.Join(", ", conflictingAllocations)} are already allocated to an overlapping active stay. Please choose another room."
+						});
 					}
-
-					foreach (var (recordId, reserved) in reservedByRecord)
-					{
-						var chosen = recordByNumber.Values.Count(id => id == recordId);
-						if (chosen != reserved)
-						{
-							var record = records.FirstOrDefault(r => r.Id == recordId);
-							var label = record?.RoomNumber is { Length: > 0 } baseNumber ? $"room {baseNumber}" : $"room record {recordId}";
-							await transaction.RollbackAsync();
-							return BadRequest(new
-							{
-								Success = false,
-								Message = $"This booking reserves {reserved} room(s) of {label}. Please select exactly {reserved} room(s) from it."
-							});
-						}
-					}
-
-					var free = new List<string>();
-					foreach (var recordId in recordIds)
-						free.AddRange((await GetFreePhysicalRoomsAsync(recordId, booking.CheckInDate.Value.Date, booking.CheckOutDate.Value.Date, booking.Id)).Free);
-					freeRooms = new GuestHouseRoomInventory.FreeRoomsResult(free, new List<string>());
 				}
 			}
-			catch (Exception ex) when (GuestHouseRoomInventory.IsSerializationFailure(ex))
+			catch (Exception ex) when (GuestHouseRoomInventory.IsAllocationConflict(ex))
 			{
-				await transaction.RollbackAsync();
+				await GuestHouseRoomInventory.SafeRollbackAsync(transaction);
 				return Conflict(new { Success = false, Message = "The room list changed. Please refresh and try again." });
 			}
 
@@ -589,8 +774,8 @@ namespace SpicAPI.Controllers
 			}
 
 			booking.BookingStatus = GuestHouseBookingStatus.CheckedIn;
-			booking.ActualCheckInAt = DateTime.Now;
-			booking.UpdatedAt = DateTime.Now;
+			booking.ActualCheckInAt = Clock();
+			booking.UpdatedAt = Clock();
 			booking.UpdatedBy = actorId;
 
 			// Make the check-in idempotent: replace any earlier allocations of this booking
@@ -614,7 +799,7 @@ namespace SpicAPI.Controllers
 					CheckInDate = checkInDate,
 					CheckOutDate = checkOutDate,
 					AssignedBy = assignedBy,
-					AssignedAt = DateTime.Now
+					AssignedAt = Clock()
 				});
 			}
 
@@ -623,11 +808,16 @@ namespace SpicAPI.Controllers
 				await _db.SaveChangesAsync();
 				await transaction.CommitAsync();
 			}
-			catch (Exception ex) when (GuestHouseRoomInventory.IsSerializationFailure(ex))
+			catch (Exception ex) when (GuestHouseRoomInventory.IsAllocationConflict(ex))
 			{
-				await transaction.RollbackAsync();
+				await GuestHouseRoomInventory.SafeRollbackAsync(transaction);
 				return Conflict(new { Success = false, Message = "These rooms were just assigned to another overlapping stay. Please refresh and try again." });
 			}
+
+			// SDWA corrections #4: WhatsApp welcome message to the guest after Check-In commits.
+			// Same never-block/never-throw pattern as NotifyCheckedOutAsync on the Check-Out path below.
+			if (_whatsAppNotifier != null)
+				await _whatsAppNotifier.NotifyCheckedInAsync(booking.Id);
 
 			return Ok(new
 			{
@@ -662,7 +852,6 @@ namespace SpicAPI.Controllers
 			var lateOutstanding = Math.Max(0m, late.Total - GuestHouseLateCheckOut.Settled(booking));
 			var bookingTotal = booking.TotalAmount ?? 0;
 
-			// Total already snapshotted = room cost + extra cot cost + tax.
 			return Ok(new CheckOutSummaryDto
 			{
 				ScheduledCheckOutAt = late.ScheduledCheckOutAt,
@@ -832,7 +1021,7 @@ namespace SpicAPI.Controllers
 			}
 			catch (Exception ex) when (GuestHouseRoomInventory.IsSerializationFailure(ex))
 			{
-				await transaction.RollbackAsync();
+				await GuestHouseRoomInventory.SafeRollbackAsync(transaction);
 				return Conflict(new { Success = false, Message = "This check-out was just processed. Please refresh." });
 			}
 
@@ -850,6 +1039,185 @@ namespace SpicAPI.Controllers
 				Message = "Check-out completed. Room is now available."
 			});
 		}
+
+		// POST /api/GuestHouseFrontOffice/bookings/{id}/cancel
+		// SDWA corrections #13: lets Front Office staff cancel a booking directly (the customer-side
+		// RequestCancellation in GuestHouseBookingController is owner-gated and staff cannot act on a
+		// customer's behalf there). Reuses the exact same refund/cancellation rules as that endpoint
+		// (GuestHouseCancellationHelper) - no new refund policy is introduced. Deliberately does NOT
+		// relax the existing CheckedIn/Completed/Cancelled restrictions: a guest already checked in
+		// still cannot be cancelled through this action, exactly as today - this is a staff-usable
+		// entry point for the SAME pre-check-in cancellation flow, not unrestricted cancellation.
+		[HttpPost("bookings/{id:int}/cancel")]
+		public async Task<IActionResult> CancelBooking(int id, [FromBody] CreateCancellationRequest? request)
+		{
+			var actorId = GuestHouseReceptionistScope.ActorId(User);
+			if (actorId is null)
+				return Unauthorized(new { Success = false, Message = "Authentication required." });
+
+			var scope = await GetGuestHouseScopeAsync();
+			var booking = await _db.GuestHouseBookings
+				.Include(b => b.Payments)
+				.Where(b => scope == null || scope.Contains(b.GuestHouseId))
+				.FirstOrDefaultAsync(b => b.Id == id);
+			if (booking == null)
+				return NotFound(new { Success = false, Message = "Booking not found." });
+
+			var existing = await _db.Set<GuestHouseBookingCancellation>()
+				.FirstOrDefaultAsync(c => c.GuestHouseBookingId == id);
+			if (existing != null)
+			{
+				return Ok(new
+				{
+					Success = true,
+					AlreadyRequested = true,
+					CancellationId = existing.Id,
+					CancellationReference = existing.CancellationReference,
+					ApprovalStatus = existing.ApprovalStatus.ToString(),
+					RefundStatus = existing.RefundStatus.ToString(),
+					RefundAmount = existing.RefundAmount ?? 0m
+				});
+			}
+
+			if (booking.BookingStatus == GuestHouseBookingStatus.Cancelled)
+				return BadRequest(new { Success = false, Message = "This booking has already been cancelled." });
+			if (booking.BookingStatus == GuestHouseBookingStatus.Completed)
+				return BadRequest(new { Success = false, Message = "A completed stay cannot be cancelled." });
+			if (booking.BookingStatus == GuestHouseBookingStatus.CheckedIn)
+				return BadRequest(new { Success = false, Message = "This guest is already checked in and cannot be cancelled. Use Check-Out instead." });
+
+			if (string.IsNullOrWhiteSpace(request?.Reason))
+				return BadRequest(new { Success = false, Message = "Please select a reason for cancellation." });
+
+			await using var tx = await _db.Database.BeginTransactionAsync();
+			var now = DateTime.Now;
+
+			booking.BookingStatus = GuestHouseBookingStatus.Cancelled;
+			booking.UpdatedAt = now;
+			booking.UpdatedBy = actorId;
+
+			var allocations = await _db.GuestHouseRoomAllocations
+				.Where(a => a.GuestHouseBookingId == booking.Id)
+				.ToListAsync();
+			if (allocations.Count > 0)
+				_db.GuestHouseRoomAllocations.RemoveRange(allocations);
+
+			var isEmployeeComplimentary = booking.Payments.Any(p => p.PaymentMethod == GuestHousePaymentMethod.Complimentary);
+			var successfulPayments = booking.Payments.Where(p => p.PaymentStatus == GuestHousePaymentStatus.Paid).ToList();
+			var actualCollectedAmount = isEmployeeComplimentary ? 0m : successfulPayments.Sum(p => p.Amount);
+			var hasPaymentReceived = actualCollectedAmount > 0;
+
+			GuestHouseBookingCancellation cancellation;
+			if (hasPaymentReceived)
+			{
+				var calc = await GuestHouseCancellationHelper.CalculateAsync(_db, booking);
+				var refundAmount = Math.Min(Math.Max(0m, calc.RefundAmount), actualCollectedAmount);
+				var refundDue = refundAmount > 0;
+				var refundStatus = refundDue ? GuestHouseRefundStatus.Pending : GuestHouseRefundStatus.Completed;
+
+				cancellation = new GuestHouseBookingCancellation
+				{
+					CancellationReference = GenerateCancellationReference(),
+					GuestHouseBookingId = booking.Id,
+					CancellationReason = request!.Reason,
+					CancelledBy = actorId,
+					CancelledAt = now,
+					CancellationCharge = calc.CancellationCharge,
+					TaxAdjustment = calc.TaxAdjustment,
+					RefundAmount = refundAmount,
+					RefundMethod = "Original Payment Method",
+					RefundStatus = refundStatus,
+					ApprovalStatus = GuestHouseCancellationApprovalStatus.Approved,
+					EstimatedRefundDate = refundDue ? GuestHouseRefundStatusSync.AddWorkingDays(now, 2) : null,
+					Remarks = refundDue
+						? $"Cancelled by Front Office. Refund of Rs. {refundAmount:0.00} to be processed manually outside the application."
+						: "Cancelled by Front Office. No refund due under the cancellation policy."
+				};
+				_db.Set<GuestHouseBookingCancellation>().Add(cancellation);
+
+				var refund = new GuestHouseBookingRefund
+				{
+					GuestHouseBookingId = booking.Id,
+					GuestHouseBookingCancellation = cancellation,
+					OriginalAmount = actualCollectedAmount,
+					CancellationCharge = calc.CancellationCharge,
+					TaxAdjustment = calc.TaxAdjustment,
+					RefundAmount = refundAmount,
+					RefundMethod = refundDue ? "Manual (processed outside the application)" : cancellation.RefundMethod,
+					RefundStatus = refundStatus,
+					ProcessedAt = refundStatus == GuestHouseRefundStatus.Completed ? now : null,
+					CreatedAt = now,
+					UpdatedAt = now
+				};
+				_db.Set<GuestHouseBookingRefund>().Add(refund);
+			}
+			else
+			{
+				cancellation = new GuestHouseBookingCancellation
+				{
+					CancellationReference = GenerateCancellationReference(),
+					GuestHouseBookingId = booking.Id,
+					CancellationReason = request!.Reason,
+					CancelledBy = actorId,
+					CancelledAt = now,
+					CancellationCharge = 0m,
+					TaxAdjustment = 0m,
+					RefundAmount = 0m,
+					RefundMethod = "None",
+					RefundStatus = GuestHouseRefundStatus.Completed,
+					ApprovalStatus = GuestHouseCancellationApprovalStatus.Approved,
+					EstimatedRefundDate = null,
+					Remarks = isEmployeeComplimentary
+						? "Cancelled by Front Office. Employee complimentary booking; no payment was captured."
+						: "Cancelled by Front Office. No payment was captured for this booking; no refund due."
+				};
+				_db.Set<GuestHouseBookingCancellation>().Add(cancellation);
+			}
+
+			try
+			{
+				await _db.SaveChangesAsync();
+				await tx.CommitAsync();
+			}
+			catch (DbUpdateException)
+			{
+				await GuestHouseRoomInventory.SafeRollbackAsync(tx);
+				var raced = await _db.Set<GuestHouseBookingCancellation>()
+					.AsNoTracking()
+					.FirstOrDefaultAsync(c => c.GuestHouseBookingId == id);
+				if (raced == null) throw;
+
+				return Ok(new
+				{
+					Success = true,
+					AlreadyRequested = true,
+					CancellationId = raced.Id,
+					CancellationReference = raced.CancellationReference,
+					ApprovalStatus = raced.ApprovalStatus.ToString(),
+					RefundStatus = raced.RefundStatus.ToString(),
+					RefundAmount = raced.RefundAmount ?? 0m
+				});
+			}
+
+			if (_whatsAppNotifier != null)
+				await _whatsAppNotifier.NotifyBookingCancelledAsync(booking.Id);
+
+			return Ok(new
+			{
+				Success = true,
+				AlreadyRequested = false,
+				CancellationId = cancellation.Id,
+				CancellationReference = cancellation.CancellationReference,
+				ApprovalStatus = cancellation.ApprovalStatus.ToString(),
+				RefundStatus = cancellation.RefundStatus.ToString(),
+				RefundAmount = cancellation.RefundAmount ?? 0m,
+				Message = cancellation.RefundStatus == GuestHouseRefundStatus.Pending
+					? "Booking cancelled and room released. Refund will be processed manually."
+					: "Booking cancelled and room released. No refund due."
+			});
+		}
+
+		private static string GenerateCancellationReference() => $"CAN-{DateTime.Now:yyyy}-{Random.Shared.Next(1000, 9999)}";
 
 		// =====================================================================
 		//  CANCELLATION APPROVAL (Admin side)
@@ -1353,23 +1721,49 @@ namespace SpicAPI.Controllers
 				query = query.Where(b => b.BillDate < to.Value.Date.AddDays(1));
 
 			var bills = await query.OrderByDescending(b => b.BillDate).ToListAsync();
+			var creditBookingIds = bills
+				.Where(b => b.PaymentMethod == GuestHousePaymentMethod.Credit)
+				.Select(b => b.GuestHouseBookingId)
+				.Distinct()
+				.ToList();
+			var creditPayments = creditBookingIds.Count == 0
+				? new List<GuestHouseBookingPayment>()
+				: await _db.GuestHouseBookingPayments
+					.AsNoTracking()
+					.Where(p => creditBookingIds.Contains(p.GuestHouseBookingId)
+						&& p.PaymentStatus == GuestHousePaymentStatus.Paid
+						&& p.PaymentReference != null
+						&& p.PaymentReference.StartsWith(GuestHouseCreditSettlement.PaymentReferencePrefix))
+					.ToListAsync();
 
-			var items = bills.Select(b => new BillListItemDto
+			var items = bills.Select(b =>
 			{
-				BillId = b.Id,
-				BillNumber = b.BillNumber ?? $"BILL-{b.Id:000000}",
-				BookingReference = b.BookingReference ?? $"BK{b.GuestHouseBookingId}",
-				BookingId = b.GuestHouseBookingId,
-				GuestName = b.GuestName,
-				GuestHouseName = b.GuestHouseName,
-				RoomNumber = b.RoomNumber,
-				BillDate = b.BillDate,
-				CheckInDate = b.CheckInAt,
-				CheckOutDate = b.CheckOutAt,
-				TotalAmount = b.TotalAmount,
-				BalanceAmount = b.BalanceAmount,
-				PaymentStatus = (int)b.PaymentStatus,
-				PaymentMethod = (int)b.PaymentMethod
+				var settled = b.PaymentMethod == GuestHousePaymentMethod.Credit
+					? Math.Round(creditPayments.Where(p => GuestHouseCreditSettlement.IsSettlementForBill(p, b.Id)).Sum(p => p.Amount), 2, MidpointRounding.AwayFromZero)
+					: (b.PaymentStatus == GuestHousePaymentStatus.Paid ? b.BalanceAmount : 0m);
+				var remainingCredit = b.PaymentMethod == GuestHousePaymentMethod.Credit && b.PaymentStatus != GuestHousePaymentStatus.Paid
+					? Math.Max(0m, Math.Round(b.BalanceAmount - settled, 2, MidpointRounding.AwayFromZero))
+					: 0m;
+
+				return new BillListItemDto
+				{
+					BillId = b.Id,
+					BillNumber = b.BillNumber ?? $"BILL-{b.Id:000000}",
+					BookingReference = b.BookingReference ?? $"BK{b.GuestHouseBookingId}",
+					BookingId = b.GuestHouseBookingId,
+					GuestName = b.GuestName,
+					GuestHouseName = b.GuestHouseName,
+					RoomNumber = b.RoomNumber,
+					BillDate = b.BillDate,
+					CheckInDate = b.CheckInAt,
+					CheckOutDate = b.CheckOutAt,
+					TotalAmount = b.TotalAmount,
+					BalanceAmount = b.BalanceAmount,
+					SettledAmount = settled,
+					RemainingCreditAmount = remainingCredit,
+					PaymentStatus = (int)b.PaymentStatus,
+					PaymentMethod = (int)b.PaymentMethod
+				};
 			}).ToList();
 
 			return Ok(items);
@@ -1389,8 +1783,170 @@ namespace SpicAPI.Controllers
 			if (bill == null)
 				return NotFound(new { Success = false, Message = "Bill not found." });
 
+			var payments = await _db.GuestHouseBookingPayments
+				.AsNoTracking()
+				.Where(p => p.GuestHouseBookingId == bill.GuestHouseBookingId)
+				.ToListAsync();
 			var (companyName, gstNumber) = await ResolveGuestCompanyAndGstAsync(bill.GuestHouseBookingId);
-			return Ok(ToBillViewDto(bill, companyName, gstNumber));
+			return Ok(ToBillViewDto(bill, companyName, gstNumber, payments));
+		}
+
+		// PUT /api/GuestHouseFrontOffice/bill/{billId}/guest-details
+		// Updates ONLY Guest Name, Company Name and GSTIN on this individual generated bill.
+		// Never updates the booking/guest master record and never recalculates totals or taxes.
+		[HttpPut("bill/{billId:int}/guest-details")]
+		public async Task<IActionResult> UpdateBillGuestDetails(int billId, [FromBody] UpdateBillGuestDetailsRequest? request)
+		{
+			var actorId = GuestHouseReceptionistScope.ActorId(User);
+			if (actorId is null)
+				return Unauthorized(new { Success = false, Message = "Authentication required." });
+
+			if (request == null || string.IsNullOrWhiteSpace(request.GuestName))
+				return BadRequest(new { Success = false, Message = "Guest Name is required." });
+
+			var scope = await GetGuestHouseScopeAsync();
+			var bill = await _db.GuestHouseBills
+				.Include(b => b.LineItems)
+				.Where(b => scope == null || scope.Contains(b.GuestHouseBooking!.GuestHouseId))
+				.FirstOrDefaultAsync(b => b.Id == billId);
+			if (bill == null)
+				return NotFound(new { Success = false, Message = "Bill not found." });
+
+			bill.GuestName = request.GuestName.Trim();
+			bill.CompanyName = string.IsNullOrWhiteSpace(request.CompanyName) ? "" : request.CompanyName.Trim();
+			bill.GstinNumber = string.IsNullOrWhiteSpace(request.GstinNumber) ? "" : request.GstinNumber.Trim();
+			bill.UpdatedBy = actorId;
+			bill.UpdatedAt = DateTime.Now;
+
+			await _db.SaveChangesAsync();
+
+			var payments = await _db.GuestHouseBookingPayments
+				.AsNoTracking()
+				.Where(p => p.GuestHouseBookingId == bill.GuestHouseBookingId)
+				.ToListAsync();
+			var (companyName, gstNumber) = await ResolveGuestCompanyAndGstAsync(bill.GuestHouseBookingId);
+			return Ok(ToBillViewDto(bill, companyName, gstNumber, payments));
+		}
+
+		// POST /api/GuestHouseFrontOffice/bill/{billId}/settle-credit
+		// Records an authorized Front Office collection against an unpaid Credit bill.
+		// Preserves pre-stay AdvancePayment accounting and prevents duplicate settlements or overpayments.
+		[HttpPost("bill/{billId:int}/settle-credit")]
+		public async Task<IActionResult> SettleCreditBill(int billId, [FromBody] SettleCreditBillRequest? request)
+		{
+			var actorId = GuestHouseReceptionistScope.ActorId(User);
+			if (actorId is null)
+				return Unauthorized(new { Success = false, Message = "Authentication required." });
+
+			if (request == null || billId <= 0)
+				return BadRequest(new { Success = false, Message = "Invalid settlement request." });
+
+			var amount = Math.Round(request.Amount, 2, MidpointRounding.AwayFromZero);
+			if (amount <= 0m)
+				return BadRequest(new { Success = false, Message = "Collection amount must be greater than zero." });
+
+			if (!Enum.IsDefined(typeof(GuestHousePaymentMethod), request.CollectionMethod))
+				return BadRequest(new { Success = false, Message = "Invalid payment collection method." });
+
+			var collectionMethod = (GuestHousePaymentMethod)request.CollectionMethod;
+			if (collectionMethod != GuestHousePaymentMethod.Cash
+				&& collectionMethod != GuestHousePaymentMethod.UPI
+				&& collectionMethod != GuestHousePaymentMethod.Card
+				&& collectionMethod != GuestHousePaymentMethod.NetBanking
+				&& collectionMethod != GuestHousePaymentMethod.Razorpay)
+			{
+				return BadRequest(new { Success = false, Message = "Credit settlement must use Cash, UPI, Card, Net Banking or Razorpay." });
+			}
+
+			var paymentReference = (request.PaymentReference ?? "").Trim();
+			if (string.IsNullOrWhiteSpace(paymentReference))
+				return BadRequest(new { Success = false, Message = "Payment reference is required." });
+			if (paymentReference.Length > 100)
+				return BadRequest(new { Success = false, Message = "Payment reference must be 100 characters or fewer." });
+
+			if (request.SettlementDate == default || request.SettlementDate.Date > Clock().Date.AddDays(1))
+				return BadRequest(new { Success = false, Message = "Please enter a valid settlement date." });
+
+			await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+
+			var scope = await GetGuestHouseScopeAsync();
+			var bill = await _db.GuestHouseBills
+				.Include(b => b.GuestHouseBooking!)
+				.ThenInclude(bk => bk.Payments)
+				.Where(b => scope == null || scope.Contains(b.GuestHouseBooking!.GuestHouseId))
+				.FirstOrDefaultAsync(b => b.Id == billId);
+			if (bill == null)
+				return NotFound(new { Success = false, Message = "Bill not found." });
+
+			if (bill.PaymentMethod != GuestHousePaymentMethod.Credit)
+				return BadRequest(new { Success = false, Message = "Only Credit bills can be settled through this action." });
+
+			var booking = bill.GuestHouseBooking!;
+			var existingSettlements = booking.Payments
+				.Where(p => GuestHouseCreditSettlement.IsSettlementForBill(p, bill.Id)
+					&& p.PaymentStatus == GuestHousePaymentStatus.Paid)
+				.ToList();
+			var alreadySettled = Math.Round(existingSettlements.Sum(p => p.Amount), 2, MidpointRounding.AwayFromZero);
+			var remaining = Math.Round(bill.BalanceAmount - alreadySettled, 2, MidpointRounding.AwayFromZero);
+
+			if (bill.PaymentStatus == GuestHousePaymentStatus.Paid || remaining <= 0m)
+				return Conflict(new { Success = false, Message = "This credit bill has already been fully settled." });
+
+			if (amount > remaining)
+				return BadRequest(new { Success = false, Message = $"Collection amount (₹{amount:0.00}) exceeds the remaining unpaid credit balance (₹{remaining:0.00})." });
+
+			if (existingSettlements.Any(p => string.Equals(p.TransactionId?.Trim(), paymentReference, StringComparison.OrdinalIgnoreCase)))
+				return Conflict(new { Success = false, Message = "A settlement with this payment reference has already been recorded for this bill." });
+
+			var now = Clock();
+			var seq = existingSettlements.Count + 1;
+			var remarks = string.IsNullOrWhiteSpace(request.Remarks) ? null : request.Remarks.Trim();
+			var auditNote = $"Bill:{bill.BillNumber};By:{actorId}" + (remarks != null ? $";Remarks:{remarks}" : "");
+
+			booking.Payments.Add(new GuestHouseBookingPayment
+			{
+				PaymentReference = $"{GuestHouseCreditSettlement.PaymentReferencePrefix}{bill.Id}-{seq}",
+				PaymentMethod = collectionMethod,
+				PaymentStatus = GuestHousePaymentStatus.Paid,
+				Amount = amount,
+				TransactionId = paymentReference,
+				PaymentDate = request.SettlementDate,
+				GatewayResponse = auditNote.Length > 500 ? auditNote[..500] : auditNote,
+				CreatedAt = now,
+				UpdatedAt = now
+			});
+
+			var newSettled = Math.Round(alreadySettled + amount, 2, MidpointRounding.AwayFromZero);
+			var newRemaining = Math.Max(0m, Math.Round(bill.BalanceAmount - newSettled, 2, MidpointRounding.AwayFromZero));
+
+			bill.UpdatedBy = actorId;
+			bill.UpdatedAt = now;
+			if (newRemaining <= 0m)
+			{
+				bill.PaymentStatus = GuestHousePaymentStatus.Paid;
+				if (booking.PaymentStatus != GuestHousePaymentStatus.Paid)
+				{
+					booking.PaymentStatus = GuestHousePaymentStatus.Paid;
+					booking.UpdatedAt = now;
+					booking.UpdatedBy = actorId;
+				}
+			}
+
+			await _db.SaveChangesAsync();
+			await transaction.CommitAsync();
+
+			return Ok(new
+			{
+				Success = true,
+				BillId = bill.Id,
+				BillNumber = bill.BillNumber,
+				SettledAmount = newSettled,
+				RemainingCreditAmount = newRemaining,
+				PaymentStatus = (int)bill.PaymentStatus,
+				Message = newRemaining <= 0m
+					? $"Credit bill {bill.BillNumber} has been fully settled."
+					: $"Collected ₹{amount:0.00}. Remaining balance: ₹{newRemaining:0.00}."
+			});
 		}
 
 		// POST /api/GuestHouseFrontOffice/generate-bill
@@ -1422,7 +1978,17 @@ namespace SpicAPI.Controllers
 			if (request.LineItems.Any(i => i.Quantity < 0 || i.Rate < 0 || i.CgstPercent < 0 || i.SgstPercent < 0))
 				return BadRequest(new { Success = false, Message = "Quantities, rates and GST percentages must not be negative." });
 
-			// The effective GST for the predefined room / additional-beds lines is the
+			if (!Enum.IsDefined(typeof(GuestHousePaymentMethod), request.PaymentMethod))
+				return BadRequest(new { Success = false, Message = "Invalid payment method." });
+
+			var requestedMethod = (GuestHousePaymentMethod)request.PaymentMethod;
+			var isComplimentaryBooking = booking.Payments.Any(p => p.PaymentMethod == GuestHousePaymentMethod.Complimentary);
+			if (isComplimentaryBooking && requestedMethod != GuestHousePaymentMethod.Complimentary)
+				return BadRequest(new { Success = false, Message = "Employee Stay bookings must be billed using Employee Stay payment method." });
+			if (!isComplimentaryBooking && requestedMethod == GuestHousePaymentMethod.Complimentary)
+				return BadRequest(new { Success = false, Message = "Employee Stay payment method is only valid for complimentary employee stays." });
+
+			// The effective GST for the predefined room / additional-beds / food lines is the
 			// booking's own persisted tax rate (same derivation as the bill draft), so the
 			// server never trusts a client-supplied CGST/SGST percentage for them.
 			var subTotalForTax = booking.SubTotal ?? 0m;
@@ -1438,10 +2004,11 @@ namespace SpicAPI.Controllers
 			decimal cgstTotal = 0m;
 			decimal sgstTotal = 0m;
 
-			// The Late Check-Out line is system-owned: any client-supplied one is discarded and the
-			// server-calculated line (if a late charge was assessed at check-out) is used instead.
+			// Late Check-Out and Extra Beds are always server-owned. User-entered food rows submitted
+			// from Generate Bill are accepted cleanly and taxed at the booking's persisted GST rate.
 			var requestLines = request.LineItems
-				.Where(i => !(i.Description ?? "").Contains("Late Check-Out", StringComparison.OrdinalIgnoreCase) && !IsExtraBedLine(i.Description))
+				.Where(i => !(i.Description ?? "").Contains("Late Check-Out", StringComparison.OrdinalIgnoreCase)
+					&& !IsExtraBedLine(i.Description))
 				.ToList();
 			var serverExtraBedLine = BuildExtraBedLine(booking, bookingCgstPercent, bookingSgstPercent);
 			if (serverExtraBedLine != null)
@@ -1472,9 +2039,9 @@ namespace SpicAPI.Controllers
 					cgstPercent = bookingCgstPercent;
 					sgstPercent = bookingSgstPercent;
 				}
-				else if (desc.Equals("Food Bill", StringComparison.OrdinalIgnoreCase))
+				else if (li.IsFoodBill || desc.Equals("Food Bill", StringComparison.OrdinalIgnoreCase))
 				{
-					description = "Food Bill";
+					description = string.IsNullOrWhiteSpace(desc) ? "Food Bill" : desc;
 					cgstPercent = bookingCgstPercent;
 					sgstPercent = bookingSgstPercent;
 				}
@@ -1535,6 +2102,16 @@ namespace SpicAPI.Controllers
 
 			var guest = booking.Guests.FirstOrDefault();
 			var payment = MainPayment(booking);
+			var (resolvedCompany, resolvedGst) = await ResolveGuestCompanyAndGstAsync(booking.Id);
+
+			if (requestedMethod == GuestHousePaymentMethod.Credit && balance <= 0m)
+				return BadRequest(new { Success = false, Message = "Credit billing is only allowed when the balance payable is greater than zero." });
+
+			// Credit bills always remain unpaid (Pending) until an authorized Front Office settlement
+			// collection is recorded; existing pre-stay AdvancePayment accounting is unchanged.
+			var billPaymentStatus = requestedMethod == GuestHousePaymentMethod.Credit
+				? GuestHousePaymentStatus.Pending
+				: (request.PaymentReceived ? GuestHousePaymentStatus.Paid : GuestHousePaymentStatus.Pending);
 
 			var bill = new GuestHouseBill
 			{
@@ -1542,9 +2119,11 @@ namespace SpicAPI.Controllers
 				GuestHouseBookingId = booking.Id,
 				BillDate = DateTime.Now,
 				BookingReference = booking.BookingReference ?? $"BK{booking.Id}",
-				GuestName = guest?.GuestName,
-				CompanyName = guest?.CompanyName,
-				GstinNumber = guest?.GstinNumber,
+				// SDWA corrections #8: an edited value on THIS request overrides the snapshot for this
+				// bill only - the booking's own GuestHouseBookingGuest row above is never written to.
+				GuestName = !string.IsNullOrWhiteSpace(request.GuestName) ? request.GuestName.Trim() : guest?.GuestName,
+				CompanyName = request.CompanyName != null ? request.CompanyName.Trim() : (guest?.CompanyName ?? resolvedCompany),
+				GstinNumber = request.GstinNumber != null ? request.GstinNumber.Trim() : (guest?.GstinNumber ?? resolvedGst),
 				Address = guest?.Address,
 				Email = guest?.Email,
 				PhoneNumber = guest?.PhoneNumber,
@@ -1566,8 +2145,8 @@ namespace SpicAPI.Controllers
 				RoundOff = roundOff,
 				BalanceAmount = balance,
 				Remarks = request.Remarks,
-				PaymentMethod = (GuestHousePaymentMethod)request.PaymentMethod,
-				PaymentStatus = request.PaymentReceived ? GuestHousePaymentStatus.Paid : GuestHousePaymentStatus.Pending,
+				PaymentMethod = requestedMethod,
+				PaymentStatus = billPaymentStatus,
 				CreatedBy = actorId,
 				CreatedAt = DateTime.Now,
 				UpdatedBy = actorId,
@@ -1575,8 +2154,8 @@ namespace SpicAPI.Controllers
 				LineItems = lineItems
 			};
 
-			// If the bill is settled now, reflect that on the booking's payment too.
-			if (request.PaymentReceived && booking.PaymentStatus != GuestHousePaymentStatus.Paid)
+			// If the bill is settled now (and not Credit), reflect that on the booking's payment too.
+			if (billPaymentStatus == GuestHousePaymentStatus.Paid && requestedMethod != GuestHousePaymentMethod.Credit && booking.PaymentStatus != GuestHousePaymentStatus.Paid)
 			{
 				booking.PaymentStatus = GuestHousePaymentStatus.Paid;
 				booking.UpdatedAt = DateTime.Now;
@@ -1651,8 +2230,12 @@ namespace SpicAPI.Controllers
 
 		// Single source of truth shared with the customer-side Download Invoice so the PDF
 		// is byte-identical to the Front Office / Admin download (see GuestHouseBillPdfHelper).
-		private static BillViewDto ToBillViewDto(GuestHouseBill bill, string? companyName = null, string? gstNumber = null) =>
-			GuestHouseBillPdfHelper.ToBillViewDto(bill, companyName, gstNumber);
+		private static BillViewDto ToBillViewDto(
+			GuestHouseBill bill,
+			string? companyName = null,
+			string? gstNumber = null,
+			IReadOnlyList<GuestHouseBookingPayment>? payments = null) =>
+			GuestHouseBillPdfHelper.ToBillViewDto(bill, companyName, gstNumber, payments);
 
 		private async Task<IActionResult> BuildBillDraftAsync(GuestHouseBooking booking)
 		{
@@ -1711,13 +2294,15 @@ namespace SpicAPI.Controllers
 			if (lateLine != null)
 				lines.Add(lateLine);
 
+			var (resolvedCompany, resolvedGst) = await ResolveGuestCompanyAndGstAsync(booking.Id);
+
 			var draft = new BillDraftDto
 			{
 				BookingId = booking.Id,
 				BookingReference = booking.BookingReference ?? $"BK{booking.Id}",
 				GuestName = guest?.GuestName,
-				CompanyName = guest?.CompanyName,
-				GstinNumber = guest?.GstinNumber,
+				CompanyName = guest?.CompanyName ?? resolvedCompany,
+				GstinNumber = guest?.GstinNumber ?? resolvedGst,
 				Address = guest?.Address,
 				Email = guest?.Email,
 				PhoneNumber = guest?.PhoneNumber,
@@ -1745,7 +2330,7 @@ namespace SpicAPI.Controllers
 		// Server clock used for check-out / late-charge timestamps. A property only so the regression
 		// harness can pin the time; production always uses the server's DateTime.Now (same clock the
 		// rest of this controller stamps), never anything sent by the client.
-		public Func<DateTime> Clock { get; set; } = () => DateTime.Now;
+		public Func<DateTime> Clock { get; set; } = () => GuestHouseRoomInventory.IndiaNow();
 
 		private static int Nights(GuestHouseBooking booking) =>
 			booking.NumberOfNights ?? Math.Max(1, (int)((booking.CheckOutDate?.Date ?? booking.CheckInDate?.Date ?? DateTime.Today) - (booking.CheckInDate?.Date ?? DateTime.Today)).TotalDays);
@@ -1918,26 +2503,12 @@ namespace SpicAPI.Controllers
 		// booking: every record it holds rooms on, combined.
 		private async Task<GuestHouseRoomInventory.FreeRoomsResult> GetFreeRoomsForBookingAsync(GuestHouseBooking booking)
 		{
-			var checkInDate = booking.CheckInDate!.Value.Date;
-			var checkOutDate = booking.CheckOutDate!.Value.Date;
-
-			if (!GuestHouseRoomInventory.IsMultiRecordBooking(booking.GuestHouseRoomId, booking.RoomAllocations))
-				return await GetFreePhysicalRoomsAsync(booking.GuestHouseRoomId, checkInDate, checkOutDate, booking.Id);
-
-			var free = new List<string>();
-			var occupied = new List<string>();
-			foreach (var roomId in booking.RoomAllocations.Select(a => a.GuestHouseRoomId).Distinct().OrderBy(id => id))
-			{
-				var result = await GetFreePhysicalRoomsAsync(roomId, checkInDate, checkOutDate, booking.Id);
-				free.AddRange(result.Free);
-				occupied.AddRange(result.Occupied);
-			}
-			return new GuestHouseRoomInventory.FreeRoomsResult(
-				free.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-				occupied.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
+			var compatible = await GuestHouseRoomInventory.GetCompatibleFreePhysicalRoomsAsync(
+				_db, booking, PendingPaymentHoldCutoff, BusinessDate());
+			return new GuestHouseRoomInventory.FreeRoomsResult(compatible.Free, compatible.Occupied);
 		}
 
-		private static CheckInEligibilityResult CheckInEligibility(GuestHouseBooking booking)
+		private CheckInEligibilityResult CheckInEligibility(GuestHouseBooking booking)
 		{
 			if (booking.BookingStatus == GuestHouseBookingStatus.CheckedIn)
 				return new CheckInEligibilityResult(false, "This booking has already been checked in.");
@@ -1951,15 +2522,15 @@ namespace SpicAPI.Controllers
 			if (booking.BookingStatus != GuestHouseBookingStatus.Confirmed)
 				return new CheckInEligibilityResult(false, "Only a valid, confirmed booking can be checked in.");
 
-			// A booking is valid for check-in while the stay window is active.
-			var now = DateTime.Now;
+			// A booking is valid for check-in while the stay window is active in IST (Asia/Kolkata).
+			var todayIst = BusinessDate().Date;
 			var checkInDate = booking.CheckInDate?.Date;
 			var checkOutDate = booking.CheckOutDate?.Date;
 
-			if (checkInDate.HasValue && now.Date < checkInDate.Value)
+			if (checkInDate.HasValue && todayIst < checkInDate.Value)
 				return new CheckInEligibilityResult(false, "This booking's check-in date has not arrived yet.");
 
-			if (checkOutDate.HasValue && now.Date > checkOutDate.Value)
+			if (checkOutDate.HasValue && todayIst > checkOutDate.Value)
 				return new CheckInEligibilityResult(false, "This booking's stay period has passed and it can no longer be checked in.");
 
 			return new CheckInEligibilityResult(true, "This booking is eligible for check-in.");
@@ -2020,26 +2591,69 @@ namespace SpicAPI.Controllers
 		Upcoming = 1   // Confirmed stay whose check-in date is after the India business date
 	}
 
-	/// <summary>One row per booking for the Front Office Booking Details list (GET bookings/active).</summary>
+	/// <summary>Default Front Office sort priority (requirement: Action Required first, then Pending
+	/// Check-In, then Pending Check-Out, then everything else), computed from the booking's own
+	/// persisted status and actual scheduled date/time - never from StatusText alone.</summary>
+	public enum FrontOfficeActionPriority
+	{
+		ActionRequired = 0,   // Overdue: CheckedIn past its scheduled check-out, or Confirmed past its scheduled check-in (no-show risk)
+		PendingCheckIn = 1,   // Confirmed, scheduled check-in still ahead
+		PendingCheckOut = 2,  // CheckedIn, scheduled check-out still ahead
+		Other = 3
+	}
+
+	/// <summary>One row per booking for the Front Office Booking Details list (GET bookings/active).
+	/// Also the single source for the Front Office export (Copy/CSV/Excel/PDF/Print): fields beyond
+	/// what the on-screen table renders are included here so every export covers the same, consistent,
+	/// already-authorized/filtered row set with no second endpoint or extra round trip.</summary>
 	public class FrontOfficeActiveBookingDto
 	{
 		public int BookingId { get; set; }
 		public string BookingReference { get; set; } = "";
+		public DateTime BookingCreatedAt { get; set; }
 		public int GuestHouseId { get; set; }
 		public string GuestHouseName { get; set; } = "";
+		public string? GuestHouseLocation { get; set; }
 		public string RoomType { get; set; } = "";
 		public int NumberOfRooms { get; set; }
 		public string? RoomNumber { get; set; }        // Only real allocations; null = assigned at check-in
+		public List<string> RoomNumbers { get; set; } = new();  // Same allocations, one entry per physical room
 		public bool IsRoomAssigned { get; set; }
 		public string? GuestName { get; set; }
+		public string? PhoneNumber { get; set; }
+		public string? Email { get; set; }
+		public string? EmployeeOrDealerCode { get; set; }
+		public string? CompanyName { get; set; }
+		public string? Designation { get; set; }
+		public string? StateName { get; set; }
+		public string? RegionName { get; set; }
+		public string? HeadquartersName { get; set; }
 		public int? NumberOfPersons { get; set; }
+		public int ExtraBeds { get; set; }
+		public int? NumberOfNights { get; set; }
 		public DateTime? CheckInDate { get; set; }
+		public TimeSpan? CheckInTime { get; set; }
 		public DateTime? CheckOutDate { get; set; }
+		public TimeSpan? CheckOutTime { get; set; }
+		public DateTime? ActualCheckInAt { get; set; }
+		public DateTime? ActualCheckOutAt { get; set; }
 		public GuestHouseBookingStatus BookingStatus { get; set; }
 		public string StatusText { get; set; } = "";
 		public GuestHousePaymentStatus PaymentStatus { get; set; }
 		public GuestHousePaymentMethod? PaymentMethod { get; set; }   // Original payment's method (display only)
 		public FrontOfficeBookingPeriod Period { get; set; }
+		public FrontOfficeActionPriority ActionPriority { get; set; }
+		public DateTime? ActionDateTime { get; set; }   // Scheduled date/time driving ActionPriority ordering
+		public decimal? RoomCharges { get; set; }
+		public decimal? GstAmount { get; set; }
+		public decimal? FoodCharges { get; set; }
+		public decimal? OtherCharges { get; set; }      // Bill-level only (round-off); null/"N/A" until a bill exists
+		public decimal? Discount { get; set; }          // Bill-level only; null/"N/A" until a bill exists
+		public decimal? TotalAmount { get; set; }
+		public decimal? BalanceAmount { get; set; }     // Bill-level only; null/"N/A" until a bill exists
+		public decimal? AdvanceAmount { get; set; }      // Only ever a verified (Paid) payment's amount
+		public string? PaymentReference { get; set; }    // Verified payment's TransactionId, else PaymentReference
+		public string CancellationStatus { get; set; } = "Not Cancelled"; // This endpoint never returns a Cancelled booking
 	}
 
 	public class FrontOfficeBookingDto
@@ -2065,6 +2679,12 @@ namespace SpicAPI.Controllers
 		public bool CanCheckOut { get; set; }
 		public decimal? TotalAmount { get; set; }
 		public DateTime? ActualCheckInAt { get; set; }
+
+		// SDWA corrections #10: advance amount already paid and its payment ID/reference, shown on the
+		// Check-In popup. Null unless a payment on this booking is actually verified as Paid (e.g.
+		// never set for Pay-After-Stay/Cash/Credit, or for a Razorpay/UPI/Card payment still Pending).
+		public decimal? AdvanceAmount { get; set; }
+		public string? PaymentReference { get; set; }
 
 		// Exact physical room numbers for the Front Office to choose at check-in.
 		public List<string> AvailableRoomNumbers { get; set; } = new List<string>();
@@ -2147,6 +2767,7 @@ namespace SpicAPI.Controllers
 		public decimal CgstPercent { get; set; }
 		public decimal SgstPercent { get; set; }
 		public bool IsEditable { get; set; } = true;
+		public bool IsFoodBill { get; set; }
 	}
 
 	public class BillDraftDto
@@ -2192,8 +2813,38 @@ namespace SpicAPI.Controllers
 		public DateTime? CheckOutDate { get; set; }
 		public decimal TotalAmount { get; set; }
 		public decimal BalanceAmount { get; set; }
+		public decimal SettledAmount { get; set; }
+		public decimal RemainingCreditAmount { get; set; }
 		public int PaymentStatus { get; set; }
 		public int PaymentMethod { get; set; }
+	}
+
+	public class UpdateBillGuestDetailsRequest
+	{
+		public string? GuestName { get; set; }
+		public string? CompanyName { get; set; }
+		public string? GstinNumber { get; set; }
+	}
+
+	public class SettleCreditBillRequest
+	{
+		public decimal Amount { get; set; }
+		public int CollectionMethod { get; set; }
+		public string? PaymentReference { get; set; }
+		public DateTime SettlementDate { get; set; }
+		public string? Remarks { get; set; }
+	}
+
+	public class CreditSettlementRecordDto
+	{
+		public int PaymentId { get; set; }
+		public int CollectionMethod { get; set; }
+		public string CollectionMethodName { get; set; } = "";
+		public string PaymentReference { get; set; } = "";
+		public DateTime SettlementDate { get; set; }
+		public decimal Amount { get; set; }
+		public string? AuditNote { get; set; }
+		public DateTime RecordedAt { get; set; }
 	}
 
 	public class GenerateBillRequest
@@ -2206,6 +2857,14 @@ namespace SpicAPI.Controllers
 		public bool PaymentReceived { get; set; }
 		public int PaymentMethod { get; set; }
 		public string? Remarks { get; set; }
+
+		// SDWA corrections #8: optional overrides for THIS bill only. Blank/omitted means "use the
+		// booking's own guest record", exactly as before. Never written back to GuestHouseBookingGuest
+		// or GuestHouseBooking - see GenerateBill() below, which only ever assigns these onto the new
+		// GuestHouseBill row.
+		public string? GuestName { get; set; }
+		public string? CompanyName { get; set; }
+		public string? GstinNumber { get; set; }
 	}
 
 	public class BillViewLineItemDto
@@ -2252,6 +2911,9 @@ namespace SpicAPI.Controllers
 		public decimal AdvancePayment { get; set; }
 		public decimal RoundOff { get; set; }
 		public decimal BalanceAmount { get; set; }
+		public decimal SettledAmount { get; set; }
+		public decimal RemainingCreditAmount { get; set; }
+		public List<CreditSettlementRecordDto> CreditSettlements { get; set; } = new List<CreditSettlementRecordDto>();
 		public string? Remarks { get; set; }
 		public int PaymentStatus { get; set; }
 		public int PaymentMethod { get; set; }
@@ -2415,8 +3077,12 @@ namespace SpicAPI.Controllers
 		private static PagePermission? RequiredActionPermission(string path) =>
 			path.EndsWith("/checkin", StringComparison.OrdinalIgnoreCase)
 				|| path.EndsWith("/pay", StringComparison.OrdinalIgnoreCase)
-				|| path.EndsWith("/checkout", StringComparison.OrdinalIgnoreCase) ? PagePermission.FrontOffice
-			: path.EndsWith("/generate-bill", StringComparison.OrdinalIgnoreCase) ? PagePermission.GenerateBill
+				|| path.EndsWith("/checkout", StringComparison.OrdinalIgnoreCase)
+				|| path.EndsWith("/cancel", StringComparison.OrdinalIgnoreCase)
+				|| path.Contains("/food-bills", StringComparison.OrdinalIgnoreCase) ? PagePermission.FrontOffice
+			: path.EndsWith("/generate-bill", StringComparison.OrdinalIgnoreCase)
+				|| path.EndsWith("/guest-details", StringComparison.OrdinalIgnoreCase)
+				|| path.EndsWith("/settle-credit", StringComparison.OrdinalIgnoreCase) ? PagePermission.GenerateBill
 			: (path.Contains("/cancellations/", StringComparison.OrdinalIgnoreCase)
 				&& (path.EndsWith("/approve", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/reject", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/complete-refund", StringComparison.OrdinalIgnoreCase)))
 				? PagePermission.GuestHouseCancellations
@@ -2425,11 +3091,15 @@ namespace SpicAPI.Controllers
 		// Action route -> the Designation actions needed to perform it (Update, Entry). View-only grants never write.
 		private static string[] RequiredWriteActionsFor(string path) =>
 			path.EndsWith("/generate-bill", StringComparison.OrdinalIgnoreCase)
+				|| path.EndsWith("/guest-details", StringComparison.OrdinalIgnoreCase)
+				|| path.EndsWith("/settle-credit", StringComparison.OrdinalIgnoreCase)
 				? new[] { "Entry", "Update" }
 			: path.EndsWith("/checkin", StringComparison.OrdinalIgnoreCase)
 				|| path.EndsWith("/pay", StringComparison.OrdinalIgnoreCase)
+				|| path.Contains("/food-bills", StringComparison.OrdinalIgnoreCase)
 				? new[] { "Update", "Entry" }
 			: path.EndsWith("/checkout", StringComparison.OrdinalIgnoreCase)
+				|| path.EndsWith("/cancel", StringComparison.OrdinalIgnoreCase)
 				|| path.EndsWith("/approve", StringComparison.OrdinalIgnoreCase)
 				|| path.EndsWith("/reject", StringComparison.OrdinalIgnoreCase)
 				? new[] { "Update" }

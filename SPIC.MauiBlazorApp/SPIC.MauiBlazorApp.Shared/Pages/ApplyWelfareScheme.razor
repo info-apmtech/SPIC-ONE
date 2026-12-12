@@ -177,7 +177,7 @@
                             </div>
                             <div class="di-info-text">
                                 <span class="di-info-label">Email:</span>
-                                <span class="di-info-value" style="word-break: break-all;">@_dealer.Email</span>
+                                <span class="di-info-value" style="word-break: break-all;">@(DealerDisplayEmail ?? "—")</span>
                             </div>
                         </div>
                         <div class="di-info-item">
@@ -387,11 +387,11 @@
                 }
                 else
                 {
-                    <select class="aws-form-select" @bind="NomineeName" @bind:after="OnDirectDealerNomineeSelected">
+                    <select class="aws-form-select" @bind="SelectedNomineeOwnerId" @bind:after="OnDirectDealerNomineeSelected">
                         <option value="" disabled selected hidden>--Select Nominee--</option>
                         @foreach (var p in _ownershipPartners)
                         {
-                            <option value="@p.Name">@p.Name</option>
+                            <option value="@p.Id">@p.Name</option>
                         }
                     </select>
                 }
@@ -405,10 +405,16 @@
                         <option value="" disabled selected hidden>Loading family members...</option>
                     </select>
                 }
-                else if (_dynamicFamilyMembers.Count == 0)
+                else if (!SelectedNomineeOwnerId.HasValue)
                 {
                     <select class="aws-form-select" disabled>
-                        <option value="" disabled selected hidden>No family members available</option>
+                        <option value="" disabled selected hidden>Select a nominee first</option>
+                    </select>
+                }
+                else if (FilteredBeneficiaries.Count == 0)
+                {
+                    <select class="aws-form-select" disabled>
+                        <option value="" disabled selected hidden>No family members available for this nominee</option>
                     </select>
                 }
                 else
@@ -416,7 +422,7 @@
                     <select class="aws-form-select" @bind="SelectedExistingBeneficiary" @bind:after="OnExistingBeneficiarySelected">
                         <option value="" disabled selected hidden>--Select--</option>
                         <option value="new">Add new beneficiary</option>
-                        @foreach (var fm in _dynamicFamilyMembers)
+                        @foreach (var fm in FilteredBeneficiaries)
                         {
                             <option value="@fm.Id">@fm.FamilyMemberName (@GetWelfareRelationshipName(fm.RelationshipId))</option>
                         }
@@ -910,17 +916,30 @@
                 }
                 else
                 {
+                var isUploading = _uploadingDocs.Contains(doc.Name);
                 <div class="aws-doc-upload-zone">
-                    <InputFile OnChange="e => HandleFileUpload(doc.Name, e)" accept=".pdf,.jpg,.jpeg,.png" class="aws-doc-upload-input" />
+                    <InputFile OnChange="e => HandleFileUpload(doc.Name, e)" accept=".pdf,.jpg,.jpeg,.png" class="aws-doc-upload-input" disabled="@isUploading" />
                     <div class="aws-doc-upload-placeholder">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                            <polyline points="17 8 12 3 7 8"></polyline>
-                            <line x1="12" y1="3" x2="12" y2="15"></line>
-                        </svg>
-                        <span>Click to upload</span>
+                        @if (isUploading)
+                        {
+                            <span class="aws-doc-upload-spinner" aria-hidden="true"></span>
+                            <span>Uploading...</span>
+                        }
+                        else
+                        {
+                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                <polyline points="17 8 12 3 7 8"></polyline>
+                                <line x1="12" y1="3" x2="12" y2="15"></line>
+                            </svg>
+                            <span>Click to upload</span>
+                        }
                     </div>
                 </div>
+                @if (_uploadErrors.TryGetValue(doc.Name, out var uploadError))
+                {
+                    <div class="aws-doc-upload-error">@uploadError</div>
+                }
                 }
                 @if (doc.Name == "Cancelled Cheque / Bank Passbook")
                 {
@@ -1354,6 +1373,16 @@
     private SDWADashboardDealerDto _dealer = new();
     private bool _isLoadingDealer = true;
 
+    // api/SDWADashboard/dealer-details sources Email from the Identity login account
+    // (AppUsers.Email), which is frequently blank - the dealer's actual registered email lives on
+    // DealerOwnershipInfo (the Proprietorship tab), same root cause already fixed on Profile.razor's
+    // Dealer Info tab. Falls back to the first proprietor/partner with a saved email; _ownershipPartners
+    // is already loaded by LoadOwnershipAndFamilyData() in OnInitializedAsync, so this adds no new API call.
+    private string? DealerDisplayEmail =>
+        !string.IsNullOrWhiteSpace(_dealer.Email)
+            ? _dealer.Email
+            : _ownershipPartners.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.Email))?.Email;
+
     private string? _schemeOverride;
     private string SelectedScheme => _schemeOverride ?? (string.IsNullOrWhiteSpace(Scheme) ? "Grahapravesam" : Uri.UnescapeDataString(Scheme));
 
@@ -1405,10 +1434,25 @@
     private List<RelationshipEntity> _welfareRelationships = new();
     private bool _isLoadingOwnership = false;
 
+    // Direct Dealer group: the real DealerOwnershipInfo.Id of the selected nominee/partner - the
+    // source of truth for which beneficiaries are selectable, via PartnerFamilyDetails.OwnershipPartnerId.
+    // NomineeName (below) is kept in sync from this for display/DTO/resubmission compatibility, but
+    // filtering must never use NomineeName (names are not unique, initials/order are not a relationship).
+    private int? SelectedNomineeOwnerId { get; set; }
+
+    // Only the current nominee's own family members are selectable beneficiaries.
+    private List<FamilyDetails> FilteredBeneficiaries =>
+        SelectedNomineeOwnerId.HasValue
+            ? _dynamicFamilyMembers.Where(f => f.OwnershipPartnerId == SelectedNomineeOwnerId.Value).ToList()
+            : new List<FamilyDetails>();
+
     // Beneficiary fields (all groups)
     private string NomineeName { get; set; } = string.Empty;
     private string NomineeRelationship { get; set; } = string.Empty;
     private string BeneficiaryName { get; set; } = string.Empty;
+    // Set only when an existing family member was picked (not "Add new beneficiary"); sent to the server
+    // alongside SelectedNomineeOwnerId so it can re-verify the association instead of trusting names.
+    private int? SelectedBeneficiaryFamilyMemberId { get; set; }
     private string BeneficiaryRelationship { get; set; } = string.Empty;
     private DateTime? BeneficiaryDateOfBirth { get; set; }
     private string BeneficiaryAge { get; set; } = string.Empty;
@@ -1550,6 +1594,34 @@
             BeneficiaryRelationship = string.Empty;
             BeneficiaryDateOfBirth = detail.BeneficiaryDateOfBirth;
             OnDateChanged();
+
+            // This previously saved application only stored NomineeName/BeneficiaryName as free text (no
+            // FK). Resolve the real owner/beneficiary ids now, from the ownership data already loaded
+            // above, purely to restore the dropdown selections and re-enable FK-based filtering/validation
+            // for the resubmission - this is a one-time best-effort match against already-known
+            // relationships, not a new name-based filter used during normal selection.
+            if (SelectedBeneficiaryGroup == "Direct Dealer")
+            {
+                var matchedOwner = _ownershipPartners.FirstOrDefault(p =>
+                    string.Equals(p.Name, NomineeName, StringComparison.OrdinalIgnoreCase));
+                SelectedNomineeOwnerId = matchedOwner?.Id;
+
+                if (matchedOwner != null)
+                {
+                    var matchedBeneficiary = _dynamicFamilyMembers.FirstOrDefault(f =>
+                        f.OwnershipPartnerId == matchedOwner.Id &&
+                        string.Equals(f.FamilyMemberName, BeneficiaryName, StringComparison.OrdinalIgnoreCase));
+                    if (matchedBeneficiary != null)
+                    {
+                        SelectedExistingBeneficiary = matchedBeneficiary.Id.ToString();
+                        SelectedBeneficiaryFamilyMemberId = matchedBeneficiary.Id;
+                    }
+                    else
+                    {
+                        SelectedExistingBeneficiary = "new";
+                    }
+                }
+            }
 
             EventDate = detail.EventDate;
             EventVenue = detail.EventVenue ?? string.Empty;
@@ -1720,6 +1792,8 @@
         SelectedEmployeeId = string.Empty;
         SelectedEmployeeName = string.Empty;
         SelectedExistingBeneficiary = string.Empty;
+        SelectedBeneficiaryFamilyMemberId = null;
+        SelectedNomineeOwnerId = null;
         NomineeName = string.Empty;
         NomineeRelationship = string.Empty;
         BeneficiaryName = string.Empty;
@@ -1746,7 +1820,7 @@
         {
             if (_ownershipPartners.Count == 1)
             {
-                NomineeName = _ownershipPartners[0].Name;
+                SelectedNomineeOwnerId = _ownershipPartners[0].Id;
                 OnDirectDealerNomineeSelected();
             }
         }
@@ -1845,7 +1919,19 @@
 
     private void OnDirectDealerNomineeSelected()
     {
+        // NomineeName is kept in sync purely for display/DTO/resubmission compatibility; the actual
+        // owner association is SelectedNomineeOwnerId (a real DealerOwnershipInfo.Id).
+        NomineeName = _ownershipPartners.FirstOrDefault(p => p.Id == SelectedNomineeOwnerId)?.Name ?? string.Empty;
         NomineeRelationship = string.Empty;
+
+        // The nominee changed, so any previously selected beneficiary (and its dependent fields) almost
+        // certainly belongs to a different partner now - clear it rather than leaving a stale selection
+        // that no longer matches FilteredBeneficiaries for the newly selected owner.
+        SelectedExistingBeneficiary = string.Empty;
+        SelectedBeneficiaryFamilyMemberId = null;
+        BeneficiaryName = string.Empty;
+        BeneficiaryDateOfBirth = null;
+        BeneficiaryAge = string.Empty;
     }
 
     private void OnEmployeeSelected()
@@ -1880,6 +1966,7 @@
     {
         if (SelectedExistingBeneficiary == "new")
         {
+            SelectedBeneficiaryFamilyMemberId = null;
             BeneficiaryName = string.Empty;
             NomineeRelationship = string.Empty;
             BeneficiaryDateOfBirth = null;
@@ -1891,9 +1978,13 @@
             !int.TryParse(SelectedExistingBeneficiary, out var beneficiaryId))
             return;
 
-        var match = _dynamicFamilyMembers.FirstOrDefault(b => b.Id == beneficiaryId);
+        // Matched against FilteredBeneficiaries (the selected nominee's own family members only), not
+        // the full _dynamicFamilyMembers list, so a beneficiary belonging to a different partner can
+        // never be picked even if the <select> options were somehow tampered with client-side.
+        var match = FilteredBeneficiaries.FirstOrDefault(b => b.Id == beneficiaryId);
         if (match != null)
         {
+            SelectedBeneficiaryFamilyMemberId = match.Id;
             BeneficiaryName = match.FamilyMemberName;
             NomineeRelationship = GetWelfareRelationshipName(match.RelationshipId);
             BeneficiaryDateOfBirth = match.DateOfBirth;
@@ -2320,35 +2411,64 @@
 
     private Dictionary<string, UploadedFileInfo> UploadedFiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    // Document upload loading state: which document names are currently mid-upload (so the button can
+    // show "Uploading..." + a spinner and reject a second click for that same document while the first
+    // is still in flight - the file read below is a real network transfer on Blazor Server, slow on a
+    // rural connection), and any per-document validation/transfer error to show with a retry option.
+    private readonly HashSet<string> _uploadingDocs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _uploadErrors = new(StringComparer.OrdinalIgnoreCase);
+
     private async Task HandleFileUpload(string docName, InputFileChangeEventArgs e)
     {
+        if (_uploadingDocs.Contains(docName)) return; // already uploading this document - ignore re-click
+
         var file = e.File;
         if (file == null) return;
 
+        _uploadErrors.Remove(docName);
+
         if (file.Size > 5 * 1024 * 1024)
         {
+            _uploadErrors[docName] = "File exceeds the 5 MB size limit. Please choose a smaller file.";
+            StateHasChanged();
             return;
         }
 
         var ext = Path.GetExtension(file.Name).ToLowerInvariant();
         if (ext is not (".pdf" or ".jpg" or ".jpeg" or ".png"))
         {
+            _uploadErrors[docName] = "Unsupported file type. Please upload a PDF, JPG or PNG file.";
+            StateHasChanged();
             return;
         }
 
-        // Buffer the bytes now: IBrowserFile references become invalid once the
-        // InputFile element is re-rendered out of the DOM (_blazorFilesById error)
-        await using var stream = file.OpenReadStream(maxAllowedSize: 6 * 1024 * 1024);
-        using var buffer = new MemoryStream();
-        await stream.CopyToAsync(buffer);
-
-        UploadedFiles[docName] = new UploadedFileInfo(file.Name, file.ContentType, file.Size, buffer.ToArray());
+        _uploadingDocs.Add(docName);
         StateHasChanged();
+        try
+        {
+            // Buffer the bytes now: IBrowserFile references become invalid once the
+            // InputFile element is re-rendered out of the DOM (_blazorFilesById error)
+            await using var stream = file.OpenReadStream(maxAllowedSize: 6 * 1024 * 1024);
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer);
+
+            UploadedFiles[docName] = new UploadedFileInfo(file.Name, file.ContentType, file.Size, buffer.ToArray());
+        }
+        catch (Exception)
+        {
+            _uploadErrors[docName] = "Upload failed. Please check your connection and try again.";
+        }
+        finally
+        {
+            _uploadingDocs.Remove(docName);
+            StateHasChanged();
+        }
     }
 
     private void RemoveUploadedFile(string docName)
     {
         UploadedFiles.Remove(docName);
+        _uploadErrors.Remove(docName);
         StateHasChanged();
     }
 
@@ -2534,6 +2654,18 @@
         if (string.IsNullOrWhiteSpace(BeneficiaryName))
             errors.Add("Beneficiary Name is required.");
 
+        // Re-verify the nominee/beneficiary association right before submit (requirement: a stale or
+        // manipulated beneficiary selection must never be submitted under the wrong nominee). The server
+        // re-checks this independently via NomineeOwnershipPartnerId/BeneficiaryFamilyMemberId; this is
+        // the client-side half so the user sees a clear error instead of a generic submit failure.
+        if (SelectedBeneficiaryGroup == "Direct Dealer" && SelectedBeneficiaryFamilyMemberId.HasValue
+            && SelectedNomineeOwnerId.HasValue
+            && !_dynamicFamilyMembers.Any(f => f.Id == SelectedBeneficiaryFamilyMemberId.Value
+                && f.OwnershipPartnerId == SelectedNomineeOwnerId.Value))
+        {
+            errors.Add("The selected beneficiary no longer matches the selected nominee. Please reselect the beneficiary.");
+        }
+
         // Scheme-specific fields
         switch (SelectedScheme)
         {
@@ -2698,6 +2830,8 @@ if (SelectedScheme == "Death Relief")
         BeneficiaryDateOfBirth = BeneficiaryDateOfBirth,
         NomineeName = NomineeName,
         NomineeRelationship = NomineeRelationship,
+        NomineeOwnershipPartnerId = SelectedNomineeOwnerId,
+        BeneficiaryFamilyMemberId = SelectedBeneficiaryFamilyMemberId,
         QuantityLifted = TryGetQuantityLifted(out var resolvedQuantity) ? resolvedQuantity : null,
         BeneficiaryGroup = SelectedBeneficiaryGroup,
         SubDealerId = int.TryParse(SelectedSubDealerId, out var subDealerId) ? subDealerId : null,
@@ -2756,6 +2890,8 @@ if (SelectedScheme == "Death Relief")
         AddField("BeneficiaryDateOfBirth", dto.BeneficiaryDateOfBirth?.ToString("yyyy-MM-dd"));
         AddField("NomineeName", dto.NomineeName);
         AddField("NomineeRelationship", dto.NomineeRelationship);
+        AddField("NomineeOwnershipPartnerId", dto.NomineeOwnershipPartnerId?.ToString());
+        AddField("BeneficiaryFamilyMemberId", dto.BeneficiaryFamilyMemberId?.ToString());
         AddField("QuantityLifted", dto.QuantityLifted?.ToString());
         AddField("BeneficiaryGroup", dto.BeneficiaryGroup);
         AddField("SubDealerId", dto.SubDealerId?.ToString());

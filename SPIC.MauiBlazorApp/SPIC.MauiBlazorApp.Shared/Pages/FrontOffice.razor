@@ -1,4 +1,5 @@
 @page "/FrontOffice"
+@implements IDisposable
 
 @inject HttpClient Http
 @inject LoginState LoginState
@@ -76,7 +77,7 @@
                 <div class="fo-error-card">@_bookingsError</div>
             }
 
-            <SpicDataTable Items="FilteredBookings"
+            <SpicDataTable Items="SortedBookings"
                            Title="Bookings"
                            FileName="FrontOffice_Bookings"
                            ExportColumns="GetBookingExportColumns()"
@@ -100,14 +101,11 @@
                 </FilterControls>
 
                 <TableHeader>
-                    <th>Booking / Guest</th>
-                    <th>Guest House</th>
-                    <th>Room Type</th>
-                    <th>Room No</th>
-                    <th>Check-in</th>
-                    <th>Check-out</th>
-                    <th>Status</th>
-                    <th>Payment</th>
+                    <th class="fo-sortable" @onclick='() => ToggleSort("booking")' aria-sort="@AriaSort("booking")">Booking / Guest <span class="fo-sort-arrow">@SortArrow("booking")</span></th>
+                    <th class="fo-sortable" @onclick='() => ToggleSort("roomtype")' aria-sort="@AriaSort("roomtype")">Room Type <span class="fo-sort-arrow">@SortArrow("roomtype")</span></th>
+                    <th class="fo-sortable" @onclick='() => ToggleSort("roomno")' aria-sort="@AriaSort("roomno")">Room No <span class="fo-sort-arrow">@SortArrow("roomno")</span></th>
+                    <th class="fo-sortable" @onclick='() => ToggleSort("checkin")' aria-sort="@AriaSort("checkin")">Check-in <span class="fo-sort-arrow">@SortArrow("checkin")</span></th>
+                    <th class="fo-sortable" @onclick='() => ToggleSort("checkout")' aria-sort="@AriaSort("checkout")">Check-out <span class="fo-sort-arrow">@SortArrow("checkout")</span></th>
                     <th>Actions</th>
                 </TableHeader>
 
@@ -116,7 +114,6 @@
                         <div class="fo-guest-strong">@bk.BookingReference</div>
                         <div class="fo-guest-muted">@(string.IsNullOrEmpty(bk.GuestName) ? "-" : bk.GuestName)</div>
                     </td>
-                    <td>@bk.GuestHouseName</td>
                     <td>
                         <span class="fo-room-type">@bk.RoomType</span>
                         <div class="fo-room-capacity">Rooms: @bk.NumberOfRooms</div>
@@ -132,12 +129,14 @@
                         }
                     </td>
                     <td><span class="fo-date-value">@FormatDate(bk.CheckInDate)</span></td>
-                    <td><span class="fo-date-value">@FormatDate(bk.CheckOutDate)</span></td>
                     <td>
-                        <span class="fo-badge @BookingBadge(bk)">@bk.StatusText</span>
-                        <div class="fo-guest-muted">@PeriodText(bk.Period)</div>
+                        <span class="fo-date-value">@FormatDate(bk.CheckOutDate)</span>
+                        @if (bk.BookingStatus == BookingCheckedIn)
+                        {
+                            var cd = CheckOutCountdown(bk);
+                            <div class="fo-checkout-countdown @cd.CssClass"><i class="bi bi-clock"></i> @cd.Text</div>
+                        }
                     </td>
-                    <td><span class="fo-badge @BookingPaymentBadgeClass(bk)">@BookingPaymentBadgeText(bk)</span></td>
                     <td style="white-space:nowrap;">
                         @BookingActions(bk)
                     </td>
@@ -149,16 +148,13 @@
                             <span class="fo-room-no">@bk.BookingReference</span>
                             <span class="fo-room-type">@bk.RoomType</span>
                         </div>
-                        <span class="fo-badge @BookingBadge(bk)">@bk.StatusText</span>
                     </div>
                     <div class="fo-card-rows">
                         <div class="fo-kv"><span class="fo-kv-label">Guest</span><span class="fo-kv-value">@(string.IsNullOrEmpty(bk.GuestName) ? "-" : bk.GuestName)</span></div>
-                        <div class="fo-kv"><span class="fo-kv-label">Guest House</span><span class="fo-kv-value">@bk.GuestHouseName</span></div>
                         <div class="fo-kv"><span class="fo-kv-label">Room No</span><span class="fo-kv-value">@BookingRoomText(bk)</span></div>
                         <div class="fo-kv"><span class="fo-kv-label">Check-in</span><span class="fo-kv-value">@FormatDate(bk.CheckInDate)</span></div>
                         <div class="fo-kv"><span class="fo-kv-label">Check-out</span><span class="fo-kv-value">@FormatDate(bk.CheckOutDate)</span></div>
                         <div class="fo-kv"><span class="fo-kv-label">Period</span><span class="fo-kv-value">@PeriodText(bk.Period)</span></div>
-                        <div class="fo-kv"><span class="fo-kv-label">Payment</span><span class="fo-kv-value">@BookingPaymentBadgeText(bk)</span></div>
                     </div>
                 </CardTemplate>
 
@@ -196,6 +192,11 @@
                         <div class="fo-kv"><span class="fo-kv-label">Guest Name</span><span class="fo-kv-value">@(string.IsNullOrEmpty(_checkInBooking.GuestName) ? "-" : _checkInBooking.GuestName)</span></div>
                         <div class="fo-kv"><span class="fo-kv-label">Room Type</span><span class="fo-kv-value">@_checkInBooking.RoomType</span></div>
                         <div class="fo-kv"><span class="fo-kv-label">Guest House</span><span class="fo-kv-value">@_checkInBooking.GuestHouseName</span></div>
+                        @if (_checkInBooking.AdvanceAmount.HasValue)
+                        {
+                            <div class="fo-kv"><span class="fo-kv-label">Advance Paid</span><span class="fo-kv-value">₹@_checkInBooking.AdvanceAmount.Value.ToString("N2")</span></div>
+                        }
+                        <div class="fo-kv"><span class="fo-kv-label">Payment ID</span><span class="fo-kv-value">@(string.IsNullOrWhiteSpace(_checkInBooking.PaymentReference) ? "Not Available" : _checkInBooking.PaymentReference)</span></div>
                         @if (_checkInBooking.Documents.Count > 0)
                         {
                             var idProof = _checkInBooking.Documents[0];
@@ -361,6 +362,49 @@
     </div>
 }
 
+@* ------------------------- CANCEL MODAL (SDWA corrections #13) ------------------------- *@
+@if (_showCancel)
+{
+    <div class="modal d-block fo-modal" tabindex="-1" style="background: rgba(0,0,0,0.5);">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content" style="border-radius: 14px; border: none; box-shadow: 0 20px 60px rgba(0,0,0,0.2);">
+                <div class="modal-header" style="border-bottom: 1px solid #e5e7eb;">
+                    <h5 class="modal-title" style="font-weight:700;">Cancel Booking</h5>
+                    <button type="button" class="btn-close" @onclick="CloseCancel"></button>
+                </div>
+                <div class="modal-body" style="padding: 24px;">
+                    @if (_cancelMessage != null)
+                    {
+                        <div class="fo-alert-success fo-modal-message">@_cancelMessage</div>
+                    }
+                    @if (_cancelError != null)
+                    {
+                        <div class="fo-alert-warning fo-modal-message">@_cancelError</div>
+                    }
+                    @if (_cancelBookingId.HasValue && _cancelMessage == null)
+                    {
+                        <p class="fo-muted">
+                            This cancels the booking immediately and releases the room. Any refund due follows the
+                            existing cancellation policy (same calculation as the customer's own cancellation).
+                        </p>
+                        <div class="fo-field-label">Reason for cancellation</div>
+                        <input type="text" class="fo-input" placeholder="e.g. Guest request, No show, Duplicate booking" @bind="_cancelReason" />
+                    }
+                </div>
+                <div class="modal-footer" style="border-top: 1px solid #e5e7eb;">
+                    <button class="fo-btn fo-btn-secondary" @onclick="CloseCancel">Close</button>
+                    @if (_cancelBookingId.HasValue && _cancelMessage == null)
+                    {
+                        <button class="fo-btn fo-btn-checkout" @onclick="ConfirmCancel" disabled="@_isSubmitting">
+                            @(_isSubmitting ? "Cancelling..." : "Confirm Cancellation")
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     private List<FrontOfficeHouseDto> _houses = new();
     private bool _isLoading = true;
@@ -410,28 +454,153 @@
         .Where(b => _bookingGuestHouseFilter == "All" || b.GuestHouseName == _bookingGuestHouseFilter)
         .ToList();
 
+    // ------------------------------------------------------------------
+    // Column sorting: clickable ascending/descending arrows on the applicable headers.
+    // With no column chosen, the list stays in the order the server already returned it in -
+    // Action Required first, then Pending Check-In, then Pending Check-Out, then everything else,
+    // each group ordered by its own relevant scheduled date/time (see GetActiveBookings on the API).
+    // Clicking a header re-sorts the already-filtered/searched list; search and pagination (both
+    // inside SpicDataTable) operate on whatever order Items arrives in, so this sort is honoured
+    // through search and pagination with no further wiring needed.
+    // ------------------------------------------------------------------
+    private string? _sortColumn;
+    private bool _sortAscending = true;
+
+    private List<FrontOfficeActiveBookingDto> SortedBookings
+    {
+        get
+        {
+            var items = FilteredBookings;
+            if (string.IsNullOrEmpty(_sortColumn)) return items;
+
+            Func<FrontOfficeActiveBookingDto, IComparable> key = _sortColumn switch
+            {
+                "booking" => b => b.BookingReference ?? "",
+                "roomtype" => b => b.RoomType ?? "",
+                "roomno" => b => b.RoomNumber ?? "",
+                "checkin" => b => CombineDateTime(b.CheckInDate, b.CheckInTime),
+                "checkout" => b => CombineDateTime(b.CheckOutDate, b.CheckOutTime),
+                _ => b => b.BookingId
+            };
+            return _sortAscending ? items.OrderBy(key).ToList() : items.OrderByDescending(key).ToList();
+        }
+    }
+
+    private static DateTime CombineDateTime(DateTime? date, TimeSpan? time) =>
+        date.HasValue ? date.Value.Date.Add(time ?? TimeSpan.Zero) : DateTime.MaxValue;
+
+    private void ToggleSort(string column)
+    {
+        if (_sortColumn == column) _sortAscending = !_sortAscending;
+        else { _sortColumn = column; _sortAscending = true; }
+    }
+
+    private string SortArrow(string column) => _sortColumn != column ? "" : (_sortAscending ? "▲" : "▼");
+    private string AriaSort(string column) => _sortColumn != column ? "none" : (_sortAscending ? "ascending" : "descending");
+
+    // ------------------------------------------------------------------
+    // Check-Out countdown: ticks on its own timer (never re-fetches the booking table) so the
+    // "time remaining" badge stays live without a network round trip. India Standard Time has no
+    // DST, so UTC+5:30 is an exact, cheap clock - Blazor Server renders run server-side, so this is
+    // the server's own clock, matching the IST convention the booking dates/times are already in.
+    // ------------------------------------------------------------------
+    private System.Threading.Timer? _countdownTimer;
+    private DateTime _countdownNowIst = DateTime.UtcNow.AddMinutes(330);
+
+    private readonly record struct CountdownDisplay(string Text, string CssClass);
+
+    private CountdownDisplay CheckOutCountdown(FrontOfficeActiveBookingDto bk)
+    {
+        var scheduled = CombineDateTime(bk.CheckOutDate, bk.CheckOutTime);
+        if (scheduled == DateTime.MaxValue) return new CountdownDisplay("", "");
+
+        var remaining = scheduled - _countdownNowIst;
+        if (remaining <= TimeSpan.Zero)
+        {
+            var overdueBy = _countdownNowIst - scheduled;
+            return new CountdownDisplay($"Overdue by {FormatCountdownSpan(overdueBy)}", "fo-countdown-overdue");
+        }
+        if (remaining <= TimeSpan.FromHours(2))
+        {
+            return new CountdownDisplay($"Checkout in {FormatCountdownSpan(remaining)}", "fo-countdown-soon fo-countdown-pulse");
+        }
+        return new CountdownDisplay($"Checkout in {FormatCountdownSpan(remaining)}", "fo-countdown-normal");
+    }
+
+    private static string FormatCountdownSpan(TimeSpan span)
+    {
+        var hours = (int)span.TotalHours;
+        var minutes = span.Minutes;
+        return hours > 0 ? $"{hours}h {minutes}m" : $"{minutes}m";
+    }
+
     private List<ExportColumn<FrontOfficeActiveBookingDto>> GetBookingExportColumns()
     {
+        const string na = "N/A";
+        string Money(decimal? v) => v.HasValue ? v.Value.ToString("N2", CultureInfo.InvariantCulture) : na;
+        string Text(string? v) => string.IsNullOrWhiteSpace(v) ? na : v;
+        string DateTimeText(DateTime? v) => v.HasValue ? FormatDateTime(v.Value) : na;
+        string ScheduledText(DateTime? date, TimeSpan? time) => date.HasValue
+            ? $"{FormatDate(date)} {(time ?? TimeSpan.Zero):hh\\:mm}"
+            : na;
+
         return new List<ExportColumn<FrontOfficeActiveBookingDto>>
         {
+            new() { Header = "Booking ID", ValueSelector = b => b.BookingId.ToString(CultureInfo.InvariantCulture) },
             new() { Header = "Booking Ref", ValueSelector = b => b.BookingReference },
-            new() { Header = "Guest Name", ValueSelector = b => b.GuestName ?? "-" },
+            new() { Header = "Booking Created", ValueSelector = b => FormatDateTime(b.BookingCreatedAt) },
+            new() { Header = "Booking Status", ValueSelector = b => b.StatusText },
+            new() { Header = "Guest Name", ValueSelector = b => Text(b.GuestName) },
+            new() { Header = "Guest Phone", ValueSelector = b => Text(b.PhoneNumber) },
+            new() { Header = "Guest Email", ValueSelector = b => Text(b.Email) },
+            new() { Header = "Employee/Dealer Code", ValueSelector = b => Text(b.EmployeeOrDealerCode) },
+            new() { Header = "Designation", ValueSelector = b => Text(b.Designation) },
+            new() { Header = "Company Name", ValueSelector = b => Text(b.CompanyName) },
+            new() { Header = "State", ValueSelector = b => Text(b.StateName) },
+            new() { Header = "Region", ValueSelector = b => Text(b.RegionName) },
+            new() { Header = "Headquarters", ValueSelector = b => Text(b.HeadquartersName) },
             new() { Header = "Guest House", ValueSelector = b => b.GuestHouseName },
+            new() { Header = "Guest House Location", ValueSelector = b => Text(b.GuestHouseLocation) },
+            // Room Type and Room Number(s) are always kept as separate columns - never combined
+            // into one string (e.g. never "213 (AC Deluxe)").
             new() { Header = "Room Type", ValueSelector = b => b.RoomType },
-            new() { Header = "Rooms", ValueSelector = b => b.NumberOfRooms.ToString(CultureInfo.InvariantCulture) },
-            new() { Header = "Room No", ValueSelector = b => BookingRoomText(b) },
-            new() { Header = "Check-in", ValueSelector = b => FormatDate(b.CheckInDate) },
-            new() { Header = "Check-out", ValueSelector = b => FormatDate(b.CheckOutDate) },
-            new() { Header = "Status", ValueSelector = b => b.StatusText },
+            new() { Header = "Room Numbers", ValueSelector = b => b.RoomNumbers.Count > 0 ? string.Join(", ", b.RoomNumbers) : BookingRoomText(b) },
+            new() { Header = "No. of Rooms", ValueSelector = b => b.NumberOfRooms.ToString(CultureInfo.InvariantCulture) },
+            new() { Header = "No. of Persons", ValueSelector = b => b.NumberOfPersons?.ToString(CultureInfo.InvariantCulture) ?? na },
+            new() { Header = "Extra Beds", ValueSelector = b => b.ExtraBeds.ToString(CultureInfo.InvariantCulture) },
+            new() { Header = "Scheduled Check-in", ValueSelector = b => ScheduledText(b.CheckInDate, b.CheckInTime) },
+            new() { Header = "Scheduled Check-out", ValueSelector = b => ScheduledText(b.CheckOutDate, b.CheckOutTime) },
+            new() { Header = "Actual Check-in", ValueSelector = b => DateTimeText(b.ActualCheckInAt) },
+            new() { Header = "Actual Check-out", ValueSelector = b => DateTimeText(b.ActualCheckOutAt) },
+            new() { Header = "No. of Nights", ValueSelector = b => b.NumberOfNights?.ToString(CultureInfo.InvariantCulture) ?? na },
+            new() { Header = "Room Charges", ValueSelector = b => Money(b.RoomCharges), NumericSelector = b => b.RoomCharges, NumberFormat = "₹#,##0.00" },
+            new() { Header = "Food Charges", ValueSelector = b => Money(b.FoodCharges), NumericSelector = b => b.FoodCharges, NumberFormat = "₹#,##0.00" },
+            new() { Header = "Other Charges", ValueSelector = b => Money(b.OtherCharges), NumericSelector = b => b.OtherCharges, NumberFormat = "₹#,##0.00" },
+            new() { Header = "GST", ValueSelector = b => Money(b.GstAmount), NumericSelector = b => b.GstAmount, NumberFormat = "₹#,##0.00" },
+            new() { Header = "Discount", ValueSelector = b => Money(b.Discount), NumericSelector = b => b.Discount, NumberFormat = "₹#,##0.00" },
+            new() { Header = "Advance Amount", ValueSelector = b => Money(b.AdvanceAmount), NumericSelector = b => b.AdvanceAmount, NumberFormat = "₹#,##0.00" },
+            new() { Header = "Total Amount", ValueSelector = b => Money(b.TotalAmount), NumericSelector = b => b.TotalAmount, NumberFormat = "₹#,##0.00" },
+            new() { Header = "Balance", ValueSelector = b => Money(b.BalanceAmount), NumericSelector = b => b.BalanceAmount, NumberFormat = "₹#,##0.00" },
+            new() { Header = "Payment Method", ValueSelector = b => PaymentMethodText(b.PaymentMethod) },
+            new() { Header = "Payment Status", ValueSelector = b => BookingPaymentText(b.PaymentStatus) },
+            new() { Header = "Transaction Reference", ValueSelector = b => Text(b.PaymentReference) },
+            new() { Header = "Cancellation Status", ValueSelector = b => b.CancellationStatus },
             new() { Header = "Period", ValueSelector = b => PeriodText(b.Period) },
-            new() { Header = "Payment", ValueSelector = b => BookingPaymentBadgeText(b) },
         };
     }
 
     protected override async Task OnInitializedAsync()
     {
+        _countdownTimer = new System.Threading.Timer(_ =>
+        {
+            _countdownNowIst = DateTime.UtcNow.AddMinutes(330);
+            _ = InvokeAsync(StateHasChanged);
+        }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+
         await LoadAllAsync();
     }
+
+    public void Dispose() => _countdownTimer?.Dispose();
 
     // Refresh both the room grid and the Booking Details list.
     private async Task LoadAllAsync()
@@ -708,6 +877,72 @@
         _checkOutError = null;
     }
 
+    // ---------------------------- CANCEL (SDWA corrections #13) ----------------------------
+    private bool _showCancel;
+    private int? _cancelBookingId;
+    private string _cancelReason = "";
+    private string? _cancelMessage;
+    private string? _cancelError;
+
+    private void OpenCancel(int bookingId)
+    {
+        ResetCancel();
+        _cancelBookingId = bookingId;
+        _showCancel = true;
+    }
+
+    private void CloseCancel()
+    {
+        _showCancel = false;
+        ResetCancel();
+    }
+
+    private void ResetCancel()
+    {
+        _cancelBookingId = null;
+        _cancelReason = "";
+        _cancelMessage = null;
+        _cancelError = null;
+    }
+
+    private async Task ConfirmCancel()
+    {
+        if (!_cancelBookingId.HasValue) return;
+        if (string.IsNullOrWhiteSpace(_cancelReason))
+        {
+            _cancelError = "Please enter a reason for cancellation.";
+            return;
+        }
+
+        _isSubmitting = true;
+        _cancelError = null;
+        try
+        {
+            var payload = new { Reason = _cancelReason };
+            var response = await Http.PostAsJsonAsync($"api/GuestHouseFrontOffice/bookings/{_cancelBookingId.Value}/cancel", payload);
+            var result = await response.Content.ReadFromJsonAsync<SimpleResult>();
+            if (response.IsSuccessStatusCode && result?.Success == true)
+            {
+                _cancelMessage = result.Message ?? "Booking cancelled.";
+                await Task.Delay(800);
+                _showCancel = false;
+                await LoadAllAsync();
+            }
+            else
+            {
+                _cancelError = result?.Message ?? "Could not cancel this booking.";
+            }
+        }
+        catch (Exception)
+        {
+            _cancelError = "Could not cancel this booking.";
+        }
+        finally
+        {
+            _isSubmitting = false;
+        }
+    }
+
     // ---------------------------- ID PROOF VIEW / DOWNLOAD ----------------------------
     // Same authenticated-fetch + JS-interop pattern used elsewhere (GenerateBill.razor's
     // View/Print, BookingDetails.razor's Download Invoice). Authorization for Front Office
@@ -824,9 +1059,19 @@
             {
                 <button class="fo-btn fo-btn-checkout" @onclick="() => OpenCheckOut(bk.BookingId)"><i class="bi bi-box-arrow-right"></i> Check-Out</button>
             }
-            else if (bk.BookingStatus == BookingConfirmed && bk.Period == PeriodToday)
+            else if (bk.BookingStatus == BookingConfirmed)
             {
-                <button class="fo-btn fo-btn-checkin" @onclick="() => OpenCheckIn(bk.BookingId)"><i class="bi bi-box-arrow-in-right"></i> Check-In</button>
+                @if (bk.Period == PeriodToday)
+                {
+                    <button class="fo-btn fo-btn-checkin" @onclick="() => OpenCheckIn(bk.BookingId)"><i class="bi bi-box-arrow-in-right"></i> Check-In</button>
+                }
+                else
+                {
+                    <span class="fo-muted">Check-in from @FormatDate(bk.CheckInDate)</span>
+                }
+                @* SDWA corrections #13: Front Office can cancel any not-yet-checked-in booking directly;
+                   CheckedIn/Completed/Cancelled bookings never reach this branch at all. *@
+                <button class="fo-btn fo-btn-secondary" style="margin-left:6px;" @onclick="() => OpenCancel(bk.BookingId)"><i class="bi bi-x-circle"></i> Cancel</button>
             }
             else
             {
@@ -866,6 +1111,8 @@
             3 => "Net Banking",
             4 => "Pay After Stay",
             5 => "Employee Stay",
+            6 => "Cash",
+            7 => "Credit",
             _ => "-"
         };
     }
@@ -918,21 +1165,50 @@
     {
         public int BookingId { get; set; }
         public string BookingReference { get; set; } = "";
+        public DateTime BookingCreatedAt { get; set; }
         public int GuestHouseId { get; set; }
         public string GuestHouseName { get; set; } = "";
+        public string? GuestHouseLocation { get; set; }
         public string RoomType { get; set; } = "";
         public int NumberOfRooms { get; set; }
         public string? RoomNumber { get; set; }
+        public List<string> RoomNumbers { get; set; } = new();
         public bool IsRoomAssigned { get; set; }
         public string? GuestName { get; set; }
+        public string? PhoneNumber { get; set; }
+        public string? Email { get; set; }
+        public string? EmployeeOrDealerCode { get; set; }
+        public string? CompanyName { get; set; }
+        public string? Designation { get; set; }
+        public string? StateName { get; set; }
+        public string? RegionName { get; set; }
+        public string? HeadquartersName { get; set; }
         public int? NumberOfPersons { get; set; }
+        public int ExtraBeds { get; set; }
+        public int? NumberOfNights { get; set; }
         public DateTime? CheckInDate { get; set; }
+        public TimeSpan? CheckInTime { get; set; }
         public DateTime? CheckOutDate { get; set; }
+        public TimeSpan? CheckOutTime { get; set; }
+        public DateTime? ActualCheckInAt { get; set; }
+        public DateTime? ActualCheckOutAt { get; set; }
         public int BookingStatus { get; set; }
         public string StatusText { get; set; } = "";
         public int PaymentStatus { get; set; }
         public int? PaymentMethod { get; set; }
         public int Period { get; set; }
+        public int ActionPriority { get; set; }
+        public DateTime? ActionDateTime { get; set; }
+        public decimal? RoomCharges { get; set; }
+        public decimal? GstAmount { get; set; }
+        public decimal? FoodCharges { get; set; }
+        public decimal? OtherCharges { get; set; }
+        public decimal? Discount { get; set; }
+        public decimal? TotalAmount { get; set; }
+        public decimal? BalanceAmount { get; set; }
+        public decimal? AdvanceAmount { get; set; }
+        public string? PaymentReference { get; set; }
+        public string CancellationStatus { get; set; } = "Not Cancelled";
     }
 
     public class FrontOfficeBookingDto
@@ -955,6 +1231,8 @@
         public List<string> AvailableRoomNumbers { get; set; } = new();
         public List<string> AllocatedRoomNumbers { get; set; } = new();
         public List<FrontOfficeBookingDocumentDto> Documents { get; set; } = new();
+        public decimal? AdvanceAmount { get; set; }
+        public string? PaymentReference { get; set; }
     }
 
     public class FrontOfficeBookingDocumentDto

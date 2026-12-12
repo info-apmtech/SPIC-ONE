@@ -35,7 +35,9 @@ public enum GuestHousePaymentMethod
 	Card = 2,         // Credit / Debit Card
 	NetBanking = 3,   // Net Banking
 	PayAfterStay = 4, // Pay at the guest house after the stay
-	Complimentary = 5 // Historical free ₹0 employee booking - no payment taken (see GuestHouseBookingPolicy)
+	Complimentary = 5, // Historical free ₹0 employee booking - no payment taken (see GuestHouseBookingPolicy)
+	Cash = 6,         // Cash payment collected at Front Office
+	Credit = 7        // Credit billing (unpaid outstanding balance until settled)
 }
 
 /// <summary>
@@ -569,6 +571,8 @@ public enum GuestHouseWhatsAppNotificationType
 	BookingConfirmation = 0,   // Guest: "room_booking_confirmation", once per booking
 	CancellationNotice = 1,     // Guest: "room_cancellation_tirupathi" / "room_cancellation_tnagar", once per booking (stored value unchanged)
 	CheckOutThankYou = 2,       // Guest: "checkout_room" after Front Office Check-Out, once per booking
+	CheckInWelcome = 3,         // Guest: "checkin_welcome" after Front Office Check-In, once per booking
+	CheckOutReminder = 4,       // Guest: "checkout_reminder" ~2h before scheduled Check-Out, once per booking, only while still CheckedIn
 
 	// ---- SDWA Welfare Scheme notifications (rows with WelfareApplicationId set; same table, separate unique index) ----
 	WelfareSubmitted = 10,        // Dealer: "welfare_scheme_submitted" (new submission or resubmission)

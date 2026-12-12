@@ -1,4 +1,5 @@
 @page "/MyBookings"
+@implements IDisposable
 
 @inject HttpClient Http
 @inject LoginState LoginState
@@ -175,7 +176,11 @@
                     {
                         <div class="bk-card">
                             <div class="bk-image-wrap">
-                                <img src="@(string.IsNullOrEmpty(booking.RoomImagePath) ? FallbackImage : GetImageUrl(booking.RoomImagePath))" alt="@booking.RoomType" loading="lazy" onerror="this.style.backgroundColor='#e2e8f0';" />
+                                <img @key="@($"{booking.BookingId}:{HasImageAuthToken}")"
+                                     src="@GetImageUrl(booking.RoomImagePath)"
+                                     alt="@booking.RoomType"
+                                     loading="lazy"
+                                     onerror="this.onerror=null;this.src='@FallbackImage';" />
                             </div>
                             
                             <div class="bk-content">
@@ -265,12 +270,23 @@
         }
     }
 
-    private static readonly string FallbackImage =
-        "_content/SPIC.MauiBlazorApp.Shared/Images/Gallery/image20.jpg";
+    private static string FallbackImage => GuestHouseImageUrlHelper.FallbackImage;
+
+    protected override void OnInitialized()
+    {
+        LoginState.OnChange += HandleLoginStateChanged;
+    }
 
     protected override async Task OnInitializedAsync()
     {
         await LoadBookingsAsync();
+    }
+
+    private void HandleLoginStateChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        LoginState.OnChange -= HandleLoginStateChanged;
     }
 
     private async Task LoadBookingsAsync()
@@ -377,28 +393,10 @@
         };
     }
 
-    private string GetImageUrl(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return FallbackImage;
+    private bool HasImageAuthToken => GuestHouseImageUrlHelper.HasToken(LoginState, Http);
 
-        if (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith("_content/", StringComparison.OrdinalIgnoreCase))
-        {
-            return path;
-        }
-
-        var baseUrl = Http.BaseAddress?.ToString().TrimEnd('/') ?? "";
-        var relative = Uri.EscapeDataString(path).Replace("%2F", "/").TrimStart('/');
-        var token = LoginState.Token;
-        if (!string.IsNullOrEmpty(token))
-        {
-            var rawToken = token.StartsWith("Bearer ") ? token["Bearer ".Length..] : token;
-            return $"{baseUrl}/api/GuestHouseBooking/image/{relative}?access_token={Uri.EscapeDataString(rawToken)}";
-        }
-
-        return $"{baseUrl}/api/GuestHouseBooking/image/{relative}";
-    }
+    private string GetImageUrl(string? path) =>
+        GuestHouseImageUrlHelper.GetImageUrl(path, Http, LoginState);
 
     private static string FormatDate(DateTime? value)
     {

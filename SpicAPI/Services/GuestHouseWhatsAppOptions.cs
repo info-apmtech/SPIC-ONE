@@ -24,6 +24,15 @@ public sealed class GuestHouseWhatsAppOptions
 
 	/// <summary>Guest thank-you after Check-Out. Body: {{1}} guest name.</summary>
 	public GuestHouseWhatsAppTemplate CheckOutRoom { get; set; } = new() { TemplateName = "checkout_room" };
+
+	/// <summary>Guest welcome message after Front Office Check-In. Body: {{1}} guest name.</summary>
+	public GuestHouseWhatsAppTemplate CheckInWelcome { get; set; } = new() { TemplateName = "checkin_welcome" };
+
+	/// <summary>Guest reminder ~2 hours before scheduled Check-Out, sent once per booking while it is
+	/// still Checked-In. Body: {{1}} guest name. NOT YET REGISTERED with Meta - LanguageCode is
+	/// deliberately left empty (skips sending, same as any other unconfigured template here) until the
+	/// real template is approved in WhatsApp Manager and this is configured.</summary>
+	public GuestHouseWhatsAppTemplate CheckOutReminder { get; set; } = new() { TemplateName = "checkout_reminder" };
 }
 
 /// <summary>A registered Meta template. The language code must match the one registered in WhatsApp Manager exactly.</summary>

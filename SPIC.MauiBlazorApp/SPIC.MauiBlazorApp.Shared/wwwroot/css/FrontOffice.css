@@ -207,6 +207,32 @@
 
 .fo-date-value { font-size: 13px; color: #334155; }
 
+/* Clickable sortable column headers (ascending/descending arrows). */
+.fo-sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+.fo-sortable:hover { background-color: #f1f5f9; }
+.fo-sort-arrow { font-size: 10px; color: #64748b; margin-left: 2px; }
+
+/* Check-Out countdown indicator: unobtrusive by default, pulses only inside the 2-hour window,
+   and never animates if the user prefers reduced motion. */
+.fo-checkout-countdown {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    margin-top: 2px;
+}
+.fo-countdown-normal { color: #64748b; }
+.fo-countdown-soon { color: #b45309; font-weight: 600; }
+.fo-countdown-overdue { color: #b91c1c; font-weight: 700; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .fo-countdown-pulse { animation: fo-countdown-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes fo-countdown-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+}
+
 .fo-empty {
     padding: 40px 20px;
     text-align: center;

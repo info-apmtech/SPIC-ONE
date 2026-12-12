@@ -32,6 +32,14 @@ public interface IGuestHouseWhatsAppNotifier
 
 	/// <summary>Sends checkout_room (thank-you) to the guest for a booking whose Front Office Check-Out has just been committed.</summary>
 	Task NotifyCheckedOutAsync(int bookingId);
+
+	/// <summary>Sends checkin_welcome to the guest for a booking whose Front Office Check-In has just been committed.</summary>
+	Task NotifyCheckedInAsync(int bookingId);
+
+	/// <summary>Sends checkout_reminder to the guest ~2 hours before a still-CheckedIn booking's scheduled
+	/// Check-Out. Intended to be called from a periodic sweep, not a single user action - claim-once still
+	/// guarantees it is only ever sent a single time per booking.</summary>
+	Task NotifyCheckOutReminderAsync(int bookingId);
 }
 
 public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
@@ -161,6 +169,65 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 		catch (Exception ex)
 		{
 			_logger.LogError(ex, "Guest House WhatsApp checkout message for booking {BookingId} failed unexpectedly; the check-out is unaffected.", bookingId);
+		}
+	}
+
+	public async Task NotifyCheckedInAsync(int bookingId)
+	{
+		try
+		{
+			var options = _options.CurrentValue;
+			if (!options.Enabled) return;
+
+			var b = await LoadAsync(bookingId);
+			if (b == null) return;
+			// Check-In must really be committed: only a CheckedIn booking (never Confirmed / Completed / Cancelled).
+			if (b.BookingStatus != GuestHouseBookingStatus.CheckedIn)
+			{
+				_logger.LogInformation("Guest House WhatsApp check-in message skipped for booking {BookingId}: status is {Status}.", bookingId, b.BookingStatus);
+				return;
+			}
+
+			var template = options.CheckInWelcome;
+			if (!IsConfigured(template, "CheckInWelcome", bookingId)) return;
+
+			// Recipient is the guest's own PhoneNumber (GuestHouseBookingGuest), never the booker / admin.
+			await SendOnceAsync(bookingId, GuestHouseWhatsAppNotificationType.CheckInWelcome, template, b.GuestPhone,
+				new List<string> { CleanParameter(b.GuestName, "Guest") }); // {{1}} guest name
+		}
+		catch (Exception ex)
+		{
+			_logger.LogError(ex, "Guest House WhatsApp check-in message for booking {BookingId} failed unexpectedly; the check-in is unaffected.", bookingId);
+		}
+	}
+
+	public async Task NotifyCheckOutReminderAsync(int bookingId)
+	{
+		try
+		{
+			var options = _options.CurrentValue;
+			if (!options.Enabled) return;
+
+			var b = await LoadAsync(bookingId);
+			if (b == null) return;
+			// Only while genuinely still Checked-In - never after an actual Check-Out or a Cancellation,
+			// and never for a booking that merely looks eligible from stale caller-side data.
+			if (b.BookingStatus != GuestHouseBookingStatus.CheckedIn)
+			{
+				_logger.LogInformation("Guest House WhatsApp checkout reminder skipped for booking {BookingId}: status is {Status}.", bookingId, b.BookingStatus);
+				return;
+			}
+
+			var template = options.CheckOutReminder;
+			if (!IsConfigured(template, "CheckOutReminder", bookingId)) return;
+
+			// Recipient is the guest's own PhoneNumber (GuestHouseBookingGuest), never the booker / admin.
+			await SendOnceAsync(bookingId, GuestHouseWhatsAppNotificationType.CheckOutReminder, template, b.GuestPhone,
+				new List<string> { CleanParameter(b.GuestName, "Guest") }); // {{1}} guest name
+		}
+		catch (Exception ex)
+		{
+			_logger.LogError(ex, "Guest House WhatsApp checkout reminder for booking {BookingId} failed unexpectedly; the booking is unaffected.", bookingId);
 		}
 	}
 
