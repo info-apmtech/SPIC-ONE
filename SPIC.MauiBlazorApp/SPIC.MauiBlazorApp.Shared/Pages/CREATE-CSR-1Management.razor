@@ -164,6 +164,31 @@ else
             </div>
         </div>
 
+        @if (IsCsr1Rmdo && !isFormView)
+        {
+            <div class="csr-filter-card p-3 mb-3">
+                <label for="csr1RmdoTarget" class="csr-form-label"><strong>Create CSR-1 For</strong></label>
+                <select id="csr1RmdoTarget" class="csr-filter-control" style="width:100%;max-width:480px"
+                        value="@rmdoTargetId" @onchange="OnCsr1RmdoTargetChangedAsync"
+                        disabled="@(rmdoTargetBusy || isBudgetDataLoading || isSubmitting || historicalImportOpen || showManualProgram || !isCSR1CutoffLoaded)">
+                    <option value="-1">Select RMDO / Headquarters</option>
+                    @foreach (var item in rmdoScope?.Targets ?? new List<Csr1RmdoTargetOption>())
+                    {
+                        <option value="@item.Id">@item.Name</option>
+                    }
+                </select>
+                @if (rmdoScope != null)
+                {
+                    <small class="d-block text-muted mt-2">@rmdoScope.State | @rmdoScope.Region. Select one target at a time.</small>
+                }
+                @if (!string.IsNullOrWhiteSpace(rmdoTargetError))
+                {
+                    <div class="text-danger mt-2">@rmdoTargetError</div>
+                    <button type="button" class="csr-action-btn-outline mt-2" disabled="@rmdoTargetBusy" @onclick="LoadCsr1RmdoTargetsAsync">Reload Targets</button>
+                }
+            </div>
+        }
+
         <!-- ========================= -->
         <!-- Budget Plan Filter Section -->
         <!-- ========================= -->
@@ -389,21 +414,56 @@ else
                 </div>
             }
 
+            @if (IsCsr1Rmdo && rmdoTargetId > 0 && !isBudgetDataLoading &&
+                 string.IsNullOrWhiteSpace(budgetLoadError) && budgetPrograms.Count == 0 &&
+                 !string.IsNullOrWhiteSpace(rmdoApprovedHqMessage))
+            {
+                <div class="alert alert-info mb-3" role="status">@rmdoApprovedHqMessage</div>
+                @if (rmdoApprovedHqPlans.Count > 0)
+                {
+                    <div class="csr-section-card mb-3">
+                        <h2 class="csr-section-title">Approved allocations for @SelectedRmdoTargetName (read-only)</h2>
+                        <p class="text-muted">These approved plans cannot be used to apply for CSR-1 outside the configured application month.</p>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead>
+                                    <tr><th>Financial Year</th><th>Program Type</th><th>Program Name</th><th>Budget per Program</th><th>Annual Planned Count</th><th>Target Month Planned</th><th>Target Month Used</th></tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var plan in rmdoApprovedHqPlans)
+                                    {
+                                        <tr>
+                                            <td>@plan.FinancialYear</td>
+                                            <td>@plan.ProgramType</td>
+                                            <td>@plan.ProgramName</td>
+                                            <td>₹ @plan.BudgetPerProgram.ToString("N2", CultureInfo.GetCultureInfo("en-IN"))</td>
+                                            <td>@plan.AnnualPlannedCount</td>
+                                            <td>@(plan.TargetMonthPlannedCount?.ToString() ?? "—")</td>
+                                            <td>@(plan.TargetMonthUsedCount?.ToString() ?? "—")</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                }
+            }
+
             <SpicDataTable TItem="BudgetProgramFilterDto"
                            Items="@FilteredBudgetPrograms"
                            IsLoading="@isBudgetDataLoading"
                            Title="Budget plan list"
                            FileName="CSR1_Budget_Plan"
                            SearchText="@searchQuery"
-                           EmptyTitle="No Budget Data"
-                           EmptyMessage="No approved budget program records found."
+                           EmptyTitle="@(IsCsr1Rmdo && rmdoTargetId > 0 ? "No Eligible CSR-1 Programs" : "No Budget Data")"
+                           EmptyMessage="@(IsCsr1Rmdo && rmdoTargetId > 0 ? "Only approved programs with remaining count in the configured application month can be used." : "No approved budget program records found.")"
                            ExportColumns="@GetBudgetPlanExportColumns()">
 
                 <FilterControls>
-                    @if (isCSR1CutoffLoaded && loginState.Can(PagePermission.CSR1Create, "Entry"))
+                    @if (CanApplyCsr1 && isCSR1CutoffLoaded && loginState.Can(PagePermission.CSR1Create, "Entry"))
                     {
-                        <button type="button" class="csr-action-btn-solid" @onclick="OpenManualProgramAsync">+ Add Program</button>
-                        <button type="button" class="csr-action-btn-outline" @onclick="OpenHistoricalImport">Import CSV</button>
+                        <button type="button" class="csr-action-btn-solid" disabled="@(IsCsr1Rmdo && !Csr1RmdoTargetReady)" @onclick="OpenManualProgramAsync">+ Add Program</button>
+                        <button type="button" class="csr-action-btn-outline" disabled="@(IsCsr1Rmdo && !Csr1RmdoTargetReady)" @onclick="OpenHistoricalImport">Import CSV</button>
                     }
                     <div class="search-box" data-help="bc-c1-search">
                         <i class="bi bi-search"></i>
@@ -449,15 +509,19 @@ else
                     </td>
                     <td>
                         ₹@program.TotalBudget.ToString(
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    "N0",
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    CultureInfo.CreateSpecificCulture("en-IN"))
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    "N0",
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    CultureInfo.CreateSpecificCulture("en-IN"))
                     </td>
                     <td style="text-align:right;">
-                        <button type="button"
-                                class="csr-apply-btn"
-                                @onclick="() => PopulateFormFromProgram(program)">
-                            Apply CSR 1
-                        </button>
+                        @if (CanApplyCsr1)
+                        {
+                            <button type="button"
+                                    class="csr-apply-btn"
+                                    disabled="@(IsCsr1Rmdo && !Csr1RmdoTargetReady)"
+                                    @onclick="() => PopulateFormFromProgram(program)">
+                                Apply CSR 1
+                            </button>
+                        }
                     </td>
                 </TableRow>
 
@@ -493,6 +557,7 @@ else
                         <label class="csr-form-label">Program Type</label>
                         <select class="csr-form-select"
                                 @bind="selectedProgramType"
+                                disabled="@IsCsr1Rmdo"
                                 @bind:after="OnSelectedProgramTypeChanged">
                             <option value="">Select program type</option>
                             @foreach (var item in ProgramTypes)
@@ -507,6 +572,7 @@ else
                         <label class="csr-form-label">Program Name</label>
                         <select class="csr-form-select"
                                 @bind="selectedProgramName"
+                                disabled="@IsCsr1Rmdo"
                                 @bind:after="OnSelectedProgramNameChanged">
                             <option value="">Select program name</option>
                             @foreach (var item in SelectedProgramNames)
@@ -559,25 +625,37 @@ else
                                @bind:event="oninput" />
                     </div>
 
-                    <!-- HQ -->
-                    <div class="csr-form-group">
-                        <label class="csr-form-label">HQ</label>
-                        <select class="csr-form-select"
-                                @bind="selectedHQId">
+                    <!-- New RMDO physical-HQ target; other forms retain their HQ selector. -->
+                    @if (IsCsr1Rmdo && rmdoTargetId > 0)
+                    {
+                        <div class="csr-form-group">
+                            <label class="csr-form-label">HQ</label>
+                            <input type="text" class="csr-form-control" value="@SelectedRmdoTargetName" readonly />
+                        </div>
+                    }
+                    else
+                    {
+                        <!-- HQ -->
+                        <div class="csr-form-group">
+                            <label class="csr-form-label">HQ</label>
+                            <select class="csr-form-select"
+                                    @bind="selectedHQId">
 
-                            <option value="0">
-                                Select HQ
-                            </option>
-
-                            @foreach (var item in Headquarters)
-                            {
-                                <option value="@item.Id">
-                                    @item.HeadquarterName
+                                <option value="0">
+                                    Select HQ
                                 </option>
-                            }
 
-                        </select>
-                    </div>
+                                @foreach (var item in (IsCsr1Rmdo ? RmdoEventHeadquarters : Headquarters))
+                                {
+                                    <option value="@item.Id">
+                                        @item.HeadquarterName
+                                    </option>
+                                }
+
+                            </select>
+                        </div>
+
+                    }
 
                     <!-- Location -->
                     <div class="csr-form-group">
@@ -1069,7 +1147,11 @@ else
                 <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6M9 12l6 6m0-6-6 6" /></svg>
                 <strong>Choose CSV file</strong>
                 <small>.csv, maximum 20 MB. Save Excel as CSV UTF-8 first.</small>
-                <InputFile OnChange="HistoricalFileChanged" accept=".csv" disabled="@historicalImportBusy" />
+                <InputFile OnChange="HistoricalFileChanged" accept=".csv" disabled="@(historicalImportBusy || (IsCsr1Rmdo && !Csr1RmdoTargetReady))" />
+                @if (IsCsr1Rmdo && historicalFile != null)
+                {
+                    <small style="overflow-wrap:anywhere">@historicalFile.Name</small>
+                }
             </div>
             @if (historicalResult != null)
             {
@@ -1133,6 +1215,10 @@ else
     <div class="csr-toast-overlay">
         <div class="csr-toast-popup" style="width:min(640px,100%);text-align:left;max-height:90vh;overflow:auto" role="dialog" aria-modal="true" aria-label="Add Program">
             <h3>Add Program</h3>
+            @if (IsCsr1Rmdo)
+            {
+                <div class="csr-import-info"><strong>For:</strong> @SelectedRmdoTargetName | @rmdoScope?.Region</div>
+            }
             @if (!string.IsNullOrWhiteSpace(manualError))
             {
                 <div class="alert alert-warning">@manualError</div>
@@ -2023,8 +2109,8 @@ else
             font-weight: 700;
         }
     /* =========================================================
-                                                                                                                       BUDGET PLAN FILTER
-                                                                                                                       ========================================================= */
+                                                                                                                               BUDGET PLAN FILTER
+                                                                                                                               ========================================================= */
 
     .csr-filter-card {
         background: #ffffff;
@@ -2361,7 +2447,7 @@ else
                 min-height: 44px;
             }
         /* minmax(0,…) so a long "₹ 50,00,000" cannot push the tile (and the
-                                                                                                                           page) wider than the 392px viewport. */
+                                                                                                                                   page) wider than the 392px viewport. */
         .csr-stats-grid-4 {
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 10px;
@@ -2400,7 +2486,7 @@ else
             display: none; /* decorative only */
         }
         /* Program table becomes one card per program so "Apply CSR 1" and the
-                                                                                                                           budget columns are on screen instead of off the right edge. */
+                                                                                                                                   budget columns are on screen instead of off the right edge. */
         .csr-table-container {
             overflow: visible;
             padding: 0 12px 4px;
@@ -2565,7 +2651,7 @@ else
         }
 
     /* Budget plan list (SpicDataTable) pagination on phones: one row, "Items Per Page"
-                                                                                           left and the pager right, only prev / current / next — same as the other lists. */
+                                                                                                   left and the pager right, only prev / current / next — same as the other lists. */
     @@media (max-width: 767.98px) {
         .csr1c-page .spic-dt .pagination-container {
             flex-direction: row;
@@ -2623,6 +2709,84 @@ else
 
 @code {
 
+    // RMDO uses one selected location for every CSR-1 operation.
+    private bool IsCsr1Rmdo => (loginState.UserRole?.ToString() ?? "").Trim().ToUpperInvariant() is "RMD" or "RMDO";
+    // HQ: MDO / RMDO apply. State: SMDO applies. Every other role sees this page read-only.
+    private bool CanApplyCsr1 => loginState.UserRole is AppRole.MDO or AppRole.RMD or AppRole.SMD;
+    private int rmdoTargetId = -1;
+    private bool rmdoTargetBusy;
+    private string rmdoTargetError = "";
+    private Csr1RmdoScopeDto? rmdoScope;
+    private sealed class Csr1RmdoScopeDto
+    {
+        public int StateId { get; set; }
+        public int RegionId { get; set; }
+        public string State { get; set; } = "";
+        public string Region { get; set; } = "";
+        public List<Csr1RmdoTargetOption> Targets { get; set; } = new();
+        public List<Csr1RmdoTargetOption> EventHeadquarters { get; set; } = new();
+    }
+    private sealed class Csr1RmdoTargetOption
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+    }
+    private bool HasCsr1RmdoTarget => !IsCsr1Rmdo || rmdoScope?.Targets.Any(x => x.Id == rmdoTargetId) == true;
+    private bool Csr1RmdoTargetReady => HasCsr1RmdoTarget && !rmdoTargetBusy && !isBudgetDataLoading;
+    private string SelectedRmdoTargetName => rmdoScope?.Targets.FirstOrDefault(x => x.Id == rmdoTargetId)?.Name ?? "-";
+    private string Csr1RmdoTargetQuery => $"?targetHeadquarterId={rmdoTargetId}";
+    private List<HeadquartersDto> RmdoEventHeadquarters => (rmdoScope?.EventHeadquarters ?? new List<Csr1RmdoTargetOption>())
+        .Select(x => new HeadquartersDto { Id = x.Id, HeadquarterName = x.Name, IsActive = true }).ToList();
+    private async Task LoadCsr1RmdoTargetsAsync()
+    {
+        if (!IsCsr1Rmdo || rmdoTargetBusy || isFormView || historicalImportOpen || showManualProgram) return;
+        rmdoTargetBusy = true;
+        rmdoTargetError = "";
+        budgetPrograms = new();
+        rmdoScope = null;
+        rmdoTargetId = -1;
+        selectedBudgetProgramId = 0;
+        try
+        {
+            rmdoScope = await Http.GetFromJsonAsync<Csr1RmdoScopeDto>("api/CSR1/rmdo-targets");
+            if (rmdoScope == null || rmdoScope.Targets.Count == 0)
+            {
+                rmdoTargetError = "No assigned RMDO targets are available.";
+                return;
+            }
+            // Same default as the Budgeting Management page: regional office first.
+            if (rmdoScope.Targets.Any(x => x.Id == 0)) rmdoTargetId = 0;
+            ClearFilters();
+            await LoadBudgetPrograms();
+        }
+        catch (Exception ex)
+        {
+            rmdoTargetError = $"Unable to load assigned RMDO targets: {ex.Message}";
+            rmdoScope = null;
+            rmdoTargetId = -1;
+            budgetPrograms = new();
+        }
+        finally { rmdoTargetBusy = false; }
+    }
+    private async Task OnCsr1RmdoTargetChangedAsync(ChangeEventArgs e)
+    {
+        if (!IsCsr1Rmdo || rmdoTargetBusy || isBudgetDataLoading || isFormView || isSubmitting || historicalImportOpen || showManualProgram ||
+            !int.TryParse(e.Value?.ToString(), out var target) || target == rmdoTargetId ||
+            (target != -1 && rmdoScope?.Targets.Any(x => x.Id == target) != true)) return;
+        rmdoTargetBusy = true;
+        try
+        {
+            budgetPrograms = new();
+            budgetLoadError = "";
+            rmdoTargetId = target;
+            selectedBudgetProgramId = 0;
+            ClearCSR1Form();
+            ClearFilters();
+            await LoadBudgetPrograms();
+        }
+        finally { rmdoTargetBusy = false; }
+    }
+
     private bool historicalImportOpen, historicalImportBusy, historicalCanConfirm;
     private IBrowserFile? historicalFile;
     private string historicalError = "";
@@ -2661,7 +2825,7 @@ else
         public string? Hq { get; set; }
     }
     private string HistoricalRegionLabel => historicalScope?.Role is "SMD" or "SMDO" or "SMM" ? "State office" : historicalScope?.Region ?? "-";
-    private string HistoricalHqLabel => historicalScope?.Role switch
+    private string HistoricalHqLabel => IsCsr1Rmdo ? SelectedRmdoTargetName : historicalScope?.Role switch
     {
         "SMD" or "SMDO" or "SMM" => "State MDO",
         "RMD" or "RMDO" or "RM" or "RMM" => "Region MDO",
@@ -2669,12 +2833,15 @@ else
     };
     private async Task OpenHistoricalImport()
     {
-        if (loginState.IsAdmin || !loginState.Can(PagePermission.CSR1Create, "Entry")) return;
+        if (loginState.IsAdmin || !loginState.Can(PagePermission.CSR1Create, "Entry") || (IsCsr1Rmdo && !Csr1RmdoTargetReady)) return;
         historicalFile = null; historicalResult = null; historicalError = ""; historicalCanConfirm = false; historicalImportOpen = true;
         historicalScope = null; historicalScopeLoading = true;
         try
         {
-            historicalScope = await Http.GetFromJsonAsync<HistoricalScopeDto>("api/Budget/program-import-scope");
+            if (IsCsr1Rmdo && rmdoScope != null)
+                historicalScope = new HistoricalScopeDto { Role = "RMDO", State = rmdoScope.State, Region = rmdoScope.Region, Hq = SelectedRmdoTargetName };
+            else
+                historicalScope = await Http.GetFromJsonAsync<HistoricalScopeDto>("api/Budget/program-import-scope");
         }
         catch { /* Optional display only; import API remains authoritative. */ }
         finally { historicalScopeLoading = false; }
@@ -2692,7 +2859,7 @@ else
     }
     private async Task RunHistoricalImport(bool confirm)
     {
-        if (historicalImportBusy || historicalFile == null || (confirm && !historicalCanConfirm) || !loginState.Can(PagePermission.CSR1Create, "Entry")) return;
+        if (historicalImportBusy || historicalFile == null || (confirm && !historicalCanConfirm) || !loginState.Can(PagePermission.CSR1Create, "Entry") || (IsCsr1Rmdo && !Csr1RmdoTargetReady)) return;
         historicalImportBusy = true; historicalCanConfirm = false; historicalError = ""; historicalResult = null;
         try
         {
@@ -2700,7 +2867,9 @@ else
             using var stream = historicalFile.OpenReadStream(20L * 1024 * 1024);
             using var part = new StreamContent(stream);
             content.Add(part, "file", historicalFile.Name);
-            using var response = await Http.PostAsync(confirm ? "api/CSR1/import-confirm" : "api/CSR1/import-preview", content);
+            var url = confirm ? "api/CSR1/import-confirm" : "api/CSR1/import-preview";
+            if (IsCsr1Rmdo) url = (confirm ? "api/CSR1/rmdo/import-confirm" : "api/CSR1/rmdo/import-preview") + Csr1RmdoTargetQuery;
+            using var response = await Http.PostAsync(url, content);
             if (!response.IsSuccessStatusCode) { historicalError = $"Import failed ({(int)response.StatusCode}). " + await response.Content.ReadAsStringAsync(); return; }
             historicalResult = await response.Content.ReadFromJsonAsync<HistoricalImportResponse>();
             historicalCanConfirm = !confirm && historicalResult != null && historicalResult.CanConfirm && historicalResult.Invalid == 0 && historicalResult.Eligible > 0;
@@ -2729,7 +2898,7 @@ else
     }
     private async Task OpenManualProgramAsync()
     {
-        if (manualBusy || !isCSR1CutoffLoaded || !loginState.Can(PagePermission.CSR1Create, "Entry")) return;
+        if (manualBusy || !isCSR1CutoffLoaded || !loginState.Can(PagePermission.CSR1Create, "Entry") || (IsCsr1Rmdo && !Csr1RmdoTargetReady)) return;
         manualMonth = GetTargetProgramMonth();
         manualTypeId = manualProgramId = 0;
         manualCount = 1; manualBudget = 0; manualError = "";
@@ -2737,7 +2906,8 @@ else
         showManualProgram = true; manualBusy = true;
         try
         {
-            manualMasters = await Http.GetFromJsonAsync<List<ManualMasterDto>>("api/Budget/program-master-list") ?? new();
+            var url = IsCsr1Rmdo ? "api/CSR1/rmdo-manual-masters" + Csr1RmdoTargetQuery : "api/Budget/program-master-list";
+            manualMasters = await Http.GetFromJsonAsync<List<ManualMasterDto>>(url) ?? new();
             if (manualMasters.Count == 0) manualError = "No applicable program masters found.";
         }
         catch (Exception ex) { manualError = $"Unable to load manual program options: {ex.Message}"; }
@@ -2747,7 +2917,7 @@ else
     private void ManualProgramChanged() { manualBudget = ManualSelectedMaster?.BudgetAmount ?? 0; }
     private async Task SaveManualProgramAsync()
     {
-        if (manualBusy || !loginState.Can(PagePermission.CSR1Create, "Entry")) return;
+        if (manualBusy || !loginState.Can(PagePermission.CSR1Create, "Entry") || (IsCsr1Rmdo && !Csr1RmdoTargetReady)) return;
         manualError = "";
         if (ManualSelectedMaster == null || manualCount <= 0 || manualBudget <= 0)
         { manualError = "Select a program and enter a positive count and budget."; return; }
@@ -2755,14 +2925,24 @@ else
         manualBusy = true;
         try
         {
-            using var response = await Http.PostAsJsonAsync("api/Budget/manual-program", new
-            {
-                ProgramId = manualProgramId,
-                Count = manualCount,
-                ProgramBudget = manualBudget,
-                Month = manualMonth.Month,
-                Year = manualMonth.Year
-            });
+            using var response = IsCsr1Rmdo
+                ? await Http.PostAsJsonAsync("api/CSR1/rmdo-manual-program", new
+                {
+                    TargetHeadquarterId = rmdoTargetId,
+                    ProgramId = manualProgramId,
+                    Count = manualCount,
+                    ProgramBudget = manualBudget,
+                    Month = manualMonth.Month,
+                    Year = manualMonth.Year
+                })
+                : await Http.PostAsJsonAsync("api/Budget/manual-program", new
+                {
+                    ProgramId = manualProgramId,
+                    Count = manualCount,
+                    ProgramBudget = manualBudget,
+                    Month = manualMonth.Month,
+                    Year = manualMonth.Year
+                });
             if (!response.IsSuccessStatusCode)
             { manualError = await response.Content.ReadAsStringAsync(); return; }
             showManualProgram = false;
@@ -3052,6 +3232,33 @@ else
 
     private List<BudgetProgramFilterDto> budgetPrograms = new();
 
+    private sealed class RmdoApprovedHqResponse
+    {
+        public int TargetHeadquarterId { get; set; }
+        public int StateId { get; set; }
+        public int RegionId { get; set; }
+        public DateTime TargetMonth { get; set; }
+        public int TargetFinancialYearId { get; set; }
+        public string TargetFinancialYear { get; set; } = "";
+        public List<BudgetProgramFilterDto> EligiblePrograms { get; set; } = new();
+        public List<RmdoApprovedHqPlan> ApprovedPlans { get; set; } = new();
+    }
+
+    private sealed class RmdoApprovedHqPlan
+    {
+        public int FinancialYearId { get; set; }
+        public string FinancialYear { get; set; } = "";
+        public string ProgramType { get; set; } = "";
+        public string ProgramName { get; set; } = "";
+        public decimal BudgetPerProgram { get; set; }
+        public decimal AnnualPlannedCount { get; set; }
+        public decimal? TargetMonthPlannedCount { get; set; }
+        public int? TargetMonthUsedCount { get; set; }
+    }
+
+    private List<RmdoApprovedHqPlan> rmdoApprovedHqPlans = new();
+    private string rmdoApprovedHqMessage = "";
+
     // CSR-1 cutoff comes from CSRExceedingDaySettings.CSR1Day.
     // Always calculate in India time, regardless of server/client local timezone.
     private DateTime GetTargetProgramMonth()
@@ -3202,7 +3409,8 @@ else
             return;
         }
 
-        await LoadBudgetPrograms();
+        if (IsCsr1Rmdo) await LoadCsr1RmdoTargetsAsync();
+        else await LoadBudgetPrograms();
         await LoadHeadquarters();
         await LoadZones();
         await LoadEmployees();
@@ -3252,16 +3460,26 @@ else
 
     private async Task LoadBudgetPrograms()
     {
+        // Never retain a previous HQ's read-only preview after target changes.
+        rmdoApprovedHqPlans = new();
+        rmdoApprovedHqMessage = "";
+        if (IsCsr1Rmdo && !HasCsr1RmdoTarget)
+        {
+            budgetPrograms = new();
+            return;
+        }
         isBudgetDataLoading = true;
 
         budgetLoadError = "";
 
         try
         {
-            using var response =
-                await Http.GetAsync(
-                    "api/Budget/approved-programs"
-                );
+            bool selectedPhysicalHq = IsCsr1Rmdo && rmdoTargetId > 0;
+            var url = selectedPhysicalHq
+                ? "api/CSR1/rmdo-approved-hq-programs" + Csr1RmdoTargetQuery
+                : IsCsr1Rmdo ? "api/CSR1/rmdo-approved-programs" + Csr1RmdoTargetQuery
+                             : "api/Budget/approved-programs";
+            using var response = await Http.GetAsync(url);
 
             var body =
                 await response.Content
@@ -3317,13 +3535,33 @@ else
             options.Converters.Add(
                 new System.Text.Json.Serialization.JsonStringEnumConverter());
 
-            var data =
-                System.Text.Json.JsonSerializer.Deserialize<
-                    List<BudgetProgramFilterDto>>
-                (
-                    body,
-                    options
-                );
+            List<BudgetProgramFilterDto>? data;
+            if (selectedPhysicalHq)
+            {
+                var result = System.Text.Json.JsonSerializer.Deserialize<RmdoApprovedHqResponse>(body, options);
+                var expectedMonth = GetTargetProgramMonth();
+                if (result == null || rmdoScope == null ||
+                    result.TargetHeadquarterId != rmdoTargetId || result.StateId != rmdoScope.StateId ||
+                    result.RegionId != rmdoScope.RegionId || result.TargetFinancialYearId <= 0 ||
+                    result.TargetMonth.Year != expectedMonth.Year || result.TargetMonth.Month != expectedMonth.Month)
+                {
+                    budgetPrograms = new();
+                    budgetLoadError = "Selected HQ or CSR-1 application month changed. Reload the page before applying.";
+                    return;
+                }
+                data = (result.EligiblePrograms ?? new List<BudgetProgramFilterDto>())
+                    .Where(x => x.FinancialYearId == result.TargetFinancialYearId).ToList();
+                rmdoApprovedHqPlans = result.ApprovedPlans ?? new List<RmdoApprovedHqPlan>();
+                rmdoApprovedHqMessage = $"No eligible approved programs for {SelectedRmdoTargetName} in {expectedMonth:MMMM yyyy} ({result.TargetFinancialYear}). " +
+                    (rmdoApprovedHqPlans.Count == 0
+                        ? "No approved positive-count allocations were found for this HQ."
+                        : "Check the approved allocations below: their FY may differ, the target month's count may be zero, or all available programs may already be used.");
+            }
+            else
+            {
+                // Preserve the existing response contract for RMDO office and all other roles.
+                data = System.Text.Json.JsonSerializer.Deserialize<List<BudgetProgramFilterDto>>(body, options);
+            }
 
             // CSR-1 month rule uses CSRExceedingDaySettings.CSR1Day.
             // day <= CSR1Day => next month; day > CSR1Day => second month.
@@ -3334,12 +3572,14 @@ else
             // FinancialYear display text (master value is like "FY 26-27").
             budgetPrograms = (data ?? new List<BudgetProgramFilterDto>())
                 .Where(x => x.Status == BudgetProgramStatus.Approved)
+                .Where(x => !IsCsr1Rmdo || (rmdoScope != null && x.StateId == rmdoScope.StateId &&
+                    x.RegionId == rmdoScope.RegionId && x.HeadQuartersId.GetValueOrDefault() == rmdoTargetId))
                 .Select(x =>
                 {
                     x.NumberOfPrograms = GetTargetMonthCount(x, targetMonth.Month);
                     return x;
                 })
-                .Where(x => x.NumberOfPrograms > 0)
+                .Where(x => x.NumberOfPrograms > 0 && (!IsCsr1Rmdo || x.TotalBudget > 0))
                 .ToList();
 
             Console.WriteLine($"CSR-1 target month: {targetMonth:MMMM yyyy}, eligible programs: {budgetPrograms.Count}");
@@ -3556,6 +3796,13 @@ else
     private void PopulateFormFromProgram(
       BudgetProgramFilterDto program)
     {
+        if (IsCsr1Rmdo)
+        {
+            if (!Csr1RmdoTargetReady || !budgetPrograms.Contains(program) ||
+                program.HeadQuartersId.GetValueOrDefault() != rmdoTargetId) return;
+            ClearCSR1Form();
+            selectedHQId = rmdoTargetId;
+        }
         selectedProgramType = program.ProgramType;
         selectedProgramName = program.ProgramName;
         selectedProgramTypeId = program.ProgramTypeId;
@@ -3586,6 +3833,12 @@ else
     {
         if (isSubmitting)
             return;
+
+        if (!CanApplyCsr1)
+        {
+            ShowCSRPopup("Only MDO, RMDO or SMDO can apply CSR-1.", false);
+            return;
+        }
 
         errorMessage = "";
         successMessage = "";
@@ -3649,6 +3902,23 @@ else
                 ShowCSRPopup(
                     "Invalid Program Id received from Budget data.", false);
                 return;
+            }
+
+            if (IsCsr1Rmdo)
+            {
+                if (!Csr1RmdoTargetReady || selectedProgram.HeadQuartersId.GetValueOrDefault() != rmdoTargetId ||
+                    (rmdoTargetId > 0 && selectedHQId != rmdoTargetId))
+                {
+                    ShowCSRPopup("The selected CSR-1 program does not belong to the selected RMDO / HQ.", false);
+                    return;
+                }
+                // The existing sanction generator requires a real event HQ. For Region MDO,
+                // select the event HQ separately; the linked budget still belongs to Region MDO.
+                if (rmdoTargetId == 0 && !RmdoEventHeadquarters.Any(x => x.Id == selectedHQId))
+                {
+                    ShowCSRPopup("Please select the actual event HQ within your assigned region.", false);
+                    return;
+                }
             }
 
             // Check if State scope (SMDO/SMD or State-level budget program without HQ)
@@ -3938,7 +4208,7 @@ else
             {
                 response =
                     await Http.PostAsJsonAsync(
-                        "api/CSR1",
+                        IsCsr1Rmdo ? "api/CSR1/rmdo-submit" + Csr1RmdoTargetQuery : "api/CSR1",
                         request);
             }
             else

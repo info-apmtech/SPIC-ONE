@@ -15,7 +15,7 @@ namespace SPIC.Ifms.Automation.Options
 	{
 		public const string SectionName = "Upload";
 
-		/// <summary>SpicAPI's address, e.g. https://spicapi.apmiot.com</summary>
+		/// <summary>SpicAPI's address, e.g. https://api.spicone.in</summary>
 		public string ApiBaseUrl { get; set; } = string.Empty;
 
 		public string Path { get; set; } = "/api/ExcelBulkUpload/import";

@@ -1003,17 +1003,9 @@ private string _spicValidToText   = "2026-03-31";
     _banks          = banksMasterTask.Result ?? new();
 
     _dealer          = dealerTask.Result ?? new();
-    if (_dealer.IsCreditLimitConsentGiven)
+    if (_dealer.IsCreditLimitConsentGiven && !IsDashboardCreditLimitMode)
     {
-        if (IsDashboardCreditLimitMode)
-        {
-            Toast.Warning("Credit limit is not applicable for consent dealers.");
-            Nav.NavigateTo("/Dashboard", replace: true);
-        }
-        else
-        {
-            Nav.NavigateTo($"/Enclosures?dealerId={DealerId}{FlowParam}");
-        }
+        Nav.NavigateTo($"/Enclosures?dealerId={DealerId}{FlowParam}");
         return;
     }
     if (IsDashboardCreditLimitMode)
