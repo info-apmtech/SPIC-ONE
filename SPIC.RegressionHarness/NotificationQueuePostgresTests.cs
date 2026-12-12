@@ -32,6 +32,8 @@ internal static class NotificationQueuePostgresTests
 		Queue_HighPriorityFirst(cs);
 		Queue_ClaimsAtMostPerChannelLimit(cs);
 		Queue_ClaimRespectsTotalBatchSize(cs);
+		Queue_ClaimBatch_CancelledMidway_ClaimsNothing(cs);
+		Queue_ClaimBatch_FailureMidway_ClaimsNothing(cs);
 		Queue_TwoClaimersNeverShareARow(cs);
 		Queue_RecordIsFenced_StaleClaimCannotOverwrite(cs);
 		Queue_RecordWritesEachOutcome(cs);
@@ -208,6 +210,40 @@ internal static class NotificationQueuePostgresTests
 			return 0;
 		});
 	}
+
+	/// <summary>
+	/// The production path (no ambient transaction), stopped after the first kind's claim statement. Our Windows rows are
+	/// High and ten years overdue, so Windows is claimed first; no other code creates Windows rows yet, so even a broken
+	/// (non-atomic) claim could only commit rows of ours, which the fixture deletes.
+	/// </summary>
+	private static void ClaimStoppedMidway(string cs, string name, Func<CancellationTokenSource, Action<NotificationChannelKind>> hook)
+	{
+		using var rows = new Rows(cs);
+		rows.Insert(3, NotificationChannelKind.Windows, NotificationStatus.Queued, NotificationPriority.High, nextAttemptOffset: -3650 * 86400.0);
+		rows.Insert(3, NotificationChannelKind.WebPush, NotificationStatus.Queued, NotificationPriority.High, nextAttemptOffset: -3650 * 86400.0 + 60);
+
+		using var db = NewDb(cs);
+		using var cts = new CancellationTokenSource();
+		var q = new PostgresNotificationQueue(db) { AfterKindClaimed = hook(cts) };
+		var kindsSeen = 0;
+		var inner = q.AfterKindClaimed;
+		q.AfterKindClaimed = k => { kindsSeen++; inner(k); };
+		Exception? thrown = null;
+		try { q.ClaimBatchAsync(100, 100, Lock, cts.Token).GetAwaiter().GetResult(); } catch (Exception ex) { thrown = ex; }
+
+		Check.That($"{name}: the first kind's statement ran before the stop", kindsSeen >= 1, kindsSeen.ToString());
+		Check.That($"{name}: the claim reports the failure", thrown != null);
+		var state = Read(db, rows.Module);
+		Check.That($"{name}: every row still Queued with its original attempt count, unlocked",
+			state.Count == 6 && state.Values.All(r => r is { Status: 0, AttemptCount: 0, Locked: false }),
+			string.Join(",", state.Values.Select(r => $"{r.Status}/{r.AttemptCount}")));
+	}
+
+	private static void Queue_ClaimBatch_CancelledMidway_ClaimsNothing(string cs) =>
+		ClaimStoppedMidway(cs, "cancelled midway", cts => _ => cts.Cancel());
+
+	private static void Queue_ClaimBatch_FailureMidway_ClaimsNothing(string cs) =>
+		ClaimStoppedMidway(cs, "failure midway", _ => _ => throw new InvalidOperationException("statement failed"));
 
 	private static void Queue_HighPriorityFirst(string cs)
 	{

@@ -86,7 +86,9 @@ public sealed class NotificationService : INotificationService
     /// already exists is reported as a failed result, not sent again. A provider failure is returned as a result, never thrown.
     /// The row is written as Sending first (shaped for storage when <c>Sensitive</c>: no body, data, template
     /// parameters, attachments or key, phone masked); the channel gets the real values and <paramref name="secretText"/>
-    /// in memory only. A failure is recorded as Failed and is never retried by the dispatcher. The returned
+    /// in memory only. A failure is never retried by the dispatcher: it is recorded as Failed, except that a send that
+    /// was cut off by the timeout or threw without a clear provider answer is recorded as Unknown on SMS and WhatsApp
+    /// and on any sensitive row. The returned
     /// <c>Error</c> never contains the secret or the real recipient.
     /// <para>If the process dies mid-send, the row is left Sending and the stale-lock sweep handles it: a sensitive,
     /// SMS or WhatsApp row becomes Unknown; a non-sensitive Email row is requeued and may be sent again by the
@@ -115,7 +117,7 @@ public sealed class NotificationService : INotificationService
         stored.Status = NotificationStatus.Sending;
         stored.AttemptCount = 1;
         // Locked like a claimed row, so a crash mid-send is swept (to Unknown when sensitive or SMS/WhatsApp).
-        stored.LockedUntil = now.AddSeconds(Math.Max(1, _options.CurrentValue.LockSeconds));
+        stored.LockedUntil = now.AddSeconds(_options.CurrentValue.EffectiveLockSeconds);
 
         try
         {

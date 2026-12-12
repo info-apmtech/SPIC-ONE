@@ -15,8 +15,9 @@ namespace SPIC.Notifications.Dispatch;
 /// <list type="bullet">
 /// <item>Fenced: it sends only while the row is still the claim's (Sending, same AttemptCount), and records through
 /// <see cref="INotificationQueue.RecordAsync"/>, which writes nothing once another claim owns the row.</item>
-/// <item>Bounded: every send is cut off after <c>LockSeconds - 20</c> seconds (at least 10), so it cannot outlive its
-/// lock. A cut-off (or shutdown) send is retryable on a channel that may resend, otherwise Unknown.</item>
+/// <item>Bounded: every send is cut off after <c>EffectiveLockSeconds - 20</c> seconds (at least 10), so it cannot
+/// outlive its lock. A cut-off (or shutdown) send, or one where the channel threw, is retryable on a channel that may
+/// resend, otherwise Unknown. A channel that returns RetryableFailure is retried on every channel.</item>
 /// <item>A claim whose send never started is released back to Queued.</item>
 /// </list>
 /// Logs carry the message id only, never a recipient or a secret.
@@ -24,6 +25,7 @@ namespace SPIC.Notifications.Dispatch;
 public sealed class NotificationProcessor
 {
     public const string TimedOutReason = "Send timed out; not resent automatically.";
+    public const string AmbiguousReason = "Send failed without a clear provider answer; not resent automatically.";
 
     private const int MaxErrorCodeLength = 50;
     private const int MaxErrorMessageLength = 1000;
@@ -49,7 +51,7 @@ public sealed class NotificationProcessor
         _log = log;
     }
 
-    /// <summary>Test hook only: replaces the <c>LockSeconds - 20</c> send timeout. Not configuration.</summary>
+    /// <summary>Test hook only: replaces the <c>EffectiveLockSeconds - 20</c> send timeout. Not configuration.</summary>
     internal TimeSpan? SendTimeout { get; set; }
 
     /// <summary>
@@ -130,8 +132,11 @@ public sealed class NotificationProcessor
         if (plugin == null) return (Skip($"No plug-in is registered for channel {m.Channel}."), Forced.None);
         if (!plugin.IsConfigured) return (Skip($"Channel {m.Channel} is not configured."), Forced.None);
 
+        // A sensitive row is never resent either, so an ambiguous end makes it Unknown on any channel.
+        var mayRepeat = plugin.ResendAfterCrash && !m.Sensitive;
         using var cut = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cut.CancelAfter(SendTimeout ?? TimeSpan.FromSeconds(Math.Max(10, o.LockSeconds - 20)));
+        // EffectiveLockSeconds >= 30, so this is >= 10 s and always shorter than the lock.
+        cut.CancelAfter(SendTimeout ?? TimeSpan.FromSeconds(o.EffectiveLockSeconds - 20));
         try
         {
             // WaitAsync: the cut-off holds even for a plug-in that ignores its token.
@@ -141,7 +146,7 @@ public sealed class NotificationProcessor
         catch (OperationCanceledException) when (cut.IsCancellationRequested)
         {
             var why = ct.IsCancellationRequested ? "shutdown" : "timeout";
-            if (plugin.ResendAfterCrash)
+            if (mayRepeat)
             {
                 _log.LogWarning("Notification {Id}: {Channel} send cut off ({Why}); treated as retryable.", m.Id, m.Channel, why);
                 return (new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: "timeout", ErrorMessage: $"The send did not finish ({why})."), Forced.None);
@@ -152,8 +157,15 @@ public sealed class NotificationProcessor
         catch (Exception ex)
         {
             // The exception text may quote the recipient or the message, so the row and the log get its type only.
-            _log.LogWarning("Notification {Id}: channel {Channel} threw {Exception}; treated as retryable.", m.Id, m.Channel, ex.GetType().Name);
-            return (new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: "exception", ErrorMessage: $"The channel threw {ex.GetType().Name}."), Forced.None);
+            // A throw (unlike a returned RetryableFailure) is not a clear "nothing was sent": an HTTP timeout or a reset
+            // after the request went out. So a channel that must not repeat (SMS, WhatsApp) marks it Unknown.
+            if (mayRepeat)
+            {
+                _log.LogWarning("Notification {Id}: channel {Channel} threw {Exception}; treated as retryable.", m.Id, m.Channel, ex.GetType().Name);
+                return (new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: "exception", ErrorMessage: $"The channel threw {ex.GetType().Name}."), Forced.None);
+            }
+            _log.LogWarning("Notification {Id}: channel {Channel} threw {Exception}; marked Unknown, not resent.", m.Id, m.Channel, ex.GetType().Name);
+            return (new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: "exception", ErrorMessage: $"{AmbiguousReason} ({ex.GetType().Name})"), Forced.Unknown);
         }
     }
 

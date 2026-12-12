@@ -20,6 +20,12 @@ public sealed class NotificationOptions
     public int PollSeconds { get; set; } = 5;
     public int BatchSize { get; set; } = 20;
     public int LockSeconds { get; set; } = 120;
+
+    /// <summary>
+    /// The lock actually used (claims and send-now): <see cref="LockSeconds"/>, at least 30, so the send timeout
+    /// (this minus 20 seconds) is at least 10 seconds and always shorter than the lock.
+    /// </summary>
+    public int EffectiveLockSeconds => Math.Max(30, LockSeconds);
     public int PerChannelConcurrency { get; set; } = 4;
     public int RetentionDays { get; set; } = 180;
     public int SensitiveRetentionDays { get; set; } = 7;

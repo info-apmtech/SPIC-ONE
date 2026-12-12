@@ -36,6 +36,8 @@ internal static class NotificationDispatchTests
 		Process_ChannelDisabled_IsSkipped();
 		Process_NoPluginForKind_IsSkipped();
 		Process_ChannelThrows_IsRetryable_AndDoesNotThrow();
+		Process_NonResendableChannelThrows_IsUnknown_AndDoesNotThrow();
+		Process_NonResendableChannelReturnsRetryable_IsRequeued();
 		Process_RowChangedOrDeleted_DoesNotThrow();
 		Process_LostClaim_DoesNotSend();
 		Process_Unstarted_IsReleased();
@@ -48,6 +50,7 @@ internal static class NotificationDispatchTests
 		SendNow_MoreThanOneRecipient_Throws();
 		SendNow_ErrorNeverContainsRealRecipientOrSecret();
 		Enqueue_NotifiesSignalOnlyAfterOwnSave();
+		Options_LockSecondsBelow30_IsTreatedAs30();
 	}
 
 	// ---- fixture ----------------------------------------------------------------------------------
@@ -354,6 +357,39 @@ internal static class NotificationDispatchTests
 		Check.That("treated as retryable: Queued with a reason", row.Status == NotificationStatus.Queued && row.ErrorMessage != null && row.NextAttemptAt > DateTime.UtcNow);
 	}
 
+	private static void Process_NonResendableChannelThrows_IsUnknown_AndDoesNotThrow()
+	{
+		// Thrown, not returned: the provider may already have the message (e.g. an HTTP timeout after the request went out).
+		var wa = new FakeChannel(NotificationChannelKind.WhatsApp, _ => throw new IOException("connection reset after send to 919876543210"));
+		using var fx = new Fx(null, wa);
+		var id = fx.AddRow(NotificationChannelKind.WhatsApp);
+		Exception? thrown = null;
+		try { fx.ClaimAndProcess(id); } catch (Exception ex) { thrown = ex; }
+		Check.That("ProcessAsync does not throw", thrown == null, thrown?.Message);
+		var row = fx.Row(id);
+		Check.That("WhatsApp throw: Unknown, not resent, with the exception type",
+			row.Status == NotificationStatus.Unknown && row.ErrorMessage!.StartsWith("Send failed without a clear provider answer; not resent automatically.") && row.ErrorMessage.Contains("IOException"), row.ErrorMessage);
+		Check.That("the exception text (with the phone) is not stored", !row.ErrorMessage!.Contains("9876543210"));
+
+		var email = new FakeChannel(NotificationChannelKind.Email, _ => throw new IOException("reset"));
+		using var fx2 = new Fx(null, email);
+		var r = new NotificationRequest { Title = "Reset", SourceModule = "Auth", Channels = new() { NotificationChannelKind.Email }, EmailAddresses = new() { "a@x.com" }, Sensitive = true };
+		var result = fx2.Service.SendNowAsync(r, "s3cret").GetAwaiter().GetResult();
+		Check.That("sensitive Email send-now that throws: Unknown, reported as failed",
+			!result.Success && fx2.Rows().Single().Status == NotificationStatus.Unknown);
+	}
+
+	private static void Process_NonResendableChannelReturnsRetryable_IsRequeued()
+	{
+		var sms = new FakeChannel(NotificationChannelKind.Sms, _ => new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: "429", ErrorMessage: "rate limited"));
+		using var fx = new Fx(null, sms);
+		var id = fx.AddRow(NotificationChannelKind.Sms);
+		fx.ClaimAndProcess(id);
+		var row = fx.Row(id);
+		Check.That("Sms returned RetryableFailure: requeued (the channel says nothing was sent)",
+			row.Status == NotificationStatus.Queued && row.ErrorCode == "429" && row.NextAttemptAt > DateTime.UtcNow);
+	}
+
 	private static void Process_RowChangedOrDeleted_DoesNotThrow()
 	{
 		Fx? fxRef = null;
@@ -572,6 +608,14 @@ internal static class NotificationDispatchTests
 		Check.That("returned error has neither the phone nor the secret", !result.Error!.Contains("9876543210") && !result.Error.Contains("123456"), result.Error);
 		var row = fx.Rows().Single();
 		Check.That("stored error has neither the phone nor the secret", row.ErrorMessage != null && !row.ErrorMessage.Contains("9876543210") && !row.ErrorMessage.Contains("123456"), row.ErrorMessage);
+	}
+
+	private static void Options_LockSecondsBelow30_IsTreatedAs30()
+	{
+		Check.Equal("LockSeconds 5 => effective 30", 30, new NotificationOptions { LockSeconds = 5 }.EffectiveLockSeconds);
+		Check.Equal("LockSeconds 0 => effective 30", 30, new NotificationOptions { LockSeconds = 0 }.EffectiveLockSeconds);
+		Check.Equal("LockSeconds 120 => 120", 120, new NotificationOptions { LockSeconds = 120 }.EffectiveLockSeconds);
+		Check.Equal("default is 120", 120, new NotificationOptions().EffectiveLockSeconds);
 	}
 
 	private static void Enqueue_NotifiesSignalOnlyAfterOwnSave()

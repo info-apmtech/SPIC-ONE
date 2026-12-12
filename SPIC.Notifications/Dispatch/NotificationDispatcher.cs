@@ -82,7 +82,7 @@ public sealed class NotificationDispatcher : BackgroundService
             var recovered = await queue.RecoverStaleAsync(resendable, ct);
             if (recovered > 0) _log.LogWarning("Notification dispatcher: {Count} row(s) were left Sending past their lock and have been recovered.", recovered);
 
-            claims = await queue.ClaimBatchAsync(batchSize, perChannel, TimeSpan.FromSeconds(Math.Max(1, o.LockSeconds)), ct);
+            claims = await queue.ClaimBatchAsync(batchSize, perChannel, TimeSpan.FromSeconds(o.EffectiveLockSeconds), ct);
         }
         if (claims.Count == 0) return false;
 

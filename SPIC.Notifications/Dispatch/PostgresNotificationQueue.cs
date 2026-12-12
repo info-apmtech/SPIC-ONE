@@ -84,6 +84,15 @@ public sealed class PostgresNotificationQueue : INotificationQueue
 
     public PostgresNotificationQueue(AppDbContext db) => _db = db;
 
+    /// <summary>Test hook only: called after each channel kind's claim statement, inside the claim transaction.</summary>
+    internal Action<NotificationChannelKind>? AfterKindClaimed { get; set; }
+
+    /// <summary>
+    /// All or nothing: the due-kinds query and every per-kind claim run in one transaction (a savepoint inside the
+    /// caller's transaction, if one is open), committed at the end with <see cref="CancellationToken.None"/>. Any failure
+    /// or cancellation before the commit rolls back and rethrows, so no row is left claimed by a batch that never ran.
+    /// The row locks of <c>FOR UPDATE SKIP LOCKED</c> are held until the commit; other claimers skip them meanwhile.
+    /// </summary>
     public async Task<IReadOnlyList<NotificationClaim>> ClaimBatchAsync(int batchSize, int perChannelLimit, TimeSpan lockFor, CancellationToken ct)
     {
         if (batchSize <= 0 || perChannelLimit <= 0) return Array.Empty<NotificationClaim>();
@@ -91,18 +100,58 @@ public sealed class PostgresNotificationQueue : INotificationQueue
         await _db.Database.OpenConnectionAsync(ct);
         try
         {
-            var kinds = new List<int>();
-            await using (var cmd = NewCommand(DueKindsSql))
-            await using (var reader = await cmd.ExecuteReaderAsync(ct))
-                while (await reader.ReadAsync(ct)) kinds.Add(reader.GetInt32(0));
-
-            var claims = new List<NotificationClaim>();
-            foreach (var kind in kinds)
+            var ambient = _db.Database.CurrentTransaction;
+            var own = ambient == null ? await _db.Database.BeginTransactionAsync(ct) : null;
+            if (ambient != null) await ambient.CreateSavepointAsync(ClaimSavepoint, ct);
+            try
             {
-                var limit = Math.Min(perChannelLimit, batchSize - claims.Count);
-                if (limit <= 0) break;
+                var claims = await ClaimInTransactionAsync(batchSize, perChannelLimit, lockFor, ct);
+                if (own != null) await own.CommitAsync(CancellationToken.None);
+                else await ambient!.ReleaseSavepointAsync(ClaimSavepoint, CancellationToken.None);
+                return claims;
+            }
+            catch
+            {
+                try
+                {
+                    if (own != null) await own.RollbackAsync(CancellationToken.None);
+                    else await ambient!.RollbackToSavepointAsync(ClaimSavepoint, CancellationToken.None);
+                }
+                catch
+                {
+                    // The connection is gone: the server rolls the transaction back itself. If a commit failed
+                    // ambiguously and did land, the stale-lock sweep recovers the rows.
+                }
+                throw;
+            }
+            finally
+            {
+                if (own != null) await own.DisposeAsync();
+            }
+        }
+        finally
+        {
+            await _db.Database.CloseConnectionAsync();
+        }
+    }
 
-                await using var cmd = NewCommand(ClaimSql);
+    private const string ClaimSavepoint = "notification_claim_batch";
+
+    private async Task<List<NotificationClaim>> ClaimInTransactionAsync(int batchSize, int perChannelLimit, TimeSpan lockFor, CancellationToken ct)
+    {
+        var kinds = new List<int>();
+        await using (var cmd = NewCommand(DueKindsSql))
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+            while (await reader.ReadAsync(ct)) kinds.Add(reader.GetInt32(0));
+
+        var claims = new List<NotificationClaim>();
+        foreach (var kind in kinds)
+        {
+            var limit = Math.Min(perChannelLimit, batchSize - claims.Count);
+            if (limit <= 0) break;
+
+            await using (var cmd = NewCommand(ClaimSql))
+            {
                 cmd.Parameters.Add(new NpgsqlParameter("lock", lockFor));
                 cmd.Parameters.Add(new NpgsqlParameter("channel", kind));
                 cmd.Parameters.Add(new NpgsqlParameter("limit", limit));
@@ -110,12 +159,9 @@ public sealed class PostgresNotificationQueue : INotificationQueue
                 while (await reader.ReadAsync(ct))
                     claims.Add(new NotificationClaim(reader.GetGuid(0), (NotificationChannelKind)reader.GetInt32(1), reader.GetInt32(2)));
             }
-            return claims;
+            AfterKindClaimed?.Invoke((NotificationChannelKind)kind);
         }
-        finally
-        {
-            await _db.Database.CloseConnectionAsync();
-        }
+        return claims;
     }
 
     public async Task<int> RecoverStaleAsync(IReadOnlySet<NotificationChannelKind> resendableKinds, CancellationToken ct)
