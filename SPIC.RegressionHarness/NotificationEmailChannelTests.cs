@@ -27,6 +27,8 @@ internal static class NotificationEmailChannelTests
 		Email_AuthFailure_IsRetryable();
 		Email_NeverPutsPasswordInError();
 		Email_Metadata();
+		Email_CallerCancellation_IsRethrown();
+		EmailTransport_DisconnectFailureAfterSend_IsIgnored();
 	}
 
 	private sealed class Monitor(EmailOptions value) : IOptionsMonitor<EmailOptions>
@@ -148,5 +150,25 @@ internal static class NotificationEmailChannelTests
 		Check.Equal("Email kind", NotificationChannelKind.Email, ch.Kind);
 		Check.That("Email ResendAfterCrash", ch.ResendAfterCrash);
 		Check.That("Email IsConfigured", ch.IsConfigured);
+	}
+
+	private static void Email_CallerCancellation_IsRethrown()
+	{
+		using var cts = new CancellationTokenSource();
+		cts.Cancel();
+		var ch = new EmailChannel(new Monitor(Configured()), new Transport { Throw = new OperationCanceledException(cts.Token) });
+		Check.Throws<OperationCanceledException>("Email_CallerCancellation_IsRethrown",
+			() => ch.SendAsync(Delivery(), cts.Token).GetAwaiter().GetResult());
+	}
+
+	private static void EmailTransport_DisconnectFailureAfterSend_IsIgnored()
+	{
+		var threw = false;
+		try { MailKitEmailTransport.QuietlyAsync(() => throw new IOException("QUIT failed")).GetAwaiter().GetResult(); }
+		catch { threw = true; }
+		Check.That("EmailTransport_DisconnectFailureAfterSend_IsIgnored sync throw", !threw);
+		try { MailKitEmailTransport.QuietlyAsync(() => Task.FromCanceled(new CancellationToken(true))).GetAwaiter().GetResult(); }
+		catch { threw = true; }
+		Check.That("EmailTransport_DisconnectFailureAfterSend_IsIgnored cancellation", !threw);
 	}
 }
