@@ -1401,7 +1401,7 @@ namespace Spic.Infrastructure.Services
 						continue;
 					}
 
-					if (stateDict.TryGetValue(NormalizeKey(prepared.StateName), out var stateId))
+					if (TryResolveState(stateDict, prepared.StateName, out var stateId))
 						prepared.StateId = stateId;
 					else
 					{
@@ -2508,6 +2508,37 @@ namespace Spic.Infrastructure.Services
 
 		private static string CreateErrorReference() =>
 			Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
+
+		/// <summary>
+		/// State names that mean the same state as another master. The IFMS portal
+		/// writes "Puducherry" while SPIC ONE's dealers, districts and sales all sit
+		/// under "Pondicherry" (a second "Puducherry" state exists only because the
+		/// IFMS set-up added one). Rows naming the alias resolve to the canonical
+		/// state, so a Puducherry file matches the Pondicherry dealers instead of
+		/// stopping with "StateId does not match". Keys are NormalizeKey values.
+		/// </summary>
+		private static readonly IReadOnlyDictionary<string, string> StateNameAliases =
+			new Dictionary<string, string>(StringComparer.Ordinal)
+			{
+				["puducherry"] = "pondicherry",
+			};
+
+		/// <summary>
+		/// Resolves a state name to its id, preferring the canonical state of an
+		/// alias when that state exists, and falling back to the name as written.
+		/// </summary>
+		private static bool TryResolveState(IReadOnlyDictionary<string, int> stateDict, string? stateName, out int stateId)
+		{
+			var key = NormalizeKey(stateName);
+
+			if (StateNameAliases.TryGetValue(key, out var canonical) &&
+				stateDict.TryGetValue(canonical, out stateId))
+			{
+				return true;
+			}
+
+			return stateDict.TryGetValue(key, out stateId);
+		}
 
 		private static string NormalizeKey(string? value) =>
 			// Canonical matching (control/zero-width removal, whitespace collapsing, edge

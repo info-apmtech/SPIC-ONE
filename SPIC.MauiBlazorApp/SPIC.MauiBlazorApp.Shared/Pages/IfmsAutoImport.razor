@@ -172,8 +172,11 @@
 
         <div class="ia-summary">
             <div class="ia-stat">
+                @* StartedAt is stored in UTC. The run fires at 04:05 IST, so shown raw
+                   it reads as the previous night (23:58 for a 05:28 retry). *@
                 <div class="k">Last run</div>
-                <div class="v">@latest.ReportDate.ToString("dd MMM")</div>
+                <div class="v">@Ist(latest.StartedAt).ToString("dd MMM HH:mm")</div>
+                <div class="k" style="margin-top:4px;">Data of @latest.ReportDate.ToString("dd MMM")</div>
             </div>
             <div class="ia-stat">
                 <div class="k">Reports</div>
@@ -218,9 +221,9 @@
                 <div class="ia-card-head" @onclick="() => Toggle(run.Id)">
                     <div>
                         <div class="ia-card-title">
-                            @run.ReportDate.ToString("dd MMM yyyy")
+                            Data of @run.ReportDate.ToString("dd MMM yyyy")
                             <span style="color:#1e293b; font-weight:400;">
-                                · started @run.StartedAt.ToLocalTime().ToString("dd MMM HH:mm")
+                                · started @Ist(run.StartedAt).ToString("dd MMM HH:mm") IST
                                 @if (run.Attempt > 1)
                                 {
                                     @($" · attempt {run.Attempt}")
@@ -295,6 +298,12 @@
 </div>
 
 @code {
+    // The API returns UTC. ToLocalTime() converts to the time zone of whatever
+    // renders the page, which on the Azure web container is UTC, so always
+    // convert to IST explicitly.
+    private static DateTime Ist(DateTime utc) =>
+        SPIC.MauiBlazorApp.Shared.Components.FarmerPortal.FpUi.ToIst(utc);
+
     private List<IfmsRunListItemDto> runs = new();
     private IfmsPendingChallengeDto? challenge;
     private readonly HashSet<int> expanded = new();
