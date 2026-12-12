@@ -119,9 +119,11 @@ builder.Services.AddSingleton<SpicAPI.Services.FarmerSignupLimiter>();
 builder.Services.AddSingleton<SpicAPI.Services.FarmerLoginThrottle>();
 // Farmer portal OTP SMS (docs/farmer-portal.md): Sms:Provider = Log (default) | Msg91.
 builder.Services.AddSpicSms(builder.Configuration);
-// WhatsApp delivery receipts onto NotificationMessages. Registered BEFORE AddWhatsAppIntegration, which only TryAdds its
-// logging default handler; the receipt handler also logs incoming messages (ids and type only).
-builder.Services.AddSingleton<SPIC.WhatsApp.Interfaces.IWhatsAppEventHandler, SPIC.Notifications.Channels.WhatsApp.WhatsAppReceiptHandler>();
+// WhatsApp webhook events go to a composite handler: first the notification service's receipt handler (Delivered /
+// Read / Failed onto NotificationMessages), then the library's logging handler, which keeps logging every status, including
+// Guest House and Welfare delivery failures with Meta's error code. Registered BEFORE AddWhatsAppIntegration, which only
+// TryAdds the logging handler as its default (SpicAPI/Services/CompositeWhatsAppEventHandler.cs).
+builder.Services.AddWhatsAppEventHandlers();
 // WhatsApp Cloud API: webhook verification / events and message sending (SPIC.WhatsApp, "WhatsApp" section).
 builder.Services.AddWhatsAppIntegration(builder.Configuration);
 // Notification service (docs/notification-service.md): outbox, Email / SMS / WhatsApp channels ("Notifications" section;

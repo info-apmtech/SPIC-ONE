@@ -12,7 +12,10 @@ namespace SPIC.Notifications.Retention;
 /// Daily clean-up of the notification log (spec 5.4): a message in a final state is deleted once it is older than
 /// <c>Notifications:RetentionDays</c> (default 180), and a <c>Sensitive</c> message (OTP log rows) once it is older than
 /// <c>Notifications:SensitiveRetentionDays</c> (default 7). Age is <c>CreatedAt</c>. A row still in flight (Queued or Sending)
-/// is never deleted, whatever its age. Attachments go with their message (cascade). 0 or less switches that rule off.
+/// is never deleted, whatever its age, with one exception: a sensitive row left Sending (its process died mid-send) whose
+/// lock expired more than <c>SensitiveRetentionDays</c> ago. Attachments go with their message (cascade). 0 or less
+/// switches that rule off. Nothing is deleted while <c>Notifications:DispatcherEnabled</c> is false (any Development host),
+/// so a local API pointed at another environment's database never deletes there.
 /// Same shape as <c>TrackingRetentionCleanupService</c>: first pass one minute after start, then every 24 hours; a failed
 /// pass is logged and never stops the host.
 /// </summary>
@@ -74,18 +77,23 @@ public sealed class NotificationRetentionService : BackgroundService
 
     /// <summary>
     /// Deletes final-state messages created before <paramref name="utcNow"/> minus <c>RetentionDays</c>, and final-state
-    /// sensitive messages created before <paramref name="utcNow"/> minus <c>SensitiveRetentionDays</c>. Returns the number deleted.
+    /// sensitive messages created before <paramref name="utcNow"/> minus <c>SensitiveRetentionDays</c>, plus sensitive messages
+    /// still Sending whose lock expired before that cutoff. Does nothing when <c>DispatcherEnabled</c> is false. Returns the number deleted.
     /// </summary>
     public static async Task<int> PurgeAsync(AppDbContext db, NotificationOptions o, DateTime utcNow, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(o);
+        if (!o.DispatcherEnabled) return 0;
         var deleted = 0;
 
         if (o.SensitiveRetentionDays > 0)
         {
             var cutoff = utcNow.AddDays(-o.SensitiveRetentionDays);
             deleted += await DeleteAsync(db, db.NotificationMessages.Where(m => m.Sensitive && m.CreatedAt < cutoff && FinalStatuses.Contains(m.Status)), ct);
+            // A sensitive row stuck in Sending: never resent, and its lock expired long ago.
+            deleted += await DeleteAsync(db, db.NotificationMessages.Where(m => m.Sensitive && m.Status == NotificationStatus.Sending
+                && m.LockedUntil != null && m.LockedUntil < cutoff), ct);
         }
 
         if (o.RetentionDays > 0)

@@ -4,6 +4,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SPIC.Core.Entities;
 using SPIC.Notifications;
@@ -13,8 +15,11 @@ using SPIC.Notifications.Dispatch;
 using SPIC.Notifications.Retention;
 using SPIC.WhatsApp.Extensions;
 using SPIC.WhatsApp.Interfaces;
+using SPIC.WhatsApp.Models;
+using SPIC.WhatsApp.Services;
 using Spic.Infrastructure.Data;
 using Spic.Infrastructure.Services.Sms;
+using SpicAPI.Services;
 
 namespace SPIC.RegressionHarness;
 
@@ -32,10 +37,15 @@ internal static class NotificationWiringTests
 		Retention_DeletesSensitiveAfter7Days();
 		Retention_ZeroDays_DisablesThatRule();
 		Retention_Pg_DeletesOldFinalAndSensitive_CascadesAttachments();
+		Retention_DoesNothing_WhenDispatcherDisabled();
+		Retention_PurgesSensitiveRowStuckInSending_AfterSensitiveWindow();
+		Retention_KeepsNonSensitiveSendingRow();
 		Wiring_ProgramRegistersReceiptHandlerBeforeWhatsAppIntegration();
 		Wiring_AppsettingsHasMaxRetries5();
 		Wiring_DevelopmentDispatcherIsOff();
 		Wiring_DiResolves_ServiceQueueProcessorAndThreeChannels();
+		WhatsAppWebhook_CallsBothExistingAndNotificationReceiptHandlers();
+		WhatsAppComposite_FirstHandlerThrows_SecondStillRuns_AndNothingEscapes();
 	}
 
 	private static readonly DateTime Now = new(2026, 12, 13, 12, 0, 0, DateTimeKind.Utc);
@@ -45,14 +55,15 @@ internal static class NotificationWiringTests
 	private static AppDbContext InMemoryDb(string name) => new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(name)
 		.ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options);
 
-	private static NotificationMessage Row(string key, NotificationStatus status, double ageDays, bool sensitive = false, string module = "RetentionTest")
+	private static NotificationMessage Row(string key, NotificationStatus status, double ageDays, bool sensitive = false, string module = "RetentionTest",
+		double? lockedAgeDays = null)
 	{
 		var created = Now.AddDays(-ageDays);
 		return new NotificationMessage
 		{
 			Id = Guid.NewGuid(), Channel = NotificationChannelKind.Email, Recipient = "someone@example.invalid", Title = key,
 			SourceModule = module, SourceKey = key, Status = status, Sensitive = sensitive,
-			NextAttemptAt = created, CreatedAt = created,
+			NextAttemptAt = created, CreatedAt = created, LockedUntil = lockedAgeDays is { } l ? Now.AddDays(-l) : null,
 		};
 	}
 
@@ -192,6 +203,44 @@ internal static class NotificationWiringTests
 		}
 	}
 
+	private static (int Deleted, string Left) PurgeInMemory(NotificationOptions o, params NotificationMessage[] rows)
+	{
+		var name = Guid.NewGuid().ToString();
+		using (var db = InMemoryDb(name)) { db.NotificationMessages.AddRange(rows); db.SaveChanges(); }
+		int deleted;
+		using (var db = InMemoryDb(name)) deleted = NotificationRetentionService.PurgeAsync(db, o, Now, CancellationToken.None).GetAwaiter().GetResult();
+		using (var db = InMemoryDb(name)) return (deleted, string.Join(",", Remaining(db)));
+	}
+
+	/// <summary>A host whose dispatcher is off (any Development host) may point at another environment's database: it deletes nothing there.</summary>
+	private static void Retention_DoesNothing_WhenDispatcherDisabled()
+	{
+		var (deleted, left) = PurgeInMemory(new NotificationOptions { DispatcherEnabled = false },
+			Row("old-sent", NotificationStatus.Sent, 400), Row("sens-old", NotificationStatus.Failed, 30, sensitive: true),
+			Row("sens-stuck", NotificationStatus.Sending, 30, sensitive: true, lockedAgeDays: 30));
+		Check.Equal("retention: DispatcherEnabled false deletes nothing", 0, deleted);
+		Check.Equal("retention: DispatcherEnabled false keeps every row", "old-sent,sens-old,sens-stuck", left);
+	}
+
+	/// <summary>An OTP row whose process died mid-send stays Sending only until the stale-lock sweep runs; one whose lock expired more than 7 days ago is purged.</summary>
+	private static void Retention_PurgesSensitiveRowStuckInSending_AfterSensitiveWindow()
+	{
+		var (deleted, left) = PurgeInMemory(new NotificationOptions(),
+			Row("sens-sending-lock-8d", NotificationStatus.Sending, 8, sensitive: true, lockedAgeDays: 8),
+			Row("sens-sending-lock-6d", NotificationStatus.Sending, 8, sensitive: true, lockedAgeDays: 6),
+			Row("sens-queued-8d", NotificationStatus.Queued, 8, sensitive: true));
+		Check.Equal("retention: a sensitive Sending row whose lock expired over 7 days ago is deleted", 1, deleted);
+		Check.Equal("retention: a sensitive Sending row with a lock inside the window, and a Queued one, stay", "sens-queued-8d,sens-sending-lock-6d", left);
+	}
+
+	private static void Retention_KeepsNonSensitiveSendingRow()
+	{
+		var (deleted, left) = PurgeInMemory(new NotificationOptions(),
+			Row("plain-sending-400d", NotificationStatus.Sending, 400, lockedAgeDays: 400));
+		Check.Equal("retention: a non-sensitive Sending row is never deleted, however old its lock", 0, deleted);
+		Check.Equal("retention: the non-sensitive Sending row is still there", "plain-sending-400d", left);
+	}
+
 	// ---- wiring -----------------------------------------------------------------------------------
 
 	private static string FindRepoRoot()
@@ -211,9 +260,11 @@ internal static class NotificationWiringTests
 	private static void Wiring_ProgramRegistersReceiptHandlerBeforeWhatsAppIntegration()
 	{
 		var program = File.ReadAllText(Path.Combine(FindRepoRoot(), "SpicAPI/Program.cs"));
-		var handler = program.IndexOf("AddSingleton<SPIC.WhatsApp.Interfaces.IWhatsAppEventHandler, SPIC.Notifications.Channels.WhatsApp.WhatsAppReceiptHandler>()", StringComparison.Ordinal);
+		var handler = program.IndexOf("builder.Services.AddWhatsAppEventHandlers();", StringComparison.Ordinal);
 		var integration = program.IndexOf("builder.Services.AddWhatsAppIntegration(builder.Configuration);", StringComparison.Ordinal);
-		Check.That("wiring: WhatsAppReceiptHandler registered before AddWhatsAppIntegration (which uses TryAdd)", handler > 0 && integration > handler);
+		Check.That("wiring: the composite WhatsApp event handler is registered before AddWhatsAppIntegration (which uses TryAdd)", handler > 0 && integration > handler);
+		Check.That("wiring: Program.cs no longer registers the receipt handler alone as THE handler",
+			!program.Contains("AddSingleton<SPIC.WhatsApp.Interfaces.IWhatsAppEventHandler, SPIC.Notifications.Channels.WhatsApp.WhatsAppReceiptHandler>"));
 		Check.Equal("wiring: AddSpicNotifications called once", 1, Count(program, "AddSpicNotifications(builder.Configuration)"));
 		Check.Equal("wiring: the dispatcher is hosted once", 1, Count(program, "AddHostedService<SPIC.Notifications.Dispatch.NotificationDispatcher>()"));
 		Check.Equal("wiring: the retention service is hosted once", 1, Count(program, "AddHostedService<SPIC.Notifications.Retention.NotificationRetentionService>()"));
@@ -248,8 +299,8 @@ internal static class NotificationWiringTests
 	}
 
 	/// <summary>
-	/// A developer machine runs with ASPNETCORE_ENVIRONMENT=Development, whose connection strings may name a shared server:
-	/// its dispatcher must not claim (and send, or mark Skipped) another environment's queue unless switched on deliberately.
+	/// Any host with ASPNETCORE_ENVIRONMENT=Development (whose connection strings may name a shared server) must not claim
+	/// (and send, or mark Skipped) or purge another environment's queue unless switched on deliberately.
 	/// </summary>
 	private static void Wiring_DevelopmentDispatcherIsOff()
 	{
@@ -283,7 +334,7 @@ internal static class NotificationWiringTests
 		services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(dbName));
 		// Same order as Program.cs.
 		services.AddSpicSms(config);
-		services.AddSingleton<IWhatsAppEventHandler, WhatsAppReceiptHandler>();
+		services.AddWhatsAppEventHandlers();
 		services.AddWhatsAppIntegration(config);
 		services.AddSpicNotifications(config);
 		services.AddHostedService<NotificationDispatcher>();
@@ -300,8 +351,108 @@ internal static class NotificationWiringTests
 		var hosted = provider.GetServices<IHostedService>().Select(h => h.GetType()).ToList();
 		Check.That("DI: dispatcher and retention service are hosted",
 			hosted.Contains(typeof(NotificationDispatcher)) && hosted.Contains(typeof(NotificationRetentionService)));
-		Check.That("DI: the webhook's event handler is the receipt handler", provider.GetService<IWhatsAppEventHandler>() is WhatsAppReceiptHandler);
+		Check.That("DI: the webhook's event handler is the composite", provider.GetService<IWhatsAppEventHandler>() is CompositeWhatsAppEventHandler);
 		Check.That("DI: the WhatsApp webhook service resolves with it", provider.GetService<IWhatsAppWebhookService>() != null);
 		Check.Equal("DI: options read MaxRetries", 5, provider.GetRequiredService<IOptionsMonitor<NotificationOptions>>().CurrentValue.MaxRetries);
+	}
+
+	// ---- WhatsApp event handlers: receipts AND the library's logging -------------------------------
+
+	private sealed class CapturingLogger : ILoggerProvider
+	{
+		public readonly List<(string Category, LogLevel Level, string Text)> Lines = new();
+		public ILogger CreateLogger(string categoryName) => new L(this, categoryName);
+		public void Dispose() { }
+		private sealed class L(CapturingLogger owner, string category) : ILogger
+		{
+			public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+			public bool IsEnabled(LogLevel logLevel) => true;
+			public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+			{
+				lock (owner.Lines) owner.Lines.Add((category, logLevel, formatter(state, exception)));
+			}
+		}
+	}
+
+	private static void WhatsAppWebhook_CallsBothExistingAndNotificationReceiptHandlers()
+	{
+		var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>()).Build();
+		var capture = new CapturingLogger();
+		var services = new ServiceCollection();
+		services.AddLogging(b => b.AddProvider(capture));
+		var dbName = Guid.NewGuid().ToString();
+		services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(dbName));
+		// Same order as Program.cs.
+		services.AddWhatsAppEventHandlers();
+		services.AddWhatsAppIntegration(config);
+		using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+
+		var wamid = "wamid.test." + Guid.NewGuid().ToString("N");
+		using (var scope = provider.CreateScope())
+		{
+			var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+			db.NotificationMessages.Add(new NotificationMessage
+			{
+				Id = Guid.NewGuid(), Channel = NotificationChannelKind.WhatsApp, Recipient = "919000000000", Title = "t", SourceModule = "Test",
+				Status = NotificationStatus.Sent, ProviderMessageId = wamid, AttemptCount = 1, CreatedAt = DateTime.UtcNow, NextAttemptAt = DateTime.UtcNow,
+			});
+			db.SaveChanges();
+		}
+
+		var handler = provider.GetRequiredService<IWhatsAppEventHandler>();
+		Check.That("composite: the webhook resolves the composite handler", handler is CompositeWhatsAppEventHandler);
+
+		// A Guest House style failure (id not in NotificationMessages) and a notification-service failure.
+		handler.OnStatusUpdatedAsync(new WhatsAppStatusUpdate("wamid.guesthouse.1", null, WhatsAppDeliveryState.Failed, DateTimeOffset.UtcNow, 131026, "undeliverable"), CancellationToken.None).GetAwaiter().GetResult();
+		handler.OnStatusUpdatedAsync(new WhatsAppStatusUpdate(wamid, null, WhatsAppDeliveryState.Failed, DateTimeOffset.UtcNow, 131049, "x"), CancellationToken.None).GetAwaiter().GetResult();
+		using (var scope = provider.CreateScope())
+		{
+			var row = scope.ServiceProvider.GetRequiredService<AppDbContext>().NotificationMessages.AsNoTracking().Single(m => m.ProviderMessageId == wamid);
+			Check.That("composite: the status update reached the receipt handler (row Failed with Meta's code)", row.Status == NotificationStatus.Failed && row.ErrorCode == "131049");
+		}
+		var loggingCategory = typeof(LoggingWhatsAppEventHandler).FullName!;
+		var warnings = capture.Lines.Where(l => l.Category == loggingCategory && l.Level == LogLevel.Warning).Select(l => l.Text).ToList();
+		Check.That("composite: the status update reached the logging handler (Guest House failure logged with its code)",
+			warnings.Any(w => w.Contains("wamid.guesthouse.1") && w.Contains("131026")), string.Join(" | ", warnings));
+
+		capture.Lines.Clear();
+		handler.OnMessageReceivedAsync(new WhatsAppIncomingMessage("wamid.in.1", "919000000000", "text", DateTimeOffset.UtcNow, "hi", true), CancellationToken.None).GetAwaiter().GetResult();
+		Check.That("composite: the incoming message reached the logging handler", capture.Lines.Any(l => l.Category == loggingCategory && l.Text.Contains("wamid.in.1")));
+		Check.That("composite: the incoming message reached the receipt handler",
+			capture.Lines.Any(l => l.Category == typeof(WhatsAppReceiptHandler).FullName && l.Text.Contains("wamid.in.1")));
+	}
+
+	private sealed class Recording : IWhatsAppEventHandler
+	{
+		public int Messages, Statuses;
+		public Task OnMessageReceivedAsync(WhatsAppIncomingMessage message, CancellationToken cancellationToken) { Messages++; return Task.CompletedTask; }
+		public Task OnStatusUpdatedAsync(WhatsAppStatusUpdate status, CancellationToken cancellationToken) { Statuses++; return Task.CompletedTask; }
+	}
+
+	private sealed class Throwing(bool synchronously) : IWhatsAppEventHandler
+	{
+		public Task OnMessageReceivedAsync(WhatsAppIncomingMessage message, CancellationToken cancellationToken) =>
+			synchronously ? throw new InvalidOperationException("boom") : Task.FromException(new InvalidOperationException("boom"));
+		public Task OnStatusUpdatedAsync(WhatsAppStatusUpdate status, CancellationToken cancellationToken) =>
+			synchronously ? throw new InvalidOperationException("boom") : Task.FromException(new InvalidOperationException("boom"));
+	}
+
+	private static void WhatsAppComposite_FirstHandlerThrows_SecondStillRuns_AndNothingEscapes()
+	{
+		foreach (var sync in new[] { true, false })
+		{
+			var second = new Recording();
+			var composite = new CompositeWhatsAppEventHandler(new IWhatsAppEventHandler[] { new Throwing(sync), second }, NullLogger<CompositeWhatsAppEventHandler>.Instance);
+			var escaped = false;
+			try
+			{
+				composite.OnStatusUpdatedAsync(new WhatsAppStatusUpdate("w1", null, WhatsAppDeliveryState.Delivered, null, null, null), CancellationToken.None).GetAwaiter().GetResult();
+				composite.OnMessageReceivedAsync(new WhatsAppIncomingMessage("w2", "919000000000", "text", null, null, true), CancellationToken.None).GetAwaiter().GetResult();
+			}
+			catch { escaped = true; }
+			var how = sync ? "throws" : "returns a faulted task";
+			Check.That($"composite: first handler {how}, nothing escapes", !escaped);
+			Check.That($"composite: first handler {how}, the second still gets the status and the message", second.Statuses == 1 && second.Messages == 1);
+		}
 	}
 }

@@ -46,7 +46,9 @@ await _notifications.EnqueueAsync(new NotificationRequest
 | WhatsApp | `WhatsApp` | 429 / 5xx and Meta's retryable codes are retried; others Failed | **Unknown**, never resent automatically |
 
 - WhatsApp sends templates only unless a module sets `AllowWhatsAppFreeText` (outside callers never can). Meta's delivery
-  receipts (webhook) move a WhatsApp row to Delivered, Read or Failed by its provider message id (`WhatsAppReceiptHandler`).
+  receipts (webhook) move a WhatsApp row to Delivered, Read or Failed by its provider message id (`WhatsAppReceiptHandler`);
+  the webhook's composite handler then also runs the library's logging handler, which logs every status (Guest House and
+  Welfare delivery failures included, with Meta's error code).
 - An SMS needing a DLT template id passes it in `Data["smsTemplateId"]`. The Log SMS provider counts as not configured in
   Production.
 - A row left Sending past its lock (the process died) is requeued for Email, and becomes Unknown for SMS, WhatsApp and
@@ -114,16 +116,18 @@ There is no admin screen yet (it is a later plan). For now an administrator crea
 
 | Key | Default | Meaning |
 |---|---|---|
-| `DispatcherEnabled` | `true` (`false` in `appsettings.Development.json`) | Run the dispatcher loop in this process. |
+| `DispatcherEnabled` | `true` (`false` in `appsettings.Development.json`) | Run the dispatcher loop and the retention clean-up in this process. |
 | `MaxRetries` | `5` | Retries after the first try; then `NotSent`. |
 | `RetryDelaysMinutes` | `[1, 5, 30, 120, 360]` | Wait before retry n (the last value repeats if there are more retries). |
 | `PollSeconds`, `BatchSize` | `5`, `20` | Loop interval (an enqueue in the same process wakes it at once) and rows per pass. |
 | `LockSeconds` | `120` (at least 30) | How long a claim holds a row; a send is cut off 20 seconds before. |
 | `PerChannelConcurrency` | `4` | Rows of one channel sent at once. |
-| `RetentionDays`, `SensitiveRetentionDays` | `180`, `7` | Daily clean-up of final rows by age (`CreatedAt`); Queued and Sending rows are never deleted. `0` turns a rule off. |
+| `RetentionDays`, `SensitiveRetentionDays` | `180`, `7` | Daily clean-up of final rows by age (`CreatedAt`). Queued and Sending rows are kept, except a sensitive row stuck Sending whose lock expired over 7 days ago. `0` turns a rule off. Nothing is deleted while `DispatcherEnabled` is false. |
 | `MaxAttachmentBytes` | `10485760` | Attachment total per message. |
 | `ChannelEnabled` | Email, Sms, WhatsApp `true`; push `false` | `false` marks that channel's rows `Skipped`. |
 
-The dispatcher is off on a developer machine so a local API never works another environment's queue. For a local run
-against the local database only: `Notifications__DispatcherEnabled=true`, and switch real sending off with
-`Notifications__ChannelEnabled__Email=false` (likewise `Sms`, `WhatsApp`).
+`DispatcherEnabled` is `false` in ANY host whose environment is Development (`appsettings.Development.json`), so such a
+host never sends, marks Skipped or deletes another environment's queue. Messages are still accepted and stored there, but
+are not delivered until `Notifications__DispatcherEnabled=true` is set: a hosted Development environment that should send
+must set it. Production (environment Production) is unaffected. For a local run against the local database only, set it
+and switch real sending off with `Notifications__ChannelEnabled__Email=false` (likewise `Sms`, `WhatsApp`).
