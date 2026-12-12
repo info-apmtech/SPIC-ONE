@@ -858,6 +858,8 @@ namespace Spic.Infrastructure.Data
             {
                 entity.HasIndex(x => x.At);
                 entity.HasIndex(x => new { x.UserId, x.At });
+                // Developer page "slowest requests": walk by duration, filter by date.
+                entity.HasIndex(x => x.DurationMs);
             });
 
             builder.Entity<AppPageView>(entity =>
@@ -881,6 +883,24 @@ namespace Spic.Infrastructure.Data
             builder.Entity<AppRouteDaily>(entity =>
             {
                 entity.HasIndex(x => new { x.Day, x.App, x.Kind, x.Route }).IsUnique();
+            });
+
+            // V45_MetricsAnalytics (2026-12-13): usage-summary and developer-analysis rollups.
+            builder.Entity<AppEndpointStatusDaily>(entity =>
+            {
+                entity.HasIndex(x => new { x.Day, x.App, x.Route, x.StatusCode }).IsUnique();
+            });
+
+            builder.Entity<AppUserDaily>(entity =>
+            {
+                entity.HasIndex(x => new { x.Day, x.App, x.UserId }).IsUnique();
+                entity.HasIndex(x => new { x.UserId, x.Day });
+            });
+
+            builder.Entity<AppUserRouteDaily>(entity =>
+            {
+                entity.HasIndex(x => new { x.Day, x.App, x.UserId, x.Route }).IsUnique();
+                entity.HasIndex(x => new { x.UserId, x.Day });
             });
 
             // The IFMS automation keeps its own tables in its own database; see
@@ -1458,6 +1478,9 @@ namespace Spic.Infrastructure.Data
         public DbSet<AppErrorLog> AppErrorLogs { get; set; }
         public DbSet<AppUsageDaily> AppUsageDaily { get; set; }
         public DbSet<AppRouteDaily> AppRouteDaily { get; set; }
+        public DbSet<AppEndpointStatusDaily> AppEndpointStatusDaily { get; set; }
+        public DbSet<AppUserDaily> AppUserDaily { get; set; }
+        public DbSet<AppUserRouteDaily> AppUserRouteDaily { get; set; }
 
         // The IFMS automation keeps its own tables in its own database; see
         // IfmsDbContext. They are deliberately not reachable from here.

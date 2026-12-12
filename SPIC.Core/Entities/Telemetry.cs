@@ -139,4 +139,55 @@ public class AppRouteDaily
     public int Errors { get; set; }
     public int AvgDurationMs { get; set; }
     public int P95DurationMs { get; set; }
+
+    // V45_MetricsAnalytics (2026-12-13): exact one-day figures plus a duration histogram so the
+    // developer page can give p50 / p95 / p99 over any range without reading raw rows. Rows written
+    // before V45 have 0 / null here; the queries fall back to the weighted p95 for them.
+    public int P50DurationMs { get; set; }
+    public int P99DurationMs { get; set; }
+    public int MaxDurationMs { get; set; }
+    /// <summary>Sum of all durations (ms): "total time consumed" = this, not hits x rounded avg.</summary>
+    public long TotalDurationMs { get; set; }
+    /// <summary>Request counts per bucket of <c>TelemetryStats.BucketUpperMs</c> (endpoints only).</summary>
+    public int[]? DurationHistogram { get; set; }
+}
+
+/// <summary>Day x app x endpoint x status code rollup (developer page: status breakdown, error rate).</summary>
+public class AppEndpointStatusDaily
+{
+    public int Id { get; set; }
+    public DateTime Day { get; set; }
+    /// <summary>Real app only; Unknown = requests that sent no X-Spic-Client (no all-apps rows here).</summary>
+    public TelemetryApp App { get; set; }
+    /// <summary>"GET api/Lab/batches/{id}".</summary>
+    [MaxLength(320)] public string Route { get; set; } = "";
+    public int StatusCode { get; set; }
+    public int Count { get; set; }
+}
+
+/// <summary>Day x app x user rollup (summary page: distinct users over any range, last active).</summary>
+public class AppUserDaily
+{
+    public int Id { get; set; }
+    public DateTime Day { get; set; }
+    /// <summary>Real app only; Unknown = no X-Spic-Client header.</summary>
+    public TelemetryApp App { get; set; }
+    [MaxLength(450)] public string UserId { get; set; } = "";
+    [MaxLength(256)] public string? UserName { get; set; }
+    [MaxLength(64)] public string Role { get; set; } = "";
+    public int Requests { get; set; }
+    public int PageViews { get; set; }
+    public DateTime LastAt { get; set; }
+}
+
+/// <summary>Day x app x user x page rollup (summary page: which pages each person uses).</summary>
+public class AppUserRouteDaily
+{
+    public int Id { get; set; }
+    public DateTime Day { get; set; }
+    public TelemetryApp App { get; set; }
+    [MaxLength(450)] public string UserId { get; set; } = "";
+    [MaxLength(320)] public string Route { get; set; } = "";
+    public int Hits { get; set; }
+    public DateTime LastAt { get; set; }
 }

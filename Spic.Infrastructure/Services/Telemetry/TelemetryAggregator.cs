@@ -22,7 +22,15 @@ public static class TelemetryAggregator
 {
     public const string AnonymousRole = "Anonymous";
 
-    public sealed record DayResult(DateTime Day, List<AppUsageDaily> Usage, List<AppRouteDaily> Routes);
+    public sealed record DayResult(DateTime Day, List<AppUsageDaily> Usage, List<AppRouteDaily> Routes)
+    {
+        /// <summary>Per (app, endpoint, status code); real apps only (no all-apps rows).</summary>
+        public List<AppEndpointStatusDaily> Statuses { get; init; } = new();
+        /// <summary>Per (app, signed-in user).</summary>
+        public List<AppUserDaily> UserDays { get; init; } = new();
+        /// <summary>Per (app, signed-in user, page).</summary>
+        public List<AppUserRouteDaily> UserRoutes { get; init; } = new();
+    }
 
     public static async Task<DayResult> ComputeDayAsync(AppDbContext db, DateTime day, CancellationToken ct)
     {
@@ -31,11 +39,11 @@ public static class TelemetryAggregator
 
         var requests = await db.AppRequestLogs.AsNoTracking()
             .Where(r => r.At >= day && r.At < end)
-            .Select(r => new { r.App, r.Role, r.UserId, r.DurationMs, r.Method, r.Path, r.StatusCode, r.TraceId })
+            .Select(r => new { r.At, r.App, r.Role, r.UserId, r.UserName, r.DurationMs, r.Method, r.Path, r.StatusCode, r.TraceId })
             .ToListAsync(ct);
         var views = await db.AppPageViews.AsNoTracking()
             .Where(v => v.At >= day && v.At < end)
-            .Select(v => new { v.App, v.Role, v.UserId, v.Route })
+            .Select(v => new { v.At, v.App, v.Role, v.UserId, v.UserName, v.Route })
             .ToListAsync(ct);
         var errors = await db.AppErrorLogs.AsNoTracking()
             .Where(e => e.At >= day && e.At < end)
@@ -159,10 +167,67 @@ public static class TelemetryAggregator
             Users = kv.Value.Users.Count,
             Errors = kv.Value.Errors,
             AvgDurationMs = Average(kv.Value.Durations),
-            P95DurationMs = Percentile(kv.Value.Durations, 0.95)
+            P95DurationMs = Percentile(kv.Value.Durations, 0.95),
+            P50DurationMs = Percentile(kv.Value.Durations, 0.50),
+            P99DurationMs = Percentile(kv.Value.Durations, 0.99),
+            MaxDurationMs = kv.Value.Durations.Count == 0 ? 0 : kv.Value.Durations.Max(),
+            TotalDurationMs = kv.Value.Durations.Sum(d => (long)d),
+            DurationHistogram = kv.Key.Item2 == TelemetryRouteKind.Endpoint ? TelemetryStats.Histogram(kv.Value.Durations) : null
         }).ToList();
 
-        return new DayResult(day, usageRows, routeRows);
+        // ---------------------------------------------------------------- statuses (endpoints)
+        var statusRows = requests
+            .GroupBy(r => (r.App, Route: TelemetryHttp.TrimRequired($"{r.Method} {r.Path}", 320, "/"), r.StatusCode))
+            .Select(g => new AppEndpointStatusDaily
+            {
+                Day = day,
+                App = g.Key.App,
+                Route = g.Key.Route,
+                StatusCode = g.Key.StatusCode,
+                Count = g.Count()
+            })
+            .ToList();
+
+        // ---------------------------------------------------------------- users
+        var userDays = new Dictionary<(TelemetryApp, string), AppUserDaily>();
+        AppUserDaily UserDay(TelemetryApp app, string userId, string? userName, string? role, DateTime at)
+        {
+            if (!userDays.TryGetValue((app, userId), out var row))
+            {
+                userDays[(app, userId)] = row = new AppUserDaily { Day = day, App = app, UserId = userId, Role = RoleKey(role), LastAt = at };
+            }
+            if (string.IsNullOrEmpty(row.UserName) && !string.IsNullOrWhiteSpace(userName)) row.UserName = TelemetryHttp.TrimRequired(userName, 256, "");
+            if (at >= row.LastAt)
+            {
+                row.LastAt = at;
+                if (!string.IsNullOrWhiteSpace(role)) row.Role = RoleKey(role);
+            }
+            return row;
+        }
+        foreach (var r in requests.Where(r => !string.IsNullOrEmpty(r.UserId)))
+        {
+            UserDay(r.App, r.UserId!, r.UserName, r.Role, r.At).Requests++;
+        }
+
+        var userRoutes = new Dictionary<(TelemetryApp, string, string), AppUserRouteDaily>();
+        foreach (var v in views.Where(v => !string.IsNullOrEmpty(v.UserId)))
+        {
+            UserDay(v.App, v.UserId!, v.UserName, v.Role, v.At).PageViews++;
+            var route = TelemetryHttp.TrimRequired(v.Route, 320, "/");
+            if (!userRoutes.TryGetValue((v.App, v.UserId!, route), out var ur))
+            {
+                userRoutes[(v.App, v.UserId!, route)] = ur = new AppUserRouteDaily { Day = day, App = v.App, UserId = v.UserId!, Route = route, LastAt = v.At };
+            }
+            ur.Hits++;
+            if (v.At > ur.LastAt) ur.LastAt = v.At;
+        }
+
+        return new DayResult(day, usageRows, routeRows)
+        {
+            Statuses = statusRows,
+            UserDays = userDays.Values.ToList(),
+            UserRoutes = userRoutes.Values.ToList()
+        };
     }
 
     public static string RoleKey(string? role) =>

@@ -1,0 +1,513 @@
+@page "/UsageSummary"
+@namespace SPIC.MauiBlazorApp.Shared.Pages.Admin
+@using System.Globalization
+@using System.Net
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Metrics
+@inject MetricsApi Api
+@implements IDisposable
+
+@*
+    Usage Summary (2026-12-13): the management view of who uses SPIC ONE and which pages, in plain
+    words. Reads api/Metrics/usage/* (SPIC.Core/DTOs/MetricsAnalyticsDtos.cs); page key UsageSummary or
+    Metrics, admin roles always. Phone (<= 767.98px): one column, the people table becomes cards and the
+    person's pages open as a full-width sheet.
+*@
+
+<div class="us-page">
+    <PageHeader Title="Usage Summary" Subtitle="How many people use SPIC ONE, on which device, and which pages they open." />
+
+    @if (_noAccess)
+    {
+        <section class="us-card">
+            <EmptyState Icon="bi-shield-lock" Title="You do not have access to the usage summary"
+                        Message="Ask an administrator to add the Usage Summary page to your designation." />
+        </section>
+    }
+    else
+    {
+        <div class="us-toolbar">
+            <div class="us-seg" role="group" aria-label="Period">
+                @foreach (var p in Presets)
+                {
+                    <button type="button" class="us-seg-btn @(_preset == p.Days ? "is-active" : "")"
+                            aria-pressed="@(_preset == p.Days ? "true" : "false")" @onclick="() => SetPresetAsync(p.Days)">@p.Label</button>
+                }
+            </div>
+            <div class="us-dates">
+                <label><span>From</span>
+                    <input type="date" class="us-input" value="@_from.ToString("yyyy-MM-dd")" max="@_to.ToString("yyyy-MM-dd")" @onchange="OnFromChanged" />
+                </label>
+                <label><span>To</span>
+                    <input type="date" class="us-input" value="@_to.ToString("yyyy-MM-dd")" max="@Today.ToString("yyyy-MM-dd")" @onchange="OnToChanged" />
+                </label>
+            </div>
+            <label class="us-app">
+                <span class="visually-hidden">Device</span>
+                <select class="us-input" value="@(_app?.ToString() ?? "")" @onchange="OnAppChanged" aria-label="Device">
+                    <option value="">All devices</option>
+                    @foreach (var a in MetricsText.FilterApps)
+                    {
+                        <option value="@a">@DeviceName(a)</option>
+                    }
+                </select>
+            </label>
+        </div>
+
+        @if (_overview is null && _loading)
+        {
+            <div class="us-loading"><span class="spinner-border text-success" role="status"><span class="visually-hidden">Loading</span></span></div>
+        }
+        else if (_overview is null)
+        {
+            <section class="us-card">
+                <EmptyState Icon="bi-cloud-slash" Title="The usage summary could not be loaded" Message="Check the connection and try again." Compact="true">
+                    <button type="button" class="us-btn" @onclick="LoadAllAsync">Try again</button>
+                </EmptyState>
+            </section>
+        }
+        else
+        {
+            var o = _overview;
+            <section class="us-kpis" aria-label="People using SPIC ONE">
+                @Kpi("Today", o.Today, "yesterday")
+                @Kpi("Last 7 days", o.Last7Days, "the 7 days before")
+                @Kpi("Last 30 days", o.Last30Days, "the 30 days before")
+                <article class="us-kpi">
+                    <span class="us-kpi-label">Selected period</span>
+                    <span class="us-kpi-value">@MetricsText.Num(o.Range.Users)</span>
+                    <span class="us-kpi-note">people · about @MetricsText.Num(o.AverageDailyUsers) a day · @MetricsText.Num(o.PageViews) pages opened</span>
+                </article>
+            </section>
+
+            <section class="us-card">
+                <h2 class="us-h2">People using the app each day</h2>
+                <p class="us-sub">@RangeText</p>
+                @if (o.Daily.All(p => p.ActiveUsers == 0))
+                {
+                    <EmptyState Icon="bi-graph-up" Title="Nobody used the app in this period" Compact="true" />
+                }
+                else
+                {
+                    <MetricsChart Labels="_dayLabels" Datasets="_daySeries" AriaLabel="People using the app each day" />
+                }
+            </section>
+
+            <div class="us-grid">
+                <section class="us-card">
+                    <h2 class="us-h2">By role</h2>
+                    <p class="us-sub">Each person counted once, under the role they used last.</p>
+                    @Bars(o.ByRole.Select(r => (r.Key, r.Users)).ToList(), "No one in this period")
+                </section>
+                <section class="us-card">
+                    <h2 class="us-h2">By device</h2>
+                    <p class="us-sub">Someone who uses two devices is counted under both.</p>
+                    @Bars(o.ByPlatform.Select(p => (DeviceName(p.App ?? TelemetryApp.Unknown), p.Users)).ToList(), "No one in this period")
+                </section>
+            </div>
+
+            <div class="us-grid">
+                <section class="us-card">
+                    <h2 class="us-h2">Most used pages</h2>
+                    @PageList(_pages.Take(10).ToList(), "No pages were opened in this period")
+                </section>
+                <section class="us-card">
+                    <h2 class="us-h2">Least used pages</h2>
+                    <p class="us-sub">Opened at least once, fewest visits first.</p>
+                    @PageList(_pages.Count <= 10 ? new List<UsagePageRowDto>() : _pages.OrderBy(p => p.Visits).ThenBy(p => p.Route).Take(10).ToList(),
+                        _pages.Count <= 10 ? "Fewer than 11 pages were opened, all are listed as most used" : "")
+                    @if (_notOpened.Count > 0)
+                    {
+                        <details class="us-details">
+                            <summary>@MetricsText.Num(_notOpened.Count) menu pages were not opened at all</summary>
+                            <ul class="us-plain">
+                                @foreach (var n in _notOpened)
+                                {
+                                    <li>@n.Label</li>
+                                }
+                            </ul>
+                        </details>
+                    }
+                </section>
+            </div>
+
+            <section class="us-card">
+                <div class="us-card-head">
+                    <div>
+                        <h2 class="us-h2">People</h2>
+                        <p class="us-sub">Who used the app in this period and when they were last active. Select a person to see their pages.</p>
+                    </div>
+                    <div class="us-people-filters">
+                        <input type="search" class="us-input" placeholder="Search name or role" aria-label="Search people"
+                               value="@_q" @oninput="OnSearchInput" />
+                        <select class="us-input" value="@(_role ?? "")" @onchange="OnRoleChanged" aria-label="Role">
+                            <option value="">All roles</option>
+                            @foreach (var r in o.ByRole.Select(r => r.Key).OrderBy(r => r))
+                            {
+                                <option value="@r">@r</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+
+                @if (_users is null)
+                {
+                    <div class="us-loading"><span class="spinner-border spinner-border-sm text-success" role="status"><span class="visually-hidden">Loading</span></span></div>
+                }
+                else if (_users.Items.Count == 0)
+                {
+                    <EmptyState Icon="bi-people" Title="No one matches" Compact="true" />
+                }
+                else
+                {
+                    <div class="us-table-wrap">
+                        <table class="us-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Person</th>
+                                    <th scope="col">Role</th>
+                                    <th scope="col">Device</th>
+                                    <th scope="col">Last active</th>
+                                    <th scope="col" class="num">Days used</th>
+                                    <th scope="col" class="num">Pages opened</th>
+                                    <th scope="col">Uses most</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var u in _users.Items)
+                                {
+                                    <tr class="us-row" tabindex="0" @onclick="() => OpenUserAsync(u)" @onkeydown="e => OnRowKey(e, u)">
+                                        <td><b>@(u.Name ?? u.UserName)</b>@if (!string.IsNullOrEmpty(u.Name)) {<span class="us-muted"> · @u.UserName</span>}</td>
+                                        <td>@(u.Designation ?? u.Role ?? "–")</td>
+                                        <td>@Devices(u.Platforms)</td>
+                                        <td title="@MetricsText.Stamp(u.LastActive)">@MetricsText.Ago(u.LastActive)</td>
+                                        <td class="num">@MetricsText.Num(u.ActiveDays)</td>
+                                        <td class="num">@MetricsText.Num(u.PageViews)</td>
+                                        <td>@(u.TopPage is null ? "–" : MetricsPageNames.Friendly(u.TopPage))</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <ul class="us-person-cards">
+                        @foreach (var u in _users.Items)
+                        {
+                            <li>
+                                <button type="button" class="us-person" @onclick="() => OpenUserAsync(u)">
+                                    <span class="us-person-name">@(u.Name ?? u.UserName)</span>
+                                    <span class="us-person-meta">@(u.Designation ?? u.Role ?? "–") · @Devices(u.Platforms)</span>
+                                    <span class="us-person-meta">Last active @MetricsText.Ago(u.LastActive) · @MetricsText.Num(u.ActiveDays) days · @MetricsText.Num(u.PageViews) pages</span>
+                                    @if (u.TopPage is not null)
+                                    {
+                                        <span class="us-person-meta">Uses most: @MetricsPageNames.Friendly(u.TopPage)</span>
+                                    }
+                                </button>
+                            </li>
+                        }
+                    </ul>
+
+                    <LabPager Page="_page" PageSize="_pageSize" Total="_users.Total" Sizes="PageSizes"
+                              PageChanged="GoToPageAsync" PageSizeChanged="ChangePageSizeAsync" />
+                }
+            </section>
+
+            <p class="us-foot">
+                Numbers refresh every 15 minutes@(o.UpdatedAt is { } up ? $" (last at {MetricsText.Stamp(up)})" : "").
+                A "day" starts at 5:30 am India time. Times are India time.
+            </p>
+        }
+    }
+</div>
+
+@if (_selected is not null)
+{
+    <div class="us-sheet-backdrop" @onclick="CloseUser"></div>
+    <aside class="us-sheet" role="dialog" aria-modal="true" aria-label="Pages used by @(_selected.Name ?? _selected.UserName)">
+        <header class="us-sheet-head">
+            <div>
+                <h2 class="us-h2">@(_selected.Name ?? _selected.UserName)</h2>
+                <p class="us-sub">@(_selected.Designation ?? _selected.Role) · last active @MetricsText.Ago(_selected.LastActive) · @RangeText</p>
+            </div>
+            <button type="button" class="us-close" aria-label="Close" @onclick="CloseUser"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+        </header>
+        @if (_detail is null)
+        {
+            <div class="us-loading"><span class="spinner-border spinner-border-sm text-success" role="status"><span class="visually-hidden">Loading</span></span></div>
+        }
+        else if (_detail.Pages.Count == 0)
+        {
+            <EmptyState Icon="bi-window" Title="No pages opened in this period" Compact="true" />
+        }
+        else
+        {
+            <p class="us-sub">Used the app on @MetricsText.Num(_detail.User.ActiveDays) day(s) and opened @MetricsText.Num(_detail.User.PageViews) pages.</p>
+            <table class="us-table us-table-sheet">
+                <thead>
+                    <tr>
+                        <th scope="col">Page</th>
+                        <th scope="col" class="num">Visits</th>
+                        <th scope="col" class="num">Days</th>
+                        <th scope="col">Last visited</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var p in _detail.Pages)
+                    {
+                        <tr>
+                            <td>@MetricsPageNames.Friendly(p.Route)</td>
+                            <td class="num">@MetricsText.Num(p.Visits)</td>
+                            <td class="num">@MetricsText.Num(p.Days)</td>
+                            <td title="@MetricsText.Stamp(p.LastVisited)">@MetricsText.Ago(p.LastVisited)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </aside>
+}
+
+@code {
+    private sealed record Preset(int Days, string Label);
+
+    private static readonly Preset[] Presets = { new(1, "Today"), new(7, "7 days"), new(30, "30 days"), new(90, "90 days") };
+    private static readonly int[] PageSizes = { 20, 50, 100 };
+
+    // Palette slot 1 (dataviz reference palette, light): one series, so no legend; the tooltip and
+    // the "By role" / "By device" bars use the same hue.
+    private const string SeriesBlue = "#257de0";
+
+    private static DateTime Today => DateTime.UtcNow.Date;
+
+    private DateTime _from = Today.AddDays(-29);
+    private DateTime _to = Today;
+    private int? _preset = 30;
+    private TelemetryApp? _app;
+    private string? _q;
+    private string? _role;
+    private int _page = 1;
+    private int _pageSize = 20;
+
+    private UsageOverviewDto? _overview;
+    private List<UsagePageRowDto> _pages = new();
+    private List<(string Label, string Href)> _notOpened = new();
+    private PageResult<UsageUserRowDto>? _users;
+    private UsageUserRowDto? _selected;
+    private UsageUserDetailDto? _detail;
+    private string[] _dayLabels = Array.Empty<string>();
+    private IReadOnlyList<MetricsChart.Series> _daySeries = Array.Empty<MetricsChart.Series>();
+    private bool _loading;
+    private bool _noAccess;
+    private int _version;
+    private CancellationTokenSource _cts = new();
+    private CancellationTokenSource? _searchCts;
+
+    private string RangeText => _from == _to
+        ? _from.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)
+        : $"{_from.ToString("dd MMM", CultureInfo.InvariantCulture)} – {_to.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)}";
+
+    protected override Task OnInitializedAsync() => LoadAllAsync();
+
+    private async Task LoadAllAsync()
+    {
+        var version = ++_version;
+        _loading = true;
+        _users = null;
+        var ct = _cts.Token;
+
+        var overview = Api.GetUsageOverviewAsync(_from, _to, _app, ct);
+        var pages = Api.GetUsagePagesAsync(_from, _to, _app, ct);
+        var o = await overview;
+        if (version != _version) return;
+        if (o is null)
+        {
+            _noAccess = Api.LastStatus == HttpStatusCode.Forbidden;
+            _overview = null;
+            _loading = false;
+            return;
+        }
+
+        _overview = o;
+        _pages = await pages ?? new List<UsagePageRowDto>();
+        if (version != _version) return;
+        _notOpened = MetricsPageNames.NotOpened(_pages.Select(p => p.Route));
+        _dayLabels = o.Daily.Select(p => MetricsText.Day(p.Day)).ToArray();
+        _daySeries = new[] { new MetricsChart.Series("People", o.Daily.Select(p => p.ActiveUsers).ToArray(), SeriesBlue) };
+        _loading = false;
+        StateHasChanged();
+        await LoadUsersAsync();
+    }
+
+    private async Task LoadUsersAsync()
+    {
+        var version = _version;
+        var users = await Api.GetUsageUsersAsync(_from, _to, _app, _role, _q, _page, _pageSize, _cts.Token);
+        if (version != _version) return;
+        _users = users ?? new PageResult<UsageUserRowDto>();
+        StateHasChanged();
+    }
+
+    private Task SetPresetAsync(int days)
+    {
+        _preset = days;
+        _to = Today;
+        _from = Today.AddDays(-(days - 1));
+        _page = 1;
+        return LoadAllAsync();
+    }
+
+    private Task OnFromChanged(ChangeEventArgs e)
+    {
+        if (!DateTime.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) return Task.CompletedTask;
+        _from = d.Date > _to ? _to : d.Date;
+        _preset = null;
+        _page = 1;
+        return LoadAllAsync();
+    }
+
+    private Task OnToChanged(ChangeEventArgs e)
+    {
+        if (!DateTime.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) return Task.CompletedTask;
+        _to = d.Date > Today ? Today : d.Date;
+        if (_from > _to) _from = _to;
+        _preset = null;
+        _page = 1;
+        return LoadAllAsync();
+    }
+
+    private Task OnAppChanged(ChangeEventArgs e)
+    {
+        _app = Enum.TryParse<TelemetryApp>(e.Value?.ToString(), out var a) ? a : null;
+        _page = 1;
+        return LoadAllAsync();
+    }
+
+    private Task OnRoleChanged(ChangeEventArgs e)
+    {
+        _role = string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value!.ToString();
+        _page = 1;
+        _users = null;
+        return LoadUsersAsync();
+    }
+
+    private async Task OnSearchInput(ChangeEventArgs e)
+    {
+        _q = e.Value?.ToString();
+        _searchCts?.Cancel();
+        _searchCts = new CancellationTokenSource();
+        var token = _searchCts.Token;
+        try { await Task.Delay(350, token); } catch (TaskCanceledException) { return; }
+        _page = 1;
+        await LoadUsersAsync();
+    }
+
+    private Task GoToPageAsync(int page)
+    {
+        _page = page;
+        return LoadUsersAsync();
+    }
+
+    private Task ChangePageSizeAsync(int size)
+    {
+        _pageSize = size;
+        _page = 1;
+        return LoadUsersAsync();
+    }
+
+    private async Task OpenUserAsync(UsageUserRowDto user)
+    {
+        _selected = user;
+        _detail = null;
+        StateHasChanged();
+        var detail = await Api.GetUsageUserAsync(user.UserId, _from, _to, _app, _cts.Token);
+        if (_selected?.UserId == user.UserId) _detail = detail ?? new UsageUserDetailDto { User = user };
+    }
+
+    private Task OnRowKey(KeyboardEventArgs e, UsageUserRowDto user) =>
+        e.Key is "Enter" or " " ? OpenUserAsync(user) : Task.CompletedTask;
+
+    private void CloseUser()
+    {
+        _selected = null;
+        _detail = null;
+    }
+
+    private static string DeviceName(TelemetryApp app) => app switch
+    {
+        TelemetryApp.Web => "Web browser",
+        TelemetryApp.Android => "Android phone",
+        TelemetryApp.iOS => "iPhone",
+        TelemetryApp.Windows => "Windows app",
+        TelemetryApp.MacCatalyst => "Mac app",
+        _ => "Other"
+    };
+
+    private static string Devices(List<TelemetryApp> apps) =>
+        apps.Count == 0 ? "–" : string.Join(", ", apps.Select(a => DeviceName(a).Split(' ')[0]).Distinct());
+
+    private static string ChangeText(UsageCountDto c, string than)
+    {
+        if (c.ChangePercent is not int pct) return c.Previous == 0 && c.Users > 0 ? $"people · no one in {than}" : "people";
+        if (pct == 0) return $"people · same as {than}";
+        return pct > 0 ? $"people · {pct}% more than {than}" : $"people · {-pct}% fewer than {than}";
+    }
+
+    private RenderFragment Kpi(string label, UsageCountDto c, string than) => __builder =>
+    {
+        var pct = c.ChangePercent;
+        <article class="us-kpi">
+            <span class="us-kpi-label">@label</span>
+            <span class="us-kpi-value">@MetricsText.Num(c.Users)</span>
+            <span class="us-kpi-note @(pct > 0 ? "is-up" : pct < 0 ? "is-down" : "")">
+                @if (pct > 0) { <i class="bi bi-arrow-up-short" aria-hidden="true"></i> }
+                else if (pct < 0) { <i class="bi bi-arrow-down-short" aria-hidden="true"></i> }
+                @ChangeText(c, than)
+            </span>
+        </article>
+    };
+
+    private RenderFragment Bars(List<(string Label, int Value)> rows, string empty) => __builder =>
+    {
+        if (rows.Count == 0)
+        {
+            <p class="us-muted">@empty</p>
+            return;
+        }
+        var max = Math.Max(1, rows.Max(r => r.Value));
+        <ul class="us-bars">
+            @foreach (var r in rows)
+            {
+                <li>
+                    <span class="us-bar-label">@r.Label</span>
+                    <span class="us-bar-track" aria-hidden="true"><span class="us-bar-fill" style="width:@((r.Value * 100.0 / max).ToString("0.#", CultureInfo.InvariantCulture))%"></span></span>
+                    <span class="us-bar-value">@MetricsText.Num(r.Value)</span>
+                </li>
+            }
+        </ul>
+    };
+
+    private RenderFragment PageList(List<UsagePageRowDto> rows, string empty) => __builder =>
+    {
+        if (rows.Count == 0)
+        {
+            if (!string.IsNullOrEmpty(empty)) { <p class="us-muted">@empty</p> }
+            return;
+        }
+        <ol class="us-pages">
+            @foreach (var p in rows)
+            {
+                <li title="@p.Route">
+                    <span class="us-page-name">@MetricsPageNames.Friendly(p.Route)</span>
+                    <span class="us-page-meta">@MetricsText.Num(p.Visits) visits · @MetricsText.Num(p.Users) @(p.Users == 1 ? "person" : "people") · last @MetricsText.Ago(p.LastVisited)</span>
+                </li>
+            }
+        </ol>
+    };
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _searchCts?.Cancel();
+    }
+}

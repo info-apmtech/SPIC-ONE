@@ -255,6 +255,39 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("AnnualSaleDataLastFY");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.AppEndpointStatusDaily", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("App")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("Day")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Route")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
+                    b.Property<int>("StatusCode")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Day", "App", "Route", "StatusCode")
+                        .IsUnique();
+
+                    b.ToTable("AppEndpointStatusDaily");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.AppErrorLog", b =>
                 {
                     b.Property<long>("Id")
@@ -457,6 +490,8 @@ namespace Spic.Infrastructure.Migrations
 
                     b.HasIndex("At");
 
+                    b.HasIndex("DurationMs");
+
                     b.HasIndex("UserId", "At");
 
                     b.ToTable("AppRequestLogs");
@@ -479,6 +514,9 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<DateTime>("Day")
                         .HasColumnType("timestamp without time zone");
 
+                    b.PrimitiveCollection<int[]>("DurationHistogram")
+                        .HasColumnType("integer[]");
+
                     b.Property<int>("Errors")
                         .HasColumnType("integer");
 
@@ -488,13 +526,25 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<int>("Kind")
                         .HasColumnType("integer");
 
+                    b.Property<int>("MaxDurationMs")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("P50DurationMs")
+                        .HasColumnType("integer");
+
                     b.Property<int>("P95DurationMs")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("P99DurationMs")
                         .HasColumnType("integer");
 
                     b.Property<string>("Route")
                         .IsRequired()
                         .HasMaxLength(320)
                         .HasColumnType("character varying(320)");
+
+                    b.Property<long>("TotalDurationMs")
+                        .HasColumnType("bigint");
 
                     b.Property<int>("Users")
                         .HasColumnType("integer");
@@ -553,6 +603,93 @@ namespace Spic.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("AppUsageDaily");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.AppUserDaily", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("App")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("Day")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime>("LastAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("PageViews")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Requests")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<string>("UserName")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Day");
+
+                    b.HasIndex("Day", "App", "UserId")
+                        .IsUnique();
+
+                    b.ToTable("AppUserDaily");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.AppUserRouteDaily", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("App")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("Day")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("Hits")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("LastAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Route")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Day");
+
+                    b.HasIndex("Day", "App", "UserId", "Route")
+                        .IsUnique();
+
+                    b.ToTable("AppUserRouteDaily");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.Bank", b =>

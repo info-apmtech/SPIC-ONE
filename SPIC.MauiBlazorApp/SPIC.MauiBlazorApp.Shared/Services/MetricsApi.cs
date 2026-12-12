@@ -77,6 +77,49 @@ public sealed class MetricsApi
         SendJsonAsync<MetricsErrorGroupDto>(HttpMethod.Post, $"{Root}/errors/{Uri.EscapeDataString(fingerprint)}/resolve",
             new MetricsResolveDto { Resolved = resolved }, resolved ? "resolve this error" : "reopen this error", ct);
 
+    // ---------------------------------------------------------------- usage summary + developer (2026-12-13)
+
+    private static string Range(DateTime from, DateTime to) => $"from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}";
+
+    public Task<UsageOverviewDto?> GetUsageOverviewAsync(DateTime from, DateTime to, TelemetryApp? app, CancellationToken ct = default) =>
+        GetAsync<UsageOverviewDto>($"{Root}/usage/overview?{Range(from, to)}{App(app)}", "the usage summary", ct, quiet: true);
+
+    public Task<List<UsagePageRowDto>?> GetUsagePagesAsync(DateTime from, DateTime to, TelemetryApp? app, CancellationToken ct = default) =>
+        GetAsync<List<UsagePageRowDto>>($"{Root}/usage/pages?{Range(from, to)}{App(app)}", "the pages", ct);
+
+    public Task<PageResult<UsageUserRowDto>?> GetUsageUsersAsync(DateTime from, DateTime to, TelemetryApp? app, string? role, string? q,
+        int page, int pageSize, CancellationToken ct = default) =>
+        GetAsync<PageResult<UsageUserRowDto>>(
+            $"{Root}/usage/users?{Range(from, to)}{App(app)}{Text("role", role)}{Text("q", q)}&page={Math.Max(1, page)}&pageSize={pageSize}",
+            "the people", ct);
+
+    public Task<UsageUserDetailDto?> GetUsageUserAsync(string userId, DateTime from, DateTime to, TelemetryApp? app, CancellationToken ct = default) =>
+        GetAsync<UsageUserDetailDto>($"{Root}/usage/users/{Uri.EscapeDataString(userId)}?{Range(from, to)}{App(app)}", "this person's pages", ct);
+
+    /// <summary>Filters shared by every developer call.</summary>
+    public sealed record DevFilter(DateTime From, DateTime To, TelemetryApp? App, string? Endpoint, string? Status, string? User)
+    {
+        public string Query => $"{Range(From, To)}{MetricsApi.App(App)}{Text("endpoint", Endpoint)}{Text("status", Status)}{Text("user", User)}";
+    }
+
+    public Task<DevEndpointPageDto?> GetDevEndpointsAsync(DevFilter f, string sort, int page, int pageSize, CancellationToken ct = default, int minRequests = 0) =>
+        GetAsync<DevEndpointPageDto>($"{Root}/dev/endpoints?{f.Query}{Text("sort", sort)}&page={Math.Max(1, page)}&pageSize={pageSize}"
+            + (minRequests > 1 ? $"&minRequests={minRequests}" : ""),
+            "the endpoints", ct, quiet: true);
+
+    public Task<PageResult<DevSlowRequestDto>?> GetDevSlowRequestsAsync(DevFilter f, int page, int pageSize, CancellationToken ct = default) =>
+        GetAsync<PageResult<DevSlowRequestDto>>($"{Root}/dev/slow-requests?{f.Query}&page={Math.Max(1, page)}&pageSize={pageSize}",
+            "the slowest requests", ct);
+
+    public Task<DevErrorBreakdownDto?> GetDevErrorsAsync(DevFilter f, CancellationToken ct = default) =>
+        GetAsync<DevErrorBreakdownDto>($"{Root}/dev/errors?{f.Query}", "the error breakdown", ct);
+
+    public Task<DevTrendDto?> GetDevTrendAsync(string endpoint, DateTime from, DateTime to, TelemetryApp? app, CancellationToken ct = default) =>
+        GetAsync<DevTrendDto>($"{Root}/dev/trend?{Range(from, to)}{App(app)}{Text("endpoint", endpoint)}", "the endpoint trend", ct);
+
+    public Task<List<string>?> GetDevEndpointNamesAsync(CancellationToken ct = default) =>
+        GetAsync<List<string>>($"{Root}/dev/endpoint-names", "the endpoint list", ct, quiet: true);
+
     // ---------------------------------------------------------------- plumbing
 
     private static string App(TelemetryApp? app) => app is { } a ? $"&app={(int)a}" : "";
