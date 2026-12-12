@@ -6,14 +6,16 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using SPIC.Core.Entities;
 using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Dispatch;
 using SPIC.Notifications.Recipients;
 using Spic.Infrastructure.Data;
 
 namespace SPIC.Notifications;
 
 /// <summary>
-/// Turns a request into outbox rows. Never resolves or calls an <see cref="INotificationChannel"/>: delivery is the
-/// dispatcher's job, so a provider outage cannot slow or fail the caller.
+/// Turns a request into outbox rows. <see cref="EnqueueAsync"/> never resolves or calls an <see cref="INotificationChannel"/>:
+/// delivery is the dispatcher's job, so a provider outage cannot slow or fail the caller. <see cref="SendNowAsync"/> is
+/// the one inline path (OTP and other time-critical sends).
 /// </summary>
 public sealed class NotificationService : INotificationService
 {
@@ -29,14 +31,16 @@ public sealed class NotificationService : INotificationService
     private readonly IServiceScopeFactory _scopes;
     private readonly INotificationAudienceResolver _audiences;
     private readonly IOptionsMonitor<NotificationOptions> _options;
+    private readonly NotificationSignal _signal;
     private readonly ILogger<NotificationService> _log;
 
     public NotificationService(IServiceScopeFactory scopes, INotificationAudienceResolver audiences,
-        IOptionsMonitor<NotificationOptions> options, ILogger<NotificationService> log)
+        IOptionsMonitor<NotificationOptions> options, NotificationSignal signal, ILogger<NotificationService> log)
     {
         _scopes = scopes;
         _audiences = audiences;
         _options = options;
+        _signal = signal;
         _log = log;
     }
 
@@ -47,6 +51,7 @@ public sealed class NotificationService : INotificationService
     public async Task<NotificationReceipt> EnqueueAsync(NotificationRequest request, AppDbContext? db = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.Sensitive) throw new ArgumentException("Sensitive content is sent with SendNowAsync, not queued.", nameof(request));
         var channels = Validate(request);
 
         // The caller's own context: add only, the caller commits (or rolls back) together with its own change.
@@ -63,6 +68,8 @@ public sealed class NotificationService : INotificationService
             {
                 var receipt = await BuildAsync(request, channels, own, ct);
                 await own.SaveChangesAsync(ct);
+                // Committed: wake the dispatcher now rather than at its next poll. (A caller's own db is not committed yet.)
+                _signal.Notify();
                 return receipt;
             }
             catch (DbUpdateException ex) when (attempt < attempts && IsUniqueViolation(ex))
@@ -72,8 +79,68 @@ public sealed class NotificationService : INotificationService
         }
     }
 
-    public Task<NotificationSendResult> SendNowAsync(NotificationRequest request, string? secretText = null, CancellationToken ct = default) =>
-        throw new NotImplementedException("SendNowAsync arrives with the dispatcher (Task 3).");
+    /// <summary>
+    /// Sends one message to one recipient on one channel inline and returns the provider's answer (including a
+    /// provider-generated code). Throws <see cref="ArgumentException"/> for an invalid request; otherwise never throws.
+    /// The row is written as Sending first (shaped for storage when <c>Sensitive</c>: no body, data, template
+    /// parameters, attachments or key, phone masked); the channel gets the real values and <paramref name="secretText"/>
+    /// in memory only. A failure is recorded as Failed and is never retried by the dispatcher.
+    /// </summary>
+    public async Task<NotificationSendResult> SendNowAsync(NotificationRequest request, string? secretText = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var channels = Validate(request);
+        if (channels.Count != 1) throw new ArgumentException("SendNowAsync takes exactly one channel.", nameof(request));
+        if (request.Audience != null || request.UserIds.Count + request.EmailAddresses.Count + request.PhoneNumbers.Count != 1)
+            throw new ArgumentException("SendNowAsync takes exactly one recipient and no audience.", nameof(request));
+
+        using var scope = _scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var userIds = request.UserIds.Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim()).ToList();
+        var candidates = await ExpandAsync(request, channels, userIds, db, ct);
+        if (candidates.Count != 1)
+            throw new ArgumentException(candidates.Count == 0
+                ? "The recipient has no usable address for this channel."
+                : "SendNowAsync takes exactly one recipient (the user has several devices).", nameof(request));
+
+        var c = candidates[0];
+        var now = DateTime.UtcNow;
+        var stored = NewRow(request, c, now, Serialize(BuildPayload(request, shapeForStorage: true)), shapeForStorage: true);
+        stored.Status = NotificationStatus.Sending;
+        stored.AttemptCount = 1;
+        // Locked like a claimed row, so a crash mid-send is swept (to Unknown when sensitive or SMS/WhatsApp).
+        stored.LockedUntil = now.AddSeconds(Math.Max(1, _options.CurrentValue.LockSeconds));
+
+        try
+        {
+            db.Set<NotificationMessage>().Add(stored);
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            return new NotificationSendResult(Guid.Empty, false, "A message with this SourceKey was already recorded; not sent again.", null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.LogError(ex, "Send-now for {Module}: the log row could not be saved; nothing sent.", request.SourceModule);
+            return new NotificationSendResult(Guid.Empty, false, "The message could not be recorded; nothing was sent.", null);
+        }
+
+        // What the channel sees: the same row with the real body, recipient and attachments, never saved.
+        var real = NewRow(request, c, now, stored.PayloadJson, shapeForStorage: false);
+        real.Id = stored.Id;
+        real.Status = stored.Status;
+        real.AttemptCount = stored.AttemptCount;
+        real.LockedUntil = stored.LockedUntil;
+        real.Recipient = stored.Recipient;
+        var delivery = new NotificationDelivery(real, c.Recipient, BuildPayload(request, shapeForStorage: false), real.Attachments, secretText);
+
+        var result = await scope.ServiceProvider.GetRequiredService<NotificationProcessor>().SendNowAndRecordAsync(real, delivery, ct);
+        var ok = result.Outcome == ChannelOutcome.Sent;
+        var error = ok ? null : result.ErrorMessage ?? result.Outcome.ToString();
+        if (error != null && !string.IsNullOrEmpty(secretText)) error = error.Replace(secretText, "***", StringComparison.Ordinal);
+        return new NotificationSendResult(stored.Id, ok, error, result.ProviderGeneratedCode);
+    }
 
     private static bool IsUniqueViolation(DbUpdateException ex) => ex.InnerException is PostgresException { SqlState: "23505" };
 
@@ -81,7 +148,6 @@ public sealed class NotificationService : INotificationService
 
     private List<NotificationChannelKind> Validate(NotificationRequest r)
     {
-        if (r.Sensitive) throw new ArgumentException("Sensitive content is sent with SendNowAsync, not queued.", nameof(r));
         if (string.IsNullOrWhiteSpace(r.Title)) throw new ArgumentException("Title is required.", nameof(r));
         if (string.IsNullOrWhiteSpace(r.SourceModule)) throw new ArgumentException("SourceModule is required.", nameof(r));
 
@@ -118,8 +184,7 @@ public sealed class NotificationService : INotificationService
         var candidates = await ExpandAsync(r, channels, userIds, db, ct);
         var now = DateTime.UtcNow;
         var existing = await LoadExistingAsync(r, db, ct);
-        var payloadJson = SerializePayload(r);
-        var attachmentBytes = r.Attachments;
+        var payloadJson = Serialize(BuildPayload(r, shapeForStorage: true));
 
         var ids = new List<Guid>();
         int created = 0, requeued = 0, alreadyPresent = 0;
@@ -144,32 +209,7 @@ public sealed class NotificationService : INotificationService
                 continue;
             }
 
-            var message = new NotificationMessage
-            {
-                Id = Guid.NewGuid(),
-                Channel = c.Channel,
-                Recipient = r.Sensitive && IsPhone(c.Channel) ? PhoneNumbers.Mask(c.Recipient) : c.Recipient,
-                TargetUserId = c.UserId,
-                DeviceId = c.DeviceId,
-                Title = Truncate(r.Title.Trim(), MaxTitleLength),
-                Body = r.Sensitive ? null : r.Body,
-                HtmlBody = r.Sensitive ? null : r.HtmlBody,
-                PayloadJson = payloadJson,
-                SourceModule = r.SourceModule.Trim(),
-                SourceKey = r.Sensitive ? null : r.SourceKey,
-                ClientId = r.ClientId,
-                Status = NotificationStatus.Queued,
-                Priority = r.Priority,
-                Sensitive = r.Sensitive,
-                NextAttemptAt = now,
-                CreatedAt = now,
-                ExpiresAt = r.ExpiresAt,
-            };
-            // Sensitive rows keep no attachments (they are shaped here for SendNowAsync to reuse; EnqueueAsync rejects them).
-            if (c.Channel == NotificationChannelKind.Email && !r.Sensitive)
-                foreach (var a in attachmentBytes)
-                    message.Attachments.Add(new NotificationAttachment { MessageId = message.Id, FileName = a.FileName, ContentType = a.ContentType, Content = a.Content });
-
+            var message = NewRow(r, c, now, payloadJson, shapeForStorage: true);
             db.Set<NotificationMessage>().Add(message);
             if (r.SourceKey != null && !r.Sensitive) existing[(c.Channel, c.Recipient)] = message;
             ids.Add(message.Id);
@@ -177,6 +217,40 @@ public sealed class NotificationService : INotificationService
         }
 
         return new NotificationReceipt(ids.Distinct().ToList(), created, requeued, alreadyPresent);
+    }
+
+    /// <summary>
+    /// One Queued row. <paramref name="shapeForStorage"/> applies the sensitive rules (no body, html, data, template
+    /// parameters, attachments or key; phone masked); false gives the in-memory view a channel sends from.
+    /// </summary>
+    private static NotificationMessage NewRow(NotificationRequest r, Candidate c, DateTime now, string? payloadJson, bool shapeForStorage)
+    {
+        var hide = r.Sensitive && shapeForStorage;
+        var message = new NotificationMessage
+        {
+            Id = Guid.NewGuid(),
+            Channel = c.Channel,
+            Recipient = hide && IsPhone(c.Channel) ? PhoneNumbers.Mask(c.Recipient) : c.Recipient,
+            TargetUserId = c.UserId,
+            DeviceId = c.DeviceId,
+            Title = Truncate(r.Title.Trim(), MaxTitleLength),
+            Body = hide ? null : r.Body,
+            HtmlBody = hide ? null : r.HtmlBody,
+            PayloadJson = payloadJson,
+            SourceModule = r.SourceModule.Trim(),
+            SourceKey = r.Sensitive ? null : r.SourceKey,
+            ClientId = r.ClientId,
+            Status = NotificationStatus.Queued,
+            Priority = r.Priority,
+            Sensitive = r.Sensitive,
+            NextAttemptAt = now,
+            CreatedAt = now,
+            ExpiresAt = r.ExpiresAt,
+        };
+        if (c.Channel == NotificationChannelKind.Email && !hide)
+            foreach (var a in r.Attachments)
+                message.Attachments.Add(new NotificationAttachment { MessageId = message.Id, FileName = a.FileName, ContentType = a.ContentType, Content = a.Content });
+        return message;
     }
 
     private async Task<List<Candidate>> ExpandAsync(NotificationRequest r, List<NotificationChannelKind> channels, List<string> userIds, AppDbContext db, CancellationToken ct)
@@ -292,19 +366,25 @@ public sealed class NotificationService : INotificationService
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 
-    private static string? SerializePayload(NotificationRequest r)
+    /// <summary><paramref name="shapeForStorage"/>: a sensitive request loses its Data and template parameters.</summary>
+    private static NotificationPayload BuildPayload(NotificationRequest r, bool shapeForStorage)
     {
-        var payload = new NotificationPayload
+        var hide = r.Sensitive && shapeForStorage;
+        return new NotificationPayload
         {
             Route = r.Route,
-            Data = !r.Sensitive && r.Data is { Count: > 0 } ? r.Data : null,
+            Data = !hide && r.Data is { Count: > 0 } ? r.Data : null,
             ReplyToEmail = r.ReplyToEmail,
             ReplyToName = r.ReplyToName,
             Cc = r.Cc.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()).ToList(),
             // A sensitive template keeps its name and language only: the parameters are where the secret goes.
-            WhatsAppTemplate = r.Sensitive && r.WhatsAppTemplate != null ? r.WhatsAppTemplate with { BodyParameters = new() } : r.WhatsAppTemplate,
+            WhatsAppTemplate = hide && r.WhatsAppTemplate != null ? r.WhatsAppTemplate with { BodyParameters = new() } : r.WhatsAppTemplate,
             AllowWhatsAppFreeText = r.AllowWhatsAppFreeText,
         };
+    }
+
+    private static string? Serialize(NotificationPayload payload)
+    {
         var empty = payload.Route == null && payload.Data == null && payload.ReplyToEmail == null && payload.ReplyToName == null
                     && payload.Cc.Count == 0 && payload.WhatsAppTemplate == null && !payload.AllowWhatsAppFreeText;
         return empty ? null : JsonSerializer.Serialize(payload);

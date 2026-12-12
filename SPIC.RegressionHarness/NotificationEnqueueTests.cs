@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using SPIC.Core.Entities;
 using SPIC.Notifications;
 using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Dispatch;
 using SPIC.Notifications.Recipients;
 using Spic.Infrastructure.Data;
 
@@ -78,7 +79,7 @@ internal static class NotificationEnqueueTests
 			if (withThrowingChannel) services.AddSingleton<INotificationChannel, ThrowingChannel>();
 			_provider = services.BuildServiceProvider();
 			Service = new NotificationService(_provider.GetRequiredService<IServiceScopeFactory>(), resolver ?? new FakeResolver(),
-				new Monitor<NotificationOptions>(options ?? new NotificationOptions()), NullLogger<NotificationService>.Instance);
+				new Monitor<NotificationOptions>(options ?? new NotificationOptions()), new NotificationSignal(), NullLogger<NotificationService>.Instance);
 		}
 
 		public AppDbContext NewDb() => new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(_dbName)

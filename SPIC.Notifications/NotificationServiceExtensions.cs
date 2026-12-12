@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Dispatch;
 using SPIC.Notifications.Recipients;
 
 namespace SPIC.Notifications;
@@ -17,6 +18,11 @@ public static class NotificationServiceExtensions
 
         services.AddScoped<INotificationAudienceResolver, NotificationAudienceResolver>();
         services.AddScoped<INotificationService, NotificationService>();
+
+        // Dispatch. The hosted NotificationDispatcher is registered by the API (Program.cs), not here.
+        services.AddSingleton<NotificationSignal>();
+        services.AddScoped<INotificationQueue, PostgresNotificationQueue>();
+        services.AddScoped<NotificationProcessor>();
 
         var channelType = typeof(INotificationChannel);
         foreach (var type in typeof(NotificationServiceExtensions).Assembly.GetTypes()
