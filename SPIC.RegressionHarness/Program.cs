@@ -93,6 +93,8 @@ internal static class Program
 		Console.WriteLine();
 		NotificationEmailChannelTests.Run();
 		Console.WriteLine();
+		NotificationSmsChannelTests.Run();
+		Console.WriteLine();
 		NotificationQueuePostgresTests.Run();
 		NotificationOutsideApiTests.Run();
 		NotificationDeviceTests.Run();

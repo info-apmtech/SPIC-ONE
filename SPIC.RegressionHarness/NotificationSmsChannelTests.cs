@@ -1,0 +1,275 @@
+using System.Text.Json;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using SPIC.Core.Entities;
+using SPIC.Core.Interfaces;
+using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Channels.Sms;
+using Spic.Infrastructure.Services.Sms;
+
+namespace SPIC.RegressionHarness;
+
+/// <summary>
+/// The SMS plug-in of the notification service: OTP vs general text, the 10-digit rule, the permanent refusals,
+/// and the MSG91 text call over a fake HTTP handler. No test opens a network connection.
+/// </summary>
+internal static class NotificationSmsChannelTests
+{
+	public static void Run()
+	{
+		Console.WriteLine("Notification SMS channel");
+
+		Sms_Otp_UsesSendOtp_AndReturnsProviderCode();
+		Sms_Text_PassesTemplateIdAndVariables();
+		Sms_StripsCountryCodeTo10Digits();
+		Sms_ApmGatewayText_IsPermanentFailure();
+		Sms_Msg91WithoutTemplate_IsPermanentFailure();
+		Sms_LogProviderInProduction_NotConfigured();
+		Sms_ResendAfterCrash_IsFalse();
+		Sms_SenderFailure_IsRetryable_AndNeverShowsFullNumber();
+		Msg91_SendText_PostsFlowWithTemplateAndVariables();
+		Msg91_SendText_NeverLogsOrReturnsAuthKey();
+	}
+
+	// ---- fixtures ----------------------------------------------------------------------------------
+
+	private sealed class FakeSender(bool deliversReal = true) : ISmsSender
+	{
+		public string ProviderName => "Fake";
+		public bool DeliversRealSms => deliversReal;
+		public string? OtpPhone, OtpCode, TextPhone, TextBody, TextTemplate;
+		public IReadOnlyDictionary<string, string>? TextVariables;
+		public int OtpCalls, TextCalls;
+		public SmsSendResult OtpResult = SmsSendResult.Ok, TextResult = SmsSendResult.Ok;
+
+		public Task<SmsSendResult> SendOtpAsync(string phone, string code, CancellationToken ct = default)
+		{
+			OtpCalls++; OtpPhone = phone; OtpCode = code;
+			return Task.FromResult(OtpResult);
+		}
+
+		public Task<SmsSendResult> SendTextAsync(string phone, string text, string? templateId, IReadOnlyDictionary<string, string>? variables, CancellationToken ct = default)
+		{
+			TextCalls++; TextPhone = phone; TextBody = text; TextTemplate = templateId; TextVariables = variables;
+			return Task.FromResult(TextResult);
+		}
+	}
+
+	private sealed class FakeEnv(string name) : IHostEnvironment
+	{
+		public string EnvironmentName { get; set; } = name;
+		public string ApplicationName { get; set; } = "Test";
+		public string ContentRootPath { get; set; } = ".";
+		public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+	}
+
+	private sealed class CapturingLogger<T> : ILogger<T>
+	{
+		public readonly List<string> Lines = new();
+		public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+		public bool IsEnabled(LogLevel logLevel) => true;
+		public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+			Lines.Add(formatter(state, exception) + (exception is null ? "" : " " + exception));
+	}
+
+	private sealed class RecordingHandler(System.Net.HttpStatusCode status, string body) : HttpMessageHandler
+	{
+		public int Calls;
+		public string? Url, AuthKeyHeader, Body;
+		protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+		{
+			Calls++;
+			Url = request.RequestUri?.ToString();
+			AuthKeyHeader = request.Headers.TryGetValues("authkey", out var v) ? v.FirstOrDefault() : null;
+			Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(ct);
+			return new HttpResponseMessage(status) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+		}
+	}
+
+	private sealed class StubFactory(HttpMessageHandler handler) : IHttpClientFactory
+	{
+		public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+	}
+
+	private static NotificationMessage Row(string recipient = "98xxxxxx10") => new()
+	{
+		Id = Guid.NewGuid(), Channel = NotificationChannelKind.Sms, Recipient = recipient, Title = "t", Body = "Your sample is ready"
+	};
+
+	private static NotificationDelivery Delivery(string recipient = "919876543210", string? secret = null, Dictionary<string, string>? data = null, string? body = "Your sample is ready")
+	{
+		var m = Row();
+		m.Body = body;
+		return new NotificationDelivery(m, recipient, new NotificationPayload { Data = data }, Array.Empty<NotificationAttachment>(), secret);
+	}
+
+	private static SmsChannel Channel(ISmsSender sender, string env = "Development") => new(sender, new FakeEnv(env));
+
+	private static ChannelSendResult Send(SmsChannel ch, NotificationDelivery d) => ch.SendAsync(d, CancellationToken.None).GetAwaiter().GetResult();
+
+	private static SmsOptions Msg91Options(string? authKey = "AUTHKEY-SECRET-123", string? template = "tpl-default") => new()
+	{
+		Provider = SmsOptions.Msg91Provider,
+		Msg91 = new Msg91Options { AuthKey = authKey, TemplateId = template, SenderId = "SPICIN" }
+	};
+
+	// ---- tests -------------------------------------------------------------------------------------
+
+	private static void Sms_Otp_UsesSendOtp_AndReturnsProviderCode()
+	{
+		var sender = new FakeSender { OtpResult = SmsSendResult.WithProviderCode("482913") };
+		var r = Send(Channel(sender), Delivery(secret: "111222"));
+		Check.Equal("OTP outcome", ChannelOutcome.Sent, r.Outcome);
+		Check.Equal("OTP goes through SendOtpAsync once", 1, sender.OtpCalls);
+		Check.Equal("OTP does not use the text call", 0, sender.TextCalls);
+		Check.Equal("OTP code passed", "111222", sender.OtpCode);
+		Check.Equal("provider's own code passes through", "482913", r.ProviderGeneratedCode);
+	}
+
+	private static void Sms_Text_PassesTemplateIdAndVariables()
+	{
+		var sender = new FakeSender();
+		var data = new Dictionary<string, string> { ["smsTemplateId"] = "tpl-77", ["name"] = "Ravi", ["id"] = "S-12" };
+		var r = Send(Channel(sender), Delivery(data: data));
+		Check.Equal("text outcome", ChannelOutcome.Sent, r.Outcome);
+		Check.Equal("text call once", 1, sender.TextCalls);
+		Check.Equal("OTP call not used", 0, sender.OtpCalls);
+		Check.Equal("template id from Data", "tpl-77", sender.TextTemplate);
+		Check.Equal("body passed", "Your sample is ready", sender.TextBody);
+		Check.Equal("variable name", "Ravi", sender.TextVariables?["name"]);
+		Check.Equal("variable id", "S-12", sender.TextVariables?["id"]);
+
+		var none = new FakeSender();
+		var r2 = Send(Channel(none), Delivery(data: null));
+		Check.Equal("null Data still sends", ChannelOutcome.Sent, r2.Outcome);
+		Check.That("null Data gives null template id", none.TextTemplate is null);
+	}
+
+	private static void Sms_StripsCountryCodeTo10Digits()
+	{
+		var sender = new FakeSender();
+		Send(Channel(sender), Delivery(recipient: "919876543210"));
+		Check.Equal("text phone is bare 10 digits", "9876543210", sender.TextPhone);
+
+		var otp = new FakeSender();
+		Send(Channel(otp), Delivery(recipient: "919876543210", secret: "123456"));
+		Check.Equal("OTP phone is bare 10 digits", "9876543210", otp.OtpPhone);
+
+		var bad = new FakeSender();
+		var r = Send(Channel(bad), Delivery(recipient: "12345"));
+		Check.Equal("not a 91 + 10 digit number is an invalid recipient", ChannelOutcome.InvalidRecipient, r.Outcome);
+		Check.Equal("sender not called for an invalid number", 0, bad.TextCalls + bad.OtpCalls);
+	}
+
+	private static void Sms_ApmGatewayText_IsPermanentFailure()
+	{
+		var apm = new ApmGatewaySmsSender(new StubFactory(new RecordingHandler(System.Net.HttpStatusCode.OK, "\"123456\"")),
+			Options.Create(new SmsOptions { Provider = SmsOptions.ApmGatewayProvider }),
+			new CapturingLogger<ApmGatewaySmsSender>());
+		var r = Send(Channel(apm), Delivery());
+		Check.Equal("APM gateway free text is permanent", ChannelOutcome.PermanentFailure, r.Outcome);
+		Check.Equal("APM refusal text", "The APM gateway sends OTP only", r.ErrorMessage);
+	}
+
+	private static void Sms_Msg91WithoutTemplate_IsPermanentFailure()
+	{
+		var handler = new RecordingHandler(System.Net.HttpStatusCode.OK, "{\"type\":\"success\"}");
+		var msg91 = new Msg91SmsSender(new StubFactory(handler), Options.Create(Msg91Options(template: null)), new CapturingLogger<Msg91SmsSender>());
+		var r = Send(Channel(msg91), Delivery(data: null));
+		Check.Equal("MSG91 without a template is permanent", ChannelOutcome.PermanentFailure, r.Outcome);
+		Check.Equal("MSG91 refusal text", "MSG91 needs an approved template id", r.ErrorMessage);
+		Check.Equal("no HTTP call made without a template", 0, handler.Calls);
+	}
+
+	private static void Sms_LogProviderInProduction_NotConfigured()
+	{
+		var log = new FakeSender(deliversReal: false);
+		Check.That("Log provider in Production is not configured", !Channel(log, "Production").IsConfigured);
+		Check.That("Log provider in Development is configured", Channel(log, "Development").IsConfigured);
+		Check.That("real provider in Production is configured", Channel(new FakeSender(true), "Production").IsConfigured);
+		Check.Equal("kind", NotificationChannelKind.Sms, Channel(log).Kind);
+	}
+
+	private static void Sms_ResendAfterCrash_IsFalse() =>
+		Check.That("SMS is never resent after a crash", !Channel(new FakeSender()).ResendAfterCrash);
+
+	private static void Sms_SenderFailure_IsRetryable_AndNeverShowsFullNumber()
+	{
+		var sender = new FakeSender { TextResult = new SmsSendResult(false, "SMS could not be sent.") };
+		var r = Send(Channel(sender), Delivery(recipient: "919876543210"));
+		Check.Equal("ordinary failure is retryable", ChannelOutcome.RetryableFailure, r.Outcome);
+		var text = (r.ErrorCode ?? "") + (r.ErrorMessage ?? "");
+		Check.That("error has no full number", !text.Contains("9876543210"));
+		Check.That("error has no OTP", !text.Contains("111222"));
+
+		var otpFail = new FakeSender { OtpResult = new SmsSendResult(false, "SMS could not be sent.") };
+		var r2 = Send(Channel(otpFail), Delivery(secret: "111222"));
+		Check.Equal("OTP failure is retryable", ChannelOutcome.RetryableFailure, r2.Outcome);
+		Check.That("OTP failure text has no code", !((r2.ErrorMessage ?? "") + (r2.ErrorCode ?? "")).Contains("111222"));
+	}
+
+	private static void Msg91_SendText_PostsFlowWithTemplateAndVariables()
+	{
+		var handler = new RecordingHandler(System.Net.HttpStatusCode.OK, "{\"type\":\"success\",\"message\":\"abc\"}");
+		var msg91 = new Msg91SmsSender(new StubFactory(handler), Options.Create(Msg91Options()), new CapturingLogger<Msg91SmsSender>());
+		var vars = new Dictionary<string, string> { ["name"] = "Ravi", ["id"] = "S-12" };
+		var r = msg91.SendTextAsync("9876543210", "ignored body", "tpl-77", vars).GetAwaiter().GetResult();
+		Check.That("text send succeeded", r.Success);
+		Check.Equal("one POST", 1, handler.Calls);
+		Check.That("posts to the flow endpoint", handler.Url == "https://control.msg91.com/api/v5/flow");
+		Check.Equal("authkey header", "AUTHKEY-SECRET-123", handler.AuthKeyHeader);
+		using var doc = JsonDocument.Parse(handler.Body!);
+		var root = doc.RootElement;
+		Check.Equal("call's template wins over configured one", "tpl-77", root.GetProperty("template_id").GetString());
+		Check.Equal("sender id", "SPICIN", root.GetProperty("sender").GetString());
+		var rec = root.GetProperty("recipients")[0];
+		Check.Equal("mobiles has country code", "919876543210", rec.GetProperty("mobiles").GetString());
+		Check.Equal("variable name", "Ravi", rec.GetProperty("name").GetString());
+		Check.Equal("variable id", "S-12", rec.GetProperty("id").GetString());
+
+		// a call without a template id is refused: the configured OTP template is never borrowed
+		var h2 = new RecordingHandler(System.Net.HttpStatusCode.OK, "{\"type\":\"success\"}");
+		var m2 = new Msg91SmsSender(new StubFactory(h2), Options.Create(Msg91Options()), new CapturingLogger<Msg91SmsSender>());
+		var r2 = m2.SendTextAsync("9876543210", "x", null, null).GetAwaiter().GetResult();
+		Check.That("no template id given is refused", !r2.Success && r2.Error == "MSG91 needs an approved template id");
+		Check.Equal("refused before any HTTP", 0, h2.Calls);
+
+		// a variable cannot overwrite the mobile number
+		var h3 = new RecordingHandler(System.Net.HttpStatusCode.OK, "{\"type\":\"success\"}");
+		var m3 = new Msg91SmsSender(new StubFactory(h3), Options.Create(Msg91Options()), new CapturingLogger<Msg91SmsSender>());
+		m3.SendTextAsync("9876543210", "x", "tpl", new Dictionary<string, string> { ["mobiles"] = "910000000000" }).GetAwaiter().GetResult();
+		using var d3 = JsonDocument.Parse(h3.Body!);
+		Check.Equal("a variable named mobiles cannot redirect the SMS", "919876543210",
+			d3.RootElement.GetProperty("recipients")[0].GetProperty("mobiles").GetString());
+	}
+
+	private static void Msg91_SendText_NeverLogsOrReturnsAuthKey()
+	{
+		const string key = "AUTHKEY-SECRET-123";
+		var logger = new CapturingLogger<Msg91SmsSender>();
+		// the provider echoes the key back in its error body: it must not reach our logs or result
+		var handler = new RecordingHandler(System.Net.HttpStatusCode.Unauthorized, "{\"type\":\"error\",\"message\":\"bad authkey " + key + "\"}");
+		var msg91 = new Msg91SmsSender(new StubFactory(handler), Options.Create(Msg91Options(key)), logger);
+		var r = msg91.SendTextAsync("9876543210", "x", "tpl", new Dictionary<string, string> { ["name"] = "Ravi" }).GetAwaiter().GetResult();
+		Check.That("failure reported", !r.Success);
+		var everything = string.Join("\n", logger.Lines) + (r.Error ?? "");
+		Check.That("auth key not in logs or error", !everything.Contains(key));
+		Check.That("full number not in logs or error", !everything.Contains("9876543210"));
+		Check.That("last four digits are the only part shown", logger.Lines.Any(l => l.Contains("3210")));
+
+		var logger2 = new CapturingLogger<Msg91SmsSender>();
+		var throwing = new Msg91SmsSender(new StubFactory(new ThrowingHandler()), Options.Create(Msg91Options(key)), logger2);
+		var r2 = throwing.SendTextAsync("9876543210", "x", "tpl", null).GetAwaiter().GetResult();
+		var all2 = string.Join("\n", logger2.Lines) + (r2.Error ?? "");
+		Check.That("exception path: no key", !all2.Contains(key));
+		Check.That("exception path: no full number", !all2.Contains("9876543210"));
+	}
+
+	private sealed class ThrowingHandler : HttpMessageHandler
+	{
+		protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+			throw new HttpRequestException("connect failed to https://control.msg91.com/?authkey=AUTHKEY-SECRET-123");
+	}
+}

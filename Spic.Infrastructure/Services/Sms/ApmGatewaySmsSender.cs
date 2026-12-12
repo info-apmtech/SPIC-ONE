@@ -40,6 +40,10 @@ public sealed class ApmGatewaySmsSender : ISmsSender
 
     public bool DeliversRealSms => true;
 
+    /// <summary>The gateway's registration endpoint cannot send free text.</summary>
+    public Task<SmsSendResult> SendTextAsync(string phone, string text, string? templateId, IReadOnlyDictionary<string, string>? variables, CancellationToken ct = default) =>
+        Task.FromResult(new SmsSendResult(false, SmsSendResult.OtpOnlyError));
+
     /// <summary>The farmer's own code (<paramref name="code"/>) is ignored on purpose - the gateway
     /// does not accept one; see this class's doc comment. Kept as a parameter only to satisfy the
     /// shared ISmsSender contract every other provider actually uses it for.</summary>
