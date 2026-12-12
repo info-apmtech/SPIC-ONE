@@ -92,6 +92,7 @@ internal static class Program
 		NotificationDispatchTests.Run();
 		Console.WriteLine();
 		NotificationQueuePostgresTests.Run();
+		NotificationOutsideApiTests.Run();
 		Console.WriteLine();
 		MultiRegionHqTests.Run();
 		SessionClockTests.Run();

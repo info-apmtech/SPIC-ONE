@@ -110,6 +110,7 @@ builder.Services.AddHostedService<SpicAPI.Services.Compliance.ComplianceExpirySe
 // JWT + refresh token issuing, shared by the username/password login and the farmer OTP login.
 builder.Services.AddScoped<ITokenIssuer, TokenIssuer>();
 // Farmer password sign-up: in-memory per-IP / all-sign-ups hourly caps (FarmerPortal:Signup*HourlyCap).
+builder.Services.AddSingleton<SpicAPI.Notifications.NotifyRateLimiter>();
 builder.Services.AddSingleton<SpicAPI.Services.FarmerSignupLimiter>();
 // Farmer password logins: at most 5 checks per user per 15 minutes, even in parallel (final review F5).
 builder.Services.AddSingleton<SpicAPI.Services.FarmerLoginThrottle>();
@@ -285,6 +286,8 @@ builder.Services.AddAuthentication(options =>
     options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
     options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
 })
+// Outside notification door: not a default scheme, so only endpoints that name it (NotificationsController send/status) ever run it.
+.AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, SpicAPI.Notifications.NotifyKeyAuthenticationHandler>(SpicAPI.Notifications.NotifyKeys.Scheme, null)
 .AddJwtBearer(options =>
 {
     options.RequireHttpsMetadata = false;
