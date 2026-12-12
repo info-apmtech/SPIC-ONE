@@ -28,7 +28,20 @@ internal static class NotificationSmsChannelTests
 		Sms_Msg91WithoutTemplate_IsPermanentFailure();
 		Sms_LogProviderInProduction_NotConfigured();
 		Sms_ResendAfterCrash_IsFalse();
-		Sms_SenderFailure_IsRetryable_AndNeverShowsFullNumber();
+		Sms_Rejected_IsPermanent();
+		Sms_RateLimited_IsRetryable();
+		Sms_NotConfigured_IsNotConfigured();
+		Sms_AmbiguousFailure_Throws_SoTheRowBecomesUnknown();
+		Sms_UnclassifiedFailure_Throws();
+		Sms_Otp_AmbiguousFailure_Throws();
+		Sms_CallerCancellation_IsRethrown();
+		Msg91_SendText_Http500_IsAmbiguous();
+		Msg91_SendText_Timeout_IsAmbiguous();
+		Msg91_SendText_Http400_IsRejected();
+		Msg91_SendText_Http429_IsRateLimited();
+		Msg91_SendText_200WithErrorBody_IsRejected();
+		Msg91_SendText_200WithUnreadableBody_IsAmbiguous();
+		Msg91_SendText_MissingKey_IsNotConfigured();
 		Msg91_SendText_PostsFlowWithTemplateAndVariables();
 		Msg91_SendText_NeverLogsOrReturnsAuthKey();
 	}
@@ -195,19 +208,106 @@ internal static class NotificationSmsChannelTests
 	private static void Sms_ResendAfterCrash_IsFalse() =>
 		Check.That("SMS is never resent after a crash", !Channel(new FakeSender()).ResendAfterCrash);
 
-	private static void Sms_SenderFailure_IsRetryable_AndNeverShowsFullNumber()
-	{
-		var sender = new FakeSender { TextResult = new SmsSendResult(false, "SMS could not be sent.") };
-		var r = Send(Channel(sender), Delivery(recipient: "919876543210"));
-		Check.Equal("ordinary failure is retryable", ChannelOutcome.RetryableFailure, r.Outcome);
-		var text = (r.ErrorCode ?? "") + (r.ErrorMessage ?? "");
-		Check.That("error has no full number", !text.Contains("9876543210"));
-		Check.That("error has no OTP", !text.Contains("111222"));
+	private static SmsSendResult Fail(SmsFailureKind kind) => SmsSendResult.Fail(kind, "SMS could not be sent.");
 
-		var otpFail = new FakeSender { OtpResult = new SmsSendResult(false, "SMS could not be sent.") };
-		var r2 = Send(Channel(otpFail), Delivery(secret: "111222"));
-		Check.Equal("OTP failure is retryable", ChannelOutcome.RetryableFailure, r2.Outcome);
-		Check.That("OTP failure text has no code", !((r2.ErrorMessage ?? "") + (r2.ErrorCode ?? "")).Contains("111222"));
+	private static void Sms_Rejected_IsPermanent()
+	{
+		var r = Send(Channel(new FakeSender { TextResult = Fail(SmsFailureKind.Rejected) }), Delivery(recipient: "919876543210"));
+		Check.Equal("rejected is permanent", ChannelOutcome.PermanentFailure, r.Outcome);
+		Check.That("error has no full number", !((r.ErrorCode ?? "") + (r.ErrorMessage ?? "")).Contains("9876543210"));
+		var refused = Send(Channel(new FakeSender { TextResult = Fail(SmsFailureKind.Refused) }), Delivery());
+		Check.Equal("refused is permanent", ChannelOutcome.PermanentFailure, refused.Outcome);
+	}
+
+	private static void Sms_RateLimited_IsRetryable() =>
+		Check.Equal("429 is retryable", ChannelOutcome.RetryableFailure,
+			Send(Channel(new FakeSender { TextResult = Fail(SmsFailureKind.RateLimited) }), Delivery()).Outcome);
+
+	private static void Sms_NotConfigured_IsNotConfigured() =>
+		Check.Equal("missing credentials is NotConfigured", ChannelOutcome.NotConfigured,
+			Send(Channel(new FakeSender { TextResult = Fail(SmsFailureKind.NotConfigured) }), Delivery()).Outcome);
+
+	private static void Sms_AmbiguousFailure_Throws_SoTheRowBecomesUnknown()
+	{
+		// NotificationProcessor retries any exception thrown by a channel, so an ambiguous send must not throw:
+		// it is a permanent (never retried) failure with a fixed code and no detail about the send.
+		var r = Send(Channel(new FakeSender { TextResult = Fail(SmsFailureKind.Ambiguous) }), Delivery(recipient: "919876543210"));
+		Check.Equal("ambiguous is not retried", ChannelOutcome.PermanentFailure, r.Outcome);
+		Check.Equal("fixed code", SmsChannel.AmbiguousCode, r.ErrorCode);
+		var text = (r.ErrorCode ?? "") + (r.ErrorMessage ?? "");
+		Check.That("message names no number", !text.Contains("9876543210") && !text.Contains("3210"));
+	}
+
+	private static void Sms_UnclassifiedFailure_Throws() =>
+		Check.Equal("a failure with no kind is treated as ambiguous", SmsChannel.AmbiguousCode,
+			Send(Channel(new FakeSender { TextResult = new SmsSendResult(false, "boom") }), Delivery()).ErrorCode);
+
+	private static void Sms_Otp_AmbiguousFailure_Throws()
+	{
+		var r = Send(Channel(new FakeSender { OtpResult = Fail(SmsFailureKind.Ambiguous) }), Delivery(secret: "111222"));
+		Check.Equal("OTP ambiguous is not retried", ChannelOutcome.PermanentFailure, r.Outcome);
+		Check.Equal("OTP ambiguous code", SmsChannel.AmbiguousCode, r.ErrorCode);
+		Check.That("message has no code", !((r.ErrorMessage ?? "") + (r.ErrorCode ?? "")).Contains("111222"));
+		Check.Equal("OTP rejected is permanent", ChannelOutcome.PermanentFailure,
+			Send(Channel(new FakeSender { OtpResult = Fail(SmsFailureKind.Rejected) }), Delivery(secret: "111222")).Outcome);
+	}
+
+	private static void Sms_CallerCancellation_IsRethrown()
+	{
+		using var cts = new CancellationTokenSource();
+		cts.Cancel();
+		var ch = Channel(new FakeSender { TextResult = Fail(SmsFailureKind.Ambiguous) });
+		Check.Throws<OperationCanceledException>("a cancelled caller is not an ambiguous send",
+			() => ch.SendAsync(Delivery(), cts.Token).GetAwaiter().GetResult());
+	}
+
+	private static SmsSendResult TextVia(RecordingHandler handler, SmsOptions? o = null, CapturingLogger<Msg91SmsSender>? log = null) =>
+		new Msg91SmsSender(new StubFactory(handler), Options.Create(o ?? Msg91Options()), log ?? new CapturingLogger<Msg91SmsSender>())
+			.SendTextAsync("9876543210", "x", "tpl", null).GetAwaiter().GetResult();
+
+	private static void Msg91_SendText_Http500_IsAmbiguous() =>
+		Check.Equal("HTTP 500", SmsFailureKind.Ambiguous, TextVia(new RecordingHandler(System.Net.HttpStatusCode.InternalServerError, "oops")).FailureKind);
+
+	private static void Msg91_SendText_Timeout_IsAmbiguous()
+	{
+		var r = new Msg91SmsSender(new StubFactory(new TimeoutHandler()), Options.Create(Msg91Options()), new CapturingLogger<Msg91SmsSender>())
+			.SendTextAsync("9876543210", "x", "tpl", null).GetAwaiter().GetResult();
+		Check.Equal("timeout", SmsFailureKind.Ambiguous, r.FailureKind);
+		var conn = new Msg91SmsSender(new StubFactory(new ThrowingHandler()), Options.Create(Msg91Options()), new CapturingLogger<Msg91SmsSender>())
+			.SendTextAsync("9876543210", "x", "tpl", null).GetAwaiter().GetResult();
+		Check.Equal("connection error", SmsFailureKind.Ambiguous, conn.FailureKind);
+		using var cts = new CancellationTokenSource();
+		cts.Cancel();
+		Check.Throws<OperationCanceledException>("caller cancellation is rethrown, not classified",
+			() => new Msg91SmsSender(new StubFactory(new TimeoutHandler()), Options.Create(Msg91Options()), new CapturingLogger<Msg91SmsSender>())
+				.SendTextAsync("9876543210", "x", "tpl", null, cts.Token).GetAwaiter().GetResult());
+	}
+
+	private static void Msg91_SendText_Http400_IsRejected() =>
+		Check.Equal("HTTP 400", SmsFailureKind.Rejected, TextVia(new RecordingHandler(System.Net.HttpStatusCode.BadRequest, "{}")).FailureKind);
+
+	private static void Msg91_SendText_Http429_IsRateLimited() =>
+		Check.Equal("HTTP 429", SmsFailureKind.RateLimited, TextVia(new RecordingHandler((System.Net.HttpStatusCode)429, "{}")).FailureKind);
+
+	private static void Msg91_SendText_200WithErrorBody_IsRejected() =>
+		Check.Equal("200 with error body", SmsFailureKind.Rejected,
+			TextVia(new RecordingHandler(System.Net.HttpStatusCode.OK, "{\"type\":\"error\",\"message\":\"bad template\"}")).FailureKind);
+
+	private static void Msg91_SendText_200WithUnreadableBody_IsAmbiguous() =>
+		Check.Equal("200 with unreadable body", SmsFailureKind.Ambiguous, TextVia(new RecordingHandler(System.Net.HttpStatusCode.OK, "<html>")).FailureKind);
+
+	private static void Msg91_SendText_MissingKey_IsNotConfigured()
+	{
+		var handler = new RecordingHandler(System.Net.HttpStatusCode.OK, "{\"type\":\"success\"}");
+		var r = TextVia(handler, Msg91Options(authKey: null));
+		Check.Equal("missing key", SmsFailureKind.NotConfigured, r.FailureKind);
+		Check.Equal("no HTTP without a key", 0, handler.Calls);
+	}
+
+	private sealed class TimeoutHandler : HttpMessageHandler
+	{
+		protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+			ct.IsCancellationRequested ? Task.FromCanceled<HttpResponseMessage>(ct) : throw new TaskCanceledException("timed out");
 	}
 
 	private static void Msg91_SendText_PostsFlowWithTemplateAndVariables()

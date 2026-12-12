@@ -15,6 +15,8 @@ namespace SPIC.Notifications.Channels.Sms;
 public sealed class SmsChannel(ISmsSender sender, IHostEnvironment environment) : INotificationChannel
 {
     public const string TemplateIdKey = "smsTemplateId";
+    public const string AmbiguousCode = "SmsOutcomeUnknown";
+    public const string AmbiguousMessage = "SMS send had no clear provider answer; not resent.";
 
     public NotificationChannelKind Kind => NotificationChannelKind.Sms;
 
@@ -46,10 +48,23 @@ public sealed class SmsChannel(ISmsSender sender, IHostEnvironment environment) 
         if (result.Success)
             return new ChannelSendResult(ChannelOutcome.Sent, ProviderGeneratedCode: result.ProviderGeneratedCode);
 
-        var permanent = result.Error is SmsSendResult.NoTemplateError or SmsSendResult.OtpOnlyError;
-        return new ChannelSendResult(permanent ? ChannelOutcome.PermanentFailure : ChannelOutcome.RetryableFailure,
-            ErrorCode: permanent ? "SmsRefused" : "SmsSendFailed",
-            ErrorMessage: result.Error ?? "SMS could not be sent.");
+        // A failure the provider may already have acted on must never be retried (a second SMS is a second message).
+        // NotificationProcessor retries any exception a channel throws, so an ambiguous answer is reported as a
+        // permanent failure with a fixed code and text that carry nothing about the send.
+        ct.ThrowIfCancellationRequested();
+        switch (result.FailureKind)
+        {
+            case SmsFailureKind.Refused:
+            case SmsFailureKind.Rejected:
+                return new ChannelSendResult(ChannelOutcome.PermanentFailure, ErrorCode: result.FailureKind == SmsFailureKind.Refused ? "SmsRefused" : "SmsRejected",
+                    ErrorMessage: result.Error ?? "SMS could not be sent.");
+            case SmsFailureKind.NotConfigured:
+                return new ChannelSendResult(ChannelOutcome.NotConfigured, ErrorCode: "SmsNotConfigured", ErrorMessage: result.Error ?? "SMS is not set up yet.");
+            case SmsFailureKind.RateLimited:
+                return new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: "SmsRateLimited", ErrorMessage: result.Error ?? "SMS provider is rate limiting.");
+            default:
+                return new ChannelSendResult(ChannelOutcome.PermanentFailure, ErrorCode: AmbiguousCode, ErrorMessage: AmbiguousMessage);
+        }
     }
 
     /// <summary>"919876543210" gives "9876543210"; null for anything else (the sender expects bare 10 digits).</summary>
