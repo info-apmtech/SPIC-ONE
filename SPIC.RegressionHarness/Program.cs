@@ -104,6 +104,8 @@ internal static class Program
 		NotificationOutsideApiTests.Run();
 		NotificationDeviceTests.Run();
 		Console.WriteLine();
+		NotificationWiringTests.Run();
+		Console.WriteLine();
 		MultiRegionHqTests.Run();
 		SessionClockTests.Run();
 		Console.WriteLine();

@@ -17,6 +17,7 @@ using Spic.Infrastructure.Services.Telemetry;
 using Microsoft.AspNetCore.Routing;
 using SPIC.Core.Entities;
 using SPIC.Core.Interfaces;
+using SPIC.Notifications;
 using SPIC.WhatsApp.Extensions;
 using SpicAPI.Services;
 using System.Security.Claims;
@@ -118,8 +119,16 @@ builder.Services.AddSingleton<SpicAPI.Services.FarmerSignupLimiter>();
 builder.Services.AddSingleton<SpicAPI.Services.FarmerLoginThrottle>();
 // Farmer portal OTP SMS (docs/farmer-portal.md): Sms:Provider = Log (default) | Msg91.
 builder.Services.AddSpicSms(builder.Configuration);
+// WhatsApp delivery receipts onto NotificationMessages. Registered BEFORE AddWhatsAppIntegration, which only TryAdds its
+// logging default handler; the receipt handler also logs incoming messages (ids and type only).
+builder.Services.AddSingleton<SPIC.WhatsApp.Interfaces.IWhatsAppEventHandler, SPIC.Notifications.Channels.WhatsApp.WhatsAppReceiptHandler>();
 // WhatsApp Cloud API: webhook verification / events and message sending (SPIC.WhatsApp, "WhatsApp" section).
 builder.Services.AddWhatsAppIntegration(builder.Configuration);
+// Notification service (docs/notification-service.md): outbox, Email / SMS / WhatsApp channels ("Notifications" section;
+// the channels keep reading Alerts:Email, Sms and WhatsApp), the dispatcher loop and the daily log clean-up.
+builder.Services.AddSpicNotifications(builder.Configuration);
+builder.Services.AddHostedService<SPIC.Notifications.Dispatch.NotificationDispatcher>();
+builder.Services.AddHostedService<SPIC.Notifications.Retention.NotificationRetentionService>();
 // SDWA Guest House WhatsApp notifications (booking confirmation + Admin cancellation alerts) over the
 // registered Meta templates; "GuestHouseWhatsApp" section (template languages).
 builder.Services.Configure<SpicAPI.Services.GuestHouseWhatsAppOptions>(

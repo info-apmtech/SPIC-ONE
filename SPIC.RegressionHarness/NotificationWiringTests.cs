@@ -1,0 +1,307 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using SPIC.Core.Entities;
+using SPIC.Notifications;
+using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Channels.WhatsApp;
+using SPIC.Notifications.Dispatch;
+using SPIC.Notifications.Retention;
+using SPIC.WhatsApp.Extensions;
+using SPIC.WhatsApp.Interfaces;
+using Spic.Infrastructure.Data;
+using Spic.Infrastructure.Services.Sms;
+
+namespace SPIC.RegressionHarness;
+
+/// <summary>
+/// Task 9: the retention purge, and the wiring of the notification service into the API host (Program.cs, appsettings).
+/// The retention checks run on the in-memory provider; when <c>SPIC_TEST_PG</c> names the local dev database the same purge
+/// also runs against PostgreSQL inside a transaction that is rolled back, so no row in that database is changed.
+/// </summary>
+internal static class NotificationWiringTests
+{
+	public static void Run()
+	{
+		Console.WriteLine("Notification retention and wiring");
+		Retention_DeletesOldFinalRows_KeepsQueuedAndRecent();
+		Retention_DeletesSensitiveAfter7Days();
+		Retention_ZeroDays_DisablesThatRule();
+		Retention_Pg_DeletesOldFinalAndSensitive_CascadesAttachments();
+		Wiring_ProgramRegistersReceiptHandlerBeforeWhatsAppIntegration();
+		Wiring_AppsettingsHasMaxRetries5();
+		Wiring_DevelopmentDispatcherIsOff();
+		Wiring_DiResolves_ServiceQueueProcessorAndThreeChannels();
+	}
+
+	private static readonly DateTime Now = new(2026, 12, 13, 12, 0, 0, DateTimeKind.Utc);
+
+	// ---- retention --------------------------------------------------------------------------------
+
+	private static AppDbContext InMemoryDb(string name) => new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(name)
+		.ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options);
+
+	private static NotificationMessage Row(string key, NotificationStatus status, double ageDays, bool sensitive = false, string module = "RetentionTest")
+	{
+		var created = Now.AddDays(-ageDays);
+		return new NotificationMessage
+		{
+			Id = Guid.NewGuid(), Channel = NotificationChannelKind.Email, Recipient = "someone@example.invalid", Title = key,
+			SourceModule = module, SourceKey = key, Status = status, Sensitive = sensitive,
+			NextAttemptAt = created, CreatedAt = created,
+		};
+	}
+
+	private static List<string> Remaining(AppDbContext db, string module = "RetentionTest") =>
+		db.NotificationMessages.AsNoTracking().Where(m => m.SourceModule == module).Select(m => m.SourceKey!).OrderBy(k => k).ToList();
+
+	private static void Retention_DeletesOldFinalRows_KeepsQueuedAndRecent()
+	{
+		var name = Guid.NewGuid().ToString();
+		using (var db = InMemoryDb(name))
+		{
+			var old = Row("old-sent", NotificationStatus.Sent, 200);
+			old.Attachments.Add(new NotificationAttachment { FileName = "a.txt", ContentType = "text/plain", Content = new byte[] { 1 } });
+			db.NotificationMessages.AddRange(
+				old,
+				Row("old-delivered", NotificationStatus.Delivered, 200), Row("old-read", NotificationStatus.Read, 200),
+				Row("old-failed", NotificationStatus.Failed, 181), Row("old-notsent", NotificationStatus.NotSent, 181),
+				Row("old-skipped", NotificationStatus.Skipped, 181), Row("old-expired", NotificationStatus.Expired, 181),
+				Row("old-unknown", NotificationStatus.Unknown, 181),
+				Row("old-queued", NotificationStatus.Queued, 400), Row("old-sending", NotificationStatus.Sending, 400),
+				Row("recent-sent", NotificationStatus.Sent, 179), Row("recent-failed", NotificationStatus.Failed, 10));
+			db.SaveChanges();
+		}
+
+		int deleted;
+		using (var db = InMemoryDb(name))
+			deleted = NotificationRetentionService.PurgeAsync(db, new NotificationOptions(), Now, CancellationToken.None).GetAwaiter().GetResult();
+
+		using (var db = InMemoryDb(name))
+		{
+			var left = Remaining(db);
+			Check.Equal("retention: eight old final rows deleted", 8, deleted);
+			Check.Equal("retention: Queued and Sending rows are never purged, whatever their age; recent rows stay",
+				"old-queued,old-sending,recent-failed,recent-sent", string.Join(",", left));
+			Check.Equal("retention: the deleted row's attachment is gone too", 0, db.NotificationAttachments.Count());
+		}
+	}
+
+	private static void Retention_DeletesSensitiveAfter7Days()
+	{
+		var name = Guid.NewGuid().ToString();
+		using (var db = InMemoryDb(name))
+		{
+			db.NotificationMessages.AddRange(
+				Row("sens-8d-sent", NotificationStatus.Sent, 8, sensitive: true),
+				Row("sens-8d-failed", NotificationStatus.Failed, 8, sensitive: true),
+				Row("sens-8d-unknown", NotificationStatus.Unknown, 7.5, sensitive: true),
+				Row("sens-8d-sending", NotificationStatus.Sending, 8, sensitive: true),
+				Row("sens-6d-sent", NotificationStatus.Sent, 6, sensitive: true),
+				Row("plain-8d-sent", NotificationStatus.Sent, 8));
+			db.SaveChanges();
+		}
+
+		int deleted;
+		using (var db = InMemoryDb(name))
+			deleted = NotificationRetentionService.PurgeAsync(db, new NotificationOptions(), Now, CancellationToken.None).GetAwaiter().GetResult();
+
+		using (var db = InMemoryDb(name))
+		{
+			Check.Equal("retention: sensitive final rows older than 7 days deleted", 3, deleted);
+			Check.Equal("retention: a sensitive row in flight, a recent sensitive row and a plain 8-day row stay",
+				"plain-8d-sent,sens-6d-sent,sens-8d-sending", string.Join(",", Remaining(db)));
+		}
+	}
+
+	private static void Retention_ZeroDays_DisablesThatRule()
+	{
+		var name = Guid.NewGuid().ToString();
+		using (var db = InMemoryDb(name))
+		{
+			db.NotificationMessages.AddRange(Row("old-sent", NotificationStatus.Sent, 500), Row("sens-old", NotificationStatus.Sent, 30, sensitive: true));
+			db.SaveChanges();
+		}
+
+		using (var db = InMemoryDb(name))
+		{
+			var deleted = NotificationRetentionService.PurgeAsync(db, new NotificationOptions { RetentionDays = 0 }, Now, CancellationToken.None).GetAwaiter().GetResult();
+			Check.Equal("retention: RetentionDays 0 keeps plain rows, the sensitive rule still runs", 1, deleted);
+		}
+		using (var db = InMemoryDb(name))
+		{
+			var deleted = NotificationRetentionService.PurgeAsync(db, new NotificationOptions { RetentionDays = 0, SensitiveRetentionDays = 0 }, Now, CancellationToken.None).GetAwaiter().GetResult();
+			Check.Equal("retention: both 0 deletes nothing", 0, deleted);
+			Check.Equal("retention: the old plain row is still there", "old-sent", string.Join(",", Remaining(db)));
+		}
+	}
+
+	/// <summary>
+	/// The real SQL against local PostgreSQL. Everything (insert, purge, read back) happens in one transaction that is
+	/// rolled back, so rows that are not ours are never deleted even though the purge itself is database-wide.
+	/// </summary>
+	private static void Retention_Pg_DeletesOldFinalAndSensitive_CascadesAttachments()
+	{
+		var cs = Environment.GetEnvironmentVariable("SPIC_TEST_PG");
+		if (string.IsNullOrWhiteSpace(cs))
+		{
+			Console.WriteLine("  SKIP  retention on PostgreSQL (SPIC_TEST_PG not set)");
+			return;
+		}
+
+		var module = "test-" + Guid.NewGuid().ToString("N");
+		var now = DateTime.UtcNow;
+		NotificationMessage At(string key, NotificationStatus status, double ageDays, bool sensitive = false)
+		{
+			// Kind Utc: without the API's legacy-timestamp switch (not set in this process) Npgsql writes only UTC DateTimes.
+			var created = now.AddDays(-ageDays);
+			return new NotificationMessage
+			{
+				Id = Guid.NewGuid(), Channel = NotificationChannelKind.Email, Recipient = "someone@example.invalid", Title = key,
+				SourceModule = module, SourceKey = key, Status = status, Sensitive = sensitive, NextAttemptAt = created, CreatedAt = created,
+			};
+		}
+
+		using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(cs).Options);
+		using var tx = db.Database.BeginTransaction();
+		try
+		{
+			var old = At("old-sent", NotificationStatus.Sent, 200);
+			old.Attachments.Add(new NotificationAttachment { FileName = "a.txt", ContentType = "text/plain", Content = new byte[] { 1, 2 } });
+			db.NotificationMessages.AddRange(old, At("old-queued", NotificationStatus.Queued, 200), At("old-sending", NotificationStatus.Sending, 200),
+				At("recent-sent", NotificationStatus.Sent, 10), At("sens-8d", NotificationStatus.Failed, 8, sensitive: true),
+				At("sens-8d-sending", NotificationStatus.Sending, 8, sensitive: true), At("sens-6d", NotificationStatus.Sent, 6, sensitive: true));
+			db.SaveChanges();
+			var attachmentId = old.Attachments[0].Id;
+			db.ChangeTracker.Clear();
+
+			NotificationRetentionService.PurgeAsync(db, new NotificationOptions(), now, CancellationToken.None).GetAwaiter().GetResult();
+			db.ChangeTracker.Clear();
+
+			Check.Equal("retention (Pg): old final and old sensitive rows deleted; in-flight and recent rows stay",
+				"old-queued,old-sending,recent-sent,sens-6d,sens-8d-sending", string.Join(",", Remaining(db, module)));
+			Check.That("retention (Pg): the attachment went with its message (cascade)", !db.NotificationAttachments.Any(a => a.Id == attachmentId));
+		}
+		finally
+		{
+			tx.Rollback();
+		}
+	}
+
+	// ---- wiring -----------------------------------------------------------------------------------
+
+	private static string FindRepoRoot()
+	{
+		var dir = new DirectoryInfo(AppContext.BaseDirectory);
+		while (dir != null && !File.Exists(Path.Combine(dir.FullName, "SpicOne.sln"))) dir = dir.Parent;
+		return dir?.FullName ?? throw new InvalidOperationException("Repository root not found.");
+	}
+
+	private static int Count(string text, string part)
+	{
+		var n = 0;
+		for (var i = text.IndexOf(part, StringComparison.Ordinal); i >= 0; i = text.IndexOf(part, i + part.Length, StringComparison.Ordinal)) n++;
+		return n;
+	}
+
+	private static void Wiring_ProgramRegistersReceiptHandlerBeforeWhatsAppIntegration()
+	{
+		var program = File.ReadAllText(Path.Combine(FindRepoRoot(), "SpicAPI/Program.cs"));
+		var handler = program.IndexOf("AddSingleton<SPIC.WhatsApp.Interfaces.IWhatsAppEventHandler, SPIC.Notifications.Channels.WhatsApp.WhatsAppReceiptHandler>()", StringComparison.Ordinal);
+		var integration = program.IndexOf("builder.Services.AddWhatsAppIntegration(builder.Configuration);", StringComparison.Ordinal);
+		Check.That("wiring: WhatsAppReceiptHandler registered before AddWhatsAppIntegration (which uses TryAdd)", handler > 0 && integration > handler);
+		Check.Equal("wiring: AddSpicNotifications called once", 1, Count(program, "AddSpicNotifications(builder.Configuration)"));
+		Check.Equal("wiring: the dispatcher is hosted once", 1, Count(program, "AddHostedService<SPIC.Notifications.Dispatch.NotificationDispatcher>()"));
+		Check.Equal("wiring: the retention service is hosted once", 1, Count(program, "AddHostedService<SPIC.Notifications.Retention.NotificationRetentionService>()"));
+		Check.Equal("wiring: NotifyRateLimiter registered once", 1, Count(program, "AddSingleton<SpicAPI.Notifications.NotifyRateLimiter>()"));
+		Check.Equal("wiring: the NotifyKey scheme is added once", 1, Count(program, "NotifyKeyAuthenticationHandler>(SpicAPI.Notifications.NotifyKeys.Scheme, null)"));
+		Check.That("wiring: JWT stays the default scheme",
+			program.Contains("options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;") && program.Contains("options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;"));
+	}
+
+	private static NotificationOptions BindFrom(params string[] files)
+	{
+		var builder = new ConfigurationBuilder().SetBasePath(Path.Combine(FindRepoRoot(), "SpicAPI"));
+		foreach (var f in files) builder.AddJsonFile(f, optional: false);
+		var o = new NotificationOptions();
+		builder.Build().GetSection(NotificationOptions.SectionName).Bind(o);
+		return o;
+	}
+
+	private static void Wiring_AppsettingsHasMaxRetries5()
+	{
+		var o = BindFrom("appsettings.json");
+		Check.Equal("appsettings: Notifications:MaxRetries is 5", 5, o.MaxRetries);
+		Check.Equal("appsettings: RetryDelaysMinutes is exactly 1, 5, 30, 120, 360", "1,5,30,120,360", string.Join(",", o.RetryDelaysMinutes));
+		Check.Equal("appsettings: effective delays are the configured ones", "1,5,30,120,360", string.Join(",", o.EffectiveRetryDelaysMinutes));
+		Check.That("appsettings: dispatcher on in production", o.DispatcherEnabled);
+		Check.That("appsettings: poll 5 s, batch 20", o.PollSeconds == 5 && o.BatchSize == 20);
+		Check.That("appsettings: retention 180 days, sensitive 7 days", o.RetentionDays == 180 && o.SensitiveRetentionDays == 7);
+		bool On(string k) => o.ChannelEnabled.TryGetValue(k, out var v) && v;
+		bool Off(string k) => o.ChannelEnabled.TryGetValue(k, out var v) && !v;
+		Check.That("appsettings: Email, Sms, WhatsApp on", On("Email") && On("Sms") && On("WhatsApp"));
+		Check.That("appsettings: Fcm, Apns, WebPush, Windows explicitly off", Off("Fcm") && Off("Apns") && Off("WebPush") && Off("Windows"));
+	}
+
+	/// <summary>
+	/// A developer machine runs with ASPNETCORE_ENVIRONMENT=Development, whose connection strings may name a shared server:
+	/// its dispatcher must not claim (and send, or mark Skipped) another environment's queue unless switched on deliberately.
+	/// </summary>
+	private static void Wiring_DevelopmentDispatcherIsOff()
+	{
+		var o = BindFrom("appsettings.json", "appsettings.Development.json");
+		Check.That("appsettings.Development: dispatcher off", !o.DispatcherEnabled);
+		Check.Equal("appsettings.Development: still 5 retries", 5, o.MaxRetries);
+		Check.Equal("appsettings.Development: delays not doubled by the overlay", "1,5,30,120,360", string.Join(",", o.EffectiveRetryDelaysMinutes));
+	}
+
+	private sealed class DevEnvironment : IHostEnvironment
+	{
+		public string EnvironmentName { get; set; } = Environments.Development;
+		public string ApplicationName { get; set; } = "SpicAPI";
+		public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+		public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+	}
+
+	private static void Wiring_DiResolves_ServiceQueueProcessorAndThreeChannels()
+	{
+		var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+		{
+			["Notifications:MaxRetries"] = "5",
+			["Sms:Provider"] = "Log",
+		}).Build();
+
+		var services = new ServiceCollection();
+		services.AddLogging();
+		services.AddSingleton<IHostEnvironment>(new DevEnvironment());
+		services.AddSingleton<IConfiguration>(config);
+		var dbName = Guid.NewGuid().ToString();
+		services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(dbName));
+		// Same order as Program.cs.
+		services.AddSpicSms(config);
+		services.AddSingleton<IWhatsAppEventHandler, WhatsAppReceiptHandler>();
+		services.AddWhatsAppIntegration(config);
+		services.AddSpicNotifications(config);
+		services.AddHostedService<NotificationDispatcher>();
+		services.AddHostedService<NotificationRetentionService>();
+
+		using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+		using var scope = provider.CreateScope();
+		var sp = scope.ServiceProvider;
+		Check.That("DI: INotificationService resolves", sp.GetService<INotificationService>() is NotificationService);
+		Check.That("DI: INotificationQueue resolves to the Postgres queue", sp.GetService<INotificationQueue>() is PostgresNotificationQueue);
+		Check.That("DI: NotificationProcessor resolves", sp.GetService<NotificationProcessor>() != null);
+		var kinds = sp.GetServices<INotificationChannel>().Select(c => c.Kind).OrderBy(k => k).ToList();
+		Check.Equal("DI: exactly the Email, Sms and WhatsApp channels", "Email,Sms,WhatsApp", string.Join(",", kinds));
+		var hosted = provider.GetServices<IHostedService>().Select(h => h.GetType()).ToList();
+		Check.That("DI: dispatcher and retention service are hosted",
+			hosted.Contains(typeof(NotificationDispatcher)) && hosted.Contains(typeof(NotificationRetentionService)));
+		Check.That("DI: the webhook's event handler is the receipt handler", provider.GetService<IWhatsAppEventHandler>() is WhatsAppReceiptHandler);
+		Check.That("DI: the WhatsApp webhook service resolves with it", provider.GetService<IWhatsAppWebhookService>() != null);
+		Check.Equal("DI: options read MaxRetries", 5, provider.GetRequiredService<IOptionsMonitor<NotificationOptions>>().CurrentValue.MaxRetries);
+	}
+}
