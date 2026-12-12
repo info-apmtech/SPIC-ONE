@@ -18,9 +18,10 @@ public sealed class WhatsAppChannel : INotificationChannel
     // re-check them against https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes before go-live.
     //   InvalidRecipient : 131026 message undeliverable (recipient not on WhatsApp or cannot receive),
     //                      131021 recipient cannot be the sender.
-    //   Retryable        : HTTP 429, HTTP >= 500, no HTTP status (network, timeout), and codes
+    //   Retryable        : a clear provider answer only: HTTP 429, HTTP >= 500, and codes
     //                      130429 rate limit, 131048 spam rate limit, 131056 pair rate limit,
     //                      131000 generic error, 133004 server temporarily unavailable.
+    //   No HTTP status   : ambiguous (timeout, network): thrown, so the row becomes Unknown and is never resent.
     //   Permanent        : every other 4xx, including template errors 132000, 132001, 132005, 132007, 132012, 132015, 132016.
     private static readonly HashSet<int> InvalidRecipientCodes = new() { 131026, 131021 };
     private static readonly HashSet<int> RetryableCodes = new() { 130429, 131048, 131056, 131000, 133004 };
@@ -42,9 +43,18 @@ public sealed class WhatsAppChannel : INotificationChannel
 
     public async Task<ChannelSendResult> SendAsync(NotificationDelivery delivery, CancellationToken ct)
     {
+        // The channel's own input guards run before the service, so a bad input is never retried and never sent.
+        var to = (delivery.Recipient ?? "").Trim();
+        if (!IsPlausibleNumber(to))
+            return new ChannelSendResult(ChannelOutcome.InvalidRecipient, ErrorCode: "InvalidRecipient", ErrorMessage: "Recipient is not a valid phone number");
+
         var template = delivery.Payload.WhatsAppTemplate;
         if (template == null && !delivery.Payload.AllowWhatsAppFreeText)
             return new ChannelSendResult(ChannelOutcome.PermanentFailure, ErrorCode: "NoTemplate", ErrorMessage: "WhatsApp template required");
+        if (template != null && string.IsNullOrWhiteSpace(template.TemplateName))
+            return new ChannelSendResult(ChannelOutcome.PermanentFailure, ErrorCode: "NoTemplate", ErrorMessage: "WhatsApp template name is empty");
+        if (template == null && string.IsNullOrWhiteSpace(delivery.Message.Body))
+            return new ChannelSendResult(ChannelOutcome.PermanentFailure, ErrorCode: "NoBody", ErrorMessage: "WhatsApp message body is empty");
 
         WhatsAppMessageResponse response;
         try
@@ -54,12 +64,12 @@ public sealed class WhatsAppChannel : INotificationChannel
             response = template != null
                 ? await whatsApp.SendTemplateAsync(new WhatsAppTemplateMessageRequest
                 {
-                    To = delivery.Recipient,
+                    To = to,
                     TemplateName = template.TemplateName,
                     LanguageCode = template.LanguageCode,
                     BodyParameters = new List<string>(template.BodyParameters ?? new List<string>()),
                 }, ct)
-                : await whatsApp.SendTextAsync(new WhatsAppTextMessageRequest { To = delivery.Recipient, Body = delivery.Message.Body ?? "" }, ct);
+                : await whatsApp.SendTextAsync(new WhatsAppTextMessageRequest { To = to, Body = delivery.Message.Body! }, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -69,14 +79,27 @@ public sealed class WhatsAppChannel : INotificationChannel
         {
             // Type only: an exception message can carry the request URL or number.
             _logger.LogWarning("WhatsApp send for message {MessageId} threw {ExceptionType}", delivery.Message.Id, ex.GetType().Name);
-            return new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: "Exception", ErrorMessage: ex.GetType().Name);
+            throw NoClearAnswer();
         }
 
         if (response.Success)
             return new ChannelSendResult(ChannelOutcome.Sent, ProviderMessageId: response.MessageId);
 
-        return new ChannelSendResult(Classify(response), ErrorCode: response.ErrorCode?.ToString(), ErrorMessage: response.ErrorMessage);
+        var outcome = Classify(response);
+        return new ChannelSendResult(outcome, ErrorCode: response.ErrorCode?.ToString(), ErrorMessage: Truncate(response.ErrorMessage, 500));
     }
+
+    // WhatsApp is never resent automatically. A timeout or network failure may have reached Meta, so the answer is
+    // ambiguous: throwing makes the dispatcher mark the row Unknown (a channel with ResendAfterCrash false) instead of retrying.
+    private static IOException NoClearAnswer() => new("WhatsApp send had no clear provider answer.");
+
+    private static bool IsPlausibleNumber(string s)
+    {
+        if (s.StartsWith('+')) s = s[1..];
+        return s.Length is >= 10 and <= 15 && s.All(char.IsAsciiDigit);
+    }
+
+    private static string? Truncate(string? s, int max) => s is { Length: > 0 } && s.Length > max ? s[..max] : s;
 
     private static ChannelOutcome Classify(WhatsAppMessageResponse r)
     {
@@ -85,7 +108,7 @@ public sealed class WhatsAppChannel : INotificationChannel
             if (InvalidRecipientCodes.Contains(code)) return ChannelOutcome.InvalidRecipient;
             if (RetryableCodes.Contains(code)) return ChannelOutcome.RetryableFailure;
         }
-        if (r.HttpStatusCode is not int http) return ChannelOutcome.RetryableFailure;
+        if (r.HttpStatusCode is not int http) throw NoClearAnswer();
         if (http == 429 || http >= 500) return ChannelOutcome.RetryableFailure;
         return ChannelOutcome.PermanentFailure;
     }

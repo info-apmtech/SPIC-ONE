@@ -24,7 +24,13 @@ internal static class NotificationWhatsAppChannelTests
 		WhatsApp_Template_Sent_StoresWamid();
 		WhatsApp_NoTemplate_NoFreeTextFlag_IsPermanent();
 		WhatsApp_FreeText_WhenAllowed();
-		WhatsApp_429_And_500_And_Network_AreRetryable();
+		WhatsApp_429_And_500_AndRateCodes_AreRetryable();
+		WhatsApp_NoStatusFailure_Throws_SoTheRowBecomesUnknown();
+		WhatsApp_ServiceThrows_Throws();
+		WhatsApp_EmptyRecipient_IsInvalidRecipient_WithoutCallingService();
+		WhatsApp_EmptyTemplateName_IsPermanent_WithoutCallingService();
+		WhatsApp_FreeTextEmptyBody_IsPermanent_WithoutCallingService();
+		WhatsApp_ProviderMessage_IsTruncatedTo500();
 		WhatsApp_NotOnWhatsApp_IsInvalidRecipient();
 		WhatsApp_Other400_IsPermanent();
 		WhatsApp_ResendAfterCrash_IsFalse();
@@ -50,6 +56,7 @@ internal static class NotificationWhatsAppChannelTests
 		public readonly List<WhatsAppTextMessageRequest> Texts = new();
 		public WhatsAppMessageResponse Result = WhatsAppMessageResponse.Ok("wamid.TEST", 200);
 		public bool Throw;
+		public bool CancelOnSend;
 		public Task<WhatsAppMessageResponse> SendTextAsync(WhatsAppTextMessageRequest request, CancellationToken cancellationToken = default)
 		{
 			Texts.Add(request);
@@ -58,6 +65,7 @@ internal static class NotificationWhatsAppChannelTests
 		public Task<WhatsAppMessageResponse> SendTemplateAsync(WhatsAppTemplateMessageRequest request, CancellationToken cancellationToken = default)
 		{
 			Templates.Add(request);
+			if (CancelOnSend) throw new OperationCanceledException();
 			if (Throw) throw new HttpRequestException("boom");
 			return Task.FromResult(Result);
 		}
@@ -87,13 +95,13 @@ internal static class NotificationWhatsAppChannelTests
 		public AppDbContext NewDb() => new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(_dbName)
 			.ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options);
 
-		public string AddRow(NotificationStatus status, string wamid)
+		public string AddRow(NotificationStatus status, string wamid, string? errorCode = null, string? errorMessage = null)
 		{
 			using var db = NewDb();
 			db.NotificationMessages.Add(new NotificationMessage
 			{
 				Id = Guid.NewGuid(), Channel = NotificationChannelKind.WhatsApp, Recipient = "XXXXXX3210", Body = "hello",
-				Status = status, ProviderMessageId = wamid, SourceModule = "t", CreatedAt = DateTime.UtcNow,
+				Status = status, ProviderMessageId = wamid, ErrorCode = errorCode, ErrorMessage = errorMessage, SourceModule = "t", CreatedAt = DateTime.UtcNow,
 			});
 			db.SaveChanges();
 			return wamid;
@@ -106,9 +114,11 @@ internal static class NotificationWhatsAppChannelTests
 		}
 	}
 
-	private static NotificationDelivery Delivery(NotificationPayload payload, string body = "free body") =>
+	private static NotificationDelivery Delivery(NotificationPayload payload, string body = "free body") => DeliveryTo(Real, payload, body);
+
+	private static NotificationDelivery DeliveryTo(string recipient, NotificationPayload payload, string body = "free body") =>
 		new(new NotificationMessage { Id = Guid.NewGuid(), Channel = NotificationChannelKind.WhatsApp, Recipient = "XXXXXX3210", Body = body },
-			Real, payload, Array.Empty<NotificationAttachment>(), null);
+			recipient, payload, Array.Empty<NotificationAttachment>(), null);
 
 	private static NotificationPayload Template() =>
 		new() { WhatsAppTemplate = new WhatsAppTemplateInput("booking_ok", "en", new List<string> { "A", "B" }) };
@@ -154,21 +164,80 @@ internal static class NotificationWhatsAppChannelTests
 		Check.Equal("WA free text: no template call", 0, fx.Meta.Templates.Count);
 	}
 
-	private static void WhatsApp_429_And_500_And_Network_AreRetryable()
+	private static void WhatsApp_429_And_500_AndRateCodes_AreRetryable()
 	{
 		Check.Equal("WA 429 retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("slow down", 429)));
 		Check.Equal("WA 500 retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("err", 500)));
 		Check.Equal("WA 503 retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("err", 503)));
-		Check.Equal("WA no HTTP status retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("timeout")));
 		Check.Equal("WA 130429 rate limit retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("rate", 400, 130429)));
 		Check.Equal("WA 131048 spam rate limit retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("rate", 400, 131048)));
 		Check.Equal("WA 131056 pair rate limit retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("rate", 400, 131056)));
 		Check.Equal("WA 131000 generic retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("generic", 400, 131000)));
 		Check.Equal("WA 133004 server unavailable retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("down", 400, 133004)));
+	}
 
+	private static Exception? SendThrows(Fx fx, NotificationPayload p, CancellationToken ct = default)
+	{
+		try { fx.Channel.SendAsync(Delivery(p), ct).GetAwaiter().GetResult(); return null; }
+		catch (Exception ex) { return ex; }
+	}
+
+	private static void WhatsApp_NoStatusFailure_Throws_SoTheRowBecomesUnknown()
+	{
+		foreach (var msg in new[] { "The WhatsApp request timed out.", "Could not reach WhatsApp." })
+		{
+			var fx = new Fx { Meta = { Result = WhatsAppMessageResponse.Fail(msg) } };
+			var ex = SendThrows(fx, Template());
+			Check.That($"WA no-status failure '{msg}' throws IOException", ex is IOException);
+			Check.That("WA no-status exception text has no provider text, number or token",
+				ex != null && !ex.Message.Contains(msg) && !ex.Message.Contains(Real) && !ex.Message.Contains("tok"));
+		}
+	}
+
+	private static void WhatsApp_ServiceThrows_Throws()
+	{
 		var fx = new Fx { Meta = { Throw = true } };
+		var ex = SendThrows(fx, Template());
+		Check.That("WA service exception becomes IOException", ex is IOException);
+		Check.That("WA service exception text is generic", ex != null && !ex.Message.Contains("boom") && !ex.Message.Contains(Real));
+		var cts = new CancellationTokenSource();
+		cts.Cancel();
+		var cancelFx = new Fx { Meta = { CancelOnSend = true } };
+		var c = SendThrows(cancelFx, Template(), cts.Token);
+		Check.That("WA caller cancellation is rethrown as cancellation", c is OperationCanceledException);
+	}
+
+	private static void WhatsApp_EmptyRecipient_IsInvalidRecipient_WithoutCallingService()
+	{
+		foreach (var bad in new[] { "", "   ", "12345", "98765abc4321", "1234567890123456" })
+		{
+			var fx = new Fx();
+			var r = fx.Channel.SendAsync(DeliveryTo(bad, Template()), CancellationToken.None).GetAwaiter().GetResult();
+			Check.That($"WA bad recipient '{bad}' is InvalidRecipient, service not called",
+				r.Outcome == ChannelOutcome.InvalidRecipient && fx.Meta.Templates.Count == 0 && fx.Meta.Texts.Count == 0);
+		}
+	}
+
+	private static void WhatsApp_EmptyTemplateName_IsPermanent_WithoutCallingService()
+	{
+		var fx = new Fx();
+		var p = new NotificationPayload { WhatsAppTemplate = new WhatsAppTemplateInput("  ", "en", new List<string>()) };
+		var r = Send(fx, p);
+		Check.That("WA empty template name is Permanent, service not called", r.Outcome == ChannelOutcome.PermanentFailure && fx.Meta.Templates.Count == 0);
+	}
+
+	private static void WhatsApp_FreeTextEmptyBody_IsPermanent_WithoutCallingService()
+	{
+		var fx = new Fx();
+		var r = fx.Channel.SendAsync(Delivery(new NotificationPayload { AllowWhatsAppFreeText = true }, ""), CancellationToken.None).GetAwaiter().GetResult();
+		Check.That("WA free text empty body is Permanent, service not called", r.Outcome == ChannelOutcome.PermanentFailure && fx.Meta.Texts.Count == 0);
+	}
+
+	private static void WhatsApp_ProviderMessage_IsTruncatedTo500()
+	{
+		var fx = new Fx { Meta = { Result = WhatsAppMessageResponse.Fail(new string('x', 900), 400, 132000) } };
 		var r = Send(fx, Template());
-		Check.Equal("WA thrown network error retryable", ChannelOutcome.RetryableFailure, r.Outcome);
+		Check.Equal("WA provider message truncated to 500", 500, r.ErrorMessage?.Length ?? -1);
 	}
 
 	private static void WhatsApp_NotOnWhatsApp_IsInvalidRecipient()
@@ -264,9 +333,13 @@ internal static class NotificationWhatsAppChannelTests
 	private static void Receipt_MovesUnknownRowToDelivered()
 	{
 		var fx = new Fx();
-		var id = fx.AddRow(NotificationStatus.Unknown, "wamid.F");
+		var id = fx.AddRow(NotificationStatus.Unknown, "wamid.F", "Exception", "no answer");
 		Apply(fx, Update(id, WhatsAppDeliveryState.Delivered, new DateTimeOffset(2026, 12, 12, 10, 0, 0, TimeSpan.Zero)));
 		Check.Equal("Receipt: Unknown row moves to Delivered", NotificationStatus.Delivered, fx.Row(id).Status);
+		Check.That("Receipt: Unknown to Delivered clears the error", fx.Row(id).ErrorCode == null && fx.Row(id).ErrorMessage == null);
+		var idR = fx.AddRow(NotificationStatus.Unknown, "wamid.F2", "Exception", "no answer");
+		Apply(fx, Update(idR, WhatsAppDeliveryState.Read, new DateTimeOffset(2026, 12, 12, 10, 0, 0, TimeSpan.Zero)));
+		Check.That("Receipt: Unknown to Read clears the error", fx.Row(idR).Status == NotificationStatus.Read && fx.Row(idR).ErrorCode == null && fx.Row(idR).ErrorMessage == null);
 		var id2 = fx.AddRow(NotificationStatus.Unknown, "wamid.G");
 		Apply(fx, Update(id2, WhatsAppDeliveryState.Failed, null, 131000, "boom"));
 		Check.Equal("Receipt: Unknown row moves to Failed", NotificationStatus.Failed, fx.Row(id2).Status);
