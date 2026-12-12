@@ -1,0 +1,27 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using SPIC.Notifications.Abstractions;
+
+namespace SPIC.Notifications;
+
+public static class NotificationServiceExtensions
+{
+    /// <summary>
+    /// Binds <see cref="NotificationOptions"/> and registers every non-abstract <see cref="INotificationChannel"/>
+    /// in this assembly as a singleton, so later channel tasks never edit this file.
+    /// </summary>
+    public static IServiceCollection AddSpicNotifications(this IServiceCollection services, IConfiguration config)
+    {
+        services.Configure<NotificationOptions>(config.GetSection(NotificationOptions.SectionName));
+
+        var channelType = typeof(INotificationChannel);
+        foreach (var type in typeof(NotificationServiceExtensions).Assembly.GetTypes()
+                     .Where(t => t is { IsClass: true, IsAbstract: false } && channelType.IsAssignableFrom(t)))
+        {
+            services.AddSingleton(type);
+            services.AddSingleton(channelType, sp => sp.GetRequiredService(type));
+        }
+
+        return services;
+    }
+}
