@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Recipients;
 
 namespace SPIC.Notifications;
 
@@ -13,6 +14,9 @@ public static class NotificationServiceExtensions
     public static IServiceCollection AddSpicNotifications(this IServiceCollection services, IConfiguration config)
     {
         services.Configure<NotificationOptions>(config.GetSection(NotificationOptions.SectionName));
+
+        services.AddScoped<INotificationAudienceResolver, NotificationAudienceResolver>();
+        services.AddScoped<INotificationService, NotificationService>();
 
         var channelType = typeof(INotificationChannel);
         foreach (var type in typeof(NotificationServiceExtensions).Assembly.GetTypes()

@@ -1,0 +1,302 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using SPIC.Core.Entities;
+using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Recipients;
+using Spic.Infrastructure.Data;
+
+namespace SPIC.Notifications;
+
+/// <summary>
+/// Turns a request into outbox rows. Never resolves or calls an <see cref="INotificationChannel"/>: delivery is the
+/// dispatcher's job, so a provider outage cannot slow or fail the caller.
+/// </summary>
+public sealed class NotificationService : INotificationService
+{
+    private const int MaxTitleLength = 200;
+    private const int MaxRecipientLength = 200;
+
+    private static readonly NotificationChannelKind[] PushKinds =
+        { NotificationChannelKind.Fcm, NotificationChannelKind.Apns, NotificationChannelKind.WebPush, NotificationChannelKind.Windows };
+
+    private static readonly NotificationStatus[] RequeueableStatuses =
+        { NotificationStatus.Failed, NotificationStatus.NotSent, NotificationStatus.Skipped, NotificationStatus.Expired };
+
+    private readonly IServiceScopeFactory _scopes;
+    private readonly INotificationAudienceResolver _audiences;
+    private readonly IOptionsMonitor<NotificationOptions> _options;
+    private readonly ILogger<NotificationService> _log;
+
+    public NotificationService(IServiceScopeFactory scopes, INotificationAudienceResolver audiences,
+        IOptionsMonitor<NotificationOptions> options, ILogger<NotificationService> log)
+    {
+        _scopes = scopes;
+        _audiences = audiences;
+        _options = options;
+        _log = log;
+    }
+
+    public async Task<NotificationReceipt> EnqueueAsync(NotificationRequest request, AppDbContext? db = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var channels = Validate(request);
+
+        // The caller's own context: add only, the caller commits (or rolls back) together with its own change.
+        if (db != null) return await BuildAsync(request, channels, db, ct);
+
+        // Own scope. Two callers racing on the same SourceKey: the loser's save hits the unique index; its second
+        // pass finds the winner's rows and counts them AlreadyPresent. Every row of a failed save is discarded with that scope.
+        var attempts = request.SourceKey != null && !request.Sensitive ? 2 : 1;
+        for (var attempt = 1; ; attempt++)
+        {
+            using var scope = _scopes.CreateScope();
+            var own = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            try
+            {
+                var receipt = await BuildAsync(request, channels, own, ct);
+                await own.SaveChangesAsync(ct);
+                return receipt;
+            }
+            catch (DbUpdateException ex) when (attempt < attempts)
+            {
+                _log.LogInformation(ex, "Notification enqueue for {Module} hit a duplicate (concurrent caller); re-reading.", request.SourceModule);
+            }
+        }
+    }
+
+    public Task<NotificationSendResult> SendNowAsync(NotificationRequest request, string? secretText = null, CancellationToken ct = default) =>
+        throw new NotImplementedException("SendNowAsync arrives with the dispatcher (Task 3).");
+
+    // ---- validation ------------------------------------------------------------------------------
+
+    private List<NotificationChannelKind> Validate(NotificationRequest r)
+    {
+        if (string.IsNullOrWhiteSpace(r.Title)) throw new ArgumentException("Title is required.", nameof(r));
+        if (string.IsNullOrWhiteSpace(r.SourceModule)) throw new ArgumentException("SourceModule is required.", nameof(r));
+
+        var channels = r.Channels.ToList();
+        if (r.AllPushChannels) channels.AddRange(PushKinds);
+        channels = channels.Distinct().ToList();
+        if (channels.Count == 0) throw new ArgumentException("At least one channel is required.", nameof(r));
+
+        var hasRecipient = r.UserIds.Count > 0 || r.EmailAddresses.Count > 0 || r.PhoneNumbers.Count > 0 || r.Audience != null;
+        if (!hasRecipient) throw new ArgumentException("At least one recipient or an audience is required.", nameof(r));
+
+        var max = _options.CurrentValue.MaxAttachmentBytes;
+        long total = r.Attachments.Sum(a => (long)(a.Content?.Length ?? 0));
+        if (total > max) throw new ArgumentException($"Attachments total {total} bytes; the limit is {max}.", nameof(r));
+
+        if (channels.Contains(NotificationChannelKind.WhatsApp) && r.WhatsAppTemplate == null && !r.AllowWhatsAppFreeText)
+            throw new ArgumentException("WhatsApp needs a template unless free text is allowed.", nameof(r));
+
+        return channels;
+    }
+
+    // ---- building the rows -----------------------------------------------------------------------
+
+    private sealed record Contact(string? Email, string? Phone);
+
+    private sealed record Candidate(NotificationChannelKind Channel, string Recipient, string? UserId, int? DeviceId);
+
+    private async Task<NotificationReceipt> BuildAsync(NotificationRequest r, List<NotificationChannelKind> channels, AppDbContext db, CancellationToken ct)
+    {
+        var userIds = r.UserIds.Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim()).ToList();
+        if (r.Audience != null) userIds.AddRange(await _audiences.ResolveUserIdsAsync(r.Audience, db, ct));
+        userIds = userIds.Distinct(StringComparer.Ordinal).ToList();
+
+        var candidates = await ExpandAsync(r, channels, userIds, db, ct);
+        var now = DateTime.UtcNow;
+        var existing = await LoadExistingAsync(r, db, ct);
+        var payloadJson = SerializePayload(r);
+        var attachmentBytes = r.Attachments;
+
+        var ids = new List<Guid>();
+        int created = 0, requeued = 0, alreadyPresent = 0;
+
+        foreach (var c in candidates)
+        {
+            if (existing.TryGetValue((c.Channel, c.Recipient), out var row))
+            {
+                ids.Add(row.Id);
+                if (RequeueableStatuses.Contains(row.Status))
+                {
+                    row.Status = NotificationStatus.Queued;
+                    row.AttemptCount = 0;
+                    row.RequeueCount++;
+                    row.NextAttemptAt = now;
+                    row.LockedUntil = null;
+                    row.ErrorCode = null;
+                    row.ErrorMessage = null;
+                    requeued++;
+                }
+                else alreadyPresent++;
+                continue;
+            }
+
+            var message = new NotificationMessage
+            {
+                Id = Guid.NewGuid(),
+                Channel = c.Channel,
+                Recipient = r.Sensitive && IsPhone(c.Channel) ? PhoneNumbers.Mask(c.Recipient) : c.Recipient,
+                TargetUserId = c.UserId,
+                DeviceId = c.DeviceId,
+                Title = Truncate(r.Title.Trim(), MaxTitleLength),
+                Body = r.Sensitive ? null : r.Body,
+                HtmlBody = r.Sensitive ? null : r.HtmlBody,
+                PayloadJson = payloadJson,
+                SourceModule = r.SourceModule.Trim(),
+                SourceKey = r.Sensitive ? null : r.SourceKey,
+                ClientId = r.ClientId,
+                Status = NotificationStatus.Queued,
+                Priority = r.Priority,
+                Sensitive = r.Sensitive,
+                NextAttemptAt = now,
+                CreatedAt = now,
+                ExpiresAt = r.ExpiresAt,
+            };
+            if (c.Channel == NotificationChannelKind.Email)
+                foreach (var a in attachmentBytes)
+                    message.Attachments.Add(new NotificationAttachment { MessageId = message.Id, FileName = a.FileName, ContentType = a.ContentType, Content = a.Content });
+
+            db.Set<NotificationMessage>().Add(message);
+            if (r.SourceKey != null && !r.Sensitive) existing[(c.Channel, c.Recipient)] = message;
+            ids.Add(message.Id);
+            created++;
+        }
+
+        return new NotificationReceipt(ids.Distinct().ToList(), created, requeued, alreadyPresent);
+    }
+
+    private async Task<List<Candidate>> ExpandAsync(NotificationRequest r, List<NotificationChannelKind> channels, List<string> userIds, AppDbContext db, CancellationToken ct)
+    {
+        var contacts = userIds.Count > 0 && channels.Any(c => c is NotificationChannelKind.Email or NotificationChannelKind.Sms or NotificationChannelKind.WhatsApp)
+            ? await LoadContactsAsync(userIds, db, ct)
+            : new Dictionary<string, Contact>();
+
+        var list = new List<Candidate>();
+        var seen = new HashSet<(NotificationChannelKind, string)>();
+        void Add(NotificationChannelKind channel, string? recipient, string? userId, int? deviceId = null)
+        {
+            if (string.IsNullOrEmpty(recipient) || recipient.Length > MaxRecipientLength) return;
+            var key = (channel, channel == NotificationChannelKind.Email ? recipient.ToLowerInvariant() : recipient);
+            if (seen.Add(key)) list.Add(new Candidate(channel, recipient, userId, deviceId));
+        }
+
+        // Users first, so a row that is both a user's address and a listed address keeps its TargetUserId.
+        foreach (var channel in channels)
+        {
+            switch (channel)
+            {
+                case NotificationChannelKind.Email:
+                    foreach (var id in userIds) if (contacts.TryGetValue(id, out var ce)) Add(channel, ce.Email, id);
+                    foreach (var e in r.EmailAddresses) Add(channel, e?.Trim(), null);
+                    break;
+                case NotificationChannelKind.Sms:
+                case NotificationChannelKind.WhatsApp:
+                    foreach (var id in userIds) if (contacts.TryGetValue(id, out var cp)) Add(channel, cp.Phone, id);
+                    foreach (var p in r.PhoneNumbers)
+                    {
+                        var phone = PhoneNumbers.Normalize(p);
+                        if (phone == null) _log.LogWarning("Notification for {Module}: a listed phone number is not a valid 10-digit number; skipped.", r.SourceModule);
+                        Add(channel, phone, null);
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        var pushChannels = channels.Where(c => PushKinds.Contains(c)).ToList();
+        if (pushChannels.Count > 0 && userIds.Count > 0)
+        {
+            var devices = await db.NotificationDevices.AsNoTracking()
+                .Where(d => d.IsActive && userIds.Contains(d.UserId))
+                .Select(d => new { d.Id, d.UserId, d.Platform }).ToListAsync(ct);
+            foreach (var channel in pushChannels)
+                foreach (var d in devices.Where(d => PushChannelFor(d.Platform) == channel).OrderBy(d => d.Id))
+                    Add(channel, "device:" + d.Id, d.UserId, d.Id);
+        }
+
+        return list;
+    }
+
+    /// <summary>
+    /// Email: the user's own address (Identity), else the employee record's. Phone: the employee's official number
+    /// (the one WelfareWhatsAppNotifier uses, via the user's current active <c>Employeelogin</c>), else the Identity phone.
+    /// </summary>
+    private async Task<Dictionary<string, Contact>> LoadContactsAsync(List<string> userIds, AppDbContext db, CancellationToken ct)
+    {
+        var users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
+            .Select(u => new { u.Id, u.Email, u.PhoneNumber }).ToListAsync(ct);
+        var logins = await db.Employeelogins.AsNoTracking().Where(l => l.IsActive && userIds.Contains(l.UserId))
+            .Select(l => new { l.Id, l.UserId, l.EmployeeInformationID }).ToListAsync(ct);
+        var currentInfoId = logins.GroupBy(l => l.UserId).ToDictionary(g => g.Key, g => g.OrderByDescending(l => l.Id).First().EmployeeInformationID);
+        var infoIds = currentInfoId.Values.Distinct().ToList();
+        var infos = infoIds.Count == 0
+            ? new Dictionary<int, (string? Email, string? Phone)>()
+            : (await db.EmployeeInformation.AsNoTracking().Where(e => infoIds.Contains(e.Id))
+                .Select(e => new { e.Id, e.Email, e.OfficialPhoneNumber }).ToListAsync(ct))
+                .ToDictionary(e => e.Id, e => ((string?)e.Email, (string?)e.OfficialPhoneNumber));
+
+        var result = new Dictionary<string, Contact>(StringComparer.Ordinal);
+        foreach (var u in users)
+        {
+            (string? Email, string? Phone) info = default;
+            if (currentInfoId.TryGetValue(u.Id, out var infoId)) infos.TryGetValue(infoId, out info);
+
+            var email = !string.IsNullOrWhiteSpace(u.Email) ? u.Email.Trim() : (string.IsNullOrWhiteSpace(info.Email) ? null : info.Email.Trim());
+            var phone = PhoneNumbers.Normalize(info.Phone) ?? PhoneNumbers.Normalize(u.PhoneNumber);
+            result[u.Id] = new Contact(email, phone);
+        }
+        return result;
+    }
+
+    private static async Task<Dictionary<(NotificationChannelKind, string), NotificationMessage>> LoadExistingAsync(NotificationRequest r, AppDbContext db, CancellationToken ct)
+    {
+        var map = new Dictionary<(NotificationChannelKind, string), NotificationMessage>();
+        if (r.SourceKey == null || r.Sensitive) return map;
+
+        var module = r.SourceModule.Trim();
+        var key = r.SourceKey;
+        foreach (var m in await db.Set<NotificationMessage>().Where(m => m.SourceModule == module && m.SourceKey == key).ToListAsync(ct))
+            map[(m.Channel, m.Recipient)] = m;
+        // Rows the caller added to its own context and has not saved yet.
+        foreach (var m in db.Set<NotificationMessage>().Local.Where(m => m.SourceModule == module && m.SourceKey == key))
+            map[(m.Channel, m.Recipient)] = m;
+        return map;
+    }
+
+    // ---- small helpers ---------------------------------------------------------------------------
+
+    private static bool IsPhone(NotificationChannelKind c) => c is NotificationChannelKind.Sms or NotificationChannelKind.WhatsApp;
+
+    private static NotificationChannelKind PushChannelFor(NotificationDevicePlatform p) => p switch
+    {
+        NotificationDevicePlatform.Android => NotificationChannelKind.Fcm,
+        NotificationDevicePlatform.iOS or NotificationDevicePlatform.MacCatalyst => NotificationChannelKind.Apns,
+        NotificationDevicePlatform.Web => NotificationChannelKind.WebPush,
+        _ => NotificationChannelKind.Windows,
+    };
+
+    private static string Truncate(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
+
+    private static string? SerializePayload(NotificationRequest r)
+    {
+        var payload = new NotificationPayload
+        {
+            Route = r.Route,
+            Data = r.Data is { Count: > 0 } ? r.Data : null,
+            ReplyToEmail = r.ReplyToEmail,
+            ReplyToName = r.ReplyToName,
+            Cc = r.Cc.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()).ToList(),
+            WhatsAppTemplate = r.WhatsAppTemplate,
+            AllowWhatsAppFreeText = r.AllowWhatsAppFreeText,
+        };
+        var empty = payload.Route == null && payload.Data == null && payload.ReplyToEmail == null && payload.ReplyToName == null
+                    && payload.Cc.Count == 0 && payload.WhatsAppTemplate == null && !payload.AllowWhatsAppFreeText;
+        return empty ? null : JsonSerializer.Serialize(payload);
+    }
+}

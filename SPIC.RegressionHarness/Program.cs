@@ -87,6 +87,8 @@ internal static class Program
 		Console.WriteLine();
 		NotificationModelTests.Run();
 		Console.WriteLine();
+		NotificationEnqueueTests.Run();
+		Console.WriteLine();
 		MultiRegionHqTests.Run();
 		SessionClockTests.Run();
 		Console.WriteLine();
