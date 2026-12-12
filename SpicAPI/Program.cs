@@ -109,8 +109,10 @@ builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceExpiryScanner>(
 builder.Services.AddHostedService<SpicAPI.Services.Compliance.ComplianceExpiryService>();
 // JWT + refresh token issuing, shared by the username/password login and the farmer OTP login.
 builder.Services.AddScoped<ITokenIssuer, TokenIssuer>();
-// Farmer password sign-up: in-memory per-IP / all-sign-ups hourly caps (FarmerPortal:Signup*HourlyCap).
+// Outside notification door: in-memory per-client one-minute rate limit (per replica).
 builder.Services.AddSingleton<SpicAPI.Notifications.NotifyRateLimiter>();
+
+// Farmer password sign-up: in-memory per-IP / all-sign-ups hourly caps (FarmerPortal:Signup*HourlyCap).
 builder.Services.AddSingleton<SpicAPI.Services.FarmerSignupLimiter>();
 // Farmer password logins: at most 5 checks per user per 15 minutes, even in parallel (final review F5).
 builder.Services.AddSingleton<SpicAPI.Services.FarmerLoginThrottle>();

@@ -54,9 +54,15 @@ internal static class NotificationOutsideApiTests
 		Send_ServiceArgumentException_Is400();
 		Send_NeverSetsSensitiveOrFreeText();
 		Send_AttachmentOverLimit_400();
+		Send_SourceModule_IsDerivedFromClientId_NotName();
+		Send_TwoClientsWithSameName_DoNotShareIdempotency();
+		Send_ExpiresAt_WithOffset_IsStoredAsUtc();
+		Send_ExpiresAt_InPast_Is400();
+		Send_UndefinedPriority_Is400();
 		Send_NotAuthenticatedAsClient_401();
 		Status_OtherClientsMessage_404();
 		Status_ReturnsStateOfOwnMessage();
+		Status_RowOfDeletedSameNameClient_Is404();
 		Door_OnlyAcceptsNotifyKeyScheme();
 		FarmerFilter_LetsNotifyKeyPrincipalThrough();
 	}
@@ -309,7 +315,7 @@ internal static class NotificationOutsideApiTests
 		var r = Send(fx.Controller(client), dto);
 		Check.Equal("200", 200, Code(r));
 		var req = fx.Service.Requests.Single();
-		Check.Equal("SourceModule forced", "ext:ifms", req.SourceModule);
+		Check.Equal("SourceModule forced, from the client id", "ext:id:" + client.Id, req.SourceModule);
 		Check.Equal("ClientId from the claim", client.Id, req.ClientId);
 		Check.Equal("SourceKey trimmed and kept", "K1", req.SourceKey);
 		var body = (NotificationSendResponseDto)((OkObjectResult)r).Value!;
@@ -462,12 +468,12 @@ internal static class NotificationOutsideApiTests
 		using var fx = new Fx();
 		var (ifms, _) = fx.AddClient();
 		var (other, _) = fx.AddClient(c => c.Name = "other");
-		var theirs = SeedMessage(fx, "ext:other", other.Id);
+		var theirs = SeedMessage(fx, NotificationsController.SourceModuleFor(other), other.Id);
 		var internalRow = SeedMessage(fx, "GuestHouse");
 		Check.Equal("another client's message is 404, not 403", 404, Code(fx.Controller(ifms).Status(theirs, CancellationToken.None).GetAwaiter().GetResult()));
 		Check.Equal("an internal module's message is 404", 404, Code(fx.Controller(ifms).Status(internalRow, CancellationToken.None).GetAwaiter().GetResult()));
 		Check.Equal("an unknown id is 404", 404, Code(fx.Controller(ifms).Status(Guid.NewGuid(), CancellationToken.None).GetAwaiter().GetResult()));
-		var sameModuleOtherClient = SeedMessage(fx, "ext:ifms", other.Id);
+		var sameModuleOtherClient = SeedMessage(fx, NotificationsController.SourceModuleFor(ifms), other.Id);
 		Check.Equal("a row stamped with another client id is 404 even under the same module name", 404, Code(fx.Controller(ifms).Status(sameModuleOtherClient, CancellationToken.None).GetAwaiter().GetResult()));
 	}
 
@@ -475,16 +481,106 @@ internal static class NotificationOutsideApiTests
 	{
 		using var fx = new Fx();
 		var (ifms, _) = fx.AddClient();
-		var id = SeedMessage(fx, "ext:ifms", ifms.Id);
+		var id = SeedMessage(fx, NotificationsController.SourceModuleFor(ifms), ifms.Id);
 		var r = fx.Controller(ifms).Status(id, CancellationToken.None).GetAwaiter().GetResult();
 		Check.Equal("200", 200, Code(r));
 		var dto = (NotificationStatusDto)((OkObjectResult)r).Value!;
 		Check.That("state is returned as stored", dto.Id == id && dto.Channel == "Sms" && dto.Status == "Sent" && dto.AttemptCount == 2
 			&& dto.SentAt != null && dto.DeliveredAt == null && dto.ErrorCode == "e1" && dto.ErrorMessage == "earlier trouble");
-		var legacy = SeedMessage(fx, "ext:ifms");
-		Check.Equal("a row of this module with no client id is still readable", 200, Code(fx.Controller(ifms).Status(legacy, CancellationToken.None).GetAwaiter().GetResult()));
+		var orphan = SeedMessage(fx, NotificationsController.SourceModuleFor(ifms));
+		Check.Equal("a row with no client id is never readable through this door", 404, Code(fx.Controller(ifms).Status(orphan, CancellationToken.None).GetAwaiter().GetResult()));
 		var props = typeof(NotificationStatusDto).GetProperties().Select(p => p.Name).ToList();
 		Check.That("the status exposes no recipient or body", !props.Contains("Recipient") && !props.Contains("Body"));
+	}
+
+	private static void Send_SourceModule_IsDerivedFromClientId_NotName()
+	{
+		using var fx = new Fx();
+		var (a, _) = fx.AddClient(c => c.Name = "ifms");
+		var (b, _) = fx.AddClient(c => c.Name = new string('n', 100));
+		Send(fx.Controller(a), Dto("Email"));
+		Send(fx.Controller(b), Dto("Email"));
+		var modules = fx.Service.Requests.Select(r => r.SourceModule).ToList();
+		Check.Equal("module is ext:id: + the client id", "ext:id:" + a.Id, modules[0]);
+		Check.That("the name appears nowhere in it", !modules[0].Contains("ifms") && !modules[1].Contains("nnnn"));
+		Check.That("it fits the 50-character column even for a 100-character name", modules.All(m => m.Length <= 50));
+		Check.That("two clients get two modules", modules[0] != modules[1]);
+	}
+
+	private static void Send_TwoClientsWithSameName_DoNotShareIdempotency()
+	{
+		using var fx = new Fx();
+		var (a, _) = fx.AddClient(c => c.Name = "ifms");
+		var (b, _) = fx.AddClient(c => c.Name = "ifms");
+		var dto = Dto("Email"); dto.SourceKey = "SAME-KEY";
+		Send(fx.Controller(a), dto);
+		Send(fx.Controller(b), dto);
+		var req = fx.Service.Requests;
+		Check.Equal("both requests reached the service", 2, req.Count);
+		Check.That("same name and same SourceKey, different SourceModule", req[0].SourceKey == req[1].SourceKey && req[0].SourceModule != req[1].SourceModule);
+	}
+
+	private static void Send_ExpiresAt_WithOffset_IsStoredAsUtc()
+	{
+		using var fx = new Fx();
+		var (client, _) = fx.AddClient();
+		var utc = DateTime.UtcNow.AddHours(2);
+		var local = DateTime.SpecifyKind(utc.ToLocalTime(), DateTimeKind.Local);
+		var dto = Dto("Email"); dto.ExpiresAt = local;
+		Check.Equal("200 for a local-kind future time", 200, Code(Send(fx.Controller(client), dto)));
+		var got = fx.Service.Requests.Single().ExpiresAt!.Value;
+		Check.Equal("kind is Utc", DateTimeKind.Utc, got.Kind);
+		Check.That("same instant", Math.Abs((got - utc).TotalSeconds) < 1);
+		var unspecified = Dto("Email"); unspecified.ExpiresAt = DateTime.SpecifyKind(utc, DateTimeKind.Unspecified);
+		Send(fx.Controller(client), unspecified);
+		var got2 = fx.Service.Requests.Last().ExpiresAt!.Value;
+		Check.That("an unspecified time is taken as UTC", got2.Kind == DateTimeKind.Utc && Math.Abs((got2 - utc).TotalSeconds) < 1);
+		var none = Dto("Email");
+		Send(fx.Controller(client), none);
+		Check.That("no expiry stays null", fx.Service.Requests.Last().ExpiresAt == null);
+	}
+
+	private static void Send_ExpiresAt_InPast_Is400()
+	{
+		using var fx = new Fx();
+		var (client, _) = fx.AddClient();
+		var dto = Dto("Email"); dto.ExpiresAt = DateTime.UtcNow.AddMinutes(-1);
+		var r = Send(fx.Controller(client), dto);
+		Check.Equal("400", 400, Code(r));
+		Check.That("the message says why", ((ObjectResult)r).Value!.ToString()!.Contains("expiresAt must be in the future."));
+		var local = Dto("Email"); local.ExpiresAt = DateTime.SpecifyKind(DateTime.UtcNow.AddHours(-3).ToLocalTime(), DateTimeKind.Local);
+		Check.Equal("a past local-kind time is 400 too", 400, Code(Send(fx.Controller(client), local)));
+		Check.Equal("service not called", 0, fx.Service.Requests.Count);
+	}
+
+	private static void Send_UndefinedPriority_Is400()
+	{
+		using var fx = new Fx();
+		var (client, _) = fx.AddClient();
+		var dto = Dto("Email"); dto.Priority = (NotificationPriority)7;
+		Check.Equal("an undefined priority is 400", 400, Code(Send(fx.Controller(client), dto)));
+		Check.Equal("service not called", 0, fx.Service.Requests.Count);
+		var high = Dto("Email"); high.Priority = NotificationPriority.High;
+		Check.Equal("a defined priority passes", 200, Code(Send(fx.Controller(client), high)));
+	}
+
+	private static void Status_RowOfDeletedSameNameClient_Is404()
+	{
+		using var fx = new Fx();
+		var (old, _) = fx.AddClient(c => c.Name = "ifms");
+		var oldModule = NotificationsController.SourceModuleFor(old);
+		var id = SeedMessage(fx, oldModule, old.Id);
+		// The client is deleted: the foreign key sets ClientId to null on its rows (SetNull); the module string stays.
+		using (var db = fx.NewDb())
+		{
+			db.NotificationMessages.Single(m => m.Id == id).ClientId = null;
+			db.NotificationApiClients.Remove(db.NotificationApiClients.Single(c => c.Id == old.Id));
+			db.SaveChanges();
+		}
+		var (later, _) = fx.AddClient(c => c.Name = "ifms");
+		Check.Equal("a later client with the same name cannot read the old client's row", 404, Code(fx.Controller(later).Status(id, CancellationToken.None).GetAwaiter().GetResult()));
+		var legacy = SeedMessage(fx, "ext:ifms");
+		Check.Equal("a row stamped with the old name-based module is 404 too", 404, Code(fx.Controller(later).Status(legacy, CancellationToken.None).GetAwaiter().GetResult()));
 	}
 
 	// ---- coexistence with JWT and the global farmer filter ----------------------------------------

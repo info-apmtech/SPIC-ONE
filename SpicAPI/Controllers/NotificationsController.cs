@@ -28,7 +28,6 @@ namespace SpicAPI.Controllers
 		public const int MaxTitle = 200;
 		public const int MaxBody = 4000;
 		public const int MaxHtmlBody = 200_000;
-		private const int MaxSourceModule = 50;     // NotificationMessages.SourceModule column
 		private const int MaxSourceKey = 200;       // NotificationMessages.SourceKey column
 		private const int MaxRecipientLength = 200; // NotificationMessages.Recipient column
 		private const int MaxDataEntries = 50;
@@ -49,12 +48,12 @@ namespace SpicAPI.Controllers
 			_options = options;
 		}
 
-		/// <summary>The source module recorded for everything a client sends (truncated to the column length).</summary>
-		public static string SourceModuleFor(NotificationApiClient client)
-		{
-			var s = "ext:" + client.Name;
-			return s.Length <= MaxSourceModule ? s : s[..MaxSourceModule];
-		}
+		/// <summary>
+		/// The source module recorded for everything a client sends. Derived from the client id, never the name: names are not unique
+		/// and outlive their client, and the module is also the idempotency namespace (SourceModule, SourceKey, Channel, Recipient).
+		/// </summary>
+		public static string SourceModuleFor(NotificationApiClient client) =>
+			"ext:id:" + client.Id.ToString(CultureInfo.InvariantCulture);
 
 		[HttpPost("send")]
 		[Authorize(AuthenticationSchemes = NotifyKeys.Scheme)]
@@ -72,6 +71,15 @@ namespace SpicAPI.Controllers
 			}
 
 			if (dto == null) return Bad("A request body is required.");
+
+			if (!Enum.IsDefined(dto.Priority)) return Bad("Priority is not a known value.");
+			DateTime? expiresAt = null;
+			if (dto.ExpiresAt is { } requested)
+			{
+				// Kind Local is converted; Unspecified is taken as UTC (what a bare timestamp means for this API).
+				expiresAt = requested.Kind == DateTimeKind.Local ? requested.ToUniversalTime() : DateTime.SpecifyKind(requested, DateTimeKind.Utc);
+				if (expiresAt <= DateTime.UtcNow) return Bad("expiresAt must be in the future.");
+			}
 
 			var (kinds, channelError) = ParseChannels(dto);
 			if (channelError != null) return Bad(channelError);
@@ -139,7 +147,7 @@ namespace SpicAPI.Controllers
 				SourceModule = SourceModuleFor(client),
 				SourceKey = string.IsNullOrWhiteSpace(dto.SourceKey) ? null : dto.SourceKey.Trim(),
 				Priority = dto.Priority,
-				ExpiresAt = dto.ExpiresAt,
+				ExpiresAt = expiresAt,
 				Sensitive = false,
 				ClientId = client.Id,
 			};
@@ -169,9 +177,8 @@ namespace SpicAPI.Controllers
 			var client = await LoadClientAsync(ct);
 			if (client == null) return Unauthorized();
 
-			var module = SourceModuleFor(client);
 			var row = await _db.NotificationMessages.AsNoTracking()
-				.Where(m => m.Id == id && m.SourceModule == module && (m.ClientId == null || m.ClientId == client.Id))
+				.Where(m => m.Id == id && m.ClientId == client.Id)
 				.Select(m => new NotificationStatusDto
 				{
 					Id = m.Id,

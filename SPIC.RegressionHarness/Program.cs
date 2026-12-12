@@ -100,6 +100,7 @@ internal static class Program
 		NotificationReceiptPostgresTests.Run();
 		Console.WriteLine();
 		NotificationQueuePostgresTests.Run();
+		Console.WriteLine();
 		NotificationOutsideApiTests.Run();
 		NotificationDeviceTests.Run();
 		Console.WriteLine();
