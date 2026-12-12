@@ -1,4 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using SPIC.Core.Entities;
 using SPIC.Notifications;
 using SPIC.Notifications.Abstractions;
@@ -15,10 +18,12 @@ internal static class NotificationModelTests
 
 		Check.Equal("NotSent is the after-retries status", 6, (int)NotificationStatus.NotSent);
 		Check.Equal("MaxRetries defaults to 5", 5, new NotificationOptions().MaxRetries);
-		Check.That("default delays are 1,5,30,120,360", new NotificationOptions().RetryDelaysMinutes.SequenceEqual(new[] { 1, 5, 30, 120, 360 }));
+		Check.That("default delays are 1,5,30,120,360", new NotificationOptions().EffectiveRetryDelaysMinutes.SequenceEqual(new[] { 1, 5, 30, 120, 360 }));
 
 		// Npgsql options only (nothing connects): the InMemory provider drops the relational model (table names,
 		// column types, index filters), which these checks need.
+		Binding();
+
 		using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
 			.UseNpgsql("Host=localhost;Database=model_only;Username=x;Password=x")
 			.Options);
@@ -51,5 +56,31 @@ internal static class NotificationModelTests
 		var message = new NotificationMessage { Recipient = "98xxxxx210" };
 		var delivery = new NotificationDelivery(message, "919876543210", new NotificationPayload(), Array.Empty<NotificationAttachment>(), null);
 		Check.Equal("delivery recipient is independent of the stored recipient", "919876543210", delivery.Recipient);
+	}
+
+	private static NotificationOptions Bind(Dictionary<string, string?> values)
+	{
+		var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+		var services = new ServiceCollection();
+		services.AddSpicNotifications(config);
+		using var provider = services.BuildServiceProvider();
+		return provider.GetRequiredService<IOptions<NotificationOptions>>().Value;
+	}
+
+	private static void Binding()
+	{
+		var configured = Bind(new()
+		{
+			["Notifications:RetryDelaysMinutes:0"] = "2",
+			["Notifications:RetryDelaysMinutes:1"] = "7",
+			["Notifications:MaxRetries"] = "3",
+		});
+		Check.That("configured retry delays replace the defaults (exactly 2,7)", configured.EffectiveRetryDelaysMinutes.SequenceEqual(new[] { 2, 7 }),
+			"got " + string.Join(",", configured.EffectiveRetryDelaysMinutes));
+		Check.Equal("MaxRetries binds from Notifications:MaxRetries", 3, configured.MaxRetries);
+
+		var unconfigured = Bind(new());
+		Check.That("no config keeps the default delays (exactly 1,5,30,120,360)", unconfigured.EffectiveRetryDelaysMinutes.SequenceEqual(new[] { 1, 5, 30, 120, 360 }),
+			"got " + string.Join(",", unconfigured.EffectiveRetryDelaysMinutes));
 	}
 }

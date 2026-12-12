@@ -6,7 +6,17 @@ public sealed class NotificationOptions
 
     public bool DispatcherEnabled { get; set; } = true;
     public int MaxRetries { get; set; } = 5;
-    public int[] RetryDelaysMinutes { get; set; } = { 1, 5, 30, 120, 360 };
+    /// <summary>
+    /// Waits between retries, from <c>Notifications:RetryDelaysMinutes</c>. Empty by default on purpose: configuration binding
+    /// appends to a collection that already has items, so a non-empty default would be extended instead of replaced.
+    /// Read <see cref="EffectiveRetryDelaysMinutes"/>.
+    /// </summary>
+    public List<int> RetryDelaysMinutes { get; set; } = new();
+
+    private static readonly int[] DefaultRetryDelaysMinutes = { 1, 5, 30, 120, 360 };
+
+    /// <summary>The configured delays, or 1, 5, 30, 120, 360 when none are configured.</summary>
+    public IReadOnlyList<int> EffectiveRetryDelaysMinutes => RetryDelaysMinutes.Count > 0 ? RetryDelaysMinutes : DefaultRetryDelaysMinutes;
     public int PollSeconds { get; set; } = 5;
     public int BatchSize { get; set; } = 20;
     public int LockSeconds { get; set; } = 120;
