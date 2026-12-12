@@ -1,0 +1,311 @@
+@page "/Compliance/Approvals"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Compliance
+@implements IDisposable
+@inject ComplianceApi Api
+@inject NavigationManager Nav
+
+@*
+    Compliance - Approvals (spec "Pages" 5): one tab per stage the caller holds (GET me -> Stages; Admin has all
+    three) with the pending count (GET approvals/counts), a Pending / Approved by me / Rejected by me filter and
+    the server-paged queue. "Review" opens /Compliance/Approvals/{id}. ?stage= and ?bucket= keep the view so
+    the review page can return to it.
+*@
+
+<div class="cmp-page">
+    <PageHeader Title="Approvals" Subtitle="Certificates waiting for your approval, and the ones you approved or rejected" />
+
+    @if (_error is not null)
+    {
+        <section class="cmp-card">
+            <div class="cmp-empty">
+                <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-exclamation-triangle"></i></div>
+                <p class="cmp-empty__title">Could not load your approvals</p>
+                <p class="cmp-empty__msg">@_error</p>
+                <button type="button" class="cmp-btn cmp-btn--primary" @onclick="LoadAllAsync"><i class="bi bi-arrow-clockwise"></i> Try again</button>
+            </div>
+        </section>
+    }
+    else if (_me is null)
+    {
+        <section class="cmp-table-wrap" aria-busy="true">
+            <div class="cmp-skel-row"><span class="cmp-skel" style="width:12%;height:24px"></span><span class="cmp-skel" style="width:12%;height:24px"></span></div>
+            @for (var i = 0; i < 4; i++)
+            {
+                <div class="cmp-skel-row"><span class="cmp-skel" style="width:20%"></span><span class="cmp-skel" style="width:12%"></span><span class="cmp-skel" style="width:14%"></span><span class="cmp-skel" style="width:10%"></span></div>
+            }
+        </section>
+    }
+    else if (MyStages.Count == 0)
+    {
+        <section class="cmp-card">
+            <div class="cmp-empty">
+                <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-person-check"></i></div>
+                <p class="cmp-empty__title">You are not an approver</p>
+                <p class="cmp-empty__msg">
+                    Certificates are approved by the State, Central and Government approver designations chosen on the Certificate Configuration page.
+                    Your designation holds none of them, so there is nothing for you to approve. You can still follow certificates from the Certificates page.
+                </p>
+                @if (Api.CanView(PagePermission.ComplianceCertificates))
+                {
+                    <a class="cmp-btn cmp-btn--ghost" href="/Compliance/Certificates">Go to Certificates</a>
+                }
+            </div>
+        </section>
+    }
+    else
+    {
+        <section class="cmp-table-wrap" data-help="cmp-appr-list">
+            <div class="cmp-tabs" role="tablist" aria-label="Approval stages" style="padding:0 12px" data-help="cmp-appr-tabs">
+                @foreach (var s in MyStages)
+                {
+                    var on = s == _stage;
+                    <button type="button" role="tab" class="cmp-tab @(on ? "is-active" : "")" aria-selected="@(on ? "true" : "false")"
+                            id="@($"cmp-tab-{s}")" @onclick="() => SelectStageAsync(s)">
+                        @CmpText.Stage(s) <span class="cmp-count" aria-label="@($"{Count(s)} pending")">@Count(s)</span>
+                    </button>
+                }
+            </div>
+            <div class="cmp-row" style="padding:14px 16px;border-bottom:1px solid var(--cmp-line)" role="tabpanel" aria-labelledby="@($"cmp-tab-{_stage}")">
+                <div class="cmp-seg" role="group" aria-label="Show" data-help="cmp-appr-buckets">
+                    @foreach (var (key, label) in Buckets)
+                    {
+                        <button type="button" class="cmp-seg__btn @(key == _bucket ? "is-on" : "")" aria-pressed="@(key == _bucket ? "true" : "false")"
+                                @onclick="() => SelectBucketAsync(key)">@label</button>
+                    }
+                </div>
+                <span class="cmp-spacer"></span>
+                @if (_page is not null) { <span class="cmp-muted">@_page.Total @(_page.Total == 1 ? "certificate" : "certificates")</span> }
+            </div>
+
+            @if (_listError is not null)
+            {
+                <div class="cmp-empty">
+                    <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-exclamation-triangle"></i></div>
+                    <p class="cmp-empty__title">Could not load this queue</p>
+                    <p class="cmp-empty__msg">@_listError</p>
+                    <button type="button" class="cmp-btn cmp-btn--primary" @onclick="LoadListAsync"><i class="bi bi-arrow-clockwise"></i> Try again</button>
+                </div>
+            }
+            else if (_page is null)
+            {
+                <div aria-busy="true">
+                    @for (var i = 0; i < 4; i++)
+                    {
+                        <div class="cmp-skel-row"><span class="cmp-skel" style="width:20%"></span><span class="cmp-skel" style="width:12%"></span><span class="cmp-skel" style="width:14%"></span><span class="cmp-skel" style="width:10%"></span></div>
+                    }
+                </div>
+            }
+            else if (_page.Items.Count == 0)
+            {
+                <div class="cmp-empty">
+                    <div class="cmp-empty__icon" aria-hidden="true"><i class="bi @(_bucket == "pending" ? "bi-check2-all" : "bi-inbox")"></i></div>
+                    <p class="cmp-empty__title">@EmptyTitle</p>
+                    <p class="cmp-empty__msg">@EmptyMessage</p>
+                </div>
+            }
+            else
+            {
+                <div class="cmp-table-scroll cmp-only-desktop" style="opacity:@(_loading ? ".6" : "1")">
+                    <table class="cmp-table">
+                        <thead>
+                            <tr>
+                                <th>Document / Type</th>
+                                <th>State</th>
+                                <th>Submitted On</th>
+                                <th>Age</th>
+                                <th>Created By</th>
+                                <th>Renewal</th>
+                                <th>@(_bucket == "pending" ? "Status" : "Now")</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var c in _page.Items)
+                            {
+                                <tr @key="c.Id">
+                                    <td class="cmp-doc-cell">@c.DocumentTypeName @if (c.EntityName is not null) { <small>@c.EntityName</small> }</td>
+                                    <td>@(c.StateName ?? "-")</td>
+                                    <td class="cmp-nowrap">@CmpText.Date(c.SubmittedAt)</td>
+                                    <td class="cmp-nowrap">@AgeText(c)</td>
+                                    <td>@(c.CreatedByName ?? "-")</td>
+                                    <td>@RenewalTag(c)</td>
+                                    <td><CmpStatusPill Status="c.Status" Small="true" /></td>
+                                    <td>@ActionButton(c)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="cmp-only-phone" style="padding:12px">
+                    @foreach (var c in _page.Items)
+                    {
+                        <article class="cmp-mcard" @key="c.Id">
+                            <div class="cmp-mcard__head">
+                                <p class="cmp-mcard__title">@c.DocumentTypeName</p>
+                                @RenewalTag(c)
+                            </div>
+                            @if (c.EntityName is not null) { <div class="cmp-mcard__row"><span class="cmp-mcard__label">Entity</span><span>@c.EntityName</span></div> }
+                            <div class="cmp-mcard__row"><span class="cmp-mcard__label">State</span><span>@(c.StateName ?? "-")</span></div>
+                            <div class="cmp-mcard__row"><span class="cmp-mcard__label">Submitted</span><span>@CmpText.Date(c.SubmittedAt) · @AgeText(c)</span></div>
+                            <div class="cmp-mcard__row"><span class="cmp-mcard__label">Created by</span><span>@(c.CreatedByName ?? "-")</span></div>
+                            <div class="cmp-mcard__row"><span class="cmp-mcard__label">Status</span><CmpStatusPill Status="c.Status" Small="true" /></div>
+                            <div class="cmp-row" style="justify-content:flex-end">@ActionButton(c)</div>
+                        </article>
+                    }
+                </div>
+                <div class="cmp-table-foot">
+                    <span class="cmp-muted">Page @_pageNo of @Math.Max(1, (int)Math.Ceiling(_page.Total / (double)PageSize))</span>
+                    <CmpPager Page="_pageNo" PageSize="PageSize" Total="_page.Total" Disabled="_loading" PageChanged="GoToPageAsync" Label="Approval pages" />
+                </div>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    private const int PageSize = 10;
+    private static readonly ComplianceStage[] StageOrder = { ComplianceStage.State, ComplianceStage.Central, ComplianceStage.Government };
+    private static readonly (string Key, string Label)[] Buckets = { ("pending", "Pending"), ("approved", "Approved by me"), ("rejected", "Rejected by me") };
+
+    [SupplyParameterFromQuery(Name = "stage")] public string? StageQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "bucket")] public string? BucketQuery { get; set; }
+
+    private readonly CancellationTokenSource _cts = new();
+    private CmpMeDto? _me;
+    private CmpApprovalCountsDto? _counts;
+    private string? _error;
+    private ComplianceStage _stage;
+    private string _bucket = "pending";
+    private int _pageNo = 1;
+    private CmpPaged<CmpCertificateRowDto>? _page;
+    private string? _listError;
+    private bool _loading;
+
+    private List<ComplianceStage> MyStages => _me is null ? new() : StageOrder.Where(s => _me.Stages.Contains(s)).ToList();
+
+    private int Count(ComplianceStage s) => _counts is null ? 0 : s switch
+    {
+        ComplianceStage.State => _counts.State,
+        ComplianceStage.Central => _counts.Central,
+        _ => _counts.Government
+    };
+
+    private string EmptyTitle => _bucket switch
+    {
+        "approved" => $"You have not approved any certificate at the {CmpText.Stage(_stage)} stage yet",
+        "rejected" => $"You have not rejected any certificate at the {CmpText.Stage(_stage)} stage",
+        _ => $"Nothing waiting for {CmpText.StageTitle(_stage)}"
+    };
+
+    private string EmptyMessage => _bucket == "pending"
+        ? "All caught up. New submissions will appear here and you will get a notification."
+        : "Certificates you decide on at this stage are listed here.";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _bucket = Buckets.Any(b => b.Key == BucketQuery) ? BucketQuery! : "pending";
+        await LoadAllAsync();
+    }
+
+    private async Task LoadAllAsync()
+    {
+        _error = null;
+        var me = await Api.GetMeAsync(refresh: true, ct: _cts.Token);
+        if (_cts.IsCancellationRequested) return;
+        if (me is null)
+        {
+            _error = Api.LastError ?? ComplianceApi.ConnectionText;
+            StateHasChanged();
+            return;
+        }
+        _me = me;
+        if (MyStages.Count == 0) { StateHasChanged(); return; } // no stage: no counts call (it would be refused)
+        _counts = await Api.GetApprovalCountsAsync(_cts.Token); // on failure the tabs show 0 (the toast says why)
+        if (_cts.IsCancellationRequested) return;
+        _stage = Enum.TryParse<ComplianceStage>(StageQuery, true, out var q) && MyStages.Contains(q)
+            ? q
+            : MyStages.OrderByDescending(Count).First(); // the stage with the most waiting
+        await LoadListAsync();
+    }
+
+    private async Task LoadListAsync()
+    {
+        _listError = null;
+        _loading = true;
+        var (stage, bucket, pageNo) = (_stage, _bucket, _pageNo);
+        var page = await Api.GetApprovalsAsync(stage, bucket, pageNo, PageSize, _cts.Token);
+        if (_cts.IsCancellationRequested) return;
+        if ((stage, bucket, pageNo) != (_stage, _bucket, _pageNo)) return;   // a newer selection is loading
+        _loading = false;
+        if (page is null) _listError = Api.LastError ?? ComplianceApi.ConnectionText;
+        else _page = page;
+        StateHasChanged();
+    }
+
+    private async Task SelectStageAsync(ComplianceStage s)
+    {
+        if (s == _stage) return;
+        _stage = s;
+        _pageNo = 1;
+        _page = null;
+        KeepInUrl();
+        await LoadListAsync();
+    }
+
+    private async Task SelectBucketAsync(string bucket)
+    {
+        if (bucket == _bucket) return;
+        _bucket = bucket;
+        _pageNo = 1;
+        _page = null;
+        KeepInUrl();
+        await LoadListAsync();
+    }
+
+    private async Task GoToPageAsync(int page)
+    {
+        _pageNo = page;
+        await LoadListAsync();
+    }
+
+    private void KeepInUrl() =>
+        Nav.NavigateTo(Nav.GetUriWithQueryParameters(new Dictionary<string, object?>
+        {
+            ["stage"] = _stage.ToString(), ["bucket"] = _bucket == "pending" ? null : _bucket
+        }), replace: true);
+
+    private static string AgeText(CmpCertificateRowDto c)
+    {
+        if (c.SubmittedAt is not { } at) return "-";
+        var days = Math.Max(0, (CmpText.IndiaToday - at.Date).Days);
+        return days == 0 ? "Today" : days == 1 ? "1 day" : $"{days} days";
+    }
+
+    private static RenderFragment RenewalTag(CmpCertificateRowDto c) => __builder =>
+    {
+        if (c.IsRenewal) { <CmpStatusPill Text="@($"Renewal · v{c.VersionNo}")" Tone="info" Small="true" Dot="false" /> }
+        else { <span class="cmp-muted">New</span> }
+    };
+
+    private RenderFragment ActionButton(CmpCertificateRowDto c) => __builder =>
+    {
+        if (_bucket == "pending")
+        {
+            <a class="cmp-btn cmp-btn--primary cmp-btn--sm" href="@($"/Compliance/Approvals/{c.Id}")" aria-label="Review @c.DocumentTypeName">
+                <i class="bi bi-clipboard-check" aria-hidden="true"></i> Review
+            </a>
+        }
+        else
+        {
+            <a class="cmp-btn cmp-btn--ghost cmp-btn--sm" href="@($"/Compliance/Certificates/{c.Id}")" aria-label="View @c.DocumentTypeName">View</a>
+        }
+    };
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

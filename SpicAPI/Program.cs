@@ -97,6 +97,16 @@ builder.Services.AddIdentity<UserInfo, IdentityRole>(options =>
 .AddDefaultTokenProviders();
 
 builder.Services.AddScoped<IUserService, UserService>();
+// Compliance module: page permission, stage designation and state-scope rules.
+builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceAccess>();
+builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceCertificateService>();
+// Compliance notifications: in-app rows + email on a background task (mail is skipped and logged without an Alerts:Email host).
+builder.Services.AddSingleton<SpicAPI.Services.Compliance.ComplianceMailService>();
+builder.Services.AddScoped<SpicAPI.Services.Compliance.IComplianceNotifier, SpicAPI.Services.Compliance.ComplianceNotifier>();
+builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceInsightsService>();
+builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceExpiryScanner>();
+// Daily Compliance expiry notices (Compliance:ExpiryJobEnabled, default false: off unless set to true).
+builder.Services.AddHostedService<SpicAPI.Services.Compliance.ComplianceExpiryService>();
 // JWT + refresh token issuing, shared by the username/password login and the farmer OTP login.
 builder.Services.AddScoped<ITokenIssuer, TokenIssuer>();
 // Farmer password sign-up: in-memory per-IP / all-sign-ups hourly caps (FarmerPortal:Signup*HourlyCap).
@@ -315,6 +325,8 @@ builder.Services.AddAuthentication(options =>
                  path.StartsWithSegments("/api/Community/file") ||
                  path.StartsWithSegments("/api/Sas/file") ||
                  path.StartsWithSegments("/api/Publicity/file") ||
+                 // Compliance certificate files opened in a new tab / <img>: api/Compliance/certificates/files/{id}
+                 path.StartsWithSegments("/api/Compliance/certificates/files") ||
                  // Help Desk voice clips played by an <audio> tag.
                  path.StartsWithSegments("/api/Help/audio") ||
                  // SAS lab reports: api/Lab/reports/{id}/pdf|xlsx and api/Lab/batches/{id}/report/download

@@ -8,7 +8,7 @@ Every screen (`@page` route) belongs to exactly one guide module. The groups fol
 are listed in `tools/help-tools/coverage-ignore.txt`.
 
 **Done**, in format v2: `publicity`, `sas-sample-collection`, `lab`, and (2026-11-17) all 18 modules below, in
-English, Tamil, Telugu, Marathi and Hindi.
+English, Tamil, Telugu, Marathi and Hindi. `compliance` was added on 2026-12-11 (22 guides in all).
 
 ## Modules (written 2026-11-17)
 
@@ -32,6 +32,18 @@ English, Tamil, Telugu, Marathi and Hindi.
 | 16 | `reports` | Reports | Reports | #1d4ed8 | bi-bar-chart | /ReportDashboard, /ReportsCenter |
 | 17 | `admin-masters` | Administration and masters | Administration | #374151 | bi-gear | /EmployeeManagement, /EmployeeRegistration, /Designation, /LocationMaster, /PlantDealerNatureMaster, /GpsSettings, /ExpenseInformation, /CSRExceedingDaySetting, /Metrics, /IfmsAutoImport, /IfmsLogins, /DataExplorer |
 | 18 | `my-account` | My account and dashboard | General | #0b6b3a | bi-person-circle | /Dashboard, /Profile, /UserProfile, /ContactUs, /Alerts, /Activities, /Gallery, /Album, /ViewVideo |
+
+## Modules added later
+
+| Module id | Title | Category | Colour | Icon | Order | Screens | Added |
+|---|---|---|---|---|---|---|---|
+| `compliance` | Compliance (licences and certificates) | Administration | #0b6b3a | bi-shield-check | 70 | /Compliance, /Compliance/Dashboard, /Compliance/Certificates, /Compliance/Certificates/{Id:int}, /Compliance/Approvals, /Compliance/Approvals/{Id:int}, /Compliance/Reports, /Compliance/Notifications, /Compliance/DocumentTypes, /Compliance/Configuration | 2026-12-11 |
+
+A module's guide is shown to a user when they can open at least one of its routes (`RouteAccess`, the same rule as
+the page guard). For `compliance` that means any of the six permissions `ComplianceDashboard`,
+`ComplianceCertificates`, `ComplianceApprovals`, `ComplianceReports`, `ComplianceDocumentTypes`,
+`ComplianceConfiguration` (Admin and SuperAdmin see everything); each section is shown only to those who can open its
+page, and the add / renew sections also need `ComplianceCertificates.Entry`.
 
 ## To confirm with the user
 

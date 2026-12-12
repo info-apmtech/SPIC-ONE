@@ -129,7 +129,18 @@ namespace SPIC.Core.Entities
 
         HelpTranslationReview,
         UnavailabilityReasonMaster,
-        PlantDetection
+        PlantDetection,
+
+        // Compliance module (2026-12-11). Appended at the END.
+        // No [PageModule]: on the Designation screen a module collapses into ONE row (its first page) whose ticks
+        // grant every page of the module, so the six Compliance pages could not be granted separately (e.g. Entry
+        // on Certificates without Entry on Document Types). Each is its own row, all named "Compliance ...".
+        ComplianceDashboard,
+        ComplianceDocumentTypes,
+        ComplianceConfiguration,
+        ComplianceCertificates,
+        ComplianceApprovals,
+        ComplianceReports
     }
 }
                                                                                                                                                                                                                                                                                                                                                                                                                             

@@ -1178,6 +1178,70 @@ namespace Spic.Infrastructure.Data
                 .Property(x => x.Status)
                 .HasConversion<int>()
                 .HasDefaultValue(SalesAuditExtensionRequestStatus.Submitted);
+
+            // Compliance module (V43). Only plain int columns point at existing tables (no FKs), so the
+            // migration stays additive. Unique names ignore case via a stored lower(Name) column.
+            builder.Entity<ComplianceDocumentType>(entity =>
+            {
+                entity.Property(x => x.Name).IsRequired().HasMaxLength(150);
+                entity.Property<string>("NormalizedName")
+                    .HasMaxLength(150)
+                    .HasComputedColumnSql("lower(\"Name\")", stored: true);
+                entity.HasIndex("NormalizedName").IsUnique();
+                entity.HasMany(x => x.Fields)
+                    .WithOne(f => f.DocumentType)
+                    .HasForeignKey(f => f.DocumentTypeId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<ComplianceDocumentTypeField>(entity =>
+            {
+                entity.Property(x => x.FieldKey).HasConversion<string>().HasMaxLength(30);
+                entity.HasIndex(x => new { x.DocumentTypeId, x.FieldKey }).IsUnique();
+            });
+
+            builder.Entity<ComplianceSpecialty>(entity =>
+            {
+                entity.Property(x => x.Name).IsRequired().HasMaxLength(150);
+                entity.Property<string>("NormalizedName")
+                    .HasMaxLength(150)
+                    .HasComputedColumnSql("lower(\"Name\")", stored: true);
+                entity.HasIndex("NormalizedName").IsUnique();
+            });
+
+            builder.Entity<ComplianceSetting>(entity =>
+            {
+                entity.HasMany(x => x.LimitStates)
+                    .WithOne(s => s.Setting)
+                    .HasForeignKey(s => s.SettingId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<ComplianceCertificate>(entity =>
+            {
+                entity.HasIndex(x => x.CertificateGroupId);
+                entity.HasIndex(x => x.Status);
+                entity.HasIndex(x => x.StateId);
+                entity.HasIndex(x => x.DateOfExpiry);
+                entity.HasIndex(x => x.CreatedByUserId);
+                entity.HasOne(x => x.DocumentType)
+                    .WithMany()
+                    .HasForeignKey(x => x.DocumentTypeId)
+                    .OnDelete(DeleteBehavior.Restrict);
+                entity.HasMany(x => x.Files)
+                    .WithOne(f => f.Certificate)
+                    .HasForeignKey(f => f.CertificateId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                entity.HasMany(x => x.History)
+                    .WithOne(h => h.Certificate)
+                    .HasForeignKey(h => h.CertificateId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            builder.Entity<ComplianceNotification>(entity =>
+            {
+                entity.HasIndex(x => new { x.TargetUserId, x.ReadAt });
+            });
         }
 
         // User related
@@ -1466,5 +1530,16 @@ namespace Spic.Infrastructure.Data
         public DbSet<SalesAuditDealerSale> SalesAuditDealerSales => Set<SalesAuditDealerSale>();
         public DbSet<SalesAuditMatchedInvoice> SalesAuditMatchedInvoices => Set<SalesAuditMatchedInvoice>();
         public DbSet<SalesAuditExtensionRequest> SalesAuditExtensionRequests => Set<SalesAuditExtensionRequest>();
+
+        //// Compliance
+        public DbSet<ComplianceDocumentType> ComplianceDocumentTypes => Set<ComplianceDocumentType>();
+        public DbSet<ComplianceDocumentTypeField> ComplianceDocumentTypeFields => Set<ComplianceDocumentTypeField>();
+        public DbSet<ComplianceSpecialty> ComplianceSpecialties => Set<ComplianceSpecialty>();
+        public DbSet<ComplianceSetting> ComplianceSettings => Set<ComplianceSetting>();
+        public DbSet<ComplianceSettingState> ComplianceSettingStates => Set<ComplianceSettingState>();
+        public DbSet<ComplianceCertificate> ComplianceCertificates => Set<ComplianceCertificate>();
+        public DbSet<ComplianceCertificateFile> ComplianceCertificateFiles => Set<ComplianceCertificateFile>();
+        public DbSet<ComplianceCertificateHistory> ComplianceCertificateHistories => Set<ComplianceCertificateHistory>();
+        public DbSet<ComplianceNotification> ComplianceNotifications => Set<ComplianceNotification>();
     }
 }

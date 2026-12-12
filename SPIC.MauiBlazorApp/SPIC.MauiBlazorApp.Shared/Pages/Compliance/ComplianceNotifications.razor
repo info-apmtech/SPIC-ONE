@@ -1,0 +1,208 @@
+@page "/Compliance/Notifications"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Compliance
+@implements IDisposable
+@inject ComplianceApi Api
+@inject ComplianceNotificationState Notify
+@inject NavigationManager Nav
+
+@*
+    Compliance - Notifications (the header bell opens this when only Compliance has unread items).
+    The caller's own notices, newest first, unread ones highlighted. Opening one marks it read, then goes to
+    the approval review when it asks for an approval the caller can still give, otherwise to the certificate.
+*@
+
+<div class="cmp-page">
+    <PageHeader Title="Compliance Notifications" Subtitle="Approval, rejection and expiry notices for you.">
+        <Actions>
+            <button type="button" class="cmp-btn cmp-btn--ghost" disabled="@(_busy || Notify.UnreadCount == 0 && !HasUnreadOnPage)" @onclick="MarkAllAsync">
+                <i class="bi bi-check2-all" aria-hidden="true"></i> Mark all read
+            </button>
+        </Actions>
+    </PageHeader>
+
+    <section class="cmp-table-wrap" aria-labelledby="cmp-notif-title">
+        <div class="cmp-notif-bar">
+            <h2 id="cmp-notif-title" class="cmp-h3">
+                @(_unreadOnly ? "Unread" : "All notifications")
+                @if (Notify.UnreadCount > 0) { <span class="cmp-count">@Notify.UnreadCount unread</span> }
+            </h2>
+            <label class="cmp-switch cmp-switch--neutral">
+                <input type="checkbox" role="switch" checked="@_unreadOnly" @onchange="ToggleUnreadAsync" />
+                <span class="cmp-switch__track" aria-hidden="true"></span>
+                <span class="cmp-switch__text">Unread only</span>
+            </label>
+        </div>
+
+        @if (_error is not null)
+        {
+            <div class="cmp-empty">
+                <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-exclamation-triangle"></i></div>
+                <p class="cmp-empty__title">Could not load your notifications</p>
+                <p class="cmp-empty__msg">@_error</p>
+                <button type="button" class="cmp-btn cmp-btn--primary" @onclick="LoadAsync"><i class="bi bi-arrow-clockwise"></i> Try again</button>
+            </div>
+        }
+        else if (_page is null)
+        {
+            <div aria-busy="true" style="padding:8px 16px">
+                @for (var i = 0; i < 5; i++)
+                {
+                    <div class="cmp-skel-row"><span class="cmp-skel" style="width:36px;height:36px;border-radius:50%"></span><span class="cmp-skel" style="width:60%"></span><span class="cmp-skel" style="width:12%"></span></div>
+                }
+            </div>
+        }
+        else if (_page.Items.Count == 0)
+        {
+            <div class="cmp-empty">
+                <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-bell-slash"></i></div>
+                <p class="cmp-empty__title">@(_unreadOnly ? "No unread notifications" : "No notifications yet")</p>
+                <p class="cmp-empty__msg">@(_unreadOnly ? "You have read everything. Switch off “Unread only” to see older notices." : "Approval requests, decisions and expiry reminders will appear here.")</p>
+            </div>
+        }
+        else
+        {
+            <ul class="cmp-notifs @(_loading ? "is-loading" : "")" aria-busy="@(_loading ? "true" : "false")">
+                @foreach (var n in _page.Items)
+                {
+                    var look = Look(n.Type);
+                    <li @key="n.Id">
+                        <button type="button" class="cmp-notif @(n.IsRead ? "" : "is-unread")" disabled="@_busy" @onclick="() => OpenAsync(n)"
+                                aria-label="@($"{(n.IsRead ? "" : "Unread. ")}{n.Title}. {n.Message}")">
+                            <span class="cmp-notif__icon cmp-notif__icon--@look.Tone" aria-hidden="true"><i class="bi @look.Icon"></i></span>
+                            <span class="cmp-notif__body">
+                                <span class="cmp-notif__title">@n.Title</span>
+                                <span class="cmp-notif__msg">@n.Message</span>
+                                <span class="cmp-notif__when" title="@CmpText.DateAndTime(n.CreatedAt)">@CmpText.Ago(n.CreatedAt) · @(n.Type == ComplianceNotificationType.ApprovalNeeded ? "Open to review" : "Open certificate")</span>
+                            </span>
+                            @if (!n.IsRead) { <span class="cmp-notif__dot" aria-hidden="true"></span> }
+                            <i class="bi bi-chevron-right cmp-notif__go" aria-hidden="true"></i>
+                        </button>
+                    </li>
+                }
+            </ul>
+            <div class="cmp-table-foot">
+                <span class="cmp-muted">Showing @(((_pageNo - 1) * PageSize) + 1)–@(Math.Min(_pageNo * PageSize, _page.Total)) of @_page.Total</span>
+                <CmpPager Page="_pageNo" PageSize="PageSize" Total="_page.Total" Disabled="_loading" PageChanged="GoToPageAsync" Label="Notification pages" />
+            </div>
+        }
+    </section>
+</div>
+
+@code {
+    private const int PageSize = 15;
+
+    private readonly CancellationTokenSource _cts = new();
+    private CmpPaged<CmpNotificationDto>? _page;
+    private string? _error;
+    private bool _loading;
+    private bool _busy;
+    private bool _unreadOnly;
+    private int _pageNo = 1;
+    private int _seq;
+
+    private bool HasUnreadOnPage => _page?.Items.Any(n => !n.IsRead) == true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Notify.OnChange += OnCountChanged;
+        await LoadAsync();
+    }
+
+    private void OnCountChanged() => InvokeAsync(StateHasChanged);
+
+    private async Task LoadAsync()
+    {
+        var seq = ++_seq;
+        _error = null;
+        _loading = true;
+        var page = await Api.GetNotificationsAsync(_unreadOnly, _pageNo, PageSize, _cts.Token);
+        if (_cts.IsCancellationRequested || seq != _seq) return;
+        _loading = false;
+        if (page is null)
+        {
+            _error = Api.LastError ?? ComplianceApi.ConnectionText;
+        }
+        else if (page.Items.Count == 0 && _pageNo > 1)
+        {
+            // Marking items read can empty the last "unread only" page: step back.
+            _pageNo = Math.Max(1, (int)Math.Ceiling(page.Total / (double)PageSize));
+            await LoadAsync();
+            return;
+        }
+        else
+        {
+            _page = page;
+        }
+        StateHasChanged();
+    }
+
+    private async Task ToggleUnreadAsync(ChangeEventArgs e)
+    {
+        _unreadOnly = e.Value is true;
+        _pageNo = 1;
+        await LoadAsync();
+    }
+
+    private async Task GoToPageAsync(int page)
+    {
+        _pageNo = page;
+        await LoadAsync();
+    }
+
+    private async Task MarkAllAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            // The bell refreshes itself: ComplianceApi raises Changed after a successful action.
+            if (await Api.MarkAllNotificationsReadAsync() is null) return;
+            _pageNo = 1;
+            await LoadAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task OpenAsync(CmpNotificationDto n)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            if (!n.IsRead)
+            {
+                if (await Api.MarkNotificationReadAsync(n.Id) is null) return;
+                n.IsRead = true;
+            }
+            var target = $"/Compliance/Certificates/{n.CertificateId}";
+            if (n.Type == ComplianceNotificationType.ApprovalNeeded)
+            {
+                // Review only while the caller can still act on it; otherwise the certificate's details.
+                var cert = await Api.GetCertificateAsync(n.CertificateId, _cts.Token);
+                if (cert?.CanApprove == true) target = $"/Compliance/Approvals/{n.CertificateId}";
+            }
+            Nav.NavigateTo(target);
+        }
+        finally { _busy = false; }
+    }
+
+    private static (string Icon, string Tone) Look(ComplianceNotificationType t) => t switch
+    {
+        ComplianceNotificationType.ApprovalNeeded => ("bi-hourglass-split", "pending"),
+        ComplianceNotificationType.StageApproved => ("bi-check2", "info"),
+        ComplianceNotificationType.Completed => ("bi-patch-check", "valid"),
+        ComplianceNotificationType.Rejected => ("bi-arrow-counterclockwise", "expired"),
+        ComplianceNotificationType.ExpiringSoon => ("bi-calendar-event", "expiring"),
+        ComplianceNotificationType.Expired => ("bi-exclamation-octagon", "expired"),
+        _ => ("bi-bell", "info")
+    };
+
+    public void Dispose()
+    {
+        Notify.OnChange -= OnCountChanged;
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}
