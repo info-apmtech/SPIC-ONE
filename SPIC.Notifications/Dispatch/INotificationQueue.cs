@@ -5,8 +5,10 @@ namespace SPIC.Notifications.Dispatch;
 /// <summary>
 /// One claimed row. <paramref name="AttemptCount"/> is the row's count after the claim's increment: the fence. A later
 /// claim of the same row (by any replica) has a higher count, so a write made with this claim no longer applies.
+/// <paramref name="RequeueCount"/> is the row's requeue generation at claim time: a resend (administrator or repeat
+/// enqueue) resets AttemptCount, so the pair is the fence and an old send can never write over a resent row.
 /// </summary>
-public sealed record NotificationClaim(Guid Id, NotificationChannelKind Channel, int AttemptCount);
+public sealed record NotificationClaim(Guid Id, NotificationChannelKind Channel, int AttemptCount, int RequeueCount = 0);
 
 /// <summary>
 /// What a finished send writes onto its row. Times are relative (<paramref name="RetryAfter"/>) so the queue stamps

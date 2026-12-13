@@ -37,7 +37,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
             ORDER BY "Priority" DESC, "NextAttemptAt"
             LIMIT @limit
             FOR UPDATE SKIP LOCKED)
-        RETURNING m."Id", m."Channel", m."AttemptCount";
+        RETURNING m."Id", m."Channel", m."AttemptCount", m."RequeueCount";
         """;
 
     // One statement, so a row's lock cannot expire between a "requeue" pass and an "Unknown" pass. A sensitive row
@@ -51,7 +51,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
         WHERE "Status" = 1 AND "LockedUntil" < (now() AT TIME ZONE 'utc');
         """;
 
-    // The fence: only the claim that still owns the row (same AttemptCount, Sending, or Unknown after a sweep) writes.
+    // The fence: only the claim that still owns the row (same AttemptCount and RequeueCount, Sending, or Unknown after a sweep) writes.
     private const string RecordSql = """
         UPDATE "NotificationMessages"
         SET "Status" = @status,
@@ -61,7 +61,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
             "SentAt" = CASE WHEN @status = 2 THEN (now() AT TIME ZONE 'utc') ELSE "SentAt" END,
             "ProviderMessageId" = CASE WHEN @status = 2 THEN @providerId ELSE "ProviderMessageId" END,
             "NextAttemptAt" = CASE WHEN @retryAfter IS NULL THEN "NextAttemptAt" ELSE (now() AT TIME ZONE 'utc') + @retryAfter END
-        WHERE "Id" = @id AND "AttemptCount" = @claimed AND "Status" IN (1, 9);
+        WHERE "Id" = @id AND "AttemptCount" = @claimed AND "RequeueCount" = @requeued AND "Status" IN (1, 9);
         """;
 
     private const string ClearAttachmentsSql = """
@@ -77,7 +77,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
     private const string ReleaseSql = """
         UPDATE "NotificationMessages"
         SET "Status" = 0, "AttemptCount" = "AttemptCount" - 1, "LockedUntil" = NULL
-        WHERE "Id" = @id AND "AttemptCount" = @claimed AND "Status" = 1;
+        WHERE "Id" = @id AND "AttemptCount" = @claimed AND "RequeueCount" = @requeued AND "Status" = 1;
         """;
 
     private readonly AppDbContext _db;
@@ -157,7 +157,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
                 cmd.Parameters.Add(new NpgsqlParameter("limit", limit));
                 await using var reader = await cmd.ExecuteReaderAsync(ct);
                 while (await reader.ReadAsync(ct))
-                    claims.Add(new NotificationClaim(reader.GetGuid(0), (NotificationChannelKind)reader.GetInt32(1), reader.GetInt32(2)));
+                    claims.Add(new NotificationClaim(reader.GetGuid(0), (NotificationChannelKind)reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3)));
             }
             AfterKindClaimed?.Invoke((NotificationChannelKind)kind);
         }
@@ -186,6 +186,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
             {
                 new NpgsqlParameter("id", claim.Id),
                 new NpgsqlParameter("claimed", claim.AttemptCount),
+                new NpgsqlParameter("requeued", claim.RequeueCount),
                 new NpgsqlParameter("status", (int)outcome.Status),
                 Text("errorCode", outcome.ErrorCode),
                 Text("errorMessage", outcome.ErrorMessage),
@@ -219,6 +220,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
         var released = await _db.Database.ExecuteSqlRawAsync(ReleaseSql, new object[]
         {
             new NpgsqlParameter("id", claim.Id), new NpgsqlParameter("claimed", claim.AttemptCount),
+            new NpgsqlParameter("requeued", claim.RequeueCount),
         }, ct);
         return released == 1;
     }

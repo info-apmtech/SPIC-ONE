@@ -29,6 +29,7 @@ internal static class NotificationQueuePostgresTests
 		ColumnTypes(cs);
 		Queue_ClaimsOnlyDueQueuedRows(cs);
 		Queue_ClaimReturnsChannelAndAttemptCount(cs);
+		Queue_ClaimReturnsRequeueCount(cs);
 		Queue_HighPriorityFirst(cs);
 		Queue_ClaimsAtMostPerChannelLimit(cs);
 		Queue_ClaimRespectsTotalBatchSize(cs);
@@ -39,6 +40,8 @@ internal static class NotificationQueuePostgresTests
 		Queue_RecordWritesEachOutcome(cs);
 		Queue_ReleaseUnstarted_ReturnsToQueuedAndRestoresAttemptCount(cs);
 		Queue_ReleaseIsFenced(cs);
+		Queue_RecordFencedByRequeueCount(cs);
+		Queue_ReleaseFencedByRequeueCount(cs);
 		Queue_StaleEmailIsRequeued(cs);
 		Queue_StaleWhatsAppBecomesUnknown(cs);
 		Queue_FreshLockIsLeftAlone(cs);
@@ -55,7 +58,7 @@ internal static class NotificationQueuePostgresTests
 
 		/// <summary>Inserts committed rows. Offsets are seconds from the server's UTC now.</summary>
 		public List<Guid> Insert(int count, NotificationChannelKind channel, NotificationStatus status, NotificationPriority priority = NotificationPriority.Normal,
-			double nextAttemptOffset = -60, double? lockedOffset = null, bool sensitive = false, int attemptCount = 0)
+			double nextAttemptOffset = -60, double? lockedOffset = null, bool sensitive = false, int attemptCount = 0, int requeueCount = 0)
 		{
 			var ids = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToList();
 			using var conn = new NpgsqlConnection(_cs);
@@ -63,7 +66,7 @@ internal static class NotificationQueuePostgresTests
 			using var cmd = new NpgsqlCommand($"""
 				INSERT INTO "NotificationMessages" ("Id", "Channel", "Recipient", "Title", "SourceModule", "Status", "Priority", "Sensitive",
 				    "AttemptCount", "RequeueCount", "NextAttemptAt", "LockedUntil", "CreatedAt")
-				SELECT id, @channel, 'test-recipient', 'test', @module, @status, @priority, @sensitive, @attempts, 0,
+				SELECT id, @channel, 'test-recipient', 'test', @module, @status, @priority, @sensitive, @attempts, @requeued,
 				    {Utc} + make_interval(secs => @next),
 				    CASE WHEN @locked IS NULL THEN NULL ELSE {Utc} + make_interval(secs => @locked) END,
 				    {Utc}
@@ -75,6 +78,7 @@ internal static class NotificationQueuePostgresTests
 			cmd.Parameters.AddWithValue("priority", (int)priority);
 			cmd.Parameters.AddWithValue("sensitive", sensitive);
 			cmd.Parameters.AddWithValue("attempts", attemptCount);
+			cmd.Parameters.AddWithValue("requeued", requeueCount);
 			cmd.Parameters.AddWithValue("next", nextAttemptOffset);
 			cmd.Parameters.Add(new NpgsqlParameter("locked", NpgsqlTypes.NpgsqlDbType.Double) { Value = (object?)lockedOffset ?? DBNull.Value });
 			cmd.Parameters.AddWithValue("ids", ids.ToArray());
@@ -173,6 +177,19 @@ internal static class NotificationQueuePostgresTests
 			var claims = ClaimAll(q, 10_000, 10_000);
 			Check.Equal("Email claim carries its channel and the counted attempt", new NotificationClaim(email, NotificationChannelKind.Email, 1), claims.Single(c => c.Id == email));
 			Check.Equal("Sms claim (two earlier attempts) carries attempt 3", new NotificationClaim(sms, NotificationChannelKind.Sms, 3), claims.Single(c => c.Id == sms));
+			return 0;
+		});
+	}
+
+	private static void Queue_ClaimReturnsRequeueCount(string cs)
+	{
+		using var rows = new Rows(cs);
+		var id = rows.Insert(1, NotificationChannelKind.Email, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0, requeueCount: 3)[0];
+
+		InRolledBackTx(cs, (db, q) =>
+		{
+			var claim = ClaimAll(q, 10_000, 10_000).Single(c => c.Id == id);
+			Check.Equal("the claim carries the row's RequeueCount", 3, claim.RequeueCount);
 			return 0;
 		});
 	}
@@ -410,6 +427,50 @@ internal static class NotificationQueuePostgresTests
 
 			Record(q, second, new ClaimOutcome(NotificationStatus.Sent, ProviderMessageId: "p"));
 			Check.That("release after the outcome is written changes nothing", !Release(q, second) && Read(db, rows.Module)[id].Status == 2);
+			return 0;
+		});
+	}
+
+	/// <summary>What an administrator's "resend" does to a row: Queued again, attempts reset, one more requeue generation.</summary>
+	private static NotificationClaim AdminResendAndReclaim(AppDbContext db, PostgresNotificationQueue q, Guid id)
+	{
+		db.Database.ExecuteSqlRaw("""UPDATE "NotificationMessages" SET "Status" = 0, "AttemptCount" = 0, "RequeueCount" = "RequeueCount" + 1, "LockedUntil" = NULL, "NextAttemptAt" = (now() AT TIME ZONE 'utc') - interval '3650 days' WHERE "Id" = @id""",
+			new NpgsqlParameter("id", id));
+		return ClaimAll(q, 10_000, 10_000).Single(c => c.Id == id);
+	}
+
+	private static void Queue_RecordFencedByRequeueCount(string cs)
+	{
+		using var rows = new Rows(cs);
+		var id = rows.Insert(1, NotificationChannelKind.Email, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0)[0];
+
+		InRolledBackTx(cs, (db, q) =>
+		{
+			var oldClaim = ClaimAll(q, 10_000, 10_000).Single(c => c.Id == id);
+			Check.Equal("old claim: attempt 1, generation 0", (1, 0), (oldClaim.AttemptCount, oldClaim.RequeueCount));
+			var newClaim = AdminResendAndReclaim(db, q, id);
+			Check.Equal("new claim: attempt 1 again, generation 1", (1, 1), (newClaim.AttemptCount, newClaim.RequeueCount));
+
+			Check.That("the late answer of the old send (same AttemptCount) writes nothing", !Record(q, oldClaim, new ClaimOutcome(NotificationStatus.Sent, ProviderMessageId: "old")));
+			Check.That("row still Sending for the new attempt", Read(db, rows.Module)[id] is { Status: 1, AttemptCount: 1, Locked: true, ProviderMessageId: null });
+			Check.That("the new claim records", Record(q, newClaim, new ClaimOutcome(NotificationStatus.Sent, ProviderMessageId: "new")));
+			Check.That("row Sent by the new claim", Read(db, rows.Module)[id] is { Status: 2, ProviderMessageId: "new" });
+			return 0;
+		});
+	}
+
+	private static void Queue_ReleaseFencedByRequeueCount(string cs)
+	{
+		using var rows = new Rows(cs);
+		var id = rows.Insert(1, NotificationChannelKind.Email, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0)[0];
+
+		InRolledBackTx(cs, (db, q) =>
+		{
+			var oldClaim = ClaimAll(q, 10_000, 10_000).Single(c => c.Id == id);
+			var newClaim = AdminResendAndReclaim(db, q, id);
+			Check.That("release with the old generation's claim changes nothing", !Release(q, oldClaim));
+			Check.That("row still held by the new claim", Read(db, rows.Module)[id] is { Status: 1, AttemptCount: 1, Locked: true });
+			Check.That("release with the new claim works", Release(q, newClaim));
 			return 0;
 		});
 	}

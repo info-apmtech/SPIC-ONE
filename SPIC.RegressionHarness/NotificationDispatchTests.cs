@@ -40,6 +40,7 @@ internal static class NotificationDispatchTests
 		Process_NonResendableChannelReturnsRetryable_IsRequeued();
 		Process_RowChangedOrDeleted_DoesNotThrow();
 		Process_LostClaim_DoesNotSend();
+		Processor_ClaimLostWhenRequeueCountDiffers();
 		Process_Unstarted_IsReleased();
 		Process_SendTimeout_Email_IsRetryable();
 		Process_SendTimeout_WhatsApp_IsUnknown();
@@ -282,7 +283,7 @@ internal static class NotificationDispatchTests
 		public async Task<bool> RecordAsync(NotificationClaim claim, ClaimOutcome outcome, CancellationToken ct)
 		{
 			var row = await db.NotificationMessages.Include(m => m.Attachments).SingleOrDefaultAsync(m => m.Id == claim.Id, ct);
-			if (row == null || row.AttemptCount != claim.AttemptCount || row.Status is not (NotificationStatus.Sending or NotificationStatus.Unknown)) return false;
+			if (row == null || row.AttemptCount != claim.AttemptCount || row.RequeueCount != claim.RequeueCount || row.Status is not (NotificationStatus.Sending or NotificationStatus.Unknown)) return false;
 			var now = DateTime.UtcNow;
 			row.Status = outcome.Status;
 			row.LockedUntil = null;
@@ -308,7 +309,7 @@ internal static class NotificationDispatchTests
 		public async Task<bool> ReleaseAsync(NotificationClaim claim, CancellationToken ct)
 		{
 			var row = await db.NotificationMessages.SingleOrDefaultAsync(m => m.Id == claim.Id, ct);
-			if (row == null || row.AttemptCount != claim.AttemptCount || row.Status != NotificationStatus.Sending) return false;
+			if (row == null || row.AttemptCount != claim.AttemptCount || row.RequeueCount != claim.RequeueCount || row.Status != NotificationStatus.Sending) return false;
 			row.Status = NotificationStatus.Queued;
 			row.AttemptCount--;
 			row.LockedUntil = null;
@@ -376,7 +377,7 @@ internal static class NotificationDispatchTests
 				m.Status = NotificationStatus.Sending;
 				m.AttemptCount++;
 				m.LockedUntil = DateTime.UtcNow.AddMinutes(2);
-				claim = new NotificationClaim(m.Id, m.Channel, m.AttemptCount);
+				claim = new NotificationClaim(m.Id, m.Channel, m.AttemptCount, m.RequeueCount);
 			});
 			return claim;
 		}
@@ -626,6 +627,19 @@ internal static class NotificationDispatchTests
 		fx2.ClaimAndProcess(id);
 		var row2 = fx2.Row(id);
 		Check.That("late outcome dropped: the newer claim still holds the row", row2.Status == NotificationStatus.Sending && row2.AttemptCount == 2 && row2.ErrorMessage == null);
+	}
+
+	private static void Processor_ClaimLostWhenRequeueCountDiffers()
+	{
+		var email = new FakeChannel(NotificationChannelKind.Email, _ => Sent());
+		using var fx = new Fx(null, email);
+		var id = fx.AddRow(NotificationChannelKind.Email, m => m.RequeueCount = 1);
+		var claim = fx.Claim(id);
+		Check.Equal("the claim carries the row's RequeueCount", 1, claim.RequeueCount);
+		fx.Process(claim with { RequeueCount = 0 }); // an older generation's claim: same AttemptCount, different RequeueCount
+		var row = fx.Row(id);
+		Check.Equal("older generation's claim: channel not called", 0, email.Calls);
+		Check.That("older generation's claim: row unchanged", row.Status == NotificationStatus.Sending && row.AttemptCount == 1 && row.RequeueCount == 1 && row.LockedUntil != null);
 	}
 
 	private static void Process_Unstarted_IsReleased()

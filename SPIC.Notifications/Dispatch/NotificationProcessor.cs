@@ -13,7 +13,7 @@ namespace SPIC.Notifications.Dispatch;
 /// Sends one claimed row through its channel plug-in and records the outcome. Never throws: every failure is logged
 /// and, where it concerns the row, written onto it.
 /// <list type="bullet">
-/// <item>Fenced: it sends only while the row is still the claim's (Sending, same AttemptCount), and records through
+/// <item>Fenced: it sends only while the row is still the claim's (Sending, same AttemptCount and RequeueCount), and records through
 /// <see cref="INotificationQueue.RecordAsync"/>, which writes nothing once another claim owns the row.</item>
 /// <item>Bounded: every send is cut off after <c>EffectiveLockSeconds - 20</c> seconds (at least 10), so it cannot
 /// outlive its lock. Shutdown cuts off only a send on a channel that may resend (and is not sensitive); any other send
@@ -72,7 +72,7 @@ public sealed class NotificationProcessor
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 m = await db.NotificationMessages.AsNoTracking().Include(x => x.Attachments).SingleOrDefaultAsync(x => x.Id == claim.Id, ct);
             }
-            if (m == null || m.Status != NotificationStatus.Sending || m.AttemptCount != claim.AttemptCount)
+            if (m == null || m.Status != NotificationStatus.Sending || m.AttemptCount != claim.AttemptCount || m.RequeueCount != claim.RequeueCount)
             {
                 _log.LogWarning("Notification {Id}: claim lost (attempt {Claimed}; row is {State}); nothing sent.",
                     claim.Id, claim.AttemptCount, m == null ? "gone" : $"{m.Status}, attempt {m.AttemptCount}");
@@ -103,12 +103,12 @@ public sealed class NotificationProcessor
     public Task<ChannelSendResult> SendAndRecordAsync(NotificationMessage m, NotificationDelivery delivery, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(m);
-        return SendAndRecordAsync(new NotificationClaim(m.Id, m.Channel, m.AttemptCount), m, delivery, allowRetry: true, ct);
+        return SendAndRecordAsync(new NotificationClaim(m.Id, m.Channel, m.AttemptCount, m.RequeueCount), m, delivery, allowRetry: true, ct);
     }
 
     /// <summary>For <c>SendNowAsync</c>: a failure is final (Failed), never handed back to the dispatcher.</summary>
     internal Task<ChannelSendResult> SendNowAndRecordAsync(NotificationMessage m, NotificationDelivery delivery, CancellationToken ct) =>
-        SendAndRecordAsync(new NotificationClaim(m.Id, m.Channel, m.AttemptCount), m, delivery, allowRetry: false, ct);
+        SendAndRecordAsync(new NotificationClaim(m.Id, m.Channel, m.AttemptCount, m.RequeueCount), m, delivery, allowRetry: false, ct);
 
     private async Task<ChannelSendResult> SendAndRecordAsync(NotificationClaim claim, NotificationMessage m, NotificationDelivery delivery, bool allowRetry, CancellationToken ct)
     {
