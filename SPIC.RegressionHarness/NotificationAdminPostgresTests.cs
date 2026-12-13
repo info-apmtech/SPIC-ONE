@@ -40,6 +40,100 @@ internal static class NotificationAdminPostgresTests
 		AdminPg_ConcurrentResendsApplyOnce(cs);
 		AdminPg_LateOldClaimCannotOverwriteResend(cs);
 		AdminPg_MarkSentStopsLateWrite(cs);
+		AdminPg_ClientDeleteKeepsMessagesAndDeviceDeactivate(cs);
+	}
+
+	private static long ScalarLong(string cs, string sql, params (string, object)[] ps)
+	{
+		using var conn = new NpgsqlConnection(cs);
+		conn.Open();
+		using var cmd = new NpgsqlCommand(sql, conn);
+		foreach (var (n, v) in ps) cmd.Parameters.AddWithValue(n, v);
+		return Convert.ToInt64(cmd.ExecuteScalar());
+	}
+
+	private static void ExecSql(string cs, string sql, params (string, object)[] ps)
+	{
+		using var conn = new NpgsqlConnection(cs);
+		conn.Open();
+		using var cmd = new NpgsqlCommand(sql, conn);
+		foreach (var (n, v) in ps) cmd.Parameters.AddWithValue(n, v);
+		cmd.ExecuteNonQuery();
+	}
+
+	/// <summary>
+	/// Deleting a client keeps its messages (the real ON DELETE SET NULL; SourceModule untouched) and audits once; a device is
+	/// deactivated once through the FOR UPDATE path and a second call is a Conflict. Cleans its own rows, audit by TargetId.
+	/// </summary>
+	private static void AdminPg_ClientDeleteKeepsMessagesAndDeviceDeactivate(string cs)
+	{
+		var tag = Guid.NewGuid().ToString("N");
+		var tokenHash = "hash-" + tag;
+		var rows = new Rows(cs);
+		int clientId = 0, deviceId = 0;
+		Guid msgId = Guid.Empty;
+		try
+		{
+			var edit = new NotificationAdminClientEditDto
+			{
+				Name = "pgtest-" + tag[..8], AllowedChannels = new[] { NotificationChannelKind.Email }, RateLimitPerMinute = 10,
+			};
+			NotificationAdminResult<NotificationAdminClientKeyDto> created;
+			using (var db = NewServiceDb(cs)) created = Await(NewService(db).CreateClientAsync(edit, "u1", "Admin u1", CancellationToken.None));
+			Check.Equal("AdminPg_ClientDelete: create is Ok", NotificationAdminOutcome.Ok, created.Outcome);
+			clientId = created.Value!.Client.Id;
+
+			msgId = rows.Insert(NotificationChannelKind.Email, NotificationStatus.Sent);
+			ExecSql(cs, "UPDATE \"NotificationMessages\" SET \"ClientId\" = @c, \"SourceModule\" = @m WHERE \"Id\" = @id",
+				("c", clientId), ("m", $"ext:id:{clientId}"), ("id", msgId));
+
+			NotificationAdminResult<object> deleted;
+			using (var db = NewServiceDb(cs)) deleted = Await(NewService(db).DeleteClientAsync(clientId, "u1", "Admin u1", CancellationToken.None));
+			Check.Equal("AdminPg_ClientDelete: delete is Ok", NotificationAdminOutcome.Ok, deleted.Outcome);
+			Check.Equal("AdminPg_ClientDelete: client row gone", 0L, ScalarLong(cs, "SELECT count(*) FROM \"NotificationApiClients\" WHERE \"Id\" = @id", ("id", clientId)));
+			Check.Equal("AdminPg_ClientDelete: message kept", 1L, ScalarLong(cs, "SELECT count(*) FROM \"NotificationMessages\" WHERE \"Id\" = @id", ("id", msgId)));
+			Check.Equal("AdminPg_ClientDelete: ClientId set to null by the foreign key", 1L,
+				ScalarLong(cs, "SELECT count(*) FROM \"NotificationMessages\" WHERE \"Id\" = @id AND \"ClientId\" IS NULL", ("id", msgId)));
+			Check.Equal("AdminPg_ClientDelete: SourceModule unchanged", 1L,
+				ScalarLong(cs, "SELECT count(*) FROM \"NotificationMessages\" WHERE \"Id\" = @id AND \"SourceModule\" = @m", ("id", msgId), ("m", $"ext:id:{clientId}")));
+			Check.Equal("AdminPg_ClientDelete: one ClientDelete audit row", 1L,
+				ScalarLong(cs, "SELECT count(*) FROM \"NotificationAdminActions\" WHERE \"Action\" = 'ClientDelete' AND \"TargetType\" = 'Client' AND \"TargetId\" = @t", ("t", clientId.ToString())));
+
+			using (var conn = new NpgsqlConnection(cs))
+			{
+				conn.Open();
+				using var cmd = new NpgsqlCommand($"""
+					INSERT INTO "NotificationDevices" ("UserId", "Platform", "Token", "TokenHash", "IsActive", "CreatedAt", "LastSeenAt")
+					VALUES (@u, 1, @tok, @hash, true, {Utc}, {Utc}) RETURNING "Id"
+					""", conn);
+				cmd.Parameters.AddWithValue("u", "pgtest-user-" + tag);
+				cmd.Parameters.AddWithValue("tok", "tok-" + tag);
+				cmd.Parameters.AddWithValue("hash", tokenHash);
+				deviceId = Convert.ToInt32(cmd.ExecuteScalar());
+			}
+
+			NotificationAdminResult<object> first, second;
+			using (var db = NewServiceDb(cs)) first = Await(NewService(db).DeactivateDeviceAsync(deviceId, "u1", "Admin u1", CancellationToken.None));
+			using (var db = NewServiceDb(cs)) second = Await(NewService(db).DeactivateDeviceAsync(deviceId, "u1", "Admin u1", CancellationToken.None));
+			Check.Equal("AdminPg_DeviceDeactivate: first call is Ok", NotificationAdminOutcome.Ok, first.Outcome);
+			Check.Equal("AdminPg_DeviceDeactivate: second call is Conflict", NotificationAdminOutcome.Conflict, second.Outcome);
+			Check.Equal("AdminPg_DeviceDeactivate: inactive with reason admin", 1L,
+				ScalarLong(cs, "SELECT count(*) FROM \"NotificationDevices\" WHERE \"Id\" = @id AND NOT \"IsActive\" AND \"DeactivatedReason\" = 'admin' AND \"DeactivatedAt\" IS NOT NULL", ("id", deviceId)));
+			Check.Equal("AdminPg_DeviceDeactivate: exactly one audit row", 1L,
+				ScalarLong(cs, "SELECT count(*) FROM \"NotificationAdminActions\" WHERE \"Action\" = 'DeviceDeactivate' AND \"TargetType\" = 'Device' AND \"TargetId\" = @t", ("t", deviceId.ToString())));
+		}
+		finally
+		{
+			if (msgId != Guid.Empty) ExecSql(cs, "DELETE FROM \"NotificationMessages\" WHERE \"Id\" = @id", ("id", msgId));
+			rows.Dispose();
+			if (clientId != 0)
+			{
+				ExecSql(cs, "DELETE FROM \"NotificationApiClients\" WHERE \"Id\" = @id", ("id", clientId));
+				ExecSql(cs, "DELETE FROM \"NotificationAdminActions\" WHERE \"TargetType\" = 'Client' AND \"TargetId\" = @t", ("t", clientId.ToString()));
+			}
+			ExecSql(cs, "DELETE FROM \"NotificationDevices\" WHERE \"TokenHash\" = @h", ("h", tokenHash));
+			if (deviceId != 0) ExecSql(cs, "DELETE FROM \"NotificationAdminActions\" WHERE \"TargetType\" = 'Device' AND \"TargetId\" = @t", ("t", deviceId.ToString()));
+		}
 	}
 
 	// ---- fixture ----------------------------------------------------------------------------------

@@ -424,7 +424,7 @@ public sealed class NotificationAdminService
         var joined = from d in devices
                      join u in _db.Users.AsNoTracking() on d.UserId equals u.Id into g
                      from u in g.DefaultIfEmpty()
-                     select new { Device = d, UserName = u == null ? null : u.UserName, Email = u == null ? null : u.Email };
+                     select new { Device = d, UserName = u == null ? null : (u.Name != null && u.Name != "" ? u.Name : u.UserName), LoginName = u == null ? null : u.UserName, Email = u == null ? null : u.Email };
 
         var search = q.User?.Trim();
         if (!string.IsNullOrEmpty(search))
@@ -433,7 +433,7 @@ public sealed class NotificationAdminService
             var needle = search.ToLower();
             var exact = search;
             joined = joined.Where(x => x.Device.UserId == exact
-                || (x.UserName != null && x.UserName.ToLower().Contains(needle))
+                || (x.UserName != null && x.UserName.ToLower().Contains(needle)) || (x.LoginName != null && x.LoginName.ToLower().Contains(needle))
                 || (x.Email != null && x.Email.ToLower().Contains(needle)));
         }
 

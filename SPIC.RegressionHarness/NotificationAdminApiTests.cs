@@ -374,7 +374,7 @@ internal static class NotificationAdminApiTests
 
 	private static UserInfo User(string id, string userName, string email) => new()
 	{
-		Id = id, UserName = userName, Email = email, Name = userName, Password = "x", UpdatedBy = "t", IsActive = true,
+		Id = id, UserName = userName, Email = email, Name = userName + " Name", Password = "x", UpdatedBy = "t", IsActive = true,
 	};
 
 	private static void Devices_NoTokenAndDeactivate()
@@ -388,7 +388,7 @@ internal static class NotificationAdminApiTests
 		var json = Json(Body(list));
 		Check.That("Devices_NoTokenAndDeactivate: JSON has no token or hash", !json.Contains("token", StringComparison.OrdinalIgnoreCase) && !json.Contains(d.Token) && !json.Contains(d.TokenHash), json);
 		var row = ((PageResult<NotificationAdminDeviceDto>)Body(list)!).Items.Single();
-		Check.That("Devices_NoTokenAndDeactivate: user name and device name shown", row.UserName == "ravi" && row.DeviceName == "Pixel" && row.UserId == "u1" && row.IsActive);
+		Check.That("Devices_NoTokenAndDeactivate: user name and device name shown", row.UserName == "ravi Name" && row.DeviceName == "Pixel" && row.UserId == "u1" && row.IsActive);
 
 		Check.Equal("Devices_NoTokenAndDeactivate: deactivate -> 200", 200, Code(Wait(fx.Controller(Admin()).DeactivateDevice(d.Id, CancellationToken.None))));
 		var stored = fx.Query(db => db.NotificationDevices.Single());
