@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SPIC.Notifications.Channels.Apns;
 using SPIC.Notifications.Channels.Fcm;
+using SPIC.Notifications.Channels.WebPush;
 
 namespace SPIC.Notifications.Channels.Push;
 
@@ -18,6 +19,7 @@ internal static class PushRegistration
         services.AddSingleton<IPushDeviceStore, EfPushDeviceStore>();
         services.AddFcmChannelServices(config);
         services.AddApnsChannelServices(config);
+        services.AddWebPushChannelServices(config);
 
         foreach (var name in new[] { PushHttpClients.Fcm, PushHttpClients.Apns, PushHttpClients.WebPush, PushHttpClients.Wns, PushHttpClients.OAuth })
         {
@@ -45,6 +47,14 @@ internal static class PushRegistration
     {
         services.Configure<ApnsOptions>(config.GetSection(ApnsOptions.SectionName));
         services.AddSingleton<ApnsTokenSigner>();
+        return services;
+    }
+
+    /// <summary>Binds <see cref="WebPushOptions"/> and the VAPID signer; <see cref="WebPushChannel"/> is found by the assembly scan.</summary>
+    internal static IServiceCollection AddWebPushChannelServices(this IServiceCollection services, IConfiguration config)
+    {
+        services.Configure<WebPushOptions>(config.GetSection(WebPushOptions.SectionName));
+        services.AddSingleton<VapidSigner>();
         return services;
     }
 }

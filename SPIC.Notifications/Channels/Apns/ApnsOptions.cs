@@ -2,7 +2,11 @@ using System.Security.Cryptography;
 
 namespace SPIC.Notifications.Channels.Apns;
 
-public sealed record ApnsCredential(string KeyId, string TeamId, string BundleId, string MacCatalystBundleId, string PrivateKeyPem);
+public sealed record ApnsCredential(string KeyId, string TeamId, string BundleId, string MacCatalystBundleId, string PrivateKeyPem)
+{
+    /// <summary>The generated ToString would print the private key.</summary>
+    public override string ToString() => $"ApnsCredential {{ KeyId = {KeyId}, TeamId = {TeamId}, BundleId = {BundleId}, MacCatalystBundleId = {MacCatalystBundleId}, PrivateKey = *** }}";
+}
 
 /// <summary>Apple Push Notification service settings (<c>Notifications:Apns</c>). <see cref="PrivateKey"/> is a secret: environment variable only.</summary>
 public sealed class ApnsOptions

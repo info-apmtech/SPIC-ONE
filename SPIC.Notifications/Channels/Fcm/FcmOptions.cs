@@ -3,7 +3,11 @@ using System.Text.Json;
 
 namespace SPIC.Notifications.Channels.Fcm;
 
-public sealed record FcmCredential(string ProjectId, string ClientEmail, string PrivateKeyPem);
+public sealed record FcmCredential(string ProjectId, string ClientEmail, string PrivateKeyPem)
+{
+    /// <summary>The generated ToString would print the private key.</summary>
+    public override string ToString() => $"FcmCredential {{ ProjectId = {ProjectId}, ClientEmail = {ClientEmail}, PrivateKey = *** }}";
+}
 
 /// <summary>Firebase Cloud Messaging settings (<c>Notifications:Fcm</c>). <see cref="ServiceAccountJson"/> is a secret: environment variable only.</summary>
 public sealed class FcmOptions
