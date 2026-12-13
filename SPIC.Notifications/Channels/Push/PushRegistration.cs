@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SPIC.Notifications.Channels.Apns;
 using SPIC.Notifications.Channels.Fcm;
 using SPIC.Notifications.Channels.WebPush;
+using SPIC.Notifications.Channels.Windows;
 
 namespace SPIC.Notifications.Channels.Push;
 
@@ -20,6 +21,7 @@ internal static class PushRegistration
         services.AddFcmChannelServices(config);
         services.AddApnsChannelServices(config);
         services.AddWebPushChannelServices(config);
+        services.AddWindowsChannelServices(config);
 
         foreach (var name in new[] { PushHttpClients.Fcm, PushHttpClients.Apns, PushHttpClients.WebPush, PushHttpClients.Wns, PushHttpClients.OAuth })
         {
@@ -55,6 +57,14 @@ internal static class PushRegistration
     {
         services.Configure<WebPushOptions>(config.GetSection(WebPushOptions.SectionName));
         services.AddSingleton<VapidSigner>();
+        return services;
+    }
+
+    /// <summary>Binds <see cref="WindowsPushOptions"/> and the Entra token source; <see cref="WnsChannel"/> is found by the assembly scan.</summary>
+    internal static IServiceCollection AddWindowsChannelServices(this IServiceCollection services, IConfiguration config)
+    {
+        services.Configure<WindowsPushOptions>(config.GetSection(WindowsPushOptions.SectionName));
+        services.AddSingleton<IWnsAccessTokenSource, EntraWnsTokenSource>();
         return services;
     }
 }

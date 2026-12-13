@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using SPIC.Core.Entities;
@@ -79,11 +80,31 @@ public static class PushTokenRules
             var p256dh = PushContent.FromBase64Url(p.GetString()!);
             var auth = PushContent.FromBase64Url(a.GetString()!);
             if (p256dh.Length != 65 || p256dh[0] != 0x04 || auth.Length != 16) return null;
+            if (!IsP256Point(p256dh)) return null;
             return new WebPushSubscription(endpoint, p256dh, auth);
         }
-        catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException)
+        catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException or CryptographicException)
         {
             return null;
+        }
+    }
+
+    /// <summary>True when the 65 bytes (0x04, X, Y) are a point on the NIST P-256 curve.</summary>
+    private static bool IsP256Point(byte[] point)
+    {
+        try
+        {
+            using var ecdh = ECDiffieHellman.Create(new ECParameters
+            {
+                Curve = ECCurve.NamedCurves.nistP256,
+                Q = new ECPoint { X = point[1..33], Y = point[33..65] },
+            });
+            return true;
+        }
+        catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException or ArgumentException)
+        {
+            // Windows (CNG) reports an off-curve point as PlatformNotSupportedException, OpenSSL as CryptographicException.
+            return false;
         }
     }
 }

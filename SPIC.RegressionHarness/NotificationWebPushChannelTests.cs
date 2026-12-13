@@ -394,8 +394,12 @@ internal static class NotificationWebPushChannelTests
 		var configured = Make(new WebPushOptions { Subject = "mailto:a@b.c", PublicKey = Vapid.Public, PrivateKey = Vapid.Private, AllowedEndpointHosts = { "push.example.org" } },
 			endpoint: "https://push.example.org/x");
 		Check.Equal("configured host is sent to", ChannelOutcome.Sent, Send(configured, Delivery()).Outcome);
-		var defaultsReplaced = Make(new WebPushOptions { Subject = "mailto:a@b.c", PublicKey = Vapid.Public, PrivateKey = Vapid.Private, AllowedEndpointHosts = { "push.example.org" } });
-		Check.Equal("a configured list replaces the defaults", ChannelOutcome.InvalidRecipient, Send(defaultsReplaced, Delivery()).Outcome);
+		var defaultsKept = Make(new WebPushOptions { Subject = "mailto:a@b.c", PublicKey = Vapid.Public, PrivateKey = Vapid.Private, AllowedEndpointHosts = { "Push.Example.org", "push.example.org" } });
+		Check.Equal("a configured list keeps the defaults working", ChannelOutcome.Sent, Send(defaultsKept, Delivery()).Outcome);
+		var eff = new WebPushOptions { AllowedEndpointHosts = { "Push.Example.org", "push.example.org", " " } }.EffectiveAllowedEndpointHosts;
+		Check.That("configured list adds the new host (lower-case, distinct)", eff.Contains("push.example.org") && eff.Count(h => h == "push.example.org") == 1);
+		Check.That("configured list keeps every default", PushTokenRules.DefaultWebPushHosts.All(eff.Contains));
+		Check.That("empty list is the defaults", new WebPushOptions().EffectiveAllowedEndpointHosts.SequenceEqual(PushTokenRules.DefaultWebPushHosts));
 		Check.That("http endpoint is refused", Send(Make(endpoint: "http://fcm.googleapis.com/x"), Delivery()).Outcome == ChannelOutcome.InvalidRecipient);
 	}
 

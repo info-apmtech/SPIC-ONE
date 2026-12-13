@@ -23,11 +23,16 @@ public sealed class WebPushOptions
     /// <summary>The VAPID private key: base64url of the 32-byte P-256 scalar (secret).</summary>
     public string? PrivateKey { get; set; }
 
-    /// <summary>Push service hosts a subscription may point at (see <see cref="PushTokenRules.HostAllowed"/>). Empty means the built-in list.</summary>
+    /// <summary>Extra push service hosts a subscription may point at (see <see cref="PushTokenRules.HostAllowed"/>), added to the built-in list.</summary>
     public List<string> AllowedEndpointHosts { get; set; } = new();
 
+    /// <summary>The defaults plus the configured entries, trimmed, lower-case and distinct.</summary>
     public IReadOnlyCollection<string> EffectiveAllowedEndpointHosts =>
-        AllowedEndpointHosts.Any(h => !string.IsNullOrWhiteSpace(h)) ? AllowedEndpointHosts : PushTokenRules.DefaultWebPushHosts;
+        PushTokenRules.DefaultWebPushHosts
+            .Concat(AllowedEndpointHosts.Where(h => !string.IsNullOrWhiteSpace(h)))
+            .Select(h => h.Trim().ToLowerInvariant())
+            .Distinct()
+            .ToList();
 
     /// <summary>
     /// False on a missing part, a Subject that is not mailto:/https:, keys of the wrong size, or a private key whose public

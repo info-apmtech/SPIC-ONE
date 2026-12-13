@@ -265,9 +265,26 @@ internal static class NotificationPushBaseTests
 		Check.That("absent is null", PushContent.ParseRetryAfter(Resp(null), now) == null);
 	}
 
+	/// <summary>A real P-256 public point (0x04 || X || Y).</summary>
+	private static readonly byte[] ValidPoint = MakePoint();
+
+	private static byte[] MakePoint()
+	{
+		using var ecdh = System.Security.Cryptography.ECDiffieHellman.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+		var q = ecdh.ExportParameters(false).Q;
+		return new byte[] { 0x04 }.Concat(q.X!).Concat(q.Y!).ToArray();
+	}
+
+	private static string SubWithKey(string endpoint, byte[] key) => JsonSerializer.Serialize(new
+	{
+		endpoint,
+		keys = new { p256dh = PushContent.Base64Url(key), auth = PushContent.Base64Url(new byte[16]) },
+	});
+
 	private static string Sub(string endpoint, int p256 = 65, int auth = 16)
 	{
-		var key = new byte[p256]; if (p256 > 0) key[0] = 0x04;
+		var key = new byte[p256];
+		if (p256 > 0) { Array.Copy(ValidPoint, key, Math.Min(p256, ValidPoint.Length)); }
 		return JsonSerializer.Serialize(new
 		{
 			endpoint,
@@ -308,6 +325,11 @@ internal static class NotificationPushBaseTests
 		Check.That("15-byte auth invalid", V(NotificationDevicePlatform.Web, Sub(ok, auth: 15)) != null);
 		Check.That("short key invalid", V(NotificationDevicePlatform.Web, Sub(ok, p256: 64)) != null);
 		Check.That("not json invalid", V(NotificationDevicePlatform.Web, "nope") != null);
+		var offCurve = new byte[65]; offCurve[0] = 0x04; Array.Fill(offCurve, (byte)0x01, 1, 64);
+		Check.That("65 bytes starting 0x04 but off the P-256 curve is invalid", V(NotificationDevicePlatform.Web, SubWithKey(ok, offCurve)) != null);
+		Check.That("off-curve point: ParseSubscription is null", PushTokenRules.ParseSubscription(SubWithKey(ok, offCurve)) == null);
+		var wrongPrefix = (byte[])ValidPoint.Clone(); wrongPrefix[0] = 0x02;
+		Check.That("wrong prefix byte is invalid", V(NotificationDevicePlatform.Web, SubWithKey(ok, wrongPrefix)) != null);
 		var sub = PushTokenRules.ParseSubscription(Sub(ok));
 		Check.That("ParseSubscription gives endpoint and sizes", sub != null && sub.Endpoint.Host == "fcm.googleapis.com" && sub.P256dh.Length == 65 && sub.Auth.Length == 16);
 		Check.That("ParseSubscription null on junk", PushTokenRules.ParseSubscription("nope") == null);
