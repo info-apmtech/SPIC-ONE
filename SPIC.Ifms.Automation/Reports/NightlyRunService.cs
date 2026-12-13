@@ -380,7 +380,11 @@ namespace SPIC.Ifms.Automation.Reports
 
 				// One lapsed session used to fail every remaining state of a
 				// 36-state loop before the between-jobs check noticed. Check here.
+				// Only a portal-side failure puts the session in doubt. Probing after
+				// an import rejection found the portal's "not authorised" page and
+				// spent an OTP SMS on a re-login every time.
 				if (summary.Status != IfmsRunStatus.Succeeded &&
+					!summary.PortalServedFile &&
 					!await RecoverSessionAsync(portal, account, runId, budget, cancellationToken))
 				{
 					_logger.LogWarning(
@@ -491,6 +495,7 @@ namespace SPIC.Ifms.Automation.Reports
 
 			var maxAttempts = Math.Max(1, job.MaxAttempts);
 			Exception? lastError = null;
+			var portalServedFile = false;
 
 			for (var attempt = 1; attempt <= maxAttempts; attempt++)
 			{
@@ -543,7 +548,7 @@ namespace SPIC.Ifms.Automation.Reports
 							cancellationToken);
 
 					if (!import.Success)
-						throw new InvalidOperationException(import.Message);
+						throw new ImportRejectedException(import.Message);
 
 					// A combination with no rows is normal — a plant that does not
 					// make a given product, a state a company does not trade in.
@@ -582,6 +587,19 @@ namespace SPIC.Ifms.Automation.Reports
 				{
 					throw;
 				}
+				catch (ImportRejectedException ex)
+				{
+					// The portal served the file and SpicAPI turned its contents down
+					// (a dealer conflict, a missing master). Downloading it again gets
+					// the same file and the same answer, and the portal session is
+					// not in doubt, so neither a retry nor a re-login can help.
+					lastError = ex;
+					portalServedFile = true;
+					_logger.LogWarning(
+						"SpicAPI rejected {Label}; not retrying, as the same file would be rejected again. {Message}",
+						label, ex.Message);
+					break;
+				}
 				catch (Exception ex)
 				{
 					lastError = ex;
@@ -601,7 +619,8 @@ namespace SPIC.Ifms.Automation.Reports
 				Title = label,
 				CategoryId = job.CategoryId,
 				Status = IfmsRunStatus.Failed,
-				ErrorMessage = lastError?.Message ?? "Unknown failure."
+				ErrorMessage = lastError?.Message ?? "Unknown failure.",
+				PortalServedFile = portalServedFile
 			};
 
 			await CompleteReportRecordAsync(record.Id, failed, maxAttempts, cancellationToken);
@@ -685,7 +704,7 @@ namespace SPIC.Ifms.Automation.Reports
 
 				// A failed job is the moment to check the session is still alive;
 				// the check is one page load and costs nothing when it passes.
-				if (summaries.Any(r => r.Status != IfmsRunStatus.Succeeded) &&
+				if (summaries.Any(r => r.Status != IfmsRunStatus.Succeeded && !r.PortalServedFile) &&
 					!await RecoverSessionAsync(portal, account, runId, budget, cancellationToken))
 				{
 					break;
@@ -1024,5 +1043,14 @@ namespace SPIC.Ifms.Automation.Reports
 
 		private static string? Truncate(string? value, int max) =>
 			value is null || value.Length <= max ? value : value[..max];
+	}
+
+	/// <summary>SpicAPI received the downloaded file and refused its contents.</summary>
+	internal sealed class ImportRejectedException : InvalidOperationException
+	{
+		public ImportRejectedException(string? message)
+			: base(string.IsNullOrWhiteSpace(message) ? "SpicAPI rejected the file." : message)
+		{
+		}
 	}
 }
