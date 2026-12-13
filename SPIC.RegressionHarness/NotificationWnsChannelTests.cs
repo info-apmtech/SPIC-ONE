@@ -27,6 +27,7 @@ internal static class NotificationWnsChannelTests
 		Wns_403_IsPermanentNotInvalid();
 		Wns_401_RefreshesOnce();
 		Wns_406_IsRetryableWithFiveMinutes();
+		Wns_429_IsRetryableWithFiveMinutes();
 		Wns_5xx_IsRetryable();
 		Wns_ForeignChannelUri_IsInvalidRecipient();
 		Wns_ErrorTextNeverHoldsChannelUri();
@@ -272,6 +273,20 @@ internal static class NotificationWnsChannelTests
 		var hdr = Make();
 		hdr.Http.Responses.Enqueue(Resp(406, retryAfter: "120"));
 		Check.That("406 with Retry-After: the header", Send(hdr, Delivery()).RetryAfter == TimeSpan.FromSeconds(120));
+	}
+
+	private static void Wns_429_IsRetryableWithFiveMinutes()
+	{
+		var rig = Make();
+		rig.Http.Responses.Enqueue(Resp(429));
+		var r = Send(rig, Delivery());
+		Check.Equal("429: Retryable", ChannelOutcome.RetryableFailure, r.Outcome);
+		Check.Equal("429: code is HTTP429 (the channel's code format)", "HTTP429", r.ErrorCode);
+		Check.That("429: five minutes", r.RetryAfter == TimeSpan.FromMinutes(5));
+
+		var hdr = Make();
+		hdr.Http.Responses.Enqueue(Resp(429, retryAfter: "90"));
+		Check.That("429 with Retry-After: the header", Send(hdr, Delivery()).RetryAfter == TimeSpan.FromSeconds(90));
 	}
 
 	private static void Wns_5xx_IsRetryable()

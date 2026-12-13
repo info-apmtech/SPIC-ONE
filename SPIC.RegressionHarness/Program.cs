@@ -106,6 +106,8 @@ internal static class Program
 		Console.WriteLine();
 		NotificationWnsChannelTests.Run();
 		Console.WriteLine();
+		NotificationPushWiringTests.Run();
+		Console.WriteLine();
 		NotificationReceiptPostgresTests.Run();
 		Console.WriteLine();
 		NotificationQueuePostgresTests.Run();

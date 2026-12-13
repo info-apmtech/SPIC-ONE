@@ -15,7 +15,7 @@ public static class PushTokenRules
 
     public static readonly string[] DefaultWnsHostSuffixes = { ".notify.windows.com" };
 
-    private static readonly Regex FcmToken = new(@"^[A-Za-z0-9:_\-]{1,4096}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex FcmToken = new(@"^[A-Za-z0-9:_\-]{1,4096}\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     /// <summary>Apple says the device token length may vary: even-length hex, 64 to 200 characters.</summary>
     private static readonly Regex ApnsToken = new(@"^(?:[0-9a-fA-F]{2}){32,100}\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 

@@ -300,6 +300,7 @@ internal static class NotificationPushBaseTests
 		Check.That("android token valid", V(NotificationDevicePlatform.Android, "abc:DEF_123-x") == null);
 		Check.That("android token with space invalid", V(NotificationDevicePlatform.Android, "bad token") != null);
 		Check.That("android empty invalid", V(NotificationDevicePlatform.Android, "") != null);
+		Check.That("android token with a trailing newline invalid", V(NotificationDevicePlatform.Android, "abc:DEF_123-x\n") != null);
 	}
 
 	private static void TokenRules_Ios()

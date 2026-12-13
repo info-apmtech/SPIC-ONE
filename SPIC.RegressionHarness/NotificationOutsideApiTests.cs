@@ -17,6 +17,8 @@ using SPIC.Core.DTOs;
 using SPIC.Core.Entities;
 using SPIC.Notifications;
 using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Channels.WebPush;
+using SPIC.Notifications.Channels.Windows;
 using Spic.Infrastructure.Data;
 using SpicAPI.Controllers;
 using SpicAPI.Notifications;
@@ -136,7 +138,7 @@ internal static class NotificationOutsideApiTests
 		{
 			var http = new DefaultHttpContext();
 			http.User = client == null ? new ClaimsPrincipal(new ClaimsIdentity()) : Principal(client.Id);
-			return new NotificationsController(Service, db ?? NewDb(), Limiter, new Monitor<NotificationOptions>(Options))
+			return new NotificationsController(Service, db ?? NewDb(), Limiter, new Monitor<NotificationOptions>(Options), new Monitor<WebPushOptions>(new WebPushOptions()), new Monitor<WindowsPushOptions>(new WindowsPushOptions()))
 			{
 				ControllerContext = new ControllerContext { HttpContext = http },
 			};

@@ -12,6 +12,9 @@ using SPIC.Core.DTOs;
 using SPIC.Core.Entities;
 using SPIC.Notifications;
 using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Channels.Push;
+using SPIC.Notifications.Channels.WebPush;
+using SPIC.Notifications.Channels.Windows;
 using Spic.Infrastructure.Data;
 using SpicAPI.Controllers;
 using SpicAPI.Notifications;
@@ -39,6 +42,12 @@ internal static class NotificationDeviceTests
 		Device_Delete_OtherUsers_404();
 		Device_Delete_Own_Deactivates();
 		Device_Actions_AreFarmerAccessAndAuthorized();
+		Register_RejectsForeignWebPushEndpoint();
+		Register_RejectsMalformedTokensPerPlatform();
+		Register_HonoursConfiguredHosts();
+		PublicKey_404_WhenOffOrUnconfigured();
+		PublicKey_ReturnsKey_WhenEnabledAndConfigured();
+		PublicKey_IsAnonymousAndDoesNotCollideWithStatusRoute();
 		RegisterDevice_EleventhDevice_DeactivatesOldest();
 		RegisterDevice_ExistingToken_DoesNotTriggerCap();
 	}
@@ -125,13 +134,18 @@ internal static class NotificationDeviceTests
 		public AppDbContext NewDb() => new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(_dbName)
 			.ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options);
 
+		public NotificationOptions Notify { get; } = new();
+		public WebPushOptions WebPush { get; } = new();
+		public WindowsPushOptions Windows { get; } = new();
+
 		public NotificationsController As(string? userId)
 		{
 			var http = new DefaultHttpContext();
 			http.User = userId == null
 				? new ClaimsPrincipal(new ClaimsIdentity())
 				: new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, userId) }, "Test"));
-			return new NotificationsController(new NoService(), NewDb(), new NotifyRateLimiter(), new Monitor<NotificationOptions>(new NotificationOptions()))
+			return new NotificationsController(new NoService(), NewDb(), new NotifyRateLimiter(), new Monitor<NotificationOptions>(Notify),
+				new Monitor<WebPushOptions>(WebPush), new Monitor<WindowsPushOptions>(Windows))
 			{
 				ControllerContext = new ControllerContext { HttpContext = http },
 			};
@@ -233,11 +247,12 @@ internal static class NotificationDeviceTests
 		Check.Equal("blank token: 400", 400, Code(Register(c, Reg("   "))));
 		Check.Equal("null body: 400", 400, Code(Register(c, null)));
 		Check.Equal("8193-character token: 400", 400, Code(Register(c, Reg(new string('a', 8193)))));
-		Check.Equal("8192-character token: accepted", 200, Code(Register(c, Reg(new string('b', 8192)))));
+		Check.Equal("4097-character Android token: 400 (not a valid FCM token)", 400, Code(Register(c, Reg(new string('a', 4097)))));
+		Check.Equal("4096-character Android token: accepted", 200, Code(Register(c, Reg(new string('b', 4096)))));
 		Check.Equal("over-long app version: 400", 400, Code(Register(c, Reg("t2", "Android", new string('v', 51)))));
 		Check.Equal("over-long device name: 400", 400, Code(Register(c, Reg("t3", "Android", "1", new string('n', 201)))));
 		using var db = fx.NewDb();
-		Check.Equal("rejected requests stored nothing (only the valid 8192 one)", 1, db.NotificationDevices.Count());
+		Check.Equal("rejected requests stored nothing (only the valid 4096 one)", 1, db.NotificationDevices.Count());
 	}
 
 	private static void Device_Register_NoSignedInUser_401()
@@ -254,12 +269,12 @@ internal static class NotificationDeviceTests
 	{
 		var fx = new Fx();
 		Register(fx.As("u1"), Reg("a", "Android"));
-		Register(fx.As("u1"), Reg("b", "iOS"));
-		Register(fx.As("u1"), Reg("c", "Web"));
-		Register(fx.As("u2"), Reg("d", "Windows"));
+		Register(fx.As("u1"), Reg(IosToken, "iOS"));
+		Register(fx.As("u1"), Reg(WebToken, "Web"));
+		Register(fx.As("u2"), Reg(WindowsToken, "Windows"));
 		using (var db = fx.NewDb())
 		{
-			var c = db.NotificationDevices.Single(d => d.TokenHash == Sha256Hex("c"));
+			var c = db.NotificationDevices.Single(d => d.TokenHash == Sha256Hex(WebToken));
 			c.IsActive = false;
 			db.SaveChanges();
 		}
@@ -271,6 +286,115 @@ internal static class NotificationDeviceTests
 		Check.That("DeviceDto is exactly Id, Platform, DeviceName, LastSeenAt", props.OrderBy(x => x).SequenceEqual(new[] { "DeviceName", "Id", "LastSeenAt", "Platform" }));
 		var json = System.Text.Json.JsonSerializer.Serialize(list);
 		Check.That("list json carries no token text", !json.Contains("\"a\"") && !json.Contains(Sha256Hex("a")));
+	}
+
+	private static readonly string IosToken = new string('a', 32) + new string('b', 32);
+	private const string WindowsToken = "https://db5.notify.windows.com/?token=AwYAAAA";
+	private static readonly string WebToken = WebSubscription("https://fcm.googleapis.com/fcm/send/abc");
+
+	private static string WebSubscription(string endpoint)
+	{
+		using var key = System.Security.Cryptography.ECDiffieHellman.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+		var q = key.ExportParameters(false).Q;
+		var point = new byte[65];
+		point[0] = 0x04;
+		q.X!.CopyTo(point, 1);
+		q.Y!.CopyTo(point, 33);
+		return System.Text.Json.JsonSerializer.Serialize(new { endpoint, keys = new { p256dh = PushContent.Base64Url(point), auth = PushContent.Base64Url(new byte[16]) } });
+	}
+
+	private static void Register_RejectsForeignWebPushEndpoint()
+	{
+		var fx = new Fx();
+		var r = Register(fx.As("u1"), Reg(WebSubscription("https://evil.example/x"), "Web"));
+		Check.Equal("foreign web push endpoint: 400", 400, Code(r));
+		var text = System.Text.Json.JsonSerializer.Serialize((r as ObjectResult)?.Value);
+		Check.That("the 400 names the fixed text and never echoes the token", text.Contains("Token is not a valid push token for this platform.") && !text.Contains("evil.example"));
+		using (var db = fx.NewDb())
+			Check.Equal("foreign web push endpoint: nothing stored", 0, db.NotificationDevices.Count());
+		Check.Equal("a valid subscription: 200", 200, Code(Register(fx.As("u1"), Reg(WebToken, "Web"))));
+		using var check = fx.NewDb();
+		Check.Equal("a valid subscription: stored", 1, check.NotificationDevices.Count());
+	}
+
+	private static void Register_RejectsMalformedTokensPerPlatform()
+	{
+		var fx = new Fx();
+		var c = fx.As("u1");
+		Check.Equal("iOS non-hex token: 400", 400, Code(Register(c, Reg("not-hex-at-all", "iOS"))));
+		Check.Equal("MacCatalyst non-hex token: 400", 400, Code(Register(c, Reg("zz" + IosToken, "MacCatalyst"))));
+		Check.Equal("Windows non-URI token: 400", 400, Code(Register(c, Reg("just a string", "Windows"))));
+		Check.Equal("Windows non-WNS URI: 400", 400, Code(Register(c, Reg("https://evil.example/?token=x", "Windows"))));
+		Check.Equal("Android token with a trailing newline: 400", 400, Code(Register(c, Reg("abc:DEF\n", "Android"))));
+		Check.Equal("Web token that is not JSON: 400", 400, Code(Register(c, Reg("https://fcm.googleapis.com/fcm/send/abc", "Web"))));
+		using (var db = fx.NewDb())
+			Check.Equal("malformed tokens: nothing stored", 0, db.NotificationDevices.Count());
+		Check.Equal("valid iOS token: 200", 200, Code(Register(c, Reg(IosToken, "iOS"))));
+		Check.Equal("valid Windows channel URI: 200", 200, Code(Register(c, Reg(WindowsToken, "Windows"))));
+		Check.Equal("valid Android token: 200", 200, Code(Register(c, Reg("abc:DEF_123-x", "Android"))));
+	}
+
+	private static void Register_HonoursConfiguredHosts()
+	{
+		var fx = new Fx();
+		var custom = WebSubscription("https://push.partner.example/v1/abc");
+		Check.Equal("configured-out host is refused first", 400, Code(Register(fx.As("u1"), Reg(custom, "Web"))));
+		fx.WebPush.AllowedEndpointHosts.Add("push.partner.example");
+		Check.Equal("an AllowedEndpointHosts entry is accepted", 200, Code(Register(fx.As("u1"), Reg(custom, "Web"))));
+		var wns = "https://wns.partner.example/?token=x";
+		Check.Equal("unlisted WNS host is refused first", 400, Code(Register(fx.As("u1"), Reg(wns, "Windows"))));
+		fx.Windows.AllowedHostSuffixes.Add(".partner.example");
+		Check.Equal("an AllowedHostSuffixes entry is accepted", 200, Code(Register(fx.As("u1"), Reg(wns, "Windows"))));
+	}
+
+	private static string FakeVapidKeys(out string privateKey)
+	{
+		using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+		var p = key.ExportParameters(true);
+		var point = new byte[65];
+		point[0] = 0x04;
+		p.Q.X!.CopyTo(point, 1);
+		p.Q.Y!.CopyTo(point, 33);
+		privateKey = PushContent.Base64Url(p.D!);
+		return PushContent.Base64Url(point);
+	}
+
+	private static void PublicKey_404_WhenOffOrUnconfigured()
+	{
+		var fx = new Fx();
+		Check.Equal("channel off (default), nothing configured: 404", 404, Code(fx.As(null).GetWebPushPublicKey()));
+		fx.WebPush.PublicKey = FakeVapidKeys(out var priv);
+		fx.WebPush.PrivateKey = priv;
+		fx.WebPush.Subject = "mailto:ops@example.invalid";
+		Check.Equal("fully configured but the channel is off: 404", 404, Code(fx.As(null).GetWebPushPublicKey()));
+		fx.Notify.ChannelEnabled["WebPush"] = true;
+		fx.WebPush.PrivateKey = null;
+		Check.Equal("channel on but the private key missing: 404", 404, Code(fx.As(null).GetWebPushPublicKey()));
+	}
+
+	private static void PublicKey_ReturnsKey_WhenEnabledAndConfigured()
+	{
+		var fx = new Fx();
+		var pub = FakeVapidKeys(out var priv);
+		fx.WebPush.PublicKey = pub; fx.WebPush.PrivateKey = priv; fx.WebPush.Subject = "mailto:ops@example.invalid";
+		fx.Notify.ChannelEnabled["WebPush"] = true;
+		var r = fx.As(null).GetWebPushPublicKey();
+		Check.Equal("enabled and configured: 200", 200, Code(r));
+		var json = System.Text.Json.JsonSerializer.Serialize((r as OkObjectResult)?.Value);
+		Check.Equal("body is exactly { publicKey }", "{\"publicKey\":\"" + pub + "\"}", json);
+		Check.That("the private key is never in the body", !json.Contains(priv));
+	}
+
+	private static void PublicKey_IsAnonymousAndDoesNotCollideWithStatusRoute()
+	{
+		var m = typeof(NotificationsController).GetMethod(nameof(NotificationsController.GetWebPushPublicKey))!;
+		Check.That("public key: [AllowAnonymous]", m.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>() != null);
+		Check.That("public key: no [Authorize]", m.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>() == null);
+		var route = m.GetCustomAttribute<Microsoft.AspNetCore.Mvc.HttpGetAttribute>();
+		Check.Equal("public key route", "webpush/public-key", route?.Template);
+		var status = typeof(NotificationsController).GetMethods().Select(x => x.GetCustomAttribute<Microsoft.AspNetCore.Mvc.HttpGetAttribute>())
+			.Single(a => a?.Template != null && a.Template.StartsWith("{id", StringComparison.Ordinal));
+		Check.Equal("the status route keeps its guid constraint (so 'webpush' never binds to it)", "{id:guid}", status!.Template);
 	}
 
 	private static void Device_Delete_OtherUsers_404()

@@ -132,7 +132,7 @@ public sealed class WnsChannel(
         // 404 / 410: the channel is gone. Everything else, 403 (app or credential mismatch) included, is not the token's fault.
         if (status is 404 or 410)
             return new ChannelSendResult(ChannelOutcome.InvalidRecipient, ErrorCode: code, ErrorMessage: text);
-        if (status == 406)
+        if (status is 406 or 429)
             return new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: code, ErrorMessage: text,
                 RetryAfter: PushContent.ParseRetryAfter(response, DateTime.UtcNow) ?? ThrottleBackoff);
         if (status >= 500)
