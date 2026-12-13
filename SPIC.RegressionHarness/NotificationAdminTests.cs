@@ -220,6 +220,7 @@ internal static class NotificationAdminTests
 		{
 			var fx = new Fx();
 			var row = Msg(status);
+			row.ProviderMessageId = "prov-123";
 			row.Attachments.Add(new NotificationAttachment { FileName = "a.pdf", ContentType = "application/pdf", Content = new byte[] { 1, 2, 3 } });
 			fx.Seed(row);
 			var res = fx.Apply(row.Id, action, confirm: true);
@@ -241,11 +242,13 @@ internal static class NotificationAdminTests
 					case NotificationAdminMessageAction.ResendUnknown:
 						Check.That($"{name}: requeued", after.Status == NotificationStatus.Queued && after.AttemptCount == 0 && after.RequeueCount == 1
 							&& after.ErrorCode is null && after.ErrorMessage is null && after.NextAttemptAt <= DateTime.UtcNow.AddSeconds(5));
+						Check.That($"{name}: provider id cleared", after.ProviderMessageId is null);
 						Check.Equal($"{name}: attachments kept", 3, after.Attachments.Single().Content.Length);
 						break;
 					case NotificationAdminMessageAction.MarkSent:
 						Check.That($"{name}: marked sent", after.Status == NotificationStatus.Sent && after.ErrorCode == NotificationAdminRules.MarkedSentCode
 							&& after.ErrorMessage == NotificationAdminRules.MarkedSentMessage && after.SentAt is null);
+						Check.Equal($"{name}: provider id kept", "prov-123", after.ProviderMessageId);
 						Check.Equal($"{name}: attachment content emptied", 0, after.Attachments.Single().Content.Length);
 						break;
 					case NotificationAdminMessageAction.Cancel:

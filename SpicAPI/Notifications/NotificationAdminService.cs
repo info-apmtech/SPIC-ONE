@@ -210,6 +210,7 @@ public sealed class NotificationAdminService
                     msg.LockedUntil = null;
                     msg.ErrorCode = null;
                     msg.ErrorMessage = null;
+                    msg.ProviderMessageId = null;
                     if (msg.ExpiresAt is DateTime exp && exp <= now)
                     {
                         msg.ExpiresAt = null;

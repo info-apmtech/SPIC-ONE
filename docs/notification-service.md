@@ -255,7 +255,8 @@ a valid push token for this platform." otherwise. A user has at most 10 active d
   / `401`). Every action is written to `NotificationAdminActions` (who, when, action, target, old -> new), kept
   indefinitely. Migration `V46_NotificationAdmin` adds that table only.
 - **Messages tab**: counts per status (click one to filter), filters by recipient (as stored: masked rows match only
-  their masked form), status, channel, module or API client, and created date range; 25 rows a page. The detail panel
+  their masked form), status, channel, module and created date range (the API also accepts `clientId`); 25 rows a page by default
+  (50 or 100 can be chosen). The detail panel
   shows every field, the attempt count, the error code and the provider's raw error text (administrators only).
 - **Actions** (each re-checks the row under a row lock, so two replicas or the dispatcher cannot race it):
 
