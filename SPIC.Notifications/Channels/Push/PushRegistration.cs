@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using SPIC.Notifications.Channels.Apns;
 using SPIC.Notifications.Channels.Fcm;
 
 namespace SPIC.Notifications.Channels.Push;
@@ -16,6 +17,7 @@ internal static class PushRegistration
         services.AddSingleton<IPushTransport, HttpPushTransport>();
         services.AddSingleton<IPushDeviceStore, EfPushDeviceStore>();
         services.AddFcmChannelServices(config);
+        services.AddApnsChannelServices(config);
 
         foreach (var name in new[] { PushHttpClients.Fcm, PushHttpClients.Apns, PushHttpClients.WebPush, PushHttpClients.Wns, PushHttpClients.OAuth })
         {
@@ -35,6 +37,14 @@ internal static class PushRegistration
     {
         services.Configure<FcmOptions>(config.GetSection(FcmOptions.SectionName));
         services.AddSingleton<IFcmAccessTokenSource, GoogleServiceAccountTokenSource>();
+        return services;
+    }
+
+    /// <summary>Binds <see cref="ApnsOptions"/> and the provider token signer; <see cref="ApnsChannel"/> is found by the assembly scan.</summary>
+    internal static IServiceCollection AddApnsChannelServices(this IServiceCollection services, IConfiguration config)
+    {
+        services.Configure<ApnsOptions>(config.GetSection(ApnsOptions.SectionName));
+        services.AddSingleton<ApnsTokenSigner>();
         return services;
     }
 }

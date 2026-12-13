@@ -100,6 +100,7 @@ internal static class Program
 		NotificationPushBaseTests.Run();
 		Console.WriteLine();
 		NotificationFcmChannelTests.Run();
+		NotificationApnsChannelTests.Run();
 		Console.WriteLine();
 		NotificationReceiptPostgresTests.Run();
 		Console.WriteLine();

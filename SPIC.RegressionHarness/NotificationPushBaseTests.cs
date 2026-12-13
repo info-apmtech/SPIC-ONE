@@ -288,7 +288,12 @@ internal static class NotificationPushBaseTests
 	private static void TokenRules_Ios()
 	{
 		Check.That("ios 64 hex valid", V(NotificationDevicePlatform.iOS, new string('a', 64)) == null);
+		Check.That("ios 160 hex valid (Apple says the length may vary)", V(NotificationDevicePlatform.iOS, new string('a', 160)) == null);
+		Check.That("ios 200 hex valid", V(NotificationDevicePlatform.iOS, new string('a', 200)) == null);
 		Check.That("ios 63 hex invalid", V(NotificationDevicePlatform.iOS, new string('a', 63)) != null);
+		Check.That("ios 65 hex invalid (odd length)", V(NotificationDevicePlatform.iOS, new string('a', 65)) != null);
+		Check.That("ios 202 hex invalid (too long)", V(NotificationDevicePlatform.iOS, new string('a', 202)) != null);
+		Check.That("maccatalyst 64 hex valid", V(NotificationDevicePlatform.MacCatalyst, new string('a', 64)) == null);
 		Check.That("ios non-hex invalid", V(NotificationDevicePlatform.iOS, new string('z', 64)) != null);
 	}
 
