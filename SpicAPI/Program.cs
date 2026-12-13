@@ -131,6 +131,9 @@ builder.Services.AddWhatsAppIntegration(builder.Configuration);
 builder.Services.AddSpicNotifications(builder.Configuration);
 builder.Services.AddHostedService<SPIC.Notifications.Dispatch.NotificationDispatcher>();
 builder.Services.AddHostedService<SPIC.Notifications.Retention.NotificationRetentionService>();
+// Administrator's screen over the outbox (api/NotificationAdmin): who may use it, and the queries / actions.
+builder.Services.AddScoped<SpicAPI.Notifications.NotificationAdminAccess>();
+builder.Services.AddScoped<SpicAPI.Notifications.NotificationAdminService>();
 // SDWA Guest House WhatsApp notifications (booking confirmation + Admin cancellation alerts) over the
 // registered Meta templates; "GuestHouseWhatsApp" section (template languages).
 builder.Services.Configure<SpicAPI.Services.GuestHouseWhatsAppOptions>(

@@ -1306,6 +1306,18 @@ namespace Spic.Infrastructure.Data
                 entity.Property(x => x.FixedAudiencePermission).HasMaxLength(100);
                 entity.HasIndex(x => x.KeyHash).IsUnique();
             });
+
+            builder.Entity<NotificationAdminAction>(entity =>
+            {
+                entity.Property(x => x.UserId).HasMaxLength(450).IsRequired();
+                entity.Property(x => x.UserName).HasMaxLength(256).IsRequired();
+                entity.Property(x => x.Action).HasMaxLength(50).IsRequired();
+                entity.Property(x => x.TargetType).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.TargetId).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.Detail).HasMaxLength(1000);
+                entity.HasIndex(x => new { x.TargetType, x.TargetId });
+                entity.HasIndex(x => x.At);
+            });
         }
 
         // User related
@@ -1611,5 +1623,6 @@ namespace Spic.Infrastructure.Data
         public DbSet<NotificationAttachment> NotificationAttachments => Set<NotificationAttachment>();
         public DbSet<NotificationDevice> NotificationDevices => Set<NotificationDevice>();
         public DbSet<NotificationApiClient> NotificationApiClients => Set<NotificationApiClient>();
+        public DbSet<NotificationAdminAction> NotificationAdminActions => Set<NotificationAdminAction>();
     }
 }
