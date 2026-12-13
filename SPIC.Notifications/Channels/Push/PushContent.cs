@@ -10,41 +10,38 @@ public static class PushContent
     private const string Ellipsis = "…";
 
     /// <summary>
-    /// Title (at most 200 characters) and body whose UTF-8 bytes together fit <paramref name="maxBytes"/>. A body that does
-    /// not fit is cut on a character boundary (never inside a surrogate pair) and ends with an ellipsis.
+    /// Title (at most 200 characters) and body whose UTF-8 bytes together fit <paramref name="maxBytes"/>. A title that alone
+    /// does not fit is cut (ending with an ellipsis) so its bytes are within <paramref name="maxBytes"/>, and the body then
+    /// takes what remains. Cuts are on text-element boundaries (never inside a surrogate pair or a combining sequence).
     /// </summary>
     public static (string Title, string Body) Fit(string title, string? body, int maxBytes)
     {
         title ??= "";
-        if (title.Length > MaxTitleChars) title = CutChars(title, MaxTitleChars);
+        if (title.Length > MaxTitleChars) title = CutElements(title, int.MaxValue, MaxTitleChars, "");
         body ??= "";
-        var titleBytes = Encoding.UTF8.GetByteCount(title);
-        var budget = Math.Max(0, maxBytes - titleBytes);
+        if (Encoding.UTF8.GetByteCount(title) > maxBytes) title = CutElements(title, maxBytes, int.MaxValue, Ellipsis);
+        var budget = Math.Max(0, maxBytes - Encoding.UTF8.GetByteCount(title));
         if (Encoding.UTF8.GetByteCount(body) <= budget) return (title, body);
+        return (title, CutElements(body, budget, int.MaxValue, Ellipsis));
+    }
 
-        var room = budget - Encoding.UTF8.GetByteCount(Ellipsis);
-        if (room <= 0) return (title, "");
+    /// <summary>Whole text elements of <paramref name="s"/> within <paramref name="maxChars"/> UTF-16 units, then <paramref name="suffix"/>, all within <paramref name="maxBytes"/> UTF-8 bytes; empty when even the suffix does not fit.</summary>
+    private static string CutElements(string s, int maxBytes, int maxChars, string suffix)
+    {
+        var room = maxBytes == int.MaxValue ? int.MaxValue : maxBytes - Encoding.UTF8.GetByteCount(suffix);
+        if (room < 0) return "";
         var sb = new StringBuilder();
         var used = 0;
-        var e = StringInfo.GetTextElementEnumerator(body);
-        // Whole text elements (grapheme clusters) keep combining marks and emoji sequences together.
+        var e = StringInfo.GetTextElementEnumerator(s);
         while (e.MoveNext())
         {
             var element = (string)e.Current;
             var n = Encoding.UTF8.GetByteCount(element);
-            if (used + n > room) break;
+            if (used + n > room || sb.Length + element.Length > maxChars) break;
             sb.Append(element);
             used += n;
         }
-        return (title, sb.Append(Ellipsis).ToString());
-    }
-
-    private static string CutChars(string s, int max)
-    {
-        if (s.Length <= max) return s;
-        var end = max;
-        if (char.IsHighSurrogate(s[end - 1])) end--;
-        return s[..end];
+        return sb.Append(suffix).ToString();
     }
 
     public static string CollapseId(Guid id) => id.ToString("N");

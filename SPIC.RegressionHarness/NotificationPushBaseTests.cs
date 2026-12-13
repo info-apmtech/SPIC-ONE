@@ -31,7 +31,9 @@ internal static class NotificationPushBaseTests
 		Push_BadToken_IsInvalidRecipient();
 		Push_PassesRealTokenToSubclass();
 		Push_ScrubsTokenFromResult();
+		Push_ThrowingSubclass_Propagates();
 		PushContent_Fit_KeepsSurrogatePairsAndByteBudget();
+		PushContent_Fit_LongTitleStaysInBudget();
 		PushContent_TtlSeconds();
 		PushContent_ParseRetryAfter();
 		TokenRules_Android();
@@ -194,6 +196,44 @@ internal static class NotificationPushBaseTests
 		Check.Equal("null body becomes empty", "", b2);
 		var (t3, b3) = PushContent.Fit("Hi", "short", 300);
 		Check.That("short content untouched", t3 == "Hi" && b3 == "short");
+	}
+
+	private sealed class ThrowingChannel(IPushDeviceStore store) : PushChannelBase(store)
+	{
+		public override NotificationChannelKind Kind => NotificationChannelKind.Fcm;
+		public override bool IsConfigured => true;
+		protected override IReadOnlyCollection<NotificationDevicePlatform> Platforms { get; } = new[] { NotificationDevicePlatform.Android };
+		protected override string? ValidateToken(PushDevice device) => null;
+		protected override Task<ChannelSendResult> SendToDeviceAsync(NotificationDelivery delivery, PushDevice device, CancellationToken ct) =>
+			throw new InvalidOperationException("provider exploded");
+	}
+
+	private static void Push_ThrowingSubclass_Propagates()
+	{
+		var s = new Store(); s.Devices[7] = Dev();
+		var c = new ThrowingChannel(s);
+		// The processor, not the base, turns a throw into a retry.
+		Check.Throws<InvalidOperationException>("a throw from the subclass is not swallowed by the base", () => c.SendAsync(Delivery(7), CancellationToken.None).GetAwaiter().GetResult());
+	}
+
+	private static void PushContent_Fit_LongTitleStaysInBudget()
+	{
+		var (title, body) = PushContent.Fit(new string('த', 200), "some body text", 300);
+		var bytes = Encoding.UTF8.GetByteCount(title) + Encoding.UTF8.GetByteCount(body);
+		Check.That("long Tamil title: total bytes within 300", bytes <= 300, $"was {bytes}");
+		Check.That("long Tamil title: title was cut and marked", title.EndsWith('…') && title.Length < 200);
+		var clean = true;
+		foreach (var t in new[] { title, body })
+			for (var i = 0; i < t.Length; i++)
+			{
+				if (char.IsHighSurrogate(t[i])) { if (i + 1 >= t.Length || !char.IsLowSurrogate(t[i + 1])) clean = false; i++; }
+				else if (char.IsLowSurrogate(t[i])) clean = false;
+			}
+		Check.That("long title: no lone surrogate", clean);
+		var (emojiTitle, _) = PushContent.Fit(string.Concat(Enumerable.Repeat("😀", 100)), "b", 50);
+		Check.That("emoji title cut on a whole emoji within 50 bytes", Encoding.UTF8.GetByteCount(emojiTitle) <= 50 && emojiTitle.EndsWith('…') && !char.IsHighSurrogate(emojiTitle[^2]));
+		var (tiny, tinyBody) = PushContent.Fit("Title", "body", 0);
+		Check.That("zero budget: nothing over budget", Encoding.UTF8.GetByteCount(tiny) + Encoding.UTF8.GetByteCount(tinyBody) <= 0);
 	}
 
 	private static void PushContent_TtlSeconds()

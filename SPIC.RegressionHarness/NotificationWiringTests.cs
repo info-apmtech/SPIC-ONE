@@ -347,7 +347,7 @@ internal static class NotificationWiringTests
 		Check.That("DI: INotificationQueue resolves to the Postgres queue", sp.GetService<INotificationQueue>() is PostgresNotificationQueue);
 		Check.That("DI: NotificationProcessor resolves", sp.GetService<NotificationProcessor>() != null);
 		var kinds = sp.GetServices<INotificationChannel>().Select(c => c.Kind).OrderBy(k => k).ToList();
-		Check.Equal("DI: exactly the Email, Sms and WhatsApp channels", "Email,Sms,WhatsApp", string.Join(",", kinds));
+		Check.Equal("DI: exactly the Email, Sms, WhatsApp and Fcm channels", "Email,Sms,WhatsApp,Fcm", string.Join(",", kinds));
 		var hosted = provider.GetServices<IHostedService>().Select(h => h.GetType()).ToList();
 		Check.That("DI: dispatcher and retention service are hosted",
 			hosted.Contains(typeof(NotificationDispatcher)) && hosted.Contains(typeof(NotificationRetentionService)));
