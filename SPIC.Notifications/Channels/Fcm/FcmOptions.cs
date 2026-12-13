@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace SPIC.Notifications.Channels.Fcm;
@@ -38,10 +39,11 @@ public sealed class FcmOptions
             if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(project)) return false;
             // The project id goes into a URL path: keep it to what Firebase allows.
             if (!project.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or ':' or '.')) return false;
+            using (var rsa = RSA.Create()) rsa.ImportFromPem(key); // a garbage key means not configured
             credential = new FcmCredential(project, email, key);
             return true;
         }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or ArgumentException or CryptographicException)
         {
             return false;
         }

@@ -24,6 +24,7 @@ internal static class NotificationFcmChannelTests
 		Fcm_BuildsMessage();
 		Fcm_200_IsSent();
 		Fcm_404Unregistered_IsInvalidRecipient();
+		Fcm_Bare404_IsPermanentNotInvalid();
 		Fcm_400TokenField_IsInvalidRecipient();
 		Fcm_SenderIdMismatch_IsPermanentNotInvalid();
 		Fcm_401_RefreshesTokenOnceThenRetryable();
@@ -149,6 +150,10 @@ internal static class NotificationFcmChannelTests
 		var missingFile = Make(new FcmOptions { ProjectId = "p1", ServiceAccountFile = Path.Combine(Path.GetTempPath(), "no-such-sa-" + Guid.NewGuid() + ".json") });
 		Check.That("missing file: not configured, no throw", !missingFile.Channel.IsConfigured);
 
+		var garbage = Make(new FcmOptions { ProjectId = "p1", ServiceAccountJson = JsonSerializer.Serialize(new Dictionary<string, string> { ["client_email"] = "a@b", ["private_key"] = "-----BEGIN PRIVATE KEY-----\nnot a key\n-----END PRIVATE KEY-----\n" }) });
+		Check.That("garbage PEM: not configured", !garbage.Channel.IsConfigured);
+		Check.Equal("garbage PEM: NotConfigured", ChannelOutcome.NotConfigured, Send(garbage, Delivery()).Outcome);
+
 		var ok = Make();
 		Check.That("valid credential: configured", ok.Channel.IsConfigured);
 		Check.That("TryReadCredential gives the three fields", Opts().TryReadCredential(out var c) && c.ProjectId == "p1" && c.ClientEmail == "svc@p1.iam.gserviceaccount.com" && c.PrivateKeyPem.Contains("PRIVATE KEY"));
@@ -237,6 +242,18 @@ internal static class NotificationFcmChannelTests
 		var r = Send(rig, Delivery());
 		Check.Equal("InvalidRecipient", ChannelOutcome.InvalidRecipient, r.Outcome);
 		Check.Equal("code UNREGISTERED", "UNREGISTERED", r.ErrorCode);
+	}
+
+	private static void Fcm_Bare404_IsPermanentNotInvalid()
+	{
+		var rig = Make();
+		rig.Http.Responses.Enqueue(Resp(404, ErrorBody("NOT_FOUND")));
+		var r = Send(rig, Delivery());
+		Check.Equal("bare 404: PermanentFailure", ChannelOutcome.PermanentFailure, r.Outcome);
+		Check.Equal("bare 404: code NOT_FOUND", "NOT_FOUND", r.ErrorCode);
+		var noBody = Make();
+		noBody.Http.Responses.Enqueue(Resp(404, ""));
+		Check.Equal("404 with no body: still not a dead token", ChannelOutcome.PermanentFailure, Send(noBody, Delivery()).Outcome);
 	}
 
 	private static void Fcm_400TokenField_IsInvalidRecipient()

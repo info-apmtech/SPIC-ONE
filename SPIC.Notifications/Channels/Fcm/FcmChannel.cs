@@ -113,7 +113,7 @@ public sealed class FcmChannel(
         var (status, errorCode, tokenFieldBad) = ParseError(response.Body);
         var code = errorCode ?? status ?? "HTTP" + response.Status;
 
-        if (response.Status == 404 || errorCode == "UNREGISTERED")
+        if (errorCode == "UNREGISTERED")
             return new ChannelSendResult(ChannelOutcome.InvalidRecipient, ErrorCode: "UNREGISTERED", ErrorMessage: Text("UNREGISTERED"));
         if (response.Status == 400 && tokenFieldBad)
             return new ChannelSendResult(ChannelOutcome.InvalidRecipient, ErrorCode: "INVALID_TOKEN", ErrorMessage: Text("INVALID_TOKEN"));
@@ -128,6 +128,7 @@ public sealed class FcmChannel(
             return new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: code, ErrorMessage: Text(code),
                 RetryAfter: PushContent.ParseRetryAfter(response, DateTime.UtcNow));
 
+        // A bare 404 (NOT_FOUND without UNREGISTERED, e.g. a wrong project id) is a configuration mistake, not a dead token.
         // Other 4xx (including 403 SENDER_ID_MISMATCH, a configuration mistake) and anything unexpected: not the token's fault.
         return new ChannelSendResult(ChannelOutcome.PermanentFailure, ErrorCode: code, ErrorMessage: Text(code));
     }

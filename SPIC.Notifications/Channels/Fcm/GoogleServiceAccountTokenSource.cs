@@ -13,17 +13,17 @@ namespace SPIC.Notifications.Channels.Fcm;
 public sealed class GoogleServiceAccountTokenSource(IOptionsMonitor<FcmOptions> options, IPushTransport transport) : IFcmAccessTokenSource, IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private string? _token;
-    private DateTime _validUntilUtc;
+    private sealed record Cached(string Token, DateTime ValidUntilUtc);
+    private volatile Cached? _cached;
 
     public async Task<string> GetTokenAsync(bool forceRefresh, CancellationToken ct)
     {
-        if (!forceRefresh && Cached() is { } fast) return fast;
+        if (!forceRefresh && Fresh() is { } fast) return fast;
         await _gate.WaitAsync(ct);
         try
         {
             // Another caller may have refreshed while this one waited (not after a forced refresh).
-            if (!forceRefresh && Cached() is { } cached) return cached;
+            if (!forceRefresh && Fresh() is { } cached) return cached;
             if (!options.CurrentValue.TryReadCredential(out var credential))
                 throw new InvalidOperationException("FCM credential is missing or unreadable.");
 
@@ -44,12 +44,12 @@ public sealed class GoogleServiceAccountTokenSource(IOptionsMonitor<FcmOptions> 
             }
             catch (JsonException)
             {
+                // Unreadable body: token stays null and the check below throws the fixed-text error.
             }
             if (string.IsNullOrEmpty(token))
                 throw new InvalidOperationException("FCM access token response had no token.");
 
-            _token = token;
-            _validUntilUtc = DateTime.UtcNow.AddSeconds(Math.Max(0, expiresIn - 300));
+            _cached = new Cached(token, DateTime.UtcNow.AddSeconds(Math.Max(0, expiresIn - 300)));
             return token;
         }
         finally
@@ -58,7 +58,7 @@ public sealed class GoogleServiceAccountTokenSource(IOptionsMonitor<FcmOptions> 
         }
     }
 
-    private string? Cached() => _token != null && DateTime.UtcNow < _validUntilUtc ? _token : null;
+    private string? Fresh() => _cached is { } c && DateTime.UtcNow < c.ValidUntilUtc ? c.Token : null;
 
     public void Dispose() => _gate.Dispose();
 }
