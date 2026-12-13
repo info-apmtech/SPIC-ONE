@@ -97,6 +97,8 @@ internal static class Program
 		Console.WriteLine();
 		NotificationWhatsAppChannelTests.Run();
 		Console.WriteLine();
+		NotificationPushBaseTests.Run();
+		Console.WriteLine();
 		NotificationReceiptPostgresTests.Run();
 		Console.WriteLine();
 		NotificationQueuePostgresTests.Run();

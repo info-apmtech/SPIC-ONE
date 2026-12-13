@@ -9,7 +9,8 @@ public sealed record ChannelSendResult(
     string? ProviderMessageId = null,
     string? ErrorCode = null,
     string? ErrorMessage = null,
-    string? ProviderGeneratedCode = null);
+    string? ProviderGeneratedCode = null,
+    TimeSpan? RetryAfter = null);
 
 /// <param name="Recipient">The real address to send to. Normally equals <c>Message.Recipient</c>; differs for OTP rows whose stored recipient is masked.</param>
 public sealed record NotificationDelivery(

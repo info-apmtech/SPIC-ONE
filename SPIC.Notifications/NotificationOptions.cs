@@ -33,4 +33,12 @@ public sealed class NotificationOptions
 
     /// <summary>Key = NotificationChannelKind name; missing = true for Email/Sms/WhatsApp, false for the rest.</summary>
     public Dictionary<string, bool> ChannelEnabled { get; set; } = new();
+
+    /// <summary>Whether <paramref name="kind"/> is switched on: the configured value (key matched ignoring case), else on for Email, SMS and WhatsApp and off for the push channels.</summary>
+    public bool IsChannelEnabled(SPIC.Core.Entities.NotificationChannelKind kind)
+    {
+        foreach (var (key, value) in ChannelEnabled)
+            if (string.Equals(key, kind.ToString(), StringComparison.OrdinalIgnoreCase)) return value;
+        return kind is SPIC.Core.Entities.NotificationChannelKind.Email or SPIC.Core.Entities.NotificationChannelKind.Sms or SPIC.Core.Entities.NotificationChannelKind.WhatsApp;
+    }
 }

@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SPIC.Notifications.Abstractions;
 using SPIC.Notifications.Channels.Email;
+using SPIC.Notifications.Channels.Push;
 using SPIC.Notifications.Dispatch;
 using SPIC.Notifications.Recipients;
 
@@ -26,6 +27,7 @@ public static class NotificationServiceExtensions
         services.AddScoped<NotificationProcessor>();
 
         services.AddEmailChannelServices(config);
+        services.AddPushChannelServices(config);
 
         var channelType = typeof(INotificationChannel);
         foreach (var type in typeof(NotificationServiceExtensions).Assembly.GetTypes()
