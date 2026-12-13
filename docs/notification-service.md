@@ -118,14 +118,9 @@ errorMessage` for a message **this client** created; any other id is `404`.
 
 ### Creating a client key
 
-There is no admin screen yet (it is a later plan). For now an administrator creates the row directly:
-
-1. Generate the key with `SpicAPI.Notifications.NotifyKeys.Generate()`, which returns the key (`ntf_...`), its SHA-256
-   hex `Hash` and its 8-character `Prefix`. Only the hash is stored; hand the key to the caller once, over a safe channel.
-2. Insert into `NotificationApiClients`: `Name`, `KeyHash`, `KeyPrefix`, `AllowedChannels` (flags: Email 1, Sms 2,
-   WhatsApp 4, Fcm 8, Apns 16, WebPush 32, Windows 64), `AllowUserTargeting`, optional `FixedAudienceRole` /
-   `FixedAudiencePermission`, `RateLimitPerMinute` (default 60), `IsActive = true`, `CreatedAt` (UTC).
-3. To revoke, set `IsActive = false` and `RevokedAt`.
+Use the administrator's screen (see "Administrator's screen" below): **Notifications > API clients > New API client**.
+The key (`ntf_...`) is shown once; only its SHA-256 hash and 8-character prefix are stored. Hand it to the caller over a
+safe channel. Rotate key issues a new one and the old key stops working at once.
 
 ## Push channels (Android, iOS, Mac Catalyst, web, Windows)
 
@@ -250,6 +245,42 @@ Windows) and restart. Then test with one real device before enabling for everyon
 
 Registration validates the token (shape, and the host allow-list for web push and Windows) and answers `400` "Token is not
 a valid push token for this platform." otherwise. A user has at most 10 active devices (see above).
+
+## Administrator's screen
+
+`/NotificationAdmin` in the web and app front ends (admin menu: **Notifications**), backed by `api/NotificationAdmin`.
+
+- **Access**: staff JWT only, page permission `NotificationAdmin` (Admin and SuperAdmin have it by role; grant it to other
+  designations through RoleAccess as for any page). Farmers, other roles and `X-Notify-Key` callers are refused (`403`
+  / `401`). Every action is written to `NotificationAdminActions` (who, when, action, target, old -> new), kept
+  indefinitely. Migration `V46_NotificationAdmin` adds that table only.
+- **Messages tab**: counts per status (click one to filter), filters by recipient (as stored: masked rows match only
+  their masked form), status, channel, module or API client, and created date range; 25 rows a page. The detail panel
+  shows every field, the attempt count, the error code and the provider's raw error text (administrators only).
+- **Actions** (each re-checks the row under a row lock, so two replicas or the dispatcher cannot race it):
+
+| Status | Actions offered |
+|---|---|
+| Failed, NotSent, Expired, Skipped | Resend: back to Queued, attempts reset, a past `ExpiresAt` cleared (noted in the audit text) |
+| Unknown | Mark as sent (status Sent, code `MARKED_SENT`, `SentAt` left empty) or Resend anyway (needs `confirmDuplicate: true`: the recipient may get it twice) |
+| Queued | Cancel: status Skipped, code `CANCELLED` |
+| Sending | none: "This message is being sent right now. Try again in a minute." (`409`) |
+| Sent, Delivered, Read | none |
+| any sensitive row (OTP) | none: no body is stored, so it cannot be resent (`400`) |
+
+  Unknown means the provider never confirmed (the process stopped mid-send on SMS, WhatsApp or a sensitive row). Check
+  with the provider before Resend anyway. Each resend adds one to `RequeueCount`; a claim from before the resend can no
+  longer write to the row.
+- **API clients tab**: list (prefix, channels, audience, per-minute limit, last used, message count), create, edit
+  channels / audience / limit, enable / disable, rotate key, delete. Deleting removes the client and its key; its
+  messages stay in the list (their `ClientId` is cleared) and no outside caller can read them any more.
+- **Devices tab**: push devices per user (platform, app version, last seen, active, deactivation reason). Tokens are never
+  shown. Deactivate sets reason `admin`; the device is active again if the app registers the same token later.
+- **Channels tab**: whether the dispatcher runs in this API, and per channel `Ready`, `Switched off` (`ChannelEnabled`
+  false), `Not configured` (enabled but missing settings) or `Not installed`. No secret values are returned.
+- Times are shown in the host's time zone: the device's in the app, the web server's in the web front end (on a UTC
+  server, times and date filters are 5 h 30 min behind IST).
+
 
 ## Configuration (`Notifications` section)
 
