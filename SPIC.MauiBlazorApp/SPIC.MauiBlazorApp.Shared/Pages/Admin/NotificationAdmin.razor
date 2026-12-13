@@ -1,0 +1,95 @@
+@page "/NotificationAdmin"
+@namespace SPIC.MauiBlazorApp.Shared.Pages.Admin
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.NotificationAdmin
+@inject LoginState Login
+@inject NavigationManager Nav
+
+@*
+    Notification service admin screen (docs/superpowers/specs/2026-12-12-notification-service-design.md, plan 3).
+    The administrator's single window on api/NotificationAdmin/*: every notification, the actions for stuck ones,
+    outside API clients, push devices and channel health. Visible to holders of the NotificationAdmin page key
+    (Admin / SuperAdmin always); a 403 from the API is treated as "no access" too.
+      * tabs Messages | API clients | Devices | Channels, kept in ?tab= so a refresh stays on the tab;
+        each tab (Components/NotificationAdmin) loads its own data. Leaving a tab drops its state, which is what
+        clears a freshly shown API key.
+    Phone (<= 767.98px): tables become cards, filters start collapsed, tabs scroll sideways.
+*@
+
+<div class="na-page">
+    <PageHeader Title="Notifications" Subtitle="Every message SPIC ONE sends, the ones that need a hand, outside API clients and push devices." />
+
+    @if (_noAccess)
+    {
+        <section class="na-card">
+            <EmptyState Icon="bi-shield-lock" Title="You do not have access to Notifications"
+                        Message="Ask an administrator to add the Notification Admin page to your designation." />
+        </section>
+    }
+    else
+    {
+        <div class="na-tabs" role="tablist" aria-label="Notification sections">
+            @foreach (var t in Tabs)
+            {
+                var active = _tab == t.Key;
+                <button type="button" role="tab" class="na-tab @(active ? "is-active" : "")"
+                        aria-selected="@(active ? "true" : "false")" @onclick="() => SelectTab(t.Key)">
+                    <i class="bi @t.Icon" aria-hidden="true"></i>
+                    <span>@t.Label</span>
+                </button>
+            }
+        </div>
+
+        @switch (_tab)
+        {
+            case "clients":
+                <NaClientsTab OnForbidden="OnForbidden" />
+                break;
+            case "devices":
+                <NaDevicesTab OnForbidden="OnForbidden" />
+                break;
+            case "channels":
+                <NaChannelsTab OnForbidden="OnForbidden" />
+                break;
+            default:
+                <NaMessagesTab OnForbidden="OnForbidden" />
+                break;
+        }
+    }
+</div>
+
+@code {
+    private sealed record Tab(string Key, string Label, string Icon);
+
+    private static readonly Tab[] Tabs =
+    {
+        new("messages", "Messages", "bi-envelope-paper"),
+        new("clients", "API clients", "bi-key"),
+        new("devices", "Devices", "bi-phone"),
+        new("channels", "Channels", "bi-broadcast")
+    };
+
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }
+
+    private string _tab = "messages";
+    private bool _noAccess;
+
+    protected override void OnInitialized() =>
+        _noAccess = !Login.CanAccess(PagePermission.NotificationAdmin);
+
+    protected override void OnParametersSet()
+    {
+        var key = TabQuery?.Trim().ToLowerInvariant();
+        _tab = Tabs.Any(t => t.Key == key) ? key! : "messages";
+    }
+
+    private void SelectTab(string key)
+    {
+        if (_tab == key) return;
+        _tab = key;
+        Nav.NavigateTo(Nav.GetUriWithQueryParameter("tab", key == "messages" ? null : key), replace: true);
+    }
+
+    /// <summary>A tab got 403 from the API: show the no-access card.</summary>
+    private void OnForbidden() => _noAccess = true;
+}

@@ -1,0 +1,296 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.NotificationAdmin
+@using System.Net
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@implements IDisposable
+@inject NotificationAdminApi Api
+@inject ToastService Toasts
+
+@*
+    One notification in detail (api/NotificationAdmin/messages/{id}): every field, the raw error text (a <pre>),
+    the body as ESCAPED TEXT ONLY (never markup), the history of administrator actions, and the action buttons the
+    row's Actions list allows. Every action is confirmed first through ConfirmDialog (ToastService.ConfirmAsync);
+    "Resend anyway" on an Unknown row warns about a double delivery and sends confirmDuplicate=true. A sensitive
+    (OTP) row shows one fixed sentence and no buttons. Bottom sheet on phones, side drawer from 768 px.
+*@
+<BottomSheet IsOpen="IsOpen" IsOpenChanged="OnOpenChanged" Size="BottomSheet.SheetSize.Full"
+             Title="@(_detail is null ? "Message" : NaText.Dash(_detail.Title))"
+             Subtitle="@(_detail is null ? null : $"{NaText.Channel(_detail.Channel)} · {NaText.Status(_detail.Status)}")"
+             CssClass="na-sheet">
+    <ChildContent>
+        @if (_loading && _detail is null)
+        {
+            <div class="na-loading"><span class="spinner-border text-success" role="status"><span class="visually-hidden">Loading</span></span></div>
+        }
+        else if (_detail is null)
+        {
+            <EmptyState Icon="bi-cloud-slash" Title="The message could not be loaded" Compact="true">
+                <button type="button" class="na-btn na-btn-outline" @onclick="LoadAsync">Try again</button>
+            </EmptyState>
+        }
+        else
+        {
+            var d = _detail;
+            <div class="na-detail @(_busy ? "is-busy" : "")">
+                <div class="na-detail-top">
+                    <LabPill Text="@NaText.Status(d.Status)" Tone="@NaText.StatusTone(d.Status)" />
+                    @if (d.Sensitive)
+                    {
+                        <LabPill Text="Sensitive" Tone="violet" />
+                    }
+                    @if (d.Priority == NotificationPriority.High)
+                    {
+                        <LabPill Text="High priority" Tone="orange" />
+                    }
+                </div>
+
+                @if (d.Sensitive)
+                {
+                    <p class="na-note" role="note"><i class="bi bi-shield-lock" aria-hidden="true"></i> @NaText.SensitiveSentence</p>
+                }
+
+                @if (d.Status == NotificationStatus.Unknown)
+                {
+                    <p class="na-note na-note--warn" role="note">
+                        <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                        The provider did not confirm whether this message was sent. Check with the provider before sending it again.
+                    </p>
+                }
+
+                <dl class="na-detail-grid">
+                    <div><dt>Recipient</dt><dd class="na-mono">@NaText.Dash(d.Recipient)</dd></div>
+                    <div><dt>Target user</dt><dd>@NaText.Dash(string.IsNullOrWhiteSpace(d.TargetUserName) ? d.TargetUserId : d.TargetUserName)</dd></div>
+                    <div><dt>Module</dt><dd>@NaText.Dash(d.SourceModule)</dd></div>
+                    <div><dt>Source key</dt><dd class="na-mono">@NaText.Dash(d.SourceKey)</dd></div>
+                    <div><dt>API client</dt><dd>@NaText.Dash(string.IsNullOrWhiteSpace(d.ClientName) ? d.SourceLabel : d.ClientName)</dd></div>
+                    <div><dt>Device</dt><dd>@(d.DeviceId is null ? "–" : $"{NaText.Dash(d.DeviceName)}{(string.IsNullOrWhiteSpace(d.DevicePlatform) ? "" : $" ({d.DevicePlatform})")}")</dd></div>
+                    <div><dt>Attempts</dt><dd>@d.AttemptCount@(d.RequeueCount > 0 ? $" (resent {d.RequeueCount} {(d.RequeueCount == 1 ? "time" : "times")})" : "")</dd></div>
+                    <div><dt>Priority</dt><dd>@NaText.Priority(d.Priority)</dd></div>
+                    <div><dt>Created</dt><dd>@NaText.Stamp(d.CreatedAt)</dd></div>
+                    <div><dt>Next attempt</dt><dd>@NaText.Stamp(d.NextAttemptAt)</dd></div>
+                    <div><dt>Sent</dt><dd>@NaText.Stamp(d.SentAt)</dd></div>
+                    <div><dt>Delivered</dt><dd>@NaText.Stamp(d.DeliveredAt)</dd></div>
+                    <div><dt>Read</dt><dd>@NaText.Stamp(d.ReadAt)</dd></div>
+                    <div><dt>Expires</dt><dd>@NaText.Stamp(d.ExpiresAt)</dd></div>
+                    <div><dt>Locked until</dt><dd>@NaText.Stamp(d.LockedUntil)</dd></div>
+                    <div><dt>Provider id</dt><dd class="na-mono">@NaText.Dash(d.ProviderMessageId)</dd></div>
+                    <div><dt>Error code</dt><dd class="na-mono">@NaText.Dash(d.ErrorCode)</dd></div>
+                    <div class="na-detail-wide"><dt>Message id</dt><dd class="na-mono">@d.Id</dd></div>
+                </dl>
+
+                @if (!string.IsNullOrWhiteSpace(d.ErrorMessage))
+                {
+                    <h3 class="na-detail-title">Error from the provider</h3>
+                    <pre class="na-pre na-pre--error" tabindex="0">@d.ErrorMessage</pre>
+                }
+
+                @if (!d.Sensitive)
+                {
+                    <h3 class="na-detail-title">Message text</h3>
+                    @if (string.IsNullOrWhiteSpace(d.Body))
+                    {
+                        <p class="na-muted">No text.</p>
+                    }
+                    else
+                    {
+                        <pre class="na-pre na-pre--text" tabindex="0">@d.Body</pre>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(d.HtmlBody))
+                    {
+                        <h3 class="na-detail-title">HTML body (shown as text)</h3>
+                        <pre class="na-pre" tabindex="0">@d.HtmlBody</pre>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(d.PayloadJson))
+                    {
+                        <h3 class="na-detail-title">Payload</h3>
+                        <pre class="na-pre" tabindex="0">@d.PayloadJson</pre>
+                    }
+                }
+
+                @if (d.Attachments.Count > 0)
+                {
+                    <h3 class="na-detail-title">Attachments</h3>
+                    <ul class="na-list">
+                        @foreach (var a in d.Attachments)
+                        {
+                            <li class="na-list-row">
+                                <span class="na-strong">@a.FileName</span>
+                                <span class="na-sub">@a.ContentType · @NaText.Size(a.SizeBytes)</span>
+                            </li>
+                        }
+                    </ul>
+                }
+
+                <h3 class="na-detail-title">History</h3>
+                @if (d.History.Count == 0)
+                {
+                    <p class="na-muted">No administrator has acted on this message.</p>
+                }
+                else
+                {
+                    <ul class="na-list">
+                        @foreach (var h in d.History)
+                        {
+                            <li class="na-list-row">
+                                <span class="na-strong">@h.Action</span>
+                                <span class="na-sub">@NaText.Stamp(h.At) · @NaText.Dash(h.UserName)</span>
+                                @if (!string.IsNullOrWhiteSpace(h.Detail))
+                                {
+                                    <span class="na-sub">@h.Detail</span>
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        <button type="button" class="na-btn na-btn-outline" @onclick="CloseAsync">Close</button>
+        @if (_detail is not null && !_detail.Sensitive)
+        {
+            @foreach (var action in _detail.Actions)
+            {
+                var name = action;
+                <button type="button" class="na-btn @(IsDanger(name) ? "na-btn-danger" : "na-btn-primary")" disabled="@_busy"
+                        @onclick="() => RunAsync(name)">
+                    @if (_busy && _running == name)
+                    {
+                        <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                    }
+                    else
+                    {
+                        <i class="bi @IconOf(name)" aria-hidden="true"></i>
+                    }
+                    @LabelOf(name)
+                </button>
+            }
+        }
+    </Footer>
+</BottomSheet>
+
+@code {
+    [Parameter] public Guid? MessageId { get; set; }
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+    /// <summary>Raised after an action ran (or was refused because the row had moved on): the list reloads.</summary>
+    [Parameter] public EventCallback Changed { get; set; }
+    [Parameter] public EventCallback OnForbidden { get; set; }
+
+    private NotificationAdminMessageDetailDto? _detail;
+    private Guid? _loadedId;
+    private bool _loading;
+    private bool _busy;
+    private string? _running;
+    private int _version;
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!IsOpen || MessageId is null || _loadedId == MessageId) return;
+        _loadedId = MessageId;
+        _detail = null;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (MessageId is not { } id) return;
+        var version = ++_version;
+        _loading = true;
+        StateHasChanged();
+
+        var detail = await Api.GetMessageAsync(id, _cts.Token);
+        if (version != _version) return;
+        _detail = detail;
+        _loading = false;
+        StateHasChanged();
+
+        if (detail is null && Api.LastStatus == HttpStatusCode.Forbidden) await OnForbidden.InvokeAsync();
+    }
+
+    private static bool IsDanger(string action) => action is "Cancel" or "ResendUnknown";
+
+    private static string LabelOf(string action) => action switch
+    {
+        "Resend" => "Resend",
+        "ResendUnknown" => "Resend anyway",
+        "MarkSent" => "Mark as sent",
+        "Cancel" => "Cancel message",
+        _ => action
+    };
+
+    private static string IconOf(string action) => action switch
+    {
+        "Resend" or "ResendUnknown" => "bi-arrow-repeat",
+        "MarkSent" => "bi-check2-circle",
+        "Cancel" => "bi-x-circle",
+        _ => "bi-gear"
+    };
+
+    private async Task RunAsync(string action)
+    {
+        if (_detail is null || _busy) return;
+        if (!_detail.Actions.Contains(action) || _detail.Sensitive) return;
+        var id = _detail.Id;
+
+        bool confirmed = action switch
+        {
+            "Resend" => await Toasts.ConfirmAsync("Resend this message?",
+                "The message goes back in the queue and is sent again.", "Resend"),
+            "ResendUnknown" => await Toasts.ConfirmAsync("Resend anyway?", NaText.DuplicateWarning, "Resend anyway", danger: true),
+            "MarkSent" => await Toasts.ConfirmAsync("Mark as sent?",
+                "Use this when you checked with the provider that the message reached the recipient. It will not be sent again.", "Mark as sent"),
+            "Cancel" => await Toasts.ConfirmAsync("Cancel this message?",
+                "It is taken out of the queue and will not be sent.", "Cancel message", danger: true, cancelText: "Keep it"),
+            _ => false
+        };
+        if (!confirmed) return;
+
+        _busy = true;
+        _running = action;
+        StateHasChanged();
+
+        NotificationAdminActionResult? result = action switch
+        {
+            "Resend" => await Api.ResendAsync(id, confirmDuplicate: false, _cts.Token),
+            "ResendUnknown" => await Api.ResendAsync(id, confirmDuplicate: true, _cts.Token),
+            "MarkSent" => await Api.MarkSentAsync(id, _cts.Token),
+            _ => await Api.CancelAsync(id, _cts.Token)
+        };
+
+        _busy = false;
+        _running = null;
+
+        if (result is null)
+        {
+            if (Api.LastStatus == HttpStatusCode.Forbidden) await OnForbidden.InvokeAsync();
+            return;
+        }
+
+        if (result.Success && result.Row is not null)
+        {
+            _detail = result.Row;
+        }
+        else
+        {
+            // refused (the row moved on, e.g. it was just claimed for sending): show the row as it is now
+            await LoadAsync();
+        }
+
+        await Changed.InvokeAsync();
+    }
+
+    private async Task OnOpenChanged(bool open)
+    {
+        IsOpen = open;
+        if (!open) _loadedId = null;
+        await IsOpenChanged.InvokeAsync(open);
+    }
+
+    private Task CloseAsync() => OnOpenChanged(false);
+
+    public void Dispose() => _cts.Cancel();
+}

@@ -119,6 +119,9 @@ internal static class Program
 		NotificationOutsideApiTests.Run();
 		Console.WriteLine();
 		NotificationAdminApiTests.Run();
+		Console.WriteLine();
+		NotificationAdminUiTests.Run();
+		Console.WriteLine();
 		NotificationDeviceTests.Run();
 		Console.WriteLine();
 		NotificationWiringTests.Run();

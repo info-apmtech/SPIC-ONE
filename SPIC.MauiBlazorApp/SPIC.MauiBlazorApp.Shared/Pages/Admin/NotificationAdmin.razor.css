@@ -1,0 +1,782 @@
+/* Notification admin screen: white cards on the page tint, SPIC green #0b6b3a, the same look as Metrics.
+   The tab components (Components/NotificationAdmin) have no CSS of their own: everything they render sits
+   inside .na-page and is styled here through ::deep. Phone breakpoint <= 767.98px: tables become cards,
+   filters start collapsed, tabs scroll sideways. */
+
+.na-page {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-bottom: 24px;
+    min-width: 0;
+}
+
+.na-page ::deep .na-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 160px;
+}
+
+/* ------------------------------------------------------------------ tabs */
+
+.na-tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid #e4e7ec;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+    .na-tabs::-webkit-scrollbar {
+        display: none;
+    }
+
+.na-tab {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: var(--tap-min, 44px);
+    padding: 8px 16px;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: transparent;
+    color: #55606e;
+    font-size: .95rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+    .na-tab.is-active {
+        color: #0b6b3a;
+        border-bottom-color: #0b6b3a;
+    }
+
+/* ------------------------------------------------------------------ cards + text */
+
+.na-card,
+.na-page ::deep .na-card {
+    background: #fff;
+    border-radius: 12px;
+    padding: 20px;
+    min-width: 0;
+}
+
+.na-page ::deep .na-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+}
+
+.na-page ::deep .na-card-title {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #1f2937;
+}
+
+.na-page ::deep .na-muted {
+    margin: 0;
+    color: #1f2937;
+    font-size: .85rem;
+}
+
+.na-page ::deep .na-strong {
+    font-weight: 700;
+    color: #1f2937;
+}
+
+.na-page ::deep .na-sub {
+    display: block;
+    font-size: .78rem;
+    color: #1f2937;
+    overflow-wrap: anywhere;
+}
+
+.na-page ::deep .na-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .8rem;
+    overflow-wrap: anywhere;
+}
+
+.na-page ::deep .na-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0 0 12px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: #eef6ff;
+    color: #1f4e8c;
+    font-size: .88rem;
+}
+
+.na-page ::deep .na-note--warn {
+    background: #fff6cf;
+    color: #7a5d00;
+}
+
+/* ------------------------------------------------------------------ buttons + inputs */
+
+.na-page ::deep .na-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: var(--tap-min, 44px);
+    padding: 8px 18px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    font-size: .92rem;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+    .na-page ::deep .na-btn:disabled {
+        opacity: .65;
+        cursor: default;
+    }
+
+.na-page ::deep .na-btn-sm {
+    min-height: 36px;
+    padding: 4px 12px;
+    font-size: .82rem;
+}
+
+.na-page ::deep .na-btn-primary {
+    background: #0b6b3a;
+    color: #fff;
+}
+
+    .na-page ::deep .na-btn-primary:hover:not(:disabled) {
+        background: #095a31;
+    }
+
+.na-page ::deep .na-btn-danger {
+    background: #c62f2f;
+    color: #fff;
+}
+
+    .na-page ::deep .na-btn-danger:hover:not(:disabled) {
+        background: #a82525;
+    }
+
+.na-page ::deep .na-btn-outline {
+    background: #fff;
+    border-color: #d9dee5;
+    color: #1f2937;
+}
+
+    .na-page ::deep .na-btn-outline:hover:not(:disabled) {
+        border-color: #0b6b3a;
+        color: #0b6b3a;
+    }
+
+.na-page ::deep .na-btn-danger-outline {
+    background: #fff;
+    border-color: #f0c4c4;
+    color: #c62f2f;
+}
+
+    .na-page ::deep .na-btn-danger-outline:hover:not(:disabled) {
+        border-color: #c62f2f;
+        background: #fff5f5;
+    }
+
+.na-page ::deep .na-input {
+    width: 100%;
+    min-height: var(--tap-min, 44px);
+    padding: 8px 10px;
+    border: 1px solid #d9dee5;
+    border-radius: 8px;
+    background: #fff;
+    font-size: .92rem;
+    color: #1f2937;
+}
+
+    .na-page ::deep .na-input:focus {
+        outline: 0;
+        border-color: #0b6b3a;
+        box-shadow: 0 0 0 3px rgba(11, 107, 58, .12);
+    }
+
+/* ------------------------------------------------------------------ status strip */
+
+.na-page ::deep .na-strip {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: thin;
+}
+
+.na-page ::deep .na-chip {
+    flex: 0 0 auto;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 92px;
+    min-height: var(--tap-min, 44px);
+    padding: 8px 14px;
+    border: 1px solid #eef1f5;
+    border-left: 4px solid #d9dee5;
+    border-radius: 10px;
+    background: #fff;
+    color: #1f2937;
+    text-align: left;
+    cursor: pointer;
+}
+
+    .na-page ::deep .na-chip:hover {
+        border-color: #cfd6df;
+    }
+
+    .na-page ::deep .na-chip.is-active {
+        border-color: #0b6b3a;
+        box-shadow: 0 0 0 2px rgba(11, 107, 58, .15);
+    }
+
+.na-page ::deep .na-chip-num {
+    font-size: 1.15rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.na-page ::deep .na-chip-name {
+    font-size: .78rem;
+    font-weight: 600;
+    color: #55606e;
+}
+
+.na-page ::deep .na-chip--green { border-left-color: #1d9a4d; }
+.na-page ::deep .na-chip--teal { border-left-color: #0f9b8a; }
+.na-page ::deep .na-chip--blue { border-left-color: #2b6fd0; }
+.na-page ::deep .na-chip--red { border-left-color: #d13b3b; }
+.na-page ::deep .na-chip--orange { border-left-color: #eb6834; }
+.na-page ::deep .na-chip--yellow { border-left-color: #e0a800; }
+
+.na-page ::deep .na-chip.is-alert {
+    background: #fff6cf;
+    border-color: #e0a800;
+}
+
+    .na-page ::deep .na-chip.is-alert .na-chip-num {
+        color: #7a5d00;
+    }
+
+/* ------------------------------------------------------------------ filters */
+
+.na-page ::deep .na-filters {
+    background: #fff;
+    border-radius: 12px;
+    min-width: 0;
+}
+
+.na-page ::deep .na-filters-head {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 52px;
+    padding: 12px 16px;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+}
+
+.na-page ::deep .na-filters-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 1rem;
+    font-weight: 700;
+    color: #1f2937;
+}
+
+.na-page ::deep .na-filters-badge {
+    min-width: 22px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: #0b6b3a;
+    color: #fff;
+    font-size: .75rem;
+    line-height: 22px;
+    text-align: center;
+}
+
+.na-page ::deep .na-filters-chevron {
+    transition: transform .15s ease;
+}
+
+.na-page ::deep .na-filters.is-open .na-filters-chevron {
+    transform: rotate(180deg);
+}
+
+.na-page ::deep .na-filter-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 14px 16px;
+    padding: 16px 20px;
+}
+
+.na-page ::deep .na-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 170px;
+}
+
+.na-page ::deep .na-field--grow {
+    flex: 1 1 260px;
+}
+
+.na-page ::deep .na-field--wide {
+    grid-column: 1 / -1;
+}
+
+.na-page ::deep .na-field--btn {
+    min-width: 0;
+}
+
+.na-page ::deep .na-label {
+    font-size: .85rem;
+    font-weight: 600;
+    color: #374151;
+}
+
+.na-page ::deep .na-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: var(--tap-min, 44px);
+    padding: 0 12px;
+    border: 1px solid #d9dee5;
+    border-radius: 8px;
+    color: #1f2937;
+    background: #fff;
+}
+
+    .na-page ::deep .na-search:focus-within {
+        border-color: #0b6b3a;
+    }
+
+.na-page ::deep .na-search-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    font-size: .92rem;
+    color: #1f2937;
+}
+
+/* ------------------------------------------------------------------ tables */
+
+.na-page ::deep .na-table-wrap {
+    border: 1px solid #eef1f5;
+    border-radius: 12px;
+    overflow-x: auto;
+}
+
+    .na-page ::deep .na-table-wrap.is-busy,
+    .na-page ::deep .na-mcards.is-busy,
+    .na-page ::deep .na-channels.is-busy,
+    .na-page ::deep .na-detail.is-busy {
+        opacity: .6;
+    }
+
+.na-page ::deep .na-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .84rem;
+}
+
+    .na-page ::deep .na-table thead th {
+        background: #f6f8fa;
+        color: #55606e;
+        font-weight: 600;
+        padding: 10px 10px;
+        text-align: left;
+        line-height: 1.25;
+        border-bottom: 1px solid #eef1f5;
+        white-space: nowrap;
+    }
+
+    .na-page ::deep .na-table tbody td {
+        padding: 10px 10px;
+        border-bottom: 1px solid #f1f4f8;
+        color: #1f2937;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+
+    .na-page ::deep .na-table tbody td.wrap {
+        white-space: normal;
+        min-width: 140px;
+    }
+
+    .na-page ::deep .na-table tbody tr:last-child td {
+        border-bottom: 0;
+    }
+
+    .na-page ::deep .na-table tbody tr:hover td {
+        background: #fafbfc;
+    }
+
+    .na-page ::deep .na-table tbody tr.is-alert td {
+        background: #fffbe8;
+    }
+
+    .na-page ::deep .na-table .num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+
+.na-page ::deep .na-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+/* ------------------------------------------------------------------ phone cards */
+
+.na-page ::deep .na-mcards {
+    flex-direction: column;
+    gap: 12px;
+}
+
+.na-page ::deep .na-mcard {
+    border: 1px solid #eef1f5;
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+    .na-page ::deep .na-mcard.is-alert {
+        background: #fffbe8;
+        border-color: #f0d98a;
+    }
+
+.na-page ::deep .na-mcard-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.na-page ::deep .na-mcard-sub {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+    font-size: .85rem;
+    color: #55606e;
+    overflow-wrap: anywhere;
+}
+
+.na-page ::deep .na-mcard-foot {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: .8rem;
+    color: #55606e;
+    min-width: 0;
+}
+
+.na-page ::deep .na-mcard-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+/* ------------------------------------------------------------------ forms + key panel */
+
+.na-page ::deep .na-form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.na-page ::deep .na-form-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px 16px;
+}
+
+.na-page ::deep .na-fieldset {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+}
+
+.na-page ::deep .na-checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+}
+
+.na-page ::deep .na-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: var(--tap-min, 44px);
+    margin: 0;
+    font-size: .92rem;
+    color: #1f2937;
+    cursor: pointer;
+}
+
+    .na-page ::deep .na-check input {
+        width: 18px;
+        height: 18px;
+        accent-color: #0b6b3a;
+    }
+
+.na-page ::deep .na-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.na-page ::deep .na-keypanel {
+    border: 2px solid #e0a800;
+}
+
+.na-page ::deep .na-keybox {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.na-page ::deep .na-keybox-input {
+    flex: 1 1 auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .85rem;
+    background: #f6f8fa;
+}
+
+/* ------------------------------------------------------------------ channels */
+
+.na-page ::deep .na-channels {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #eef1f5;
+    border-radius: 12px;
+}
+
+.na-page ::deep .na-channel {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid #f1f4f8;
+}
+
+    .na-page ::deep .na-channel:last-child {
+        border-bottom: 0;
+    }
+
+.na-page ::deep .na-channel-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: #f0f2f5;
+    color: #4b5563;
+    font-size: 1.1rem;
+}
+
+.na-page ::deep .na-channel-name {
+    flex: 1 1 auto;
+    font-weight: 600;
+    color: #1f2937;
+}
+
+/* ------------------------------------------------------------------ message sheet */
+
+.na-page ::deep .na-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+.na-page ::deep .na-detail-top {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.na-page ::deep .na-detail-title {
+    margin: 6px 0 0;
+    font-size: .9rem;
+    font-weight: 700;
+    color: #1f2937;
+}
+
+.na-page ::deep .na-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 16px;
+    margin: 0;
+}
+
+    .na-page ::deep .na-detail-grid dt {
+        font-size: .75rem;
+        font-weight: 500;
+        color: #1f2937;
+    }
+
+    .na-page ::deep .na-detail-grid dd {
+        margin: 0;
+        font-size: .86rem;
+        color: #1f2937;
+        overflow-wrap: anywhere;
+    }
+
+.na-page ::deep .na-detail-wide {
+    grid-column: 1 / -1;
+}
+
+.na-page ::deep .na-pre {
+    margin: 0;
+    max-height: 300px;
+    overflow: auto;
+    padding: 12px;
+    border-radius: 10px;
+    background: #111827;
+    color: #e5e7eb;
+    font-size: .76rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.na-page ::deep .na-pre--error {
+    background: #3b1212;
+    color: #ffe0e0;
+}
+
+.na-page ::deep .na-pre--text {
+    background: #f6f8fa;
+    color: #1f2937;
+    font-family: inherit;
+    font-size: .88rem;
+}
+
+.na-page ::deep .na-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid #eef1f5;
+    border-radius: 10px;
+}
+
+.na-page ::deep .na-list-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px;
+    border-bottom: 1px solid #f1f4f8;
+    font-size: .84rem;
+    min-width: 0;
+}
+
+    .na-page ::deep .na-list-row:last-child {
+        border-bottom: 0;
+    }
+
+.na-page ::deep .na-sheet .fb-sheet__footer {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+/* ------------------------------------------------------------------ tablet */
+
+@media (min-width: 768px) and (max-width: 1199.98px) {
+    .na-page ::deep .na-form-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+/* ------------------------------------------------------------------ phone */
+
+@media (max-width: 767.98px) {
+    .na-page {
+        gap: 12px;
+    }
+
+    .na-card,
+    .na-page ::deep .na-card {
+        padding: 14px;
+    }
+
+    /* collapsed by default on phones; the header opens it */
+    .na-page ::deep .na-filters-head {
+        display: flex;
+    }
+
+    .na-page ::deep .na-filter-body {
+        display: none;
+        flex-direction: column;
+        align-items: stretch;
+        padding: 0 16px 16px;
+    }
+
+    .na-page ::deep .na-filters.is-open .na-filter-body {
+        display: flex;
+    }
+
+    .na-page ::deep .na-field,
+    .na-page ::deep .na-field--grow {
+        min-width: 0;
+        flex: 0 0 auto;
+    }
+
+    .na-page ::deep .na-mcards {
+        display: flex;
+    }
+
+    .na-page ::deep .na-form-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .na-page ::deep .na-detail-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .na-page ::deep .na-keybox {
+        flex-direction: column;
+    }
+
+    .na-page ::deep .na-actions .na-btn {
+        flex: 1 1 0;
+    }
+
+    .na-page ::deep .na-sheet .fb-sheet__footer .na-btn {
+        flex: 1 1 0;
+    }
+}

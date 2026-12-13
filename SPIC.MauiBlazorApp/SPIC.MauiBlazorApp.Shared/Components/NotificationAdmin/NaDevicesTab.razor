@@ -1,0 +1,273 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.NotificationAdmin
+@using System.Net
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@implements IDisposable
+@inject NotificationAdminApi Api
+@inject ToastService Toasts
+
+@*
+    Devices tab: the push devices users registered (api/NotificationAdmin/devices). Filters: user (id, name or
+    email), platform, active. Deactivate stops pushes to that device (confirmed). Tokens are never shown.
+*@
+<section class="na-filters @(_filtersOpen ? "is-open" : "")">
+    <button type="button" class="na-filters-head" aria-controls="na-dev-filters" aria-expanded="@(_filtersOpen ? "true" : "false")"
+            @onclick="() => _filtersOpen = !_filtersOpen">
+        <span class="na-filters-title"><i class="bi bi-funnel" aria-hidden="true"></i> Filters
+            @if (FilterCount > 0)
+            {
+                <span class="na-filters-badge">@FilterCount</span>
+            }
+        </span>
+        <i class="bi bi-chevron-down na-filters-chevron" aria-hidden="true"></i>
+    </button>
+    <div class="na-filter-body" id="na-dev-filters">
+        <div class="na-field na-field--grow">
+            <label class="na-label" for="na-dev-q">User</label>
+            <div class="na-search">
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <input id="na-dev-q" type="search" class="na-search-input" placeholder="User id, name or email"
+                       value="@_user" @oninput="OnSearchInput" />
+            </div>
+        </div>
+        <div class="na-field">
+            <label class="na-label" for="na-dev-platform">Platform</label>
+            <select id="na-dev-platform" class="na-input" value="@(_platform is { } p ? ((int)p).ToString() : "")" @onchange="OnPlatformChanged">
+                <option value="">All platforms</option>
+                @foreach (var pl in NaText.Platforms)
+                {
+                    <option value="@((int)pl)">@NaText.Platform(pl)</option>
+                }
+            </select>
+        </div>
+        <div class="na-field">
+            <label class="na-label" for="na-dev-active">Status</label>
+            <select id="na-dev-active" class="na-input" value="@_active" @onchange="OnActiveChanged">
+                <option value="all">All devices</option>
+                <option value="active">Active</option>
+                <option value="inactive">Deactivated</option>
+            </select>
+        </div>
+    </div>
+</section>
+
+<section class="na-card" aria-labelledby="na-devices-title">
+    <div class="na-card-head">
+        <h2 class="na-card-title" id="na-devices-title">Devices</h2>
+        @if (_result is not null)
+        {
+            <span class="na-muted">@NaText.Num(_result.Total) @(_result.Total == 1 ? "device" : "devices")</span>
+        }
+    </div>
+
+    @if (_loading && _result is null)
+    {
+        <Skeleton Variant="table" Rows="6" />
+    }
+    else if (_result is null)
+    {
+        <EmptyState Icon="bi-cloud-slash" Title="The devices could not be loaded" Message="Check the connection and try again." Compact="true">
+            <button type="button" class="na-btn na-btn-outline" @onclick="LoadAsync">Try again</button>
+        </EmptyState>
+    }
+    else if (_result.Items.Count == 0)
+    {
+        <EmptyState Icon="bi-phone" Title="No devices found"
+                    Message="@(FilterCount > 0 ? "Nothing matches these filters." : "No device has registered for push yet.")" Compact="true" />
+    }
+    else
+    {
+        <div class="na-table-wrap tablet-up @(_loading ? "is-busy" : "")">
+            <table class="na-table">
+                <thead>
+                    <tr>
+                        <th scope="col">User</th>
+                        <th scope="col">Platform</th>
+                        <th scope="col">Device</th>
+                        <th scope="col">App version</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Last seen</th>
+                        <th scope="col">Registered</th>
+                        <th scope="col"><span class="visually-hidden">Actions</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var d in _result.Items)
+                    {
+                        <tr>
+                            <td class="wrap">
+                                <span class="na-strong">@(string.IsNullOrWhiteSpace(d.UserName) ? d.UserId : d.UserName)</span>
+                                @if (!string.IsNullOrWhiteSpace(d.UserName))
+                                {
+                                    <span class="na-sub">@d.UserId</span>
+                                }
+                            </td>
+                            <td>@NaText.Platform(d.Platform)</td>
+                            <td class="wrap">@NaText.Dash(d.DeviceName)</td>
+                            <td>@NaText.Dash(d.AppVersion)</td>
+                            <td class="wrap">
+                                <LabPill Text="@(d.IsActive ? "Active" : "Deactivated")" Tone="@(d.IsActive ? "green" : "grey")" />
+                                @if (!d.IsActive && !string.IsNullOrWhiteSpace(d.DeactivatedReason))
+                                {
+                                    <span class="na-sub">@d.DeactivatedReason</span>
+                                }
+                            </td>
+                            <td title="@NaText.Stamp(d.LastSeenAt)">@NaText.Ago(d.LastSeenAt)</td>
+                            <td title="@NaText.Stamp(d.CreatedAt)">@NaText.Ago(d.CreatedAt)</td>
+                            <td>
+                                @if (d.IsActive)
+                                {
+                                    <button type="button" class="na-btn na-btn-danger-outline na-btn-sm" disabled="@_busy" @onclick="() => DeactivateAsync(d)">Deactivate</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="na-mcards phone-only @(_loading ? "is-busy" : "")">
+            @foreach (var d in _result.Items)
+            {
+                <article class="na-mcard">
+                    <header class="na-mcard-head">
+                        <span class="na-strong">@(string.IsNullOrWhiteSpace(d.UserName) ? d.UserId : d.UserName)</span>
+                        <LabPill Text="@(d.IsActive ? "Active" : "Deactivated")" Tone="@(d.IsActive ? "green" : "grey")" />
+                    </header>
+                    <p class="na-mcard-sub">
+                        <span>@NaText.Platform(d.Platform)</span>
+                        <span aria-hidden="true">&middot;</span>
+                        <span>@NaText.Dash(d.DeviceName)</span>
+                        @if (!string.IsNullOrWhiteSpace(d.AppVersion))
+                        {
+                            <span aria-hidden="true">&middot;</span>
+                            <span>v@(d.AppVersion)</span>
+                        }
+                    </p>
+                    <footer class="na-mcard-foot">
+                        <span>Last seen @NaText.Ago(d.LastSeenAt) · registered @NaText.Ago(d.CreatedAt)</span>
+                        @if (!d.IsActive && !string.IsNullOrWhiteSpace(d.DeactivatedReason))
+                        {
+                            <span>@d.DeactivatedReason</span>
+                        }
+                    </footer>
+                    @if (d.IsActive)
+                    {
+                        <button type="button" class="na-btn na-btn-danger-outline" disabled="@_busy" @onclick="() => DeactivateAsync(d)">Deactivate</button>
+                    }
+                </article>
+            }
+        </div>
+
+        <LabPager Page="_page" PageSize="_pageSize" Total="_result.Total" Sizes="PageSizes"
+                  PageChanged="GoToPageAsync" PageSizeChanged="ChangePageSizeAsync" />
+    }
+</section>
+
+@code {
+    private static readonly int[] PageSizes = { 25, 50, 100 };
+
+    [Parameter] public EventCallback OnForbidden { get; set; }
+
+    private PageResult<NotificationAdminDeviceDto>? _result;
+    private string _user = "";
+    private NotificationDevicePlatform? _platform;
+    private string _active = "active";
+    private int _page = 1;
+    private int _pageSize = 25;
+    private bool _loading = true;
+    private bool _busy;
+    private bool _filtersOpen;
+    private int _version;
+    private System.Threading.Timer? _debounce;
+    private readonly CancellationTokenSource _cts = new();
+
+    private int FilterCount => (string.IsNullOrWhiteSpace(_user) ? 0 : 1) + (_platform is null ? 0 : 1) + (_active == "active" ? 0 : 1);
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var version = ++_version;
+        _loading = true;
+        StateHasChanged();
+
+        var query = new NotificationAdminDeviceQuery
+        {
+            User = string.IsNullOrWhiteSpace(_user) ? null : _user.Trim(),
+            Platform = _platform,
+            Active = _active switch { "active" => true, "inactive" => false, _ => null },
+            Page = _page,
+            PageSize = _pageSize
+        };
+        var result = await Api.GetDevicesAsync(query, _cts.Token);
+        if (version != _version) return;
+
+        _result = result;
+        _loading = false;
+        StateHasChanged();
+
+        if (result is null && Api.LastStatus == HttpStatusCode.Forbidden) await OnForbidden.InvokeAsync();
+    }
+
+    private async Task DeactivateAsync(NotificationAdminDeviceDto d)
+    {
+        var who = string.IsNullOrWhiteSpace(d.UserName) ? d.UserId : d.UserName;
+        var ok = await Toasts.ConfirmAsync("Deactivate this device?",
+            $"{who}'s {NaText.Platform(d.Platform)} device will stop receiving push notifications until the app registers it again.",
+            "Deactivate", danger: true);
+        if (!ok) return;
+
+        _busy = true;
+        var done = await Api.DeactivateDeviceAsync(d.Id, _cts.Token);
+        _busy = false;
+        if (!done) return;
+
+        Toasts.Success("Device deactivated.");
+        await LoadAsync();
+    }
+
+    private void OnSearchInput(ChangeEventArgs e)
+    {
+        _user = e.Value?.ToString() ?? "";
+        _debounce?.Dispose();
+        _debounce = new System.Threading.Timer(_ => InvokeAsync(async () =>
+        {
+            _page = 1;
+            await LoadAsync();
+        }), null, 350, Timeout.Infinite);
+    }
+
+    private async Task OnPlatformChanged(ChangeEventArgs e)
+    {
+        _platform = Enum.TryParse<NotificationDevicePlatform>(e.Value?.ToString(), out var p) && Enum.IsDefined(p) ? p : null;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task OnActiveChanged(ChangeEventArgs e)
+    {
+        _active = e.Value?.ToString() ?? "active";
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task GoToPageAsync(int page)
+    {
+        _page = page;
+        await LoadAsync();
+    }
+
+    private async Task ChangePageSizeAsync(int size)
+    {
+        _pageSize = size;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    public void Dispose()
+    {
+        _debounce?.Dispose();
+        _cts.Cancel();
+    }
+}
