@@ -1,6 +1,6 @@
 # Notification service
 
-One place that sends Email, SMS and WhatsApp for every module (push channels come in a later plan).
+One place that sends Email, SMS, WhatsApp and push (Android, iOS, web, Windows) for every module.
 Design: `docs/superpowers/specs/2026-12-12-notification-service-design.md`. Code: `SPIC.Notifications/`, wired in
 `SpicAPI/Program.cs`; outside door in `SpicAPI/Controllers/NotificationsController.cs`.
 
@@ -127,6 +127,105 @@ There is no admin screen yet (it is a later plan). For now an administrator crea
    `FixedAudiencePermission`, `RateLimitPerMinute` (default 60), `IsActive = true`, `CreatedAt` (UTC).
 3. To revoke, set `IsActive = false` and `RevokedAt`.
 
+## Push channels (Android, iOS, Mac Catalyst, web, Windows)
+
+Four channels, one per provider: `Fcm` (Android), `Apns` (iOS and Mac Catalyst), `WebPush` (browsers), `Windows` (WNS).
+All four are built and tested against a fake transport, but **no real device has received a push yet**: there are no
+provider accounts. Each stays off (`ChannelEnabled` false) and reports "not configured" until the owner supplies the items
+below. Code: `SPIC.Notifications/Channels/Push`, `Fcm`, `Apns`, `WebPush`, `Windows`. No NuGet package was added: the
+provider sign-in (Google JWT, APNs ES256 JWT, VAPID, Entra client credentials) and the web push encryption are hand-written.
+
+### How a push is sent
+
+- Sending to a user writes one row per active device (`Recipient = "device:<id>"`). At send time the channel loads the
+  device row and checks it. A device that is missing, inactive, now owned by another user, or of the wrong platform for
+  the channel is `Failed` and is **not** deactivated (a token re-registered by another user must never receive the first
+  user's message). A stored token that fails the format check is treated as a dead token.
+- The message `Route` (for example `/guesthouse/bookings/12`) is sent to the device as the data key `route`, together
+  with your `Data` entries and `notificationId`. The app opens that route when the notification is tapped. The title and body are trimmed to the provider limit
+  without splitting a character (Tamil text and emoji are safe).
+- A device token never appears whole in a log line, an error text or any `NotificationMessages` column, and the
+  provider's own error text is never stored: only its reason code plus our fixed text.
+- Time to live is 72 hours (`Notifications:Push:DefaultTimeToLiveHours`), or the message's `ExpiresAt` if sooner.
+- Platform to channel: Android = Fcm, iOS and MacCatalyst = Apns, Web = WebPush, Windows = Windows.
+
+### Outcomes and retries
+
+| Provider answer | Row ends | Device |
+|---|---|---|
+| Accepted | `Sent` | kept |
+| **Dead token**: FCM `UNREGISTERED` or a token field violation; APNs 410, or 400 `BadDeviceToken`; web push 404 or 410; WNS 404 or 410 | `Failed` | **deactivated** (there is no separate "InvalidRecipient" status; the row is Failed and the device stops receiving) |
+| **Configuration mistake**: FCM `SENDER_ID_MISMATCH` or a bare 404; APNs `DeviceTokenNotForTopic`, `Forbidden`; web push VAPID 401 or 403; WNS 403 | `Failed` | kept (a wrong setting must not switch off every device) |
+| Temporary: timeouts, network errors, 5xx, throttling | retried by the normal schedule, then `NotSent` | kept |
+
+- A provider `Retry-After` is honoured: the next try waits the longer of our retry schedule and the header, at most 24
+  hours. Without a header: APNs 5xx waits 15 minutes, FCM 429 at least 1 minute, WNS 406 or 429 5 minutes.
+- A repeat after a crash is accepted for all four (`ResendAfterCrash` true, unlike SMS and WhatsApp). Each push carries a
+  collapse id, so a repeat replaces the earlier notification on the device instead of showing twice.
+- **WARNING: `Notifications:Apns:UseSandbox` must match the app build.** Development builds use the sandbox, TestFlight
+  and App Store builds use production. A mismatch makes Apple answer `BadDeviceToken`, which deactivates the iOS devices;
+  they register again on the next app launch, but pushes sent meanwhile are lost.
+- Web push endpoints and WNS channel URIs are only accepted for known hosts, at registration and again at send (so the
+  server never calls an arbitrary address). The built-in lists are `fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+  `push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com` (web push) and `*.notify.windows.com` (WNS).
+  Hosts added in `Notifications:WebPush:AllowedEndpointHosts` or `Notifications:Windows:AllowedHostSuffixes` are **added** to these, never replace them.
+
+### Per channel
+
+| | Fcm | Apns | WebPush | Windows |
+|---|---|---|---|---|
+| Plain keys (appsettings, not secret) | `Notifications:Fcm:ProjectId` | `Notifications:Apns:KeyId`, `TeamId`, `BundleId`, `MacCatalystBundleId` (only if different), `UseSandbox` | `Notifications:WebPush:Subject`, `PublicKey` | `Notifications:Windows:TenantId`, `ClientId` |
+| Secret env var | `Notifications__Fcm__ServiceAccountJson` | `Notifications__Apns__PrivateKey` | `Notifications__WebPush__PrivateKey` | `Notifications__Windows__ClientSecret` |
+| Key Vault secret name (suggested) | `fcm-service-account-json` | `apns-private-key` | `webpush-private-key` | `windows-client-secret` |
+| Switch on | `Notifications__ChannelEnabled__Fcm=true` | `...__Apns=true` | `...__WebPush=true` | `...__Windows=true` |
+| Collapse id | `android.notification.tag` | `apns-collapse-id` | `Topic` header | `X-WNS-Tag` |
+| Provider notes | HTTP v1 API, scope `firebase.messaging`; token cached until near expiry | token auth (ES256 JWT, one reused for 40 minutes); HTTP/2 to `api.push.apple.com` (`api.sandbox.push.apple.com` when `UseSandbox`) | aes128gcm (RFC 8291) and VAPID (RFC 8292); high urgency for High priority | Entra client credentials, scope `https://wns.windows.com/.default`; toast payload |
+
+A channel with a missing or unparsable setting has `IsConfigured == false`, its rows end `Skipped` ("not configured"),
+and nothing throws at startup. The service account JSON may also be given as a file path in `Notifications:Fcm:ServiceAccountFile`
+(handy locally; use the env var in Azure). The APNs PEM may be one line with literal `\n`.
+
+**How a secret reaches the container.** The pattern in `infra/azure/main.bicep` (for example `msg91-auth-key`): a Key Vault
+secret, a Container Apps `secrets` entry that points at it (`keyVaultUrl: '<vault>secrets/<name>'`, with the managed
+identity), and an env var that uses it (`secretRef`). For push, the owner (or whoever edits the bicep) adds, per
+channel: a secret in the vault with the name above, one `secrets` entry named the same, and one env var with the name in
+the table. The bicep is **not** changed by this work and has no push entries yet; the plain keys can go in as ordinary
+env vars (`Notifications__Apns__KeyId` and so on) or in `appsettings.json`. Never put a secret value in a committed file.
+
+### What the owner must supply
+
+| Channel | Item | Where it goes |
+|---|---|---|
+| Fcm | Firebase project id | `Notifications:Fcm:ProjectId` (optional: the JSON carries it) |
+| | Service account key JSON (role **Firebase Cloud Messaging API Admin**) | Key Vault secret, env `Notifications__Fcm__ServiceAccountJson` |
+| | `google-services.json` for the Android app | into the Android project (client side) |
+| Apns | `.p8` key (needs the Push Notifications capability on the App ID) | Key Vault secret, env `Notifications__Apns__PrivateKey` |
+| | Key id, team id | `KeyId`, `TeamId` |
+| | iOS bundle id (and the Mac Catalyst one if different) | `BundleId`, `MacCatalystBundleId` |
+| WebPush | VAPID key pair: `npx web-push generate-vapid-keys` (prints a base64url public and private key) | public in `PublicKey`, private in Key Vault, env `Notifications__WebPush__PrivateKey` |
+| | Contact for the push services, `mailto:you@example.com` or an `https:` URL | `Subject` |
+| Windows | Entra (Azure AD) **multi-tenant** app registration: tenant id, client (application) id, a client secret | `TenantId`, `ClientId`; secret in Key Vault, env `Notifications__Windows__ClientSecret` |
+| | The Windows packaging decision (see below) | decided before the Windows app is built |
+
+Windows uses the Windows App SDK push model: an Entra app registration, **not** the legacy Package SID and secret of the
+older WNS. The Windows app needs the object id of that registration; push works for a packaged app with the Windows App
+SDK `PushNotificationManager`, so the owner must decide the packaging first (MSIX or unpackaged).
+
+When the items are in place for a channel, set `Notifications__ChannelEnabled__<Kind>=true` (Fcm, Apns, WebPush or
+Windows) and restart. Then test with one real device before enabling for everyone.
+
+### What each client app must do (not part of this branch)
+
+| Client | Steps |
+|---|---|
+| Android | Add the Firebase SDK and `google-services.json`. Get the FCM token and `POST /api/notifications/devices` with platform `Android`. Read the `route` data key into the existing `PendingDeepLink`. |
+| iOS, Mac Catalyst | Add the Push Notifications entitlement. Register for remote notifications, send the APNs token as **hex** with platform `iOS` or `MacCatalyst`. Read `route` when a notification opens the app. |
+| Web | A service worker shows `title` and `body` and, on `notificationclick`, opens `route`. Read the key from `GET /api/notifications/webpush/public-key` (anonymous; 404 while the channel is off or has no valid key pair), subscribe with it, and register `subscription.toJSON()` (the JSON text) with platform `Web`. |
+| Windows | Use the Windows App SDK `PushNotificationManager` with the Entra object id. Register the channel URI with platform `Windows` on **every launch**: it expires after 30 days. Handle the `launch` argument `route=`. |
+
+Registration validates the token (shape, and the host allow-list for web push and Windows) and answers `400` "Token is not
+a valid push token for this platform." otherwise. A user has at most 10 active devices (see above).
+
 ## Configuration (`Notifications` section)
 
 | Key | Default | Meaning |
@@ -139,7 +238,8 @@ There is no admin screen yet (it is a later plan). For now an administrator crea
 | `PerChannelConcurrency` | `4` | Rows of one channel sent at once, per replica (each API replica runs its own dispatcher). |
 | `RetentionDays`, `SensitiveRetentionDays` | `180`, `7` | Daily clean-up of final rows by age (`CreatedAt`). Queued and Sending rows are kept, except a sensitive row stuck Sending whose lock expired over 7 days ago. `0` turns a rule off. Nothing is deleted while `DispatcherEnabled` is false. |
 | `MaxAttachmentBytes` | `10485760` | Attachment total per message. |
-| `ChannelEnabled` | Email, Sms, WhatsApp `true`; push `false` | `false` marks that channel's rows `Skipped`. |
+| `Push:DefaultTimeToLiveHours` | `72` | How long a provider holds an undelivered push (see Push channels). |
+| `ChannelEnabled` | Email, Sms, WhatsApp `true`; push (Fcm, Apns, WebPush, Windows) `false` | `false` marks that channel's rows `Skipped`. |
 
 `DispatcherEnabled` is `false` in ANY host whose environment is Development (`appsettings.Development.json`), so such a
 host never sends, marks Skipped or deletes another environment's queue. Messages are still accepted and stored there, but
