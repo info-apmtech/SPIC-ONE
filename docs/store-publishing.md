@@ -11,8 +11,8 @@ Identity used everywhere (set in the csproj):
 |---|---|
 | Display name | SPIC ONE |
 | Package / bundle id | `com.apmiot.spicone` |
-| Version shown to users | `ApplicationDisplayVersion` (`1.0.0`) |
-| Build number | `ApplicationVersion` (`1`, must increase on every store upload) |
+| Version shown to users | `ApplicationDisplayVersion` (`1.6.0`, one value for all platforms) |
+| Build number | `ApplicationVersion` (`9`, must increase on every store upload) |
 | Brand colour (icon, splash) | `#0b6b3a` |
 
 Bump both version properties in the csproj for every release, on every platform at
@@ -202,16 +202,24 @@ One-time:
    enabled (or any HTTPS host). Example base URL:
    `https://spiconeapp.z29.web.core.windows.net/windows/`.
 
-Every release, from this PC:
+Every release, from this PC (tested 2026-12-13, unsigned):
 
 ```powershell
-dotnet publish SPIC.MauiBlazorApp/SPIC.MauiBlazorApp/SPIC.MauiBlazorApp.csproj -f net10.0-windows10.0.19041.0 -c Release -p:RuntimeIdentifierOverride=win-x64 -p:GenerateAppInstallerFile=true -p:AppInstallerUri=https://spiconeapp.z29.web.core.windows.net/windows/ -p:AppInstallerCheckForUpdateFrequency=OnApplicationRun -p:AppInstallerUpdateFrequency=0 -p:AppxPackageSigningEnabled=true -p:PackageCertificateThumbprint=<thumbprint>
+dotnet publish SPIC.MauiBlazorApp/SPIC.MauiBlazorApp/SPIC.MauiBlazorApp.csproj -f net10.0-windows10.0.19041.0 -c Release -p:RuntimeIdentifierOverride=win-x64 -p:AppxPackageSigningEnabled=true -p:PackageCertificateThumbprint=<thumbprint>
 ```
 
-Output folder: `bin/Release/net10.0-windows10.0.19041.0/win-x64/AppPackages/SPIC.MauiBlazorApp_1.0.0.0_Test/`
-containing the `.msix`, `SPIC.MauiBlazorApp.appinstaller`, and an `index.html` install page.
-Upload the whole folder to the static website. Users open the `.appinstaller` link once;
-after that Windows updates the app automatically when a newer version is uploaded.
+The `.msix` lands in `SPIC.MauiBlazorApp/SPIC.MauiBlazorApp/AppPackages/SPIC.MauiBlazorApp_<version>_Test/`
+(git-ignored). The MSBuild `GenerateAppInstallerFile` options do **not** produce an
+`.appinstaller` with this project's MSIX tooling, so write it with the script:
+
+```powershell
+.\deploy\windows\New-AppInstaller.ps1 -MsixPath <path to the .msix> -BaseUrl https://spiconeapp.z29.web.core.windows.net/windows/
+```
+
+Upload `SPICONE.appinstaller` and the `.msix` to that folder. Users open
+`<BaseUrl>SPICONE.appinstaller` once; after that Windows checks it on every start and
+installs newer versions by itself (details in `app-updates.md`). Keep the file name
+`SPICONE.appinstaller` the same for every release: installed PCs check that exact URL.
 
 With Azure Trusted Signing, replace the thumbprint property with the `SignTool`
 step from the Trusted Signing docs after publish.
@@ -267,33 +275,66 @@ in parallel from the same build.
 
 ---
 
+## 3A. Mac: Mac App Store
+
+Built on the Mac, like iOS, with the same Apple Developer account. The Mac App Store
+installs and updates the app like the App Store on iPhone, so no updater is needed.
+Not yet built or tested for SPIC ONE; expect to fix a few things on the first run.
+
+One-time:
+
+1. Apple Developer portal: the existing App ID `com.apmiot.spicone` must have the
+   *Mac Catalyst* capability ticked (or create a Mac App ID). Create a **Mac App Store**
+   provisioning profile for it, and the certificates *Apple Distribution* and
+   *Mac Installer Distribution* ("3rd Party Mac Developer Installer").
+2. App Store Connect: on the existing SPIC ONE record add the **macOS** platform.
+3. `Platforms/MacCatalyst/Entitlements.plist` already has App Sandbox and outgoing network
+   (both required by the Mac App Store). Check on the first build whether sign-in survives
+   a restart (SecureStorage may need `keychain-access-groups` as on iOS), and whether
+   location and file downloads need their sandbox entitlements
+   (`com.apple.security.personal-information.location`, `com.apple.security.files.downloads.read-write`).
+
+Every release, on the Mac:
+
+```bash
+dotnet publish SPIC.MauiBlazorApp/SPIC.MauiBlazorApp/SPIC.MauiBlazorApp.csproj -f net10.0-maccatalyst -c Release -p:CreatePackage=true -p:EnableCodeSigning=true -p:EnablePackageSigning=true -p:CodesignKey="Apple Distribution: APM TECHNOLOGIES SOLUTIONS PRIVATE LIMITED (L9DG68JHYP)" -p:CodesignProvision="<Mac App Store profile name>" -p:CodesignEntitlements=Platforms/MacCatalyst/Entitlements.plist -p:PackageSigningKey="3rd Party Mac Developer Installer: APM TECHNOLOGIES SOLUTIONS PRIVATE LIMITED (L9DG68JHYP)"
+```
+
+Upload the `.pkg` from `bin/Release/net10.0-maccatalyst/publish/` with Apple's
+**Transporter** app, then submit the macOS version in App Store Connect (TestFlight for
+Mac works the same as for iPhone).
+
+Distributing outside the Mac App Store (a `.dmg` from our site) would need a
+*Developer ID* certificate, notarization (`xcrun notarytool`) and an updater such as
+Sparkle; not recommended while the Mac App Store route is open.
+
+---
+
 ## 4. Auto-update on every platform
 
-| Platform | Mechanism | Anything to build? |
-|---|---|---|
-| Android | Google Play updates apps automatically (user setting, on by default). Play's *In-App Updates* API can force an immediate update. | Optional: version-check dialog below. |
-| iOS | App Store automatic updates (on by default). No API to force; an in-app prompt linking to the App Store page is the norm. | Optional: version-check dialog below. |
-| Windows MSIX | App Installer checks the `.appinstaller` URL on launch and installs silently. | Nothing beyond section 3.1. |
-| Windows exe | None built in. | Velopack or a custom updater. |
-| Web | Always current. | Nothing. |
+Built 2026-12-13; full guide in **`app-updates.md`**. In short:
 
-**Recommended cross-platform addition (small, one endpoint plus one dialog):**
-
-1. API: `GET /api/app/version` returning `{ "minimumVersion": "1.0.0", "latestVersion": "1.2.0", "android": "<play url>", "ios": "<app store url>", "windows": "<appinstaller url>" }`, values from configuration so they change without a deploy of the app.
-2. App: on start (and when coming back to the foreground) compare `AppInfo.Current.Version`
-   to the response. Below `minimumVersion`: blocking screen with an *Update* button that
-   opens the store link. Between minimum and latest: dismissible banner.
-3. This gives the same "please update" behaviour on every platform and lets you retire
-   old builds after a breaking API change.
+| Platform | Mechanism |
+|---|---|
+| Android | Google Play auto-updates. |
+| iOS / Mac | App Store / Mac App Store auto-updates. |
+| Windows MSIX | App Installer checks the `.appinstaller` URL on every launch (section 3.1). |
+| Web | Always current. |
+| All installed apps | In-app check `GET api/AppUpdate`: optional banner when `AppUpdates__<Platform>__LatestVersion` is newer, blocking screen below `AppUpdates__<Platform>__MinimumVersion`. Configured in Azure, no app build needed. |
 
 ---
 
 ## 5. Release checklist
 
-1. Bump `ApplicationDisplayVersion` and `ApplicationVersion` in the csproj; commit and tag.
+1. Bump `ApplicationDisplayVersion` and `ApplicationVersion` in the csproj (one shared value
+   for all platforms); commit and tag.
 2. Build and upload Android (`.aab`) from this PC, iOS (`.ipa`) from the Mac, Windows
    (`.msix` folder) from this PC, using the commands above.
 3. Android: Internal testing first, then promote. iOS: TestFlight internal first, then
-   submit. Windows: upload the AppPackages folder; App Installer does the rest.
+   submit. Windows: upload the AppPackages folder; App Installer does the rest. Mac: `.pkg`
+   through Transporter (section 3A).
 4. Deploy the API before the apps when a release needs new endpoints; the app cannot be
    rolled back on users' devices, the API can.
+5. When a platform's store has published the build, set `AppUpdates__<Platform>__LatestVersion`
+   on the API so older installs see the update banner (`app-updates.md`). Set `MinimumVersion`
+   only when older apps would break.

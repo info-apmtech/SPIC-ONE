@@ -197,6 +197,10 @@ builder.Services.AddScoped<IAssistantProvider>(sp =>
 // from Key Vault in Azure) and saved under Uploads/Help/audio, which is Azure Files in production.
 // With no key the Listen button is hidden.
 builder.Services.Configure<HelpSpeechOptions>(builder.Configuration.GetSection(HelpSpeechOptions.SectionName));
+// App update check (docs/app-updates.md): GET api/AppUpdate answers the installed apps from the
+// AppUpdates section (AppUpdates__Android__LatestVersion etc. in Azure). Empty = nothing announced.
+builder.Services.Configure<SpicAPI.Services.AppUpdateOptions>(
+    builder.Configuration.GetSection(SpicAPI.Services.AppUpdateOptions.SectionName));
 builder.Services.AddSingleton(SPIC.Core.Help.HelpLibrary.FromEmbedded());
 builder.Services.AddSingleton<ISpeechSynthesizer, AzureSpeechSynthesizer>();
 builder.Services.AddSingleton(sp =>
