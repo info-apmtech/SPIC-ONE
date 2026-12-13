@@ -939,8 +939,14 @@ namespace SPIC.Ifms.Automation.Portal
 		{
 			try
 			{
+				// Carry the page's struts token, like a menu click and like every
+				// report does. The bare URL was answered with "Sorry!! You are not
+				// authorised to visit this url" on a live session, so every check
+				// read as logged out and spent an OTP SMS on a needless re-login.
+				var probeUrl = await WithPortalTokenAsync(Absolute(_options.SessionProbePath));
+
 				_activeFrame = null;
-				await Page.GotoAsync(Absolute(_options.SessionProbePath), new PageGotoOptions
+				await Page.GotoAsync(probeUrl, new PageGotoOptions
 				{
 					Referer = Absolute("/mFMS/"),
 					Timeout = _options.Browser.NavigationTimeoutMs,

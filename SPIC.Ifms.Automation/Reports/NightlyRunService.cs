@@ -49,6 +49,12 @@ namespace SPIC.Ifms.Automation.Reports
 		/// <summary>Longest a single download attempt may run before it is written off.</summary>
 		private static readonly TimeSpan MaxAttemptDuration = TimeSpan.FromMinutes(15);
 
+		/// <summary>
+		/// The relay app checks in every few minutes; silence longer than this
+		/// means it is offline, and a login would only waste OTP SMS.
+		/// </summary>
+		private static readonly TimeSpan RelayOfflineAfter = TimeSpan.FromMinutes(15);
+
 		private readonly IServiceScopeFactory _scopeFactory;
 		private readonly ISiteProbe _siteProbe;
 		private readonly IReportImporter _importer;
@@ -149,6 +155,13 @@ namespace SPIC.Ifms.Automation.Reports
 					fatalError =
 						$"The IFMS portal did not respond within {_schedule.SiteProbeMaxWaitMinutes} minutes " +
 						$"of the scheduled start.";
+				}
+				else if (trigger != IfmsRunTrigger.Manual &&
+						 await DescribeOfflineRelayAsync(cancellationToken) is { } relayOffline)
+				{
+					// Signing in now would only send OTP SMS that nobody can forward.
+					// The retry run, or tomorrow's, tries again once the phone is back.
+					fatalError = relayOffline;
 				}
 				else
 				{
@@ -714,6 +727,50 @@ namespace SPIC.Ifms.Automation.Reports
 			return new AccountOutcome(
 				true, null, reports,
 				login.CaptchaMethod, login.CaptchaAttempts, login.OtpMethod);
+		}
+
+		/// <summary>
+		/// Null when the relay phone has spoken to the server lately; otherwise why
+		/// the run should not sign in. Every login sends an OTP SMS, and with the
+		/// phone offline (13 Dec: Wi-Fi down 01:42-07:26) the scheduled run and its
+		/// two retries sent about thirty codes that could never be forwarded.
+		/// </summary>
+		private async Task<string?> DescribeOfflineRelayAsync(CancellationToken cancellationToken)
+		{
+			if (!string.Equals(_ifms.Otp.Strategy, "SmsRelay", StringComparison.OrdinalIgnoreCase))
+				return null;
+
+			try
+			{
+				await using var scope = _scopeFactory.CreateAsyncScope();
+				var db = scope.ServiceProvider.GetRequiredService<IfmsDbContext>();
+
+				var lastSeen = await db.IfmsRelayDevices
+					.AsNoTracking()
+					.Where(d => d.IsActive && d.RevokedAt == null)
+					.MaxAsync(d => d.LastSeenAt, cancellationToken);
+
+				if (lastSeen is null)
+					return null;
+
+				var age = DateTime.UtcNow - lastSeen.Value;
+				if (age <= RelayOfflineAfter)
+					return null;
+
+				_logger.LogWarning(
+					"The relay phone last spoke to the server {Minutes:N0} minutes ago; not signing in, " +
+					"so no OTP SMS is sent that it cannot forward.", age.TotalMinutes);
+
+				return $"Not signed in: the OTP relay phone has been offline for {age.TotalMinutes:N0} minutes " +
+					   $"(last seen {lastSeen.Value.AddHours(5.5):dd MMM HH:mm} IST), so no OTP was requested. " +
+					   "Check the phone's internet and the relay app, then press Run now.";
+			}
+			catch (Exception ex)
+			{
+				// Not knowing is no reason to skip the night's download.
+				_logger.LogDebug("Could not read the relay phone's last-seen time: {Message}", ex.Message);
+				return null;
+			}
 		}
 
 		/// <summary>Re-logins are precious: each one costs a CAPTCHA and an OTP.</summary>
