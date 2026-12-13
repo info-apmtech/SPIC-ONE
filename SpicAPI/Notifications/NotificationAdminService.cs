@@ -261,6 +261,286 @@ public sealed class NotificationAdminService
         };
     }
 
+    // ---------------------------------------------------------------- API clients
+
+    public async Task<NotificationStatus?> StatusOfAsync(Guid id, CancellationToken ct) =>
+        await _db.NotificationMessages.AsNoTracking().Where(m => m.Id == id).Select(m => (NotificationStatus?)m.Status).FirstOrDefaultAsync(ct);
+
+    public async Task<List<NotificationAdminClientDto>> ListClientsAsync(CancellationToken ct)
+    {
+        var clients = await _db.NotificationApiClients.AsNoTracking().OrderBy(c => c.Name).ThenBy(c => c.Id).ToListAsync(ct);
+        var counts = await _db.NotificationMessages.AsNoTracking().Where(m => m.ClientId != null)
+            .GroupBy(m => m.ClientId!.Value).Select(g => new { Id = g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Id, x => x.N, ct);
+        return clients.Select(c => ToClientDto(c, counts.TryGetValue(c.Id, out var n) ? n : 0)).ToList();
+    }
+
+    /// <summary>The first problem of a create / update body, or null when it is valid. Names are matched against the enums, so "99" is not a role.</summary>
+    public static string? ValidateClient(NotificationAdminClientEditDto? edit)
+    {
+        if (edit is null) return "Send the client details.";
+        var name = edit.Name?.Trim() ?? "";
+        if (name.Length < 1 || name.Length > 100) return "Name must be 1 to 100 characters.";
+        if (edit.RateLimitPerMinute < 1 || edit.RateLimitPerMinute > 10000) return "Rate limit must be between 1 and 10000 per minute.";
+        if (edit.AllowedChannels is null || edit.AllowedChannels.Length == 0) return "Choose at least one channel.";
+        if (edit.AllowedChannels.Any(k => NotificationChannelMap.ToFlag(k) == NotificationChannelFlags.None)) return "Unknown channel.";
+        var role = CanonicalName<AppRole>(edit.FixedAudienceRole);
+        if (!string.IsNullOrWhiteSpace(edit.FixedAudienceRole))
+        {
+            if (role is null) return "Unknown audience role.";
+            if (role == nameof(AppRole.Farmer)) return "An API client cannot target Farmers.";
+        }
+        if (!string.IsNullOrWhiteSpace(edit.FixedAudiencePermission) && CanonicalName<PagePermission>(edit.FixedAudiencePermission) is null)
+            return "Unknown audience permission.";
+        return null;
+    }
+
+    private static string? CanonicalName<TEnum>(string? value) where TEnum : struct, Enum
+    {
+        var v = value?.Trim();
+        if (string.IsNullOrEmpty(v)) return null;
+        return Enum.GetNames<TEnum>().FirstOrDefault(n => string.Equals(n, v, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public Task<NotificationAdminResult<NotificationAdminClientKeyDto>> CreateClientAsync(NotificationAdminClientEditDto edit, string userId, string userName, CancellationToken ct)
+    {
+        var problem = ValidateClient(edit);
+        if (problem != null) return Task.FromResult(NotificationAdminResult<NotificationAdminClientKeyDto>.Fail(NotificationAdminOutcome.BadRequest, problem));
+
+        return InTransactionAsync(async () =>
+        {
+            var (key, hash, prefix) = NotifyKeys.Generate();
+            var now = DateTime.UtcNow;
+            var client = new NotificationApiClient
+            {
+                Name = edit.Name.Trim(), KeyHash = hash, KeyPrefix = prefix, IsActive = true, CreatedAt = now,
+                AllowedChannels = NotificationChannelMap.ToFlags(edit.AllowedChannels),
+                AllowUserTargeting = edit.AllowUserTargeting,
+                FixedAudienceRole = CanonicalName<AppRole>(edit.FixedAudienceRole),
+                FixedAudiencePermission = CanonicalName<PagePermission>(edit.FixedAudiencePermission),
+                RateLimitPerMinute = edit.RateLimitPerMinute,
+            };
+            _db.NotificationApiClients.Add(client);
+            await _db.SaveChangesAsync(ct);
+            AddAudit(userId, userName, NotificationAdminActionNames.ClientCreate, "Client", client.Id.ToString(), $"Created; channels: {string.Join(", ", NotificationChannelMap.ToKinds(client.AllowedChannels))}");
+            await _db.SaveChangesAsync(ct);
+            return NotificationAdminResult<NotificationAdminClientKeyDto>.Ok(new NotificationAdminClientKeyDto { Client = ToClientDto(client, 0), Key = key });
+        }, ct, "create", userId);
+    }
+
+    public Task<NotificationAdminResult<NotificationAdminClientDto>> UpdateClientAsync(int id, NotificationAdminClientEditDto edit, string userId, string userName, CancellationToken ct)
+    {
+        var problem = ValidateClient(edit);
+        if (problem != null) return Task.FromResult(NotificationAdminResult<NotificationAdminClientDto>.Fail(NotificationAdminOutcome.BadRequest, problem));
+
+        return InTransactionAsync(async () =>
+        {
+            var client = await LoadClientAsync(id, ct);
+            if (client is null) return NotificationAdminResult<NotificationAdminClientDto>.Fail(NotificationAdminOutcome.NotFound, "Client not found.");
+
+            var changed = new List<string>();
+            void Set<T>(string field, T current, T next, Action<T> apply)
+            {
+                if (EqualityComparer<T>.Default.Equals(current, next)) return;
+                apply(next);
+                changed.Add(field);
+            }
+            Set(nameof(client.Name), client.Name, edit.Name.Trim(), v => client.Name = v);
+            Set(nameof(client.AllowedChannels), client.AllowedChannels, NotificationChannelMap.ToFlags(edit.AllowedChannels), v => client.AllowedChannels = v);
+            Set(nameof(client.AllowUserTargeting), client.AllowUserTargeting, edit.AllowUserTargeting, v => client.AllowUserTargeting = v);
+            Set(nameof(client.FixedAudienceRole), client.FixedAudienceRole, CanonicalName<AppRole>(edit.FixedAudienceRole), v => client.FixedAudienceRole = v);
+            Set(nameof(client.FixedAudiencePermission), client.FixedAudiencePermission, CanonicalName<PagePermission>(edit.FixedAudiencePermission), v => client.FixedAudiencePermission = v);
+            Set(nameof(client.RateLimitPerMinute), client.RateLimitPerMinute, edit.RateLimitPerMinute, v => client.RateLimitPerMinute = v);
+
+            if (changed.Count > 0)
+            {
+                AddAudit(userId, userName, NotificationAdminActionNames.ClientUpdate, "Client", id.ToString(), "Changed: " + string.Join(", ", changed));
+                await _db.SaveChangesAsync(ct);
+            }
+            return NotificationAdminResult<NotificationAdminClientDto>.Ok(ToClientDto(client, await CountMessagesAsync(id, ct)));
+        }, ct, "update", userId);
+    }
+
+    /// <summary>Disable: IsActive false and RevokedAt now (the key stops at the door at once). Enable: IsActive true, RevokedAt cleared. No change, no audit row.</summary>
+    public Task<NotificationAdminResult<NotificationAdminClientDto>> SetClientActiveAsync(int id, bool active, string userId, string userName, CancellationToken ct) =>
+        InTransactionAsync(async () =>
+        {
+            var client = await LoadClientAsync(id, ct);
+            if (client is null) return NotificationAdminResult<NotificationAdminClientDto>.Fail(NotificationAdminOutcome.NotFound, "Client not found.");
+            if (client.IsActive != active || (!active && client.RevokedAt == null) || (active && client.RevokedAt != null))
+            {
+                client.IsActive = active;
+                client.RevokedAt = active ? null : DateTime.UtcNow;
+                AddAudit(userId, userName, active ? NotificationAdminActionNames.ClientEnable : NotificationAdminActionNames.ClientDisable,
+                    "Client", id.ToString(), active ? "Enabled" : "Disabled");
+                await _db.SaveChangesAsync(ct);
+            }
+            return NotificationAdminResult<NotificationAdminClientDto>.Ok(ToClientDto(client, await CountMessagesAsync(id, ct)));
+        }, ct, active ? "enable" : "disable", userId);
+
+    /// <summary>A new key; the old one stops at once. The plain key is in the result only.</summary>
+    public Task<NotificationAdminResult<NotificationAdminClientKeyDto>> RotateClientKeyAsync(int id, string userId, string userName, CancellationToken ct) =>
+        InTransactionAsync(async () =>
+        {
+            var client = await LoadClientAsync(id, ct);
+            if (client is null) return NotificationAdminResult<NotificationAdminClientKeyDto>.Fail(NotificationAdminOutcome.NotFound, "Client not found.");
+            var (key, hash, prefix) = NotifyKeys.Generate();
+            client.KeyHash = hash;
+            client.KeyPrefix = prefix;
+            AddAudit(userId, userName, NotificationAdminActionNames.ClientRotateKey, "Client", id.ToString(), "Key replaced");
+            await _db.SaveChangesAsync(ct);
+            return NotificationAdminResult<NotificationAdminClientKeyDto>.Ok(new NotificationAdminClientKeyDto { Client = ToClientDto(client, await CountMessagesAsync(id, ct)), Key = key });
+        }, ct, "rotate-key", userId);
+
+    /// <summary>
+    /// Removes the client. Its messages stay (SourceModule "ext:id:n" is kept, ClientId becomes null through the foreign key), so no
+    /// key can read them through the outside door any more.
+    /// </summary>
+    public Task<NotificationAdminResult<object>> DeleteClientAsync(int id, string userId, string userName, CancellationToken ct) =>
+        InTransactionAsync<object>(async () =>
+        {
+            var client = await LoadClientAsync(id, ct);
+            if (client is null) return NotificationAdminResult<object>.Fail(NotificationAdminOutcome.NotFound, "Client not found.");
+            if (!_db.Database.IsNpgsql())
+            {
+                // PostgreSQL applies ON DELETE SET NULL itself; other providers only for tracked rows.
+                foreach (var m in await _db.NotificationMessages.Where(m => m.ClientId == id).ToListAsync(ct)) m.ClientId = null;
+            }
+            _db.NotificationApiClients.Remove(client);
+            AddAudit(userId, userName, NotificationAdminActionNames.ClientDelete, "Client", id.ToString(), $"Deleted client \"{client.Name}\"");
+            await _db.SaveChangesAsync(ct);
+            return NotificationAdminResult<object>.Ok(new { success = true, message = "Client deleted." });
+        }, ct, "delete", userId);
+
+    // ---------------------------------------------------------------- devices
+
+    public async Task<PageResult<NotificationAdminDeviceDto>> ListDevicesAsync(NotificationAdminDeviceQuery q, CancellationToken ct)
+    {
+        var page = Math.Max(1, q.Page);
+        var size = Math.Clamp(q.PageSize, 1, 100);
+        var devices = _db.NotificationDevices.AsNoTracking().AsQueryable();
+        if (q.Platform is NotificationDevicePlatform platform) devices = devices.Where(d => d.Platform == platform);
+        if (q.Active is bool active) devices = devices.Where(d => d.IsActive == active);
+
+        var joined = from d in devices
+                     join u in _db.Users.AsNoTracking() on d.UserId equals u.Id into g
+                     from u in g.DefaultIfEmpty()
+                     select new { Device = d, UserName = u == null ? null : u.UserName, Email = u == null ? null : u.Email };
+
+        var search = q.User?.Trim();
+        if (!string.IsNullOrEmpty(search))
+        {
+            if (search.Length > MaxRecipientSearch) search = search[..MaxRecipientSearch];
+            var needle = search.ToLower();
+            var exact = search;
+            joined = joined.Where(x => x.Device.UserId == exact
+                || (x.UserName != null && x.UserName.ToLower().Contains(needle))
+                || (x.Email != null && x.Email.ToLower().Contains(needle)));
+        }
+
+        var total = await joined.CountAsync(ct);
+        var rows = await joined.OrderByDescending(x => x.Device.LastSeenAt).ThenBy(x => x.Device.Id)
+            .Skip((page - 1) * size).Take(size)
+            .Select(x => new NotificationAdminDeviceDto
+            {
+                Id = x.Device.Id, UserId = x.Device.UserId, UserName = x.UserName, Platform = x.Device.Platform, AppVersion = x.Device.AppVersion,
+                DeviceName = x.Device.DeviceName, IsActive = x.Device.IsActive, CreatedAt = x.Device.CreatedAt, LastSeenAt = x.Device.LastSeenAt,
+                DeactivatedAt = x.Device.DeactivatedAt, DeactivatedReason = x.Device.DeactivatedReason,
+            })
+            .ToListAsync(ct);
+        return new PageResult<NotificationAdminDeviceDto> { Items = rows, Total = total, Page = page, PageSize = size };
+    }
+
+    /// <summary>Active devices only; one that is already inactive is a Conflict.</summary>
+    public Task<NotificationAdminResult<object>> DeactivateDeviceAsync(int id, string userId, string userName, CancellationToken ct) =>
+        InTransactionAsync<object>(async () =>
+        {
+            NotificationDevice? device;
+            if (_db.Database.IsNpgsql())
+                device = (await _db.NotificationDevices.FromSqlRaw("SELECT * FROM \"NotificationDevices\" WHERE \"Id\" = {0} FOR UPDATE", id).ToListAsync(ct)).SingleOrDefault();
+            else
+                device = await _db.NotificationDevices.FirstOrDefaultAsync(d => d.Id == id, ct);
+            if (device is null) return NotificationAdminResult<object>.Fail(NotificationAdminOutcome.NotFound, "Device not found.");
+            if (!device.IsActive) return NotificationAdminResult<object>.Fail(NotificationAdminOutcome.Conflict, "This device is already inactive.");
+            device.IsActive = false;
+            device.DeactivatedAt = DateTime.UtcNow;
+            device.DeactivatedReason = "admin";
+            AddAudit(userId, userName, NotificationAdminActionNames.DeviceDeactivate, "Device", id.ToString(), $"Deactivated {device.Platform} device");
+            await _db.SaveChangesAsync(ct);
+            return NotificationAdminResult<object>.Ok(new { success = true, message = "Device deactivated." });
+        }, ct, "deactivate-device", userId);
+
+    // ---------------------------------------------------------------- channel health
+
+    /// <summary>Built only from the on/off option and each channel's Kind / IsConfigured. No configuration value is read into the result.</summary>
+    public Task<NotificationAdminHealthDto> HealthAsync()
+    {
+        var options = _options.CurrentValue;
+        var registered = _channels.ToList();
+        var dto = new NotificationAdminHealthDto { DispatcherEnabled = options.DispatcherEnabled };
+        foreach (var kind in Enum.GetValues<NotificationChannelKind>())
+        {
+            var channels = registered.Where(c => c.Kind == kind).ToList();
+            var isRegistered = channels.Count > 0;
+            var configured = false;
+            foreach (var channel in channels)
+            {
+                try { if (channel.IsConfigured) { configured = true; break; } }
+                catch { /* an unreadable setting counts as not configured; the message is never kept */ }
+            }
+            var enabled = options.IsChannelEnabled(kind);
+            dto.Channels.Add(new NotificationAdminChannelHealthDto
+            {
+                Channel = kind, Enabled = enabled, Registered = isRegistered, Configured = configured,
+                State = !isRegistered ? "Not installed" : !enabled ? "Switched off" : !configured ? "Not configured" : "Ready",
+            });
+        }
+        return Task.FromResult(dto);
+    }
+
+    // ---------------------------------------------------------------- client / device helpers
+
+    /// <summary>Runs <paramref name="work"/> in one transaction inside the execution strategy; commits only when it returns Ok.</summary>
+    private async Task<NotificationAdminResult<T>> InTransactionAsync<T>(Func<Task<NotificationAdminResult<T>>> work, CancellationToken ct, string what, string userId)
+    {
+        var strategy = _db.Database.CreateExecutionStrategy();
+        var result = await strategy.ExecuteAsync(async () =>
+        {
+            _db.ChangeTracker.Clear();
+            await using var tx = await _db.Database.BeginTransactionAsync(ct);
+            var r = await work();
+            if (r.Outcome == NotificationAdminOutcome.Ok) await tx.CommitAsync(ct);
+            return r;
+        });
+        _db.ChangeTracker.Clear();
+        if (result.Outcome == NotificationAdminOutcome.Ok)
+            _log.LogInformation("Notification admin {What} by user {UserId}", what, userId);
+        return result;
+    }
+
+    private async Task<NotificationApiClient?> LoadClientAsync(int id, CancellationToken ct)
+    {
+        if (_db.Database.IsNpgsql())
+            return (await _db.NotificationApiClients.FromSqlRaw("SELECT * FROM \"NotificationApiClients\" WHERE \"Id\" = {0} FOR UPDATE", id).ToListAsync(ct)).SingleOrDefault();
+        return await _db.NotificationApiClients.FirstOrDefaultAsync(c => c.Id == id, ct);
+    }
+
+    private Task<int> CountMessagesAsync(int clientId, CancellationToken ct) => _db.NotificationMessages.AsNoTracking().CountAsync(m => m.ClientId == clientId, ct);
+
+    private void AddAudit(string userId, string userName, string action, string targetType, string targetId, string? detail) =>
+        _db.NotificationAdminActions.Add(new NotificationAdminAction
+        {
+            At = DateTime.UtcNow, UserId = Truncate(userId, 450), UserName = Truncate(userName, 256), Action = action,
+            TargetType = targetType, TargetId = targetId, Detail = detail,
+        });
+
+    private static NotificationAdminClientDto ToClientDto(NotificationApiClient c, int messageCount) => new()
+    {
+        Id = c.Id, Name = c.Name, KeyPrefix = c.KeyPrefix, AllowedChannels = NotificationChannelMap.ToKinds(c.AllowedChannels),
+        AllowUserTargeting = c.AllowUserTargeting, FixedAudienceRole = c.FixedAudienceRole, FixedAudiencePermission = c.FixedAudiencePermission,
+        RateLimitPerMinute = c.RateLimitPerMinute, IsActive = c.IsActive, CreatedAt = c.CreatedAt, LastUsedAt = c.LastUsedAt,
+        RevokedAt = c.RevokedAt, MessageCount = messageCount,
+    };
+
     // ---------------------------------------------------------------- helpers
 
     private sealed record ApplyOutcome(bool Success, NotificationAdminOutcome Outcome, string Message);
@@ -307,4 +587,14 @@ public sealed class NotificationAdminService
         }
         return null;
     }
+}
+
+/// <summary>The result of a client / device change: Ok with a value, or a refusal the controller maps to 404 / 409 / 400.</summary>
+public sealed class NotificationAdminResult<T>
+{
+    public NotificationAdminOutcome Outcome { get; private init; }
+    public string Message { get; private init; } = "";
+    public T? Value { get; private init; }
+    public static NotificationAdminResult<T> Ok(T value) => new() { Outcome = NotificationAdminOutcome.Ok, Value = value };
+    public static NotificationAdminResult<T> Fail(NotificationAdminOutcome outcome, string message) => new() { Outcome = outcome, Message = message };
 }

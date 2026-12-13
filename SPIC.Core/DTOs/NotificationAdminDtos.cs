@@ -104,3 +104,87 @@ public sealed class NotificationAdminActionResult
     public NotificationAdminMessageDetailDto? Row { get; set; }
     [JsonIgnore] public NotificationAdminOutcome Outcome { get; set; }
 }
+
+// ---- API clients, devices, channel health (plan 3, task 4) ------------------------------------------------------
+
+/// <summary>One outside API client as the administrator sees it. Never the key hash.</summary>
+public sealed class NotificationAdminClientDto
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    /// <summary>First 8 characters of the key.</summary>
+    public string KeyPrefix { get; set; } = "";
+    public NotificationChannelKind[] AllowedChannels { get; set; } = Array.Empty<NotificationChannelKind>();
+    public bool AllowUserTargeting { get; set; }
+    public string? FixedAudienceRole { get; set; }
+    public string? FixedAudiencePermission { get; set; }
+    public int RateLimitPerMinute { get; set; }
+    public bool IsActive { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? LastUsedAt { get; set; }
+    public DateTime? RevokedAt { get; set; }
+    public int MessageCount { get; set; }
+}
+
+/// <summary>Create / update body for an API client.</summary>
+public sealed class NotificationAdminClientEditDto
+{
+    public string Name { get; set; } = "";
+    public NotificationChannelKind[] AllowedChannels { get; set; } = Array.Empty<NotificationChannelKind>();
+    public bool AllowUserTargeting { get; set; }
+    public string? FixedAudienceRole { get; set; }
+    public string? FixedAudiencePermission { get; set; }
+    public int RateLimitPerMinute { get; set; } = 60;
+}
+
+/// <summary>The one response that carries a plain key (create and rotate). Sent with Cache-Control: no-store.</summary>
+public sealed class NotificationAdminClientKeyDto
+{
+    public const string KeyNotice = "Copy this key now. It is not stored and will not be shown again.";
+
+    public NotificationAdminClientDto Client { get; set; } = new();
+    public string Key { get; set; } = "";
+    public string Notice { get; set; } = KeyNotice;
+}
+
+/// <summary>A push device. Never the token or its hash.</summary>
+public sealed class NotificationAdminDeviceDto
+{
+    public int Id { get; set; }
+    public string UserId { get; set; } = "";
+    public string? UserName { get; set; }
+    public NotificationDevicePlatform Platform { get; set; }
+    public string? AppVersion { get; set; }
+    public string? DeviceName { get; set; }
+    public bool IsActive { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime LastSeenAt { get; set; }
+    public DateTime? DeactivatedAt { get; set; }
+    public string? DeactivatedReason { get; set; }
+}
+
+public sealed class NotificationAdminDeviceQuery
+{
+    /// <summary>User id exactly, or user name / email contains (case-insensitive).</summary>
+    public string? User { get; set; }
+    public NotificationDevicePlatform? Platform { get; set; }
+    public bool? Active { get; set; }
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = 25;
+}
+
+public sealed class NotificationAdminChannelHealthDto
+{
+    public NotificationChannelKind Channel { get; set; }
+    public bool Enabled { get; set; }
+    public bool Registered { get; set; }
+    public bool Configured { get; set; }
+    /// <summary>"Ready", "Switched off", "Not configured" or "Not installed".</summary>
+    public string State { get; set; } = "";
+}
+
+public sealed class NotificationAdminHealthDto
+{
+    public bool DispatcherEnabled { get; set; }
+    public List<NotificationAdminChannelHealthDto> Channels { get; set; } = new();
+}

@@ -117,6 +117,8 @@ internal static class Program
 		NotificationAdminPostgresTests.Run();
 		Console.WriteLine();
 		NotificationOutsideApiTests.Run();
+		Console.WriteLine();
+		NotificationAdminApiTests.Run();
 		NotificationDeviceTests.Run();
 		Console.WriteLine();
 		NotificationWiringTests.Run();
