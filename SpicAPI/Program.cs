@@ -182,6 +182,8 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNEC
     !string.IsNullOrWhiteSpace(builder.Configuration["ApplicationInsights:ConnectionString"]))
 {
     builder.Services.AddApplicationInsightsTelemetry();
+    // Push provider calls carry device tokens in their URLs: never record them as dependencies.
+    SpicAPI.Notifications.PushTelemetryFilter.ExcludePushFromHttpClientTelemetry(builder.Services);
 }
 builder.Services.AddScoped<IAckCycleService, AckCycleService>();
 builder.Services.AddScoped<ILiquidationCycleService, LiquidationCycleService>();

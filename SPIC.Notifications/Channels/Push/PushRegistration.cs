@@ -11,7 +11,8 @@ internal static class PushRegistration
 {
     /// <summary>
     /// Binds <see cref="PushOptions"/>, the transport, the device store and the named HTTP clients (none follows redirects;
-    /// 30 s timeout). The channels themselves are found by the assembly scan.
+    /// 30 s timeout; no HttpClientFactory loggers, because the request URL carries the device token for APNs, web push and
+    /// WNS). The channels themselves are found by the assembly scan.
     /// </summary>
     internal static IServiceCollection AddPushChannelServices(this IServiceCollection services, IConfiguration config)
     {
@@ -31,7 +32,8 @@ internal static class PushRegistration
                     AllowAutoRedirect = false,
                     ConnectTimeout = TimeSpan.FromSeconds(15),
                     PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-                });
+                })
+                .RemoveAllLoggers();
         }
         return services;
     }

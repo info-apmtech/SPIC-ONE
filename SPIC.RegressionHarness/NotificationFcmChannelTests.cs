@@ -34,6 +34,11 @@ internal static class NotificationFcmChannelTests
 		GoogleJwt_SignsVerifiably();
 		GoogleTokenSource_PostsFormAndCaches();
 		GoogleTokenSource_Non200_ThrowsWithoutBody();
+		Fcm_TokenSourceFailure_IsRetryableAuthToken();
+		Fcm_200NonObjectBody_IsSentWithoutId();
+		Fcm_NonObjectErrorBody_IsMappedByStatus();
+		GoogleTokenSource_CredentialChange_FetchesNewToken();
+		GoogleTokenSource_ExpiresInAsString();
 	}
 
 	// ---- fakes -------------------------------------------------------------------------------------
@@ -65,9 +70,11 @@ internal static class NotificationFcmChannelTests
 	private sealed class Tokens : IFcmAccessTokenSource
 	{
 		public readonly List<bool> Calls = new();
+		public Exception? Fail;
 		public Task<string> GetTokenAsync(bool forceRefresh, CancellationToken ct)
 		{
 			Calls.Add(forceRefresh);
+			if (Fail != null) return Task.FromException<string>(Fail);
 			return Task.FromResult(forceRefresh ? "refreshed" : "fake-access-token");
 		}
 	}
@@ -411,5 +418,89 @@ internal static class NotificationFcmChannelTests
 		{
 			Check.Equal("fixed text, no body", "FCM access token request failed (HTTP 400).", ex.Message);
 		}
+	}
+
+	private static void Fcm_TokenSourceFailure_IsRetryableAuthToken()
+	{
+		foreach (var failure in new Exception[]
+		{
+			new InvalidOperationException("FCM access token request failed (HTTP 400). SECRETBODY"),
+			new HttpRequestException("No such host SECRETBODY"),
+		})
+		{
+			var rig = Make();
+			rig.Tokens.Fail = failure;
+			var r = Send(rig, Delivery());
+			var name = failure.GetType().Name;
+			Check.Equal($"{name}: RetryableFailure", ChannelOutcome.RetryableFailure, r.Outcome);
+			Check.Equal($"{name}: code AUTH_TOKEN", "AUTH_TOKEN", r.ErrorCode);
+			Check.Equal($"{name}: fixed text", "Could not get an FCM access token.", r.ErrorMessage);
+			Check.Equal($"{name}: nothing sent", 0, rig.Http.Requests.Count);
+		}
+	}
+
+	private static void Fcm_200NonObjectBody_IsSentWithoutId()
+	{
+		foreach (var body in new[] { "[1,2]", "\"projects/p1/messages/1\"", "42", "" })
+		{
+			var rig = Make();
+			rig.Http.Responses.Enqueue(Resp(200, body));
+			var r = Send(rig, Delivery());
+			Check.Equal($"200 body {body}: Sent", ChannelOutcome.Sent, r.Outcome);
+			Check.That($"200 body {body}: no provider id", r.ProviderMessageId == null);
+		}
+	}
+
+	private static void Fcm_NonObjectErrorBody_IsMappedByStatus()
+	{
+		var rig = Make();
+		rig.Http.Responses.Enqueue(Resp(404, "[\"" + Token + "\"]"));
+		var r = Send(rig, Delivery());
+		Check.Equal("404 with an array body: PermanentFailure, no throw", ChannelOutcome.PermanentFailure, r.Outcome);
+		Check.Equal("404 with an array body: code HTTP404", "HTTP404", r.ErrorCode);
+	}
+
+	private static void GoogleTokenSource_CredentialChange_FetchesNewToken()
+	{
+		var http = new Transport();
+		http.Responses.Enqueue(Resp(200, "{\"access_token\":\"old\",\"expires_in\":3600}"));
+		http.Responses.Enqueue(Resp(200, "{\"access_token\":\"new\",\"expires_in\":3600}"));
+		var options = Opts();
+		var source = new GoogleServiceAccountTokenSource(new Monitor<FcmOptions>(options), http);
+		Check.Equal("first token", "old", source.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
+
+		// The monitor hands out the same options object; a new key in it is what a reload looks like.
+		options.ServiceAccountJson = JsonSerializer.Serialize(new Dictionary<string, string?>
+		{
+			["project_id"] = "p1", ["client_email"] = "svc@p1.iam.gserviceaccount.com", ["private_key"] = MakeKeyPem(),
+		});
+		Check.Equal("a new key gets a new token at once", "new", source.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
+		Check.Equal("two token requests", 2, http.Requests.Count);
+		Check.Equal("and the new token is cached", "new", source.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
+		Check.Equal("still two token requests", 2, http.Requests.Count);
+	}
+
+	private static void GoogleTokenSource_ExpiresInAsString()
+	{
+		var http = new Transport();
+		http.Responses.Enqueue(Resp(200, "{\"access_token\":\"a\",\"expires_in\":\"3600\"}"));
+		var source = new GoogleServiceAccountTokenSource(new Monitor<FcmOptions>(Opts()), http);
+		source.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult();
+		Check.Equal("expires_in \"3600\": cached", "a", source.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
+		Check.Equal("expires_in \"3600\": one request", 1, http.Requests.Count);
+
+		// "200" read as a string means "do not cache" (under the 300 s margin); the 3600 default would have cached it.
+		var shortLived = new Transport();
+		shortLived.Responses.Enqueue(Resp(200, "{\"access_token\":\"x\",\"expires_in\":\"200\"}"));
+		shortLived.Responses.Enqueue(Resp(200, "{\"access_token\":\"y\",\"expires_in\":\"200\"}"));
+		var s2 = new GoogleServiceAccountTokenSource(new Monitor<FcmOptions>(Opts()), shortLived);
+		s2.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult();
+		Check.Equal("expires_in \"200\" is read: not cached", "y", s2.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
+
+		var array = new Transport();
+		array.Responses.Enqueue(Resp(200, "[\"access_token\"]"));
+		var s3 = new GoogleServiceAccountTokenSource(new Monitor<FcmOptions>(Opts()), array);
+		Check.Throws<InvalidOperationException>("a non-object token response throws the fixed error",
+			() => s3.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
 	}
 }

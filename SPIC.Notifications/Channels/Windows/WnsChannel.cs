@@ -45,7 +45,16 @@ public sealed class WnsChannel(
         var ttl = PushContent.TtlSeconds(m.ExpiresAt, push.CurrentValue.DefaultTimeToLiveHours, DateTime.UtcNow, MaxTtlSeconds);
         for (var attempt = 0; ; attempt++)
         {
-            var accessToken = await tokens.GetTokenAsync(forceRefresh: attempt > 0, ct);
+            string accessToken;
+            try
+            {
+                accessToken = await tokens.GetTokenAsync(forceRefresh: attempt > 0, ct);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+            {
+                // Entra refused or could not be reached. Fixed text: no secret and no response body.
+                return new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: "AUTH_TOKEN", ErrorMessage: "Could not get a WNS access token.");
+            }
             var headers = new Dictionary<string, string>
             {
                 ["Authorization"] = "Bearer " + accessToken,

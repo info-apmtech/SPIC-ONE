@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using SPIC.Notifications.Abstractions;
 
 namespace SPIC.Notifications.Channels.Push;
@@ -75,6 +76,35 @@ public static class PushContent
         s = s.Replace('-', '+').Replace('_', '/');
         s = s.PadRight(s.Length + (4 - s.Length % 4) % 4, '=');
         return Convert.FromBase64String(s);
+    }
+
+    /// <summary>
+    /// An OAuth token response's <c>access_token</c> and <c>expires_in</c> (a JSON number or a numeric string; 3600 when
+    /// absent or unreadable). Token null when the body is not a JSON object or has no string token. Never throws.
+    /// </summary>
+    internal static (string? Token, int ExpiresIn) ReadAccessToken(string? body)
+    {
+        const int DefaultExpiresIn = 3600;
+        if (string.IsNullOrEmpty(body)) return (null, DefaultExpiresIn);
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return (null, DefaultExpiresIn);
+            var token = root.TryGetProperty("access_token", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+            var expiresIn = DefaultExpiresIn;
+            if (root.TryGetProperty("expires_in", out var e))
+            {
+                if (e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out var n)) expiresIn = n;
+                else if (e.ValueKind == JsonValueKind.String
+                         && int.TryParse(e.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var sn)) expiresIn = sn;
+            }
+            return (token, expiresIn);
+        }
+        catch (JsonException)
+        {
+            return (null, DefaultExpiresIn);
+        }
     }
 
     /// <summary>The payload's Data, plus <c>route</c> when set and <c>notificationId</c> (the message id, "D" format).</summary>

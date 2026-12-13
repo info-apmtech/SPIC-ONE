@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -42,6 +43,10 @@ internal static class NotificationPushBaseTests
 		TokenRules_Windows();
 		Processor_HonoursRetryAfter();
 		Options_IsChannelEnabled();
+		Transport_PutsContentHeadersOnContentAndMarksRequest();
+		Transport_Http2IsExact();
+		Transport_CapsResponseBodyAt64Kb();
+		Transport_ContentHeaderWithoutBody_Throws();
 	}
 
 	private sealed class Store : IPushDeviceStore
@@ -432,5 +437,116 @@ internal static class NotificationPushBaseTests
 		Check.That("Fcm on when configured (any case)", o.IsChannelEnabled(NotificationChannelKind.Fcm));
 		o.ChannelEnabled["EMAIL"] = false;
 		Check.That("Email off when configured off", !o.IsChannelEnabled(NotificationChannelKind.Email));
+	}
+
+	// ---- HttpPushTransport over a stub primary handler (no network) ---------------------------------
+
+	private sealed record SeenRequest(Version Version, HttpVersionPolicy Policy, bool Marked, string? ContentEncoding, string? ContentType,
+		bool EncodingOnRequestHeaders, string? Ttl, string? Authorization, string ClientName);
+
+	private sealed class StubHandler(Func<HttpResponseMessage> respond) : HttpMessageHandler
+	{
+		public readonly List<SeenRequest> Seen = new();
+		public string ClientName = "";
+		protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+		{
+			Seen.Add(new SeenRequest(request.Version, request.VersionPolicy, PushHttpClients.IsPushRequest(request),
+				request.Content?.Headers.ContentEncoding.FirstOrDefault(), request.Content?.Headers.ContentType?.MediaType,
+				request.Headers.NonValidated.Contains("Content-Encoding"),
+				request.Headers.TryGetValues("TTL", out var ttl) ? ttl.First() : null,
+				request.Headers.TryGetValues("Authorization", out var auth) ? string.Join(",", auth) : null, ClientName));
+			return Task.FromResult(respond());
+		}
+	}
+
+	private sealed class StubFactory(StubHandler handler) : IHttpClientFactory
+	{
+		public HttpClient CreateClient(string name)
+		{
+			handler.ClientName = name;
+			return new HttpClient(handler, disposeHandler: false);
+		}
+	}
+
+	private static (IPushTransport Transport, StubHandler Handler) StubTransport(Func<HttpResponseMessage>? respond = null)
+	{
+		var handler = new StubHandler(respond ?? (() => new HttpResponseMessage(HttpStatusCode.Created)));
+		return (new HttpPushTransport(new StubFactory(handler)), handler);
+	}
+
+	private static PushHttpResponse Exec(IPushTransport t, PushHttpRequest r) => t.SendAsync(r, CancellationToken.None).GetAwaiter().GetResult();
+
+	private static void Transport_PutsContentHeadersOnContentAndMarksRequest()
+	{
+		var (transport, handler) = StubTransport(() =>
+		{
+			var resp = new HttpResponseMessage((HttpStatusCode)201) { Content = new StringContent("ok") };
+			resp.Headers.Location = new Uri("https://push.example/status/1");
+			resp.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(30));
+			return resp;
+		});
+		var r = Exec(transport, new PushHttpRequest(PushHttpClients.WebPush, HttpMethod.Post, new Uri("https://fcm.googleapis.com/fcm/send/x"),
+			new Dictionary<string, string> { ["Content-Encoding"] = "aes128gcm", ["TTL"] = "60", ["Authorization"] = "vapid t=a, k=b" },
+			new byte[] { 1, 2, 3 }, "application/octet-stream"));
+		var seen = handler.Seen.Single();
+		Check.Equal("transport: the named client is used", PushHttpClients.WebPush, seen.ClientName);
+		Check.Equal("transport: Content-Encoding lands on the content", "aes128gcm", seen.ContentEncoding);
+		Check.That("transport: Content-Encoding is not a request header", !seen.EncodingOnRequestHeaders);
+		Check.Equal("transport: Content-Type lands on the content", "application/octet-stream", seen.ContentType);
+		Check.Equal("transport: TTL is a request header", "60", seen.Ttl);
+		Check.Equal("transport: Authorization is a request header", "vapid t=a, k=b", seen.Authorization);
+		Check.That("transport: the request carries the push marker", seen.Marked);
+		Check.Equal("transport: status", 201, r.Status);
+		Check.Equal("transport: body", "ok", r.Body);
+		Check.That("transport: response headers are readable case-insensitively", r.Headers.ContainsKey("retry-after") && r.Headers.ContainsKey("Location"));
+		Check.Equal("transport: Retry-After parses", TimeSpan.FromSeconds(30), PushContent.ParseRetryAfter(r, DateTime.UtcNow));
+		Check.That("an unmarked request is not a push request", !PushHttpClients.IsPushRequest(new HttpRequestMessage(HttpMethod.Get, "https://example.com/")));
+		Check.That("null is not a push request", !PushHttpClients.IsPushRequest(null));
+	}
+
+	private static void Transport_Http2IsExact()
+	{
+		var (transport, handler) = StubTransport(() => new HttpResponseMessage(HttpStatusCode.OK));
+		Exec(transport, new PushHttpRequest(PushHttpClients.Apns, HttpMethod.Post, new Uri("https://api.push.apple.com/3/device/ab"),
+			new Dictionary<string, string>(), new byte[] { 1 }, "application/json", Http2: true));
+		var h2 = handler.Seen.Single();
+		Check.Equal("Http2: version 2.0", HttpVersion.Version20, h2.Version);
+		Check.Equal("Http2: exact version policy", HttpVersionPolicy.RequestVersionExact, h2.Policy);
+
+		var (plain, plainHandler) = StubTransport(() => new HttpResponseMessage(HttpStatusCode.OK));
+		Exec(plain, new PushHttpRequest(PushHttpClients.Fcm, HttpMethod.Post, new Uri("https://fcm.googleapis.com/v1/x"),
+			new Dictionary<string, string>(), new byte[] { 1 }, "application/json"));
+		Check.That("not Http2: the default policy (may fall back)", plainHandler.Seen.Single().Policy != HttpVersionPolicy.RequestVersionExact);
+	}
+
+	private static void Transport_CapsResponseBodyAt64Kb()
+	{
+		var big = new string('a', 100 * 1024);
+		var (transport, _) = StubTransport(() => new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent(big) });
+		var r = Exec(transport, new PushHttpRequest(PushHttpClients.Fcm, HttpMethod.Post, new Uri("https://fcm.googleapis.com/v1/x"),
+			new Dictionary<string, string>(), new byte[] { 1 }, "application/json"));
+		Check.Equal("body capped at 64 KB", 64 * 1024, r.Body.Length);
+		Check.Equal("status kept", 400, r.Status);
+
+		var (empty, _) = StubTransport(() => new HttpResponseMessage(HttpStatusCode.OK));
+		var e = Exec(empty, new PushHttpRequest(PushHttpClients.Fcm, HttpMethod.Post, new Uri("https://fcm.googleapis.com/v1/x"),
+			new Dictionary<string, string>(), null, null));
+		Check.Equal("no response content: empty body", "", e.Body);
+	}
+
+	private static void Transport_ContentHeaderWithoutBody_Throws()
+	{
+		var (transport, handler) = StubTransport();
+		try
+		{
+			Exec(transport, new PushHttpRequest(PushHttpClients.WebPush, HttpMethod.Post, new Uri("https://fcm.googleapis.com/fcm/send/x"),
+				new Dictionary<string, string> { ["Content-Encoding"] = "aes128gcm" }, null, null));
+			Check.That("a Content-* header without a body throws", false);
+		}
+		catch (InvalidOperationException ex)
+		{
+			Check.That("the error names the header, not a value", ex.Message.Contains("Content-Encoding") && !ex.Message.Contains("aes128gcm"), ex.Message);
+		}
+		Check.Equal("nothing was sent", 0, handler.Seen.Count);
 	}
 }

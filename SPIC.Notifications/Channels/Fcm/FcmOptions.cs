@@ -47,8 +47,9 @@ public sealed class FcmOptions
             credential = new FcmCredential(project, email, key);
             return true;
         }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or ArgumentException or CryptographicException)
+        catch (Exception)
         {
+            // Anything at all (bad JSON, unreadable file, bad key, ...): not configured. IsConfigured must never throw.
             return false;
         }
     }

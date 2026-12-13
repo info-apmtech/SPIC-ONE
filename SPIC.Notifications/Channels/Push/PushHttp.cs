@@ -12,6 +12,16 @@ public static class PushHttpClients
     public const string WebPush = "push.webpush";
     public const string Wns = "push.wns";
     public const string OAuth = "push.oauth";
+
+    /// <summary>
+    /// Set on every request <see cref="IPushTransport"/> sends (provider and token endpoints), so telemetry can leave push
+    /// calls out: their URLs carry device tokens (APNs path, web push endpoint, WNS channel URI).
+    /// </summary>
+    public static readonly HttpRequestOptionsKey<bool> RequestMarker = new("SPIC.Notifications.Push");
+
+    /// <summary>True when <paramref name="request"/> was sent by the push transport.</summary>
+    public static bool IsPushRequest(HttpRequestMessage? request) =>
+        request != null && request.Options.TryGetValue(RequestMarker, out var marked) && marked;
 }
 
 /// <param name="Client">One of <see cref="PushHttpClients"/>.</param>
@@ -37,6 +47,7 @@ internal sealed class HttpPushTransport(IHttpClientFactory clients) : IPushTrans
     {
         ArgumentNullException.ThrowIfNull(request);
         using var message = new HttpRequestMessage(request.Method, request.Uri);
+        message.Options.Set(PushHttpClients.RequestMarker, true);
         if (request.Http2)
         {
             message.Version = HttpVersion.Version20;
@@ -50,11 +61,16 @@ internal sealed class HttpPushTransport(IHttpClientFactory clients) : IPushTrans
         }
         foreach (var (name, value) in request.Headers)
         {
-            // Content-* headers belong on the content; the rest go on the request.
-            if (message.Content != null && name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase))
-                message.Content.Headers.TryAddWithoutValidation(name, value);
-            else
-                message.Headers.TryAddWithoutValidation(name, value);
+            // Content-* headers belong on the content; the rest go on the request. A header that cannot be placed is a
+            // programming error: fail loudly (naming the header, never its value) instead of sending without it.
+            var isContentHeader = name.StartsWith("Content-", StringComparison.OrdinalIgnoreCase);
+            if (isContentHeader && message.Content == null)
+                throw new InvalidOperationException($"Push request header {name} needs a body.");
+            var added = isContentHeader
+                ? message.Content!.Headers.TryAddWithoutValidation(name, value)
+                : message.Headers.TryAddWithoutValidation(name, value);
+            if (!added)
+                throw new InvalidOperationException($"Push request header {name} could not be added.");
         }
 
         using var response = await clients.CreateClient(request.Client).SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);

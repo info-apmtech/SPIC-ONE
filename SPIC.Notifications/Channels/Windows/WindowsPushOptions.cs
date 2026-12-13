@@ -40,12 +40,21 @@ public sealed class WindowsPushOptions
     public bool TryReadCredential(out WnsCredential credential)
     {
         credential = null!;
-        var tenant = TenantId?.Trim();
-        var client = ClientId?.Trim();
-        var secret = ClientSecret;
-        if (string.IsNullOrEmpty(tenant) || string.IsNullOrEmpty(client) || string.IsNullOrWhiteSpace(secret)) return false;
-        if (!DnsSafe.IsMatch(tenant) || tenant.Contains("..", StringComparison.Ordinal)) return false;
-        credential = new WnsCredential(tenant, client, secret);
-        return true;
+        try
+        {
+            var tenant = TenantId?.Trim();
+            var client = ClientId?.Trim();
+            var secret = ClientSecret;
+            if (string.IsNullOrEmpty(tenant) || string.IsNullOrEmpty(client) || string.IsNullOrWhiteSpace(secret)) return false;
+            if (!DnsSafe.IsMatch(tenant) || tenant.Contains("..", StringComparison.Ordinal)) return false;
+            credential = new WnsCredential(tenant, client, secret);
+            return true;
+        }
+        catch (Exception)
+        {
+            // Anything at all: not configured. IsConfigured must never throw.
+            credential = null!;
+            return false;
+        }
     }
 }

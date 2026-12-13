@@ -40,7 +40,16 @@ public sealed class FcmChannel(
         var uri = new Uri($"https://fcm.googleapis.com/v1/projects/{Uri.EscapeDataString(credential.ProjectId)}/messages:send");
         for (var attempt = 0; ; attempt++)
         {
-            var accessToken = await tokens.GetTokenAsync(forceRefresh: attempt > 0, ct);
+            string accessToken;
+            try
+            {
+                accessToken = await tokens.GetTokenAsync(forceRefresh: attempt > 0, ct);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+            {
+                // The token endpoint refused or could not be reached. Fixed text: no secret and no response body.
+                return new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: "AUTH_TOKEN", ErrorMessage: "Could not get an FCM access token.");
+            }
             var response = await transport.SendAsync(new PushHttpRequest(PushHttpClients.Fcm, HttpMethod.Post, uri,
                 new Dictionary<string, string> { ["Authorization"] = "Bearer " + accessToken }, body, "application/json"), ct);
 
@@ -140,7 +149,8 @@ public sealed class FcmChannel(
         try
         {
             using var doc = JsonDocument.Parse(body);
-            return doc.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
         }
         catch (JsonException)
         {
@@ -154,7 +164,8 @@ public sealed class FcmChannel(
         try
         {
             using var doc = JsonDocument.Parse(body);
-            if (!doc.RootElement.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Object) return (null, null, false);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Object) return (null, null, false);
             var status = error.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String ? Safe(s.GetString()) : null;
             string? errorCode = null;
             var tokenField = false;

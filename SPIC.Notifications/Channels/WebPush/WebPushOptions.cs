@@ -62,8 +62,9 @@ public sealed class WebPushOptions
             credential = new WebPushCredential(subject, pub, point, d);
             return true;
         }
-        catch (Exception ex) when (ex is CryptographicException or ArgumentException or FormatException or PlatformNotSupportedException)
+        catch (Exception)
         {
+            // Anything at all: not configured. IsConfigured must never throw.
             return false;
         }
     }

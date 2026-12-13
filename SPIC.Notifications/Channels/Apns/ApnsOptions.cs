@@ -54,8 +54,9 @@ public sealed class ApnsOptions
             credential = new ApnsCredential(keyId, teamId, bundle, mac, pem);
             return true;
         }
-        catch (Exception ex) when (ex is ArgumentException or CryptographicException)
+        catch (Exception)
         {
+            // Anything at all: not configured. IsConfigured must never throw.
             return false;
         }
     }

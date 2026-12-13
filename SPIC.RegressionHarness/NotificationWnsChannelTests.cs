@@ -33,6 +33,9 @@ internal static class NotificationWnsChannelTests
 		Wns_ErrorTextNeverHoldsChannelUri();
 		EntraTokenSource_PostsFormAndCaches();
 		EntraTokenSource_Non200_ThrowsWithoutBody();
+		Wns_TokenSourceFailure_IsRetryableAuthToken();
+		EntraTokenSource_CredentialChange_FetchesNewToken();
+		EntraTokenSource_ExpiresInAsString();
 	}
 
 	// ---- fakes -------------------------------------------------------------------------------------
@@ -64,9 +67,11 @@ internal static class NotificationWnsChannelTests
 	private sealed class Tokens : IWnsAccessTokenSource
 	{
 		public readonly List<bool> Calls = new();
+		public Exception? Fail;
 		public Task<string> GetTokenAsync(bool forceRefresh, CancellationToken ct)
 		{
 			Calls.Add(forceRefresh);
+			if (Fail != null) return Task.FromException<string>(Fail);
 			return Task.FromResult(forceRefresh ? "refreshed" : "fake-access-token");
 		}
 	}
@@ -378,5 +383,69 @@ internal static class NotificationWnsChannelTests
 		var unconfigured = new EntraWnsTokenSource(new Monitor<WindowsPushOptions>(new WindowsPushOptions()), new Transport());
 		Check.Throws<InvalidOperationException>("unconfigured source throws",
 			() => unconfigured.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
+	}
+
+	private static void Wns_TokenSourceFailure_IsRetryableAuthToken()
+	{
+		foreach (var failure in new Exception[]
+		{
+			new InvalidOperationException("WNS access token request failed (HTTP 401). S3CRET-value"),
+			new HttpRequestException("No such host S3CRET-value"),
+		})
+		{
+			var rig = Make();
+			rig.Tokens.Fail = failure;
+			var r = Send(rig, Delivery());
+			var name = failure.GetType().Name;
+			Check.Equal($"{name}: RetryableFailure", ChannelOutcome.RetryableFailure, r.Outcome);
+			Check.Equal($"{name}: code AUTH_TOKEN", "AUTH_TOKEN", r.ErrorCode);
+			Check.Equal($"{name}: fixed text", "Could not get a WNS access token.", r.ErrorMessage);
+			Check.Equal($"{name}: nothing sent", 0, rig.Http.Requests.Count);
+		}
+	}
+
+	private static void EntraTokenSource_CredentialChange_FetchesNewToken()
+	{
+		var http = new Transport();
+		http.Responses.Enqueue(Resp(200, "{\"access_token\":\"old\",\"expires_in\":3600}"));
+		http.Responses.Enqueue(Resp(200, "{\"access_token\":\"new\",\"expires_in\":3600}"));
+		http.Responses.Enqueue(Resp(200, "{\"access_token\":\"newer\",\"expires_in\":3600}"));
+		var options = Opts();
+		var source = new EntraWnsTokenSource(new Monitor<WindowsPushOptions>(options), http);
+		Check.Equal("first token", "old", source.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
+
+		// The monitor hands out the same options object; a rotated secret in it is what a reload looks like.
+		options.ClientSecret = "ROTATED-secret";
+		Check.Equal("a rotated secret gets a new token at once", "new", source.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
+		Check.Equal("the new request carries the new secret", "ROTATED-secret", Form(http.Requests[1])["client_secret"]);
+		Check.Equal("and the new token is cached", "new", source.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
+		Check.Equal("two token requests", 2, http.Requests.Count);
+
+		options.ClientId = "client-2";
+		Check.Equal("a new client id gets a new token", "newer", source.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
+		Check.Equal("three token requests", 3, http.Requests.Count);
+	}
+
+	private static void EntraTokenSource_ExpiresInAsString()
+	{
+		var http = new Transport();
+		http.Responses.Enqueue(Resp(200, "{\"access_token\":\"a\",\"expires_in\":\"3600\"}"));
+		var source = new EntraWnsTokenSource(new Monitor<WindowsPushOptions>(Opts()), http);
+		source.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult();
+		Check.Equal("expires_in \"3600\": cached", "a", source.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
+		Check.Equal("expires_in \"3600\": one request", 1, http.Requests.Count);
+
+		var shortLived = new Transport();
+		shortLived.Responses.Enqueue(Resp(200, "{\"access_token\":\"x\",\"expires_in\":\"200\"}"));
+		shortLived.Responses.Enqueue(Resp(200, "{\"access_token\":\"y\",\"expires_in\":\"200\"}"));
+		var s2 = new EntraWnsTokenSource(new Monitor<WindowsPushOptions>(Opts()), shortLived);
+		s2.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult();
+		Check.Equal("expires_in \"200\" is read: not cached", "y", s2.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
+
+		var array = new Transport();
+		array.Responses.Enqueue(Resp(200, "[1]"));
+		var s3 = new EntraWnsTokenSource(new Monitor<WindowsPushOptions>(Opts()), array);
+		Check.Throws<InvalidOperationException>("a non-object token response throws the fixed error",
+			() => s3.GetTokenAsync(false, CancellationToken.None).GetAwaiter().GetResult());
 	}
 }

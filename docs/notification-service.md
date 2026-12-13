@@ -141,11 +141,19 @@ provider sign-in (Google JWT, APNs ES256 JWT, VAPID, Entra client credentials) a
   device row and checks it. A device that is missing, inactive, now owned by another user, or of the wrong platform for
   the channel is `Failed` and is **not** deactivated (a token re-registered by another user must never receive the first
   user's message). A stored token that fails the format check is treated as a dead token.
-- The message `Route` (for example `/guesthouse/bookings/12`) is sent to the device as the data key `route`, together
-  with your `Data` entries and `notificationId`. The app opens that route when the notification is tapped. The title and body are trimmed to the provider limit
-  without splitting a character (Tamil text and emoji are safe).
-- A device token never appears whole in a log line, an error text or any `NotificationMessages` column, and the
-  provider's own error text is never stored: only its reason code plus our fixed text.
+- The message `Route` (for example `/guesthouse/bookings/12`) and the message id travel with the push, but the shape
+  differs per provider (see "Payload per channel" below). The app opens that route when the notification is tapped. The
+  title and body are trimmed to the provider limit without splitting a character (Tamil text and emoji are safe).
+- A device token never appears whole in an error text or any `NotificationMessages` column, and the provider's own
+  error text is never stored: only its reason code plus our fixed text. Logs: the push HTTP clients have the
+  HttpClientFactory loggers removed (`RemoveAllLoggers`), because those log the request URL at Information and the URL
+  carries the token (APNs path, web push endpoint, WNS channel URI). Application Insights: SDK 3.x records outgoing HTTP
+  through the OpenTelemetry HttpClient instrumentation; `SpicAPI/Notifications/PushTelemetryFilter.cs` adds a filter
+  (after Application Insights' own) that drops every request the push transport marks, so push calls and the token
+  endpoint calls are not recorded as dependencies. This is tested against the options, not against a live Application
+  Insights resource: **open item for the owner**, after the first real push in Azure check in Application Insights
+  (Transaction search, dependencies) that no `push.apple.com`, `fcm.googleapis.com`, `notify.windows.com`,
+  `oauth2.googleapis.com` or `login.microsoftonline.com` call appears.
 - Time to live is 72 hours (`Notifications:Push:DefaultTimeToLiveHours`), or the message's `ExpiresAt` if sooner.
 - Platform to channel: Android = Fcm, iOS and MacCatalyst = Apns, Web = WebPush, Windows = Windows.
 
@@ -154,8 +162,10 @@ provider sign-in (Google JWT, APNs ES256 JWT, VAPID, Entra client credentials) a
 | Provider answer | Row ends | Device |
 |---|---|---|
 | Accepted | `Sent` | kept |
-| **Dead token**: FCM `UNREGISTERED` or a token field violation; APNs 410, or 400 `BadDeviceToken`; web push 404 or 410; WNS 404 or 410 | `Failed` | **deactivated** (there is no separate "InvalidRecipient" status; the row is Failed and the device stops receiving) |
+| **Dead token**: FCM `UNREGISTERED`, or a 400 whose field violation names `message.token`; APNs 410, or 400 `BadDeviceToken`; web push 404 or 410; WNS 404 or 410; a stored token that no longer passes the format or host check | `Failed` | **deactivated** (there is no separate "InvalidRecipient" status; the row is Failed and the device stops receiving) |
 | **Configuration mistake**: FCM `SENDER_ID_MISMATCH` or a bare 404; APNs `DeviceTokenNotForTopic`, `Forbidden`; web push VAPID 401 or 403; WNS 403 | `Failed` | kept (a wrong setting must not switch off every device) |
+| **Sign-in problem** (also a configuration mistake, but answered as temporary): APNs `InvalidProviderToken` or `ExpiredProviderToken` (wrong key id, team id or key; the JWT is signed again once at once); FCM or WNS 401 twice (`AUTH`); the FCM or Entra token endpoint refusing or unreachable (`AUTH_TOKEN`) | retried by the normal schedule, then `NotSent` | kept |
+| Other 400s: FCM `INVALID_ARGUMENT` **without** a `message.token` field violation (FCM often reports a malformed token this way) | `Failed` | kept: such a device stays active and fails each time until the app registers a fresh token |
 | Temporary: timeouts, network errors, 5xx, throttling | retried by the normal schedule, then `NotSent` | kept |
 
 - A provider `Retry-After` is honoured: the next try waits the longer of our retry schedule and the header, at most 24
@@ -163,12 +173,25 @@ provider sign-in (Google JWT, APNs ES256 JWT, VAPID, Entra client credentials) a
 - A repeat after a crash is accepted for all four (`ResendAfterCrash` true, unlike SMS and WhatsApp). Each push carries a
   collapse id, so a repeat replaces the earlier notification on the device instead of showing twice.
 - **WARNING: `Notifications:Apns:UseSandbox` must match the app build.** Development builds use the sandbox, TestFlight
-  and App Store builds use production. A mismatch makes Apple answer `BadDeviceToken`, which deactivates the iOS devices;
-  they register again on the next app launch, but pushes sent meanwhile are lost.
+  and App Store builds use production. A mismatch makes Apple answer `BadDeviceToken`, which deactivates the iOS devices
+  (by design: `BadDeviceToken` is also how Apple reports a dead token). They come back only because **every client
+  registers its token on every app launch** (a client duty, see the client table below); pushes sent meanwhile are lost.
 - Web push endpoints and WNS channel URIs are only accepted for known hosts, at registration and again at send (so the
   server never calls an arbitrary address). The built-in lists are `fcm.googleapis.com`, `updates.push.services.mozilla.com`,
   `push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com` (web push) and `*.notify.windows.com` (WNS).
   Hosts added in `Notifications:WebPush:AllowedEndpointHosts` or `Notifications:Windows:AllowedHostSuffixes` are **added** to these, never replace them.
+  Removing an added host later does not remove a built-in one, but a device registered on a host that is no longer
+  allowed fails the check at its next send and is **deactivated** (treated as a dead token), so remove hosts with care.
+
+### Payload per channel
+
+| Channel | What the device receives |
+|---|---|
+| Fcm | `message.notification` = `title`, `body`. `message.data` (all string values) = your `Data` entries plus `route` (when set) and `notificationId` (message id, `D` format) at the top level of `data`; `route` and `notificationId` win over a `Data` key of the same name, and the keys FCM reserves (`from`, `message_type`, `notification`, anything starting `gcm` or `google`) are dropped. `android.notification.tag` = collapse id. |
+| Apns | `aps.alert` = `title`, `body`; `aps.sound` = `default`. Top level: `notificationId`, `route` (when set) and `data` (your `Data` entries as an object, when any). |
+| WebPush | Encrypted JSON: `title`, `body`, `route` (null when not set), `data` (object or null), `id` (message id) and `tag` (collapse id). |
+| Windows | A `ToastGeneric` toast with two `text` lines (title, body). The `launch` attribute is `route=<route, URL-escaped>&id=<message id>` (`route=` only when set). `Data` is **not** sent. |
+
 
 ### Per channel
 
@@ -208,8 +231,9 @@ env vars (`Notifications__Apns__KeyId` and so on) or in `appsettings.json`. Neve
 | | The Windows packaging decision (see below) | decided before the Windows app is built |
 
 Windows uses the Windows App SDK push model: an Entra app registration, **not** the legacy Package SID and secret of the
-older WNS. The Windows app needs the object id of that registration; push works for a packaged app with the Windows App
-SDK `PushNotificationManager`, so the owner must decide the packaging first (MSIX or unpackaged).
+older WNS. The Windows app needs the object id of that registration. The Windows App SDK `PushNotificationManager`
+supports both packaged (MSIX) and unpackaged apps; which one SPIC ONE ships is a decision for the owner, to be made
+before the Windows app's push code is written (the setup steps differ).
 
 When the items are in place for a channel, set `Notifications__ChannelEnabled__<Kind>=true` (Fcm, Apns, WebPush or
 Windows) and restart. Then test with one real device before enabling for everyone.
@@ -218,10 +242,11 @@ Windows) and restart. Then test with one real device before enabling for everyon
 
 | Client | Steps |
 |---|---|
+| All | **Register the token on every app launch** (and whenever the platform reports a new one), not only at sign-in. The server deactivates a device on a dead-token answer and relies on the next launch to bring it back: an APNs `UseSandbox` mismatch, a token FCM has rotated, a WNS channel URI that expired. |
 | Android | Add the Firebase SDK and `google-services.json`. Get the FCM token and `POST /api/notifications/devices` with platform `Android`. Read the `route` data key into the existing `PendingDeepLink`. |
-| iOS, Mac Catalyst | Add the Push Notifications entitlement. Register for remote notifications, send the APNs token as **hex** with platform `iOS` or `MacCatalyst`. Read `route` when a notification opens the app. |
-| Web | A service worker shows `title` and `body` and, on `notificationclick`, opens `route`. Read the key from `GET /api/notifications/webpush/public-key` (anonymous; 404 while the channel is off or has no valid key pair), subscribe with it, and register `subscription.toJSON()` (the JSON text) with platform `Web`. |
-| Windows | Use the Windows App SDK `PushNotificationManager` with the Entra object id. Register the channel URI with platform `Windows` on **every launch**: it expires after 30 days. Handle the `launch` argument `route=`. |
+| iOS, Mac Catalyst | Add the Push Notifications entitlement. Register for remote notifications on **every launch**, send the APNs token as **hex** with platform `iOS` or `MacCatalyst`. Read the top-level `route` when a notification opens the app. |
+| Web | The browser decrypts the push; the service worker's `push` handler reads `event.data.json()` and calls `showNotification(title, { body, tag, data: { route, id } })`. **Pass `tag`**: it is the collapse id, so a resend after a crash replaces the notification instead of showing it twice. On `notificationclick` open `route`. Read the key from `GET /api/notifications/webpush/public-key` (anonymous; 404 while the channel is off or has no valid key pair), subscribe with it, and register `subscription.toJSON()` (the JSON text) with platform `Web` on every load of the app. |
+| Windows | Use the Windows App SDK `PushNotificationManager` with the Entra object id. Register the channel URI with platform `Windows` on **every launch**: it expires after 30 days. Handle the `launch` argument (`route=` is URL-escaped; `id=` is the message id). |
 
 Registration validates the token (shape, and the host allow-list for web push and Windows) and answers `400` "Token is not
 a valid push token for this platform." otherwise. A user has at most 10 active devices (see above).

@@ -30,6 +30,7 @@ internal static class NotificationApnsChannelTests
 		Apns_ErrorTextNeverHoldsTokenOrRawBody();
 		ApnsSigner_TokenVerifiesAndIsReused();
 		ApnsSigner_NewTokenWhenIdentityChanges();
+		ApnsSigner_ConcurrentSendersShareOneNewToken();
 	}
 
 	// ---- fakes -------------------------------------------------------------------------------------
@@ -383,5 +384,22 @@ internal static class NotificationApnsChannelTests
 		var otherKid = new ApnsOptions { KeyId = "KEYOTHER99", TeamId = "OTHERTEAM1", BundleId = "in.spic.one", PrivateKey = Pem };
 		Check.That("a new KeyId gets a new token", signer.GetToken(otherKid, t0.AddMinutes(3), false) != otherKey);
 		Check.Throws<InvalidOperationException>("an unusable key throws from the signer", () => signer.GetToken(Opts(pem: "junk"), t0, false));
+	}
+
+	private static void ApnsSigner_ConcurrentSendersShareOneNewToken()
+	{
+		// ES256 signatures are randomised, so two mints never give the same token: one distinct value means one mint.
+		var o = Opts();
+		var t0 = new DateTime(2026, 12, 13, 10, 0, 0, DateTimeKind.Utc);
+		var signer = new ApnsTokenSigner();
+		var first = Enumerable.Range(0, 32).AsParallel().WithDegreeOfParallelism(8).Select(_ => signer.GetToken(o, t0, false)).Distinct().ToList();
+		Check.Equal("an empty cache: concurrent senders get one token", 1, first.Count);
+
+		var refresh = Enumerable.Range(0, 32).AsParallel().WithDegreeOfParallelism(8).Select(_ => signer.GetToken(o, t0.AddMinutes(41), false)).Distinct().ToList();
+		Check.Equal("at the refresh moment: one new token", 1, refresh.Count);
+		Check.That("and it is new", refresh[0] != first[0]);
+
+		var forced = Enumerable.Range(0, 32).AsParallel().WithDegreeOfParallelism(8).Select(_ => signer.GetToken(o, t0.AddMinutes(63), true)).Distinct().ToList();
+		Check.Equal("concurrent forced refreshes: one new token", 1, forced.Count);
 	}
 }

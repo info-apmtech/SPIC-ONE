@@ -5,6 +5,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Options;
+using OpenTelemetry.Instrumentation.Http;
 using SPIC.Core.Entities;
 using SPIC.Notifications;
 using SPIC.Notifications.Abstractions;
@@ -32,6 +33,8 @@ internal static class NotificationPushWiringTests
 		Wiring_NoPushSecretsInAppsettings();
 		Wiring_AppsettingsHasNonSecretPushKeys();
 		Wiring_PushHttpClientsDoNotFollowRedirects();
+		Wiring_PushHttpClientsHaveNoLoggers();
+		Wiring_TelemetryFilterDropsPushRequests();
 	}
 
 	private sealed class Env : IHostEnvironment
@@ -158,5 +161,59 @@ internal static class NotificationPushWiringTests
 			Check.That($"{name}: the primary handler is a configured one", builder.PrimaryHandler is SocketsHttpHandler);
 			Check.Equal($"{name}: AllowAutoRedirect is false", false, redirects);
 		}
+	}
+
+	private static List<string> HandlerChain(HttpMessageHandler handler)
+	{
+		var names = new List<string>();
+		for (var h = handler; h != null; h = (h as DelegatingHandler)?.InnerHandler) names.Add(h.GetType().FullName ?? h.GetType().Name);
+		return names;
+	}
+
+	private static bool IsLogging(string typeName) =>
+		typeName.Contains("Logging", StringComparison.Ordinal) || typeName.Contains("Logger", StringComparison.Ordinal);
+
+	/// <summary>The default HttpClientFactory loggers write the request URL, and push URLs carry device tokens.</summary>
+	private static void Wiring_PushHttpClientsHaveNoLoggers()
+	{
+		using var provider = Build();
+		var factory = provider.GetRequiredService<IHttpMessageHandlerFactory>();
+		// Control: an ordinary client does get the default loggers, so the check below can fail.
+		var control = HandlerChain(factory.CreateHandler(Options.DefaultName));
+		Check.That("control: a default client has a logging handler", control.Any(IsLogging), string.Join(" > ", control));
+		foreach (var name in new[] { PushHttpClients.Fcm, PushHttpClients.Apns, PushHttpClients.WebPush, PushHttpClients.Wns, PushHttpClients.OAuth })
+		{
+			var chain = HandlerChain(factory.CreateHandler(name));
+			Check.That($"{name}: no logging handler", !chain.Any(IsLogging), string.Join(" > ", chain));
+			Check.That($"{name}: ends in the configured SocketsHttpHandler", chain[^1] == typeof(SocketsHttpHandler).FullName, string.Join(" > ", chain));
+		}
+	}
+
+	/// <summary>Application Insights 3.x records outgoing HTTP through the OpenTelemetry HttpClient instrumentation: push calls are left out.</summary>
+	private static void Wiring_TelemetryFilterDropsPushRequests()
+	{
+		var services = new ServiceCollection();
+		services.AddOptions();
+		// Stands in for the filter Application Insights sets itself: it must keep working.
+		services.Configure<HttpClientTraceInstrumentationOptions>(o => o.FilterHttpRequestMessage = r => r.RequestUri?.Host != "ingest.example");
+		SpicAPI.Notifications.PushTelemetryFilter.ExcludePushFromHttpClientTelemetry(services);
+		using var provider = services.BuildServiceProvider();
+		var monitor = provider.GetRequiredService<IOptionsMonitor<HttpClientTraceInstrumentationOptions>>();
+
+		foreach (var optionsName in new[] { Options.DefaultName, "named" })
+		{
+			var filter = monitor.Get(optionsName).FilterHttpRequestMessage;
+			Check.That($"[{optionsName}] a filter is set", filter != null);
+			var push = new HttpRequestMessage(HttpMethod.Post, "https://api.push.apple.com/3/device/abc123");
+			push.Options.Set(PushHttpClients.RequestMarker, true);
+			Check.That($"[{optionsName}] a push request is not recorded", !filter!(push));
+			Check.That($"[{optionsName}] an ordinary request is recorded", filter(new HttpRequestMessage(HttpMethod.Get, "https://example.com/")));
+		}
+		var first = monitor.Get(Options.DefaultName).FilterHttpRequestMessage!;
+		Check.That("the earlier filter still applies", !first(new HttpRequestMessage(HttpMethod.Get, "https://ingest.example/v2/track")));
+
+		Check.That("Program.cs adds the filter with Application Insights",
+			System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(Path.Combine(RepoRoot(), "SpicAPI", "Program.cs")),
+				@"AddApplicationInsightsTelemetry\(\);\s*(//[^\n]*\n\s*)?SpicAPI\.Notifications\.PushTelemetryFilter\.ExcludePushFromHttpClientTelemetry\(builder\.Services\);"));
 	}
 }
