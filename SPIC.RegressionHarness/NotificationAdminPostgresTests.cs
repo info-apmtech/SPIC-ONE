@@ -202,20 +202,27 @@ internal static class NotificationAdminPostgresTests
 		var id = rows.Insert(NotificationChannelKind.Email, NotificationStatus.Queued);
 
 		Task<NotificationAdminActionResult>? cancel = null;
+		var sawLockWait = false;
 		var blocked = false;
 		// Runs inside the claim transaction, after the UPDATE took the row lock and before the commit.
 		void Hook(NotificationChannelKind kind)
 		{
 			if (cancel != null) return;
 			cancel = ApplyOwn(cs, id, NotificationAdminMessageAction.Cancel);
-			Thread.Sleep(500);
+			// Poll until PostgreSQL itself reports a session waiting on a lock (the cancel's FOR UPDATE), up to 10 s.
+			using var conn = new NpgsqlConnection(cs);
+			conn.Open();
+			using var cmd = new NpgsqlCommand("""SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()""", conn);
+			var until = DateTime.UtcNow.AddSeconds(10);
+			while (DateTime.UtcNow < until && !(sawLockWait = Convert.ToInt64(cmd.ExecuteScalar()) >= 1)) Thread.Sleep(50);
 			blocked = !cancel.IsCompleted;
 		}
 
 		var claim = Claim(cs, id, Hook);
 		Check.Equal($"{name}: the claim won (attempt 1)", 1, claim.AttemptCount);
 		Check.That($"{name}: the cancel was started inside the claim transaction", cancel != null);
-		Check.That($"{name}: the cancel was blocked on the row lock while the claim was open", blocked);
+		Check.That($"{name}: PostgreSQL showed a session waiting on a lock while the claim was open", sawLockWait);
+		Check.That($"{name}: the cancel had not completed while the claim was open (blocked on the row lock)", blocked);
 
 		var result = Await(cancel!, "cancel");
 		Check.Equal($"{name}: the cancel is refused as a conflict", NotificationAdminOutcome.Conflict, result.Outcome);
@@ -246,14 +253,16 @@ internal static class NotificationAdminPostgresTests
 		using var rows = new Rows(cs);
 		var id = rows.Insert(NotificationChannelKind.Email, NotificationStatus.Failed, nextAttemptOffset: -60, attemptCount: 3);
 
-		using var gate = new Barrier(callers);
+		var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 		var tasks = Enumerable.Range(0, callers).Select(i => Task.Run(async () =>
 		{
 			await using var db = NewServiceDb(cs);
 			var service = NewService(db);
-			gate.SignalAndWait(TimeSpan.FromSeconds(30));
+			await gate.Task;
 			return await service.ApplyAsync(id, NotificationAdminMessageAction.Resend, false, "u" + i, "Admin " + i, CancellationToken.None);
 		})).ToArray();
+		Thread.Sleep(300); // let every caller build its context and reach the gate
+		gate.SetResult();
 		var results = tasks.Select(t => Await(t, "resend")).ToList();
 
 		Check.Equal($"{name}: exactly one resend is Ok", 1, results.Count(r => r.Success && r.Outcome == NotificationAdminOutcome.Ok));
@@ -296,7 +305,7 @@ internal static class NotificationAdminPostgresTests
 		Check.That($"{name}: MarkSent succeeds", marked.Success, marked.Message);
 		Check.That($"{name}: the old send's late 'Failed' writes nothing", !Record(cs, a, new ClaimOutcome(NotificationStatus.Failed, "late", "late failure")));
 		var row = State(cs, id);
-		Check.That($"{name}: row stays Sent with MARKED_SENT", row is { Status: 2, ErrorCode: "MARKED_SENT" }, $"{row.Status}/{row.ErrorCode}");
+		Check.That($"{name}: row stays Sent with MARKED_SENT, unlocked", row is { Status: 2, ErrorCode: "MARKED_SENT", Locked: false }, $"{row.Status}/{row.ErrorCode}");
 		Check.Equal($"{name}: one audit row", 1, AuditCount(cs, id));
 	}
 }
