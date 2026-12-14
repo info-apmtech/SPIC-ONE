@@ -1,7 +1,14 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using SPIC.Core.Entities;
+using SPIC.Notifications;
+using SPIC.Notifications.Abstractions;
 using SPIC.Notifications.Dispatch;
+using SPIC.Notifications.Recipients;
+using SPIC.WhatsApp.Models;
 using Spic.Infrastructure.Data;
 
 namespace SPIC.RegressionHarness;
@@ -50,6 +57,8 @@ internal static class NotificationQueuePostgresTests
 		Pg_DueKinds_OrderAndOnlyDue(cs);
 		Pg_Record_FinalStatusEmptiesAttachment(cs);
 		Pg_Record_QueuedForRetryKeepsAttachment(cs);
+		Pg_Enqueue_RepeatRequeuesOnce_ReplacesAttachments(cs);
+		Pg_Enqueue_StaleSecondRequeue_DoesNotResetRow(cs);
 	}
 
 	// ---- attachment bytes are emptied on every final status ---------------------------------------
@@ -92,6 +101,140 @@ internal static class NotificationQueuePostgresTests
 			Check.Equal("Pg_Record_QueuedForRetry: bytes kept", 2, AttachmentLength(db, id));
 			return 0;
 		});
+	}
+
+	// ---- repeat enqueue of a requeueable row is atomic ---------------------------------------------
+
+	private sealed class NoAudience : INotificationAudienceResolver
+	{
+		public Task<IReadOnlyList<string>> ResolveUserIdsAsync(NotificationAudience audience, AppDbContext db, CancellationToken ct) =>
+			Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+	}
+
+	private sealed class Monitor<T>(T value) : IOptionsMonitor<T>
+	{
+		public T CurrentValue { get; } = value;
+		public T Get(string? name) => CurrentValue;
+		public IDisposable? OnChange(Action<T, string?> listener) => null;
+	}
+
+	private const string RepeatRecipient = "repeat@example.invalid";
+
+	/// <summary>The real service on the local PostgreSQL, its contexts retrying on failure as the API's pool does.</summary>
+	private static (NotificationService Service, ServiceProvider Provider) RealService(string cs)
+	{
+		var services = new ServiceCollection();
+		services.AddDbContext<AppDbContext>(o => o.UseNpgsql(cs, b => b.EnableRetryOnFailure()));
+		var provider = services.BuildServiceProvider();
+		var whatsApp = new Monitor<WhatsAppOptions>(new WhatsAppOptions());
+		var service = new NotificationService(provider.GetRequiredService<IServiceScopeFactory>(), new NoAudience(), new NotificationContactResolver(whatsApp),
+			whatsApp, new Monitor<NotificationOptions>(new NotificationOptions()), new NotificationSignal(), NullLogger<NotificationService>.Instance);
+		return (service, provider);
+	}
+
+	/// <summary>One committed Failed Email row with SourceKey "k" (requeue generation 0), as the repeat request would find it.</summary>
+	private static Guid InsertFailedKeyedRow(string cs, Rows rows)
+	{
+		var id = rows.Insert(1, NotificationChannelKind.Email, NotificationStatus.Failed, attemptCount: 5)[0];
+		using var db = NewDb(cs);
+		db.Database.ExecuteSqlRaw("""UPDATE "NotificationMessages" SET "SourceKey" = 'k', "Recipient" = @r WHERE "Id" = @id""",
+			new NpgsqlParameter("r", RepeatRecipient), new NpgsqlParameter("id", id));
+		return id;
+	}
+
+	private static NotificationRequest RepeatRequest(string module, byte[]? attachment = null)
+	{
+		var r = new NotificationRequest
+		{
+			Title = "repeat", Body = "b", SourceModule = module, SourceKey = "k",
+			Channels = { NotificationChannelKind.Email }, EmailAddresses = { RepeatRecipient },
+		};
+		if (attachment != null) r.Attachments.Add(new NotificationAttachmentInput("new.pdf", "application/pdf", attachment));
+		return r;
+	}
+
+	private sealed record RequeueState(int Status, int AttemptCount, int RequeueCount, int Attachments, int Bytes);
+
+	private static RequeueState StateOf(string cs, Guid id)
+	{
+		using var db = NewDb(cs);
+		return db.Database.SqlQueryRaw<RequeueState>("""
+			SELECT m."Status", m."AttemptCount", m."RequeueCount",
+			       (SELECT count(*)::int FROM "NotificationAttachments" a WHERE a."MessageId" = m."Id") AS "Attachments",
+			       (SELECT coalesce(sum(length(a."Content")), 0)::int FROM "NotificationAttachments" a WHERE a."MessageId" = m."Id") AS "Bytes"
+			FROM "NotificationMessages" m WHERE m."Id" = @id
+			""", new NpgsqlParameter("id", id)).AsEnumerable().Single();
+	}
+
+	/// <summary>A single repeat on PostgreSQL requeues the row once and replaces its emptied attachment with the request's bytes.</summary>
+	private static void Pg_Enqueue_RepeatRequeuesOnce_ReplacesAttachments(string cs)
+	{
+		const string name = "Pg_Enqueue_RepeatRequeuesOnce";
+		using var rows = new Rows(cs);
+		var id = InsertFailedKeyedRow(cs, rows);
+		using (var db = NewDb(cs))
+			db.Database.ExecuteSqlRaw("""INSERT INTO "NotificationAttachments" ("MessageId", "FileName", "ContentType", "Content") VALUES (@id, 'old.pdf', 'application/pdf', ''::bytea)""",
+				new NpgsqlParameter("id", id));
+		var (service, provider) = RealService(cs);
+		using (provider)
+		{
+			var receipt = service.EnqueueAsync(RepeatRequest(rows.Module, new byte[] { 1, 2, 3 })).GetAwaiter().GetResult();
+			Check.That($"{name}: counted as requeued", receipt is { Requeued: 1, Created: 0, AlreadyPresent: 0 } && receipt.MessageIds.SequenceEqual(new[] { id }),
+				$"{receipt.Created}/{receipt.Requeued}/{receipt.AlreadyPresent}");
+			Check.Equal($"{name}: Queued, attempts reset, generation 1, the request's one attachment (3 bytes)", new RequeueState(0, 0, 1, 1, 3), StateOf(cs, id));
+			var again = service.EnqueueAsync(RepeatRequest(rows.Module, new byte[] { 9 })).GetAwaiter().GetResult();
+			Check.That($"{name}: a repeat of the now-Queued row is AlreadyPresent", again is { Requeued: 0, AlreadyPresent: 1 });
+			Check.Equal($"{name}: the second repeat changes nothing", new RequeueState(0, 0, 1, 1, 3), StateOf(cs, id));
+		}
+	}
+
+	/// <summary>
+	/// The race: caller A has requeued the row and a lane has claimed it (generation 1, Sending) but A's transaction is not
+	/// committed yet when caller B reads the row. B must not act on the Failed row it would have seen: once A commits, B
+	/// counts the row AlreadyPresent and leaves it (and its attachments) alone, so the row is sent once.
+	/// </summary>
+	private static void Pg_Enqueue_StaleSecondRequeue_DoesNotResetRow(string cs)
+	{
+		const string name = "Pg_Enqueue_StaleSecondRequeue";
+		using var rows = new Rows(cs);
+		var id = InsertFailedKeyedRow(cs, rows);
+		var (service, provider) = RealService(cs);
+		using (provider)
+		{
+			using var a = new NpgsqlConnection(cs);
+			a.Open();
+			using var tx = a.BeginTransaction();
+			using (var cmd = new NpgsqlCommand($"""
+				UPDATE "NotificationMessages" SET "Status" = 1, "AttemptCount" = 1, "RequeueCount" = 1, "LockedUntil" = {Utc} + interval '5 minutes'
+				WHERE "Id" = @id
+				""", a, tx))
+			{
+				cmd.Parameters.AddWithValue("id", id);
+				cmd.ExecuteNonQuery();
+			}
+
+			var b = Task.Run(() => service.EnqueueAsync(RepeatRequest(rows.Module, new byte[] { 7, 7 })));
+			// Wait until B is blocked on A's row lock (it has read, or is reading, the row).
+			var blocked = false;
+			for (var i = 0; i < 100 && !blocked && !b.IsCompleted; i++)
+			{
+				Thread.Sleep(100);
+				using var probe = new NpgsqlConnection(cs);
+				probe.Open();
+				using var w =new NpgsqlCommand("SELECT count(*) FROM pg_stat_activity WHERE @pid = ANY(pg_blocking_pids(pid))", probe);
+				w.Parameters.AddWithValue("pid", a.ProcessID);
+				blocked = (long)w.ExecuteScalar()! > 0;
+			}
+			Check.That($"{name}: B waited on A's row lock (the race was really exercised)", blocked, b.IsCompleted ? "B finished without waiting" : "B never blocked");
+			tx.Commit();
+
+			NotificationReceipt? receipt = null;
+			try { receipt = b.Wait(TimeSpan.FromSeconds(30)) ? b.Result : null; }
+			catch (AggregateException ex) { Check.That($"{name}: B finished without error", false, ex.InnerExceptions[0].GetType().Name); }
+			Check.That($"{name}: B counts the row AlreadyPresent, not requeued", receipt is { Requeued: 0, AlreadyPresent: 1, Created: 0 },
+				receipt == null ? "no receipt" : $"{receipt.Created}/{receipt.Requeued}/{receipt.AlreadyPresent}");
+			Check.Equal($"{name}: the claimed row is left Sending, attempt 1, generation 1, no attachment added", new RequeueState(1, 1, 1, 0, 0), StateOf(cs, id));
+		}
 	}
 
 	// ---- per-kind claim (dispatcher lanes) --------------------------------------------------------

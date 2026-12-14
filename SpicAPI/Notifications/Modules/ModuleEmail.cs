@@ -65,8 +65,8 @@ public static class ModuleEmail
     }
 
     /// <summary>
-    /// True when the notification library would send From the same name and address, through the same server, as the
-    /// old service: both read "Alerts:Email" but have different defaults for a missing FromName.
+    /// True when the notification library would send From the same name and address as the old service, and both have
+    /// an SMTP host set (the hosts are not compared): both read "Alerts:Email" but have different defaults for a missing FromName.
     /// </summary>
     public static bool SenderMatches(ContactUsMailOptions mail, EmailOptions email) =>
         !string.IsNullOrWhiteSpace(mail.Host) && !string.IsNullOrWhiteSpace(email.Host)

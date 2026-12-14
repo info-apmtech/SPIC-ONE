@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace SPIC.Notifications.Modules;
@@ -15,13 +16,30 @@ public interface INotificationModuleSwitch
     bool IsOn(string module);
 }
 
-/// <summary>Reads <see cref="NotificationOptions.Modules"/> on every call, so a changed value is seen at once. Missing, unknown or not-true is off.</summary>
-public sealed class NotificationModuleSwitch(IOptionsMonitor<NotificationOptions> options) : INotificationModuleSwitch
+/// <summary>
+/// Reads <see cref="NotificationOptions.Modules"/> on every call, so a changed value is seen at once. Missing, unknown or
+/// not-true is off. A <c>Notifications</c> section that cannot be read (a malformed value such as
+/// <c>Notifications__PollSeconds=abc</c> makes the binder throw) is also off, so every module keeps its old sender; one
+/// warning with the exception type only is logged (the switch is a singleton, so once per process).
+/// </summary>
+public sealed class NotificationModuleSwitch(IOptionsMonitor<NotificationOptions> options, ILogger<NotificationModuleSwitch>? log = null) : INotificationModuleSwitch
 {
+    private int _warned;
+
     public bool IsOn(string module)
     {
         if (string.IsNullOrWhiteSpace(module)) return false;
-        var modules = options.CurrentValue.Modules;
+        Dictionary<string, bool>? modules;
+        try
+        {
+            modules = options.CurrentValue.Modules;
+        }
+        catch (Exception ex)
+        {
+            if (Interlocked.Exchange(ref _warned, 1) == 0)
+                log?.LogWarning("The Notifications settings could not be read ({ExceptionType}); every module switch is treated as off.", ex.GetType().Name);
+            return false;
+        }
         if (modules == null) return false;
         // Compared here, not by the dictionary: configuration binding may have replaced it with a case-sensitive one.
         foreach (var (key, value) in modules)

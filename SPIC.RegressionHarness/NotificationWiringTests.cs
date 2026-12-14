@@ -47,6 +47,7 @@ internal static class NotificationWiringTests
 		ModuleSwitch_DefaultOff();
 		ModuleSwitch_OnWhenTrue_CaseInsensitiveName();
 		ModuleSwitch_ReadsLiveValue();
+		ModuleSwitch_MalformedOptions_OffWarnsOnce();
 		Wiring_DevelopmentDispatcherIsOff();
 		Wiring_DiResolves_ServiceQueueProcessorAndThreeChannels();
 		WhatsAppWebhook_CallsBothExistingAndNotificationReceiptHandlers();
@@ -349,6 +350,43 @@ internal static class NotificationWiringTests
 		Check.That("ModuleSwitch live: on after the value changes", sw.IsOn("Compliance"));
 		monitor.CurrentValue = new NotificationOptions();
 		Check.That("ModuleSwitch live: off again", !sw.IsOn("Compliance"));
+	}
+
+	private sealed class ThrowingMonitor : IOptionsMonitor<NotificationOptions>
+	{
+		// What a malformed Notifications scalar (Notifications__PollSeconds=abc) makes the configuration binder throw.
+		public NotificationOptions CurrentValue => throw new InvalidOperationException("Failed to convert configuration value 'secret-looking-value' at 'Notifications:PollSeconds'.");
+		public NotificationOptions Get(string? name) => CurrentValue;
+		public IDisposable? OnChange(Action<NotificationOptions, string?> listener) => null;
+	}
+
+	private sealed class ListLogger<T> : ILogger<T>
+	{
+		public readonly List<(LogLevel Level, string Text, Exception? Ex)> Lines = new();
+		public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+		public bool IsEnabled(LogLevel logLevel) => true;
+		public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+			Lines.Add((logLevel, formatter(state, exception), exception));
+	}
+
+	/// <summary>Every old sender asks the switch first: a malformed Notifications value must mean "off", never an exception.</summary>
+	private static void ModuleSwitch_MalformedOptions_OffWarnsOnce()
+	{
+		var log = new ListLogger<NotificationModuleSwitch>();
+		var sw = new NotificationModuleSwitch(new ThrowingMonitor(), log);
+		var modules = new[] { NotificationModules.GuestHouse, NotificationModules.Welfare, NotificationModules.Compliance,
+			NotificationModules.ContactUs, NotificationModules.StockReconciliation, NotificationModules.FarmerOtp, NotificationModules.Ifms };
+		var results = new List<bool>();
+		Exception? thrown = null;
+		try { foreach (var m in modules) { results.Add(sw.IsOn(m)); results.Add(sw.IsOn(m)); } }
+		catch (Exception ex) { thrown = ex; }
+		Check.That("ModuleSwitch malformed options: IsOn does not throw", thrown == null, thrown?.GetType().Name);
+		Check.That("ModuleSwitch malformed options: every module is off", thrown == null && results.Count == modules.Length * 2 && results.All(r => !r));
+		var warnings = log.Lines.Where(l => l.Level == LogLevel.Warning).ToList();
+		Check.Equal("ModuleSwitch malformed options: one warning for the process", 1, warnings.Count);
+		Check.That("ModuleSwitch malformed options: the warning names the exception type only",
+			warnings.Count == 1 && warnings[0].Text.Contains(nameof(InvalidOperationException)) && !warnings[0].Text.Contains("secret-looking-value") && warnings[0].Ex == null,
+			warnings.FirstOrDefault().Text);
 	}
 
 	private static void Wiring_AppsettingsHasMaxRetries5()

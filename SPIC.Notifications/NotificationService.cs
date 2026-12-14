@@ -61,11 +61,17 @@ public sealed class NotificationService : INotificationService
         if (request.Sensitive) throw new ArgumentException("Sensitive content is sent with SendNowAsync, not queued.", nameof(request));
         var channels = Validate(request);
 
-        // The caller's own context: add only, the caller commits (or rolls back) together with its own change.
-        if (db != null) return await BuildAsync(request, channels, db, ct);
+        // The caller's own context: add only, the caller commits (or rolls back) together with its own change. The existing
+        // rows of the key are locked (FOR UPDATE) only when the caller has a transaction open on PostgreSQL: the lock then
+        // lasts until the caller commits. Without one a lock would end with its own statement, so none is taken.
+        if (db != null)
+            return await BuildAsync(request, channels, db, lockExisting: db.Database.IsNpgsql() && db.Database.CurrentTransaction != null, ct);
 
         // Own scope. Two callers racing on the same SourceKey: the loser's save hits the unique index; its second
         // pass finds the winner's rows and counts them AlreadyPresent. Every row of a failed save is discarded with that scope.
+        // On PostgreSQL the read and the save run in one transaction that locks the key's existing rows (as the admin
+        // Resend does), so a second repeat waits for the first and then sees the row it requeued (Queued, or already
+        // claimed) instead of the Failed row it would otherwise have read: only one caller requeues a row.
         var attempts = request.SourceKey != null && !request.Sensitive ? 2 : 1;
         for (var attempt = 1; ; attempt++)
         {
@@ -73,15 +79,34 @@ public sealed class NotificationService : INotificationService
             var own = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             try
             {
-                var receipt = await BuildAsync(request, channels, own, ct);
-                await own.SaveChangesAsync(ct);
+                NotificationReceipt receipt;
+                if (own.Database.IsNpgsql())
+                {
+                    // The API's pool retries on failure, and a user-started transaction must run inside the execution strategy.
+                    receipt = await own.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+                    {
+                        own.ChangeTracker.Clear();
+                        await using var tx = await own.Database.BeginTransactionAsync(ct);
+                        var built = await BuildAsync(request, channels, own, lockExisting: true, ct);
+                        await own.SaveChangesAsync(ct);
+                        await tx.CommitAsync(ct);
+                        return built;
+                    });
+                }
+                else
+                {
+                    receipt = await BuildAsync(request, channels, own, lockExisting: false, ct);
+                    await own.SaveChangesAsync(ct);
+                }
                 // Committed: wake the dispatcher now rather than at its next poll. (A caller's own db is not committed yet.)
                 _signal.Notify();
                 return receipt;
             }
             catch (DbUpdateException ex) when (attempt < attempts && IsUniqueViolation(ex))
             {
-                _log.LogInformation(ex, "Notification enqueue for {Module} hit a duplicate (concurrent caller); re-reading.", request.SourceModule);
+                // The type only: with "Include Error Detail" the exception carries the duplicate key, which holds the recipient.
+                _log.LogInformation("Notification enqueue for {Module} hit a duplicate ({ExceptionType}, concurrent caller); re-reading.",
+                    request.SourceModule, ex.GetType().Name);
             }
         }
     }
@@ -193,7 +218,7 @@ public sealed class NotificationService : INotificationService
 
     private sealed record Candidate(NotificationChannelKind Channel, string Recipient, string? UserId, int? DeviceId);
 
-    private async Task<NotificationReceipt> BuildAsync(NotificationRequest r, List<NotificationChannelKind> channels, AppDbContext db, CancellationToken ct)
+    private async Task<NotificationReceipt> BuildAsync(NotificationRequest r, List<NotificationChannelKind> channels, AppDbContext db, bool lockExisting, CancellationToken ct)
     {
         var userIds = r.UserIds.Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim()).ToList();
         if (r.Audience != null) userIds.AddRange(await _audiences.ResolveUserIdsAsync(r.Audience, db, ct));
@@ -201,7 +226,7 @@ public sealed class NotificationService : INotificationService
 
         var candidates = await ExpandAsync(r, channels, userIds, db, ct);
         var now = DateTime.UtcNow;
-        var existing = await LoadExistingAsync(r, db, ct);
+        var existing = await LoadExistingAsync(r, db, lockExisting, ct);
         var payloadJson = Serialize(BuildPayload(r, shapeForStorage: true));
 
         var ids = new List<Guid>();
@@ -336,14 +361,25 @@ public sealed class NotificationService : INotificationService
         return list;
     }
 
-    private static async Task<Dictionary<(NotificationChannelKind, string), NotificationMessage>> LoadExistingAsync(NotificationRequest r, AppDbContext db, CancellationToken ct)
+    /// <summary>
+    /// The rows already stored for the request's key. <paramref name="lockRows"/> (PostgreSQL, inside a transaction) reads
+    /// them with <c>FOR UPDATE</c>, in Id order: a concurrent repeat waits here until this one commits and then reads the
+    /// committed row, so a requeue is never made from a stale Failed row.
+    /// </summary>
+    private static async Task<Dictionary<(NotificationChannelKind, string), NotificationMessage>> LoadExistingAsync(NotificationRequest r, AppDbContext db,
+        bool lockRows, CancellationToken ct)
     {
         var map = new Dictionary<(NotificationChannelKind, string), NotificationMessage>();
         if (r.SourceKey == null || r.Sensitive) return map;
 
         var module = r.SourceModule.Trim();
         var key = r.SourceKey;
-        foreach (var m in await db.Set<NotificationMessage>().Where(m => m.SourceModule == module && m.SourceKey == key).ToListAsync(ct))
+        var stored = lockRows
+            ? await db.Set<NotificationMessage>()
+                .FromSqlRaw("SELECT * FROM \"NotificationMessages\" WHERE \"SourceModule\" = {0} AND \"SourceKey\" = {1} ORDER BY \"Id\" FOR UPDATE", module, key)
+                .ToListAsync(ct)
+            : await db.Set<NotificationMessage>().Where(m => m.SourceModule == module && m.SourceKey == key).ToListAsync(ct);
+        foreach (var m in stored)
             map[(m.Channel, m.Recipient)] = m;
         // Rows the caller added to its own context and has not saved yet.
         foreach (var m in db.Set<NotificationMessage>().Local.Where(m => m.SourceModule == module && m.SourceKey == key))

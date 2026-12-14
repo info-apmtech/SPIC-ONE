@@ -416,7 +416,7 @@ namespace SpicAPI.Controllers
                 var r = await _notifications.SendNowAsync(new NotificationRequest
                 {
                     PhoneNumbers = { phone }, Channels = { NotificationChannelKind.Sms }, Title = "Farmer portal sign-in code",
-                    SourceModule = "FarmerOtp", Sensitive = true
+                    SourceModule = NotificationModules.FarmerOtp, Sensitive = true
                 }, secretText: code, HttpContext.RequestAborted);
                 return r.Success ? new SmsSendResult(true, ProviderGeneratedCode: r.ProviderGeneratedCode) : new SmsSendResult(false, r.Error);
             }
