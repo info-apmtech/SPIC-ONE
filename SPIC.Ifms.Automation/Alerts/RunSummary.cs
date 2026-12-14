@@ -131,6 +131,12 @@ namespace SPIC.Ifms.Automation.Alerts
 		public string? ErrorMessage { get; init; }
 
 		/// <summary>
+		/// True when the portal served the file and the failure was SpicAPI
+		/// refusing its contents: the portal session is not in doubt.
+		/// </summary>
+		public bool PortalServedFile { get; init; }
+
+		/// <summary>
 		/// True when the run failed because something is not set up — no logins, no
 		/// enabled reports — rather than because the portal misbehaved.
 		///

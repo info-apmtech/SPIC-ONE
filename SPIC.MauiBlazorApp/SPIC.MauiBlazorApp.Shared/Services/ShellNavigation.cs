@@ -71,6 +71,30 @@ public static class ShellNavigation
     public const string GroupDemoDocumentation = "Demo Documentation";
     public const string GroupJmdoPortal = "JMDO Portal";
     public const string GroupMdoPortal = "MDO Portal";
+    public const string GroupCompliance = "Compliance";
+
+    // ---- Compliance (2026-12-11): every route is /Compliance/{Page}; RouteAccess maps the second
+    //      segment to the candidate key below, so each page answers to its own PagePermission. ----
+    public const string ComplianceSegment = "Compliance";
+
+    /// <summary>The six Compliance page keys (= PagePermission names), menu order.</summary>
+    public static readonly IReadOnlyList<string> ComplianceKeys = new[]
+    {
+        nameof(PagePermission.ComplianceDashboard), nameof(PagePermission.ComplianceCertificates),
+        nameof(PagePermission.ComplianceApprovals), nameof(PagePermission.ComplianceReports),
+        nameof(PagePermission.ComplianceDocumentTypes), nameof(PagePermission.ComplianceConfiguration)
+    };
+
+    /// <summary>Candidate / permission key of /Compliance/{second} (unknown or empty = the dashboard).</summary>
+    public static string ComplianceKeyFor(string secondSegment) => secondSegment.ToLowerInvariant() switch
+    {
+        "certificates" => nameof(PagePermission.ComplianceCertificates),
+        "approvals" => nameof(PagePermission.ComplianceApprovals),
+        "reports" => nameof(PagePermission.ComplianceReports),
+        "documenttypes" => nameof(PagePermission.ComplianceDocumentTypes),
+        "configuration" => nameof(PagePermission.ComplianceConfiguration),
+        _ => nameof(PagePermission.ComplianceDashboard)
+    };
 
     // Admin-only helper for the entries that are deliberately not Designation-controlled.
     private static bool IsAdmin(LoginState s) => s.UserRole is AppRole.Admin;
@@ -571,6 +595,23 @@ public static class ShellNavigation
         //      More-sheet only, so it never takes a bottom-tab or rail slot. Appended at the END. ----
         new("Help", "Help Desk", "bi-question-circle", "/Help", "Help") { MoreOnly = true, Rule = s => s.IsLoggedIn && RouteAccess.CanOpen(s, "/Help", null) },
         new("HelpReview", "Translation Review", "bi-translate", "/Help/Review", nameof(PagePermission.HelpTranslationReview)) { MoreOnly = true },
+
+        // ---- Compliance (2026-12-11; mirrors the NavMenu / MobileSidebar "Compliance" group). Appended at
+        //      the END and MoreOnly, so every existing tab bar / rail / More order is unchanged. Each entry
+        //      follows its own PagePermission (CanSeeMenu); the keys are what RouteAccess maps
+        //      /Compliance/{Page} to (ComplianceKeyFor). ----
+        new(nameof(PagePermission.ComplianceDashboard), "Dashboard", "bi-speedometer2", "/Compliance/Dashboard", nameof(PagePermission.ComplianceDashboard))
+        { ShortLabel = "Compliance", Group = GroupCompliance, MoreOnly = true, Rule = s => s.CanSeeMenu(PagePermission.ComplianceDashboard) },
+        new(nameof(PagePermission.ComplianceCertificates), "Certificates", "bi-file-earmark-check", "/Compliance/Certificates", nameof(PagePermission.ComplianceCertificates))
+        { ShortLabel = "Certificates", Group = GroupCompliance, MoreOnly = true, Rule = s => s.CanSeeMenu(PagePermission.ComplianceCertificates) },
+        new(nameof(PagePermission.ComplianceApprovals), "Approvals", "bi-check2-square", "/Compliance/Approvals", nameof(PagePermission.ComplianceApprovals))
+        { ShortLabel = "Approvals", Group = GroupCompliance, MoreOnly = true, Rule = s => s.CanSeeMenu(PagePermission.ComplianceApprovals) },
+        new(nameof(PagePermission.ComplianceReports), "Reports", "bi-file-earmark-bar-graph", "/Compliance/Reports", nameof(PagePermission.ComplianceReports))
+        { ShortLabel = "Reports", Group = GroupCompliance, MoreOnly = true, Rule = s => s.CanSeeMenu(PagePermission.ComplianceReports) },
+        new(nameof(PagePermission.ComplianceDocumentTypes), "Document Types", "bi-files", "/Compliance/DocumentTypes", nameof(PagePermission.ComplianceDocumentTypes))
+        { ShortLabel = "Doc Types", Group = GroupCompliance, MoreOnly = true, Rule = s => s.CanSeeMenu(PagePermission.ComplianceDocumentTypes) },
+        new(nameof(PagePermission.ComplianceConfiguration), "Configuration", "bi-sliders2", "/Compliance/Configuration", nameof(PagePermission.ComplianceConfiguration))
+        { ShortLabel = "Config", Group = GroupCompliance, MoreOnly = true, Rule = s => s.CanSeeMenu(PagePermission.ComplianceConfiguration) },
     };
 
     // ---------------------------------------------------------------------------------------------
@@ -862,6 +903,11 @@ public static class ShellNavigation
         // The farmer portal lives under one prefix: /farmer/profile highlights Profile, the rest Home.
         if (seg.Equals(FarmerHomeKey, StringComparison.OrdinalIgnoreCase))
             return SecondSegment(uri, baseUri).Equals("profile", StringComparison.OrdinalIgnoreCase) ? FarmerProfileKey : FarmerHomeKey;
+        // Compliance pages live under one prefix: /Compliance/{Page} highlights that page's entry.
+        if (seg.Equals(ComplianceSegment, StringComparison.OrdinalIgnoreCase))
+            return SecondSegment(uri, baseUri).Equals("Notifications", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : ComplianceKeyFor(SecondSegment(uri, baseUri));
         if (RouteAliases.TryGetValue(seg, out var alias)) seg = alias;
         return Find(seg)?.Key;
     }

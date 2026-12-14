@@ -49,6 +49,12 @@ namespace SPIC.Ifms.Automation.Reports
 		/// <summary>Longest a single download attempt may run before it is written off.</summary>
 		private static readonly TimeSpan MaxAttemptDuration = TimeSpan.FromMinutes(15);
 
+		/// <summary>
+		/// The relay app checks in every few minutes; silence longer than this
+		/// means it is offline, and a login would only waste OTP SMS.
+		/// </summary>
+		private static readonly TimeSpan RelayOfflineAfter = TimeSpan.FromMinutes(15);
+
 		private readonly IServiceScopeFactory _scopeFactory;
 		private readonly ISiteProbe _siteProbe;
 		private readonly IReportImporter _importer;
@@ -149,6 +155,13 @@ namespace SPIC.Ifms.Automation.Reports
 					fatalError =
 						$"The IFMS portal did not respond within {_schedule.SiteProbeMaxWaitMinutes} minutes " +
 						$"of the scheduled start.";
+				}
+				else if (trigger != IfmsRunTrigger.Manual &&
+						 await DescribeOfflineRelayAsync(cancellationToken) is { } relayOffline)
+				{
+					// Signing in now would only send OTP SMS that nobody can forward.
+					// The retry run, or tomorrow's, tries again once the phone is back.
+					fatalError = relayOffline;
 				}
 				else
 				{
@@ -380,7 +393,11 @@ namespace SPIC.Ifms.Automation.Reports
 
 				// One lapsed session used to fail every remaining state of a
 				// 36-state loop before the between-jobs check noticed. Check here.
+				// Only a portal-side failure puts the session in doubt. Probing after
+				// an import rejection found the portal's "not authorised" page and
+				// spent an OTP SMS on a re-login every time.
 				if (summary.Status != IfmsRunStatus.Succeeded &&
+					!summary.PortalServedFile &&
 					!await RecoverSessionAsync(portal, account, runId, budget, cancellationToken))
 				{
 					_logger.LogWarning(
@@ -491,6 +508,7 @@ namespace SPIC.Ifms.Automation.Reports
 
 			var maxAttempts = Math.Max(1, job.MaxAttempts);
 			Exception? lastError = null;
+			var portalServedFile = false;
 
 			for (var attempt = 1; attempt <= maxAttempts; attempt++)
 			{
@@ -543,7 +561,7 @@ namespace SPIC.Ifms.Automation.Reports
 							cancellationToken);
 
 					if (!import.Success)
-						throw new InvalidOperationException(import.Message);
+						throw new ImportRejectedException(import.Message);
 
 					// A combination with no rows is normal — a plant that does not
 					// make a given product, a state a company does not trade in.
@@ -582,6 +600,19 @@ namespace SPIC.Ifms.Automation.Reports
 				{
 					throw;
 				}
+				catch (ImportRejectedException ex)
+				{
+					// The portal served the file and SpicAPI turned its contents down
+					// (a dealer conflict, a missing master). Downloading it again gets
+					// the same file and the same answer, and the portal session is
+					// not in doubt, so neither a retry nor a re-login can help.
+					lastError = ex;
+					portalServedFile = true;
+					_logger.LogWarning(
+						"SpicAPI rejected {Label}; not retrying, as the same file would be rejected again. {Message}",
+						label, ex.Message);
+					break;
+				}
 				catch (Exception ex)
 				{
 					lastError = ex;
@@ -601,7 +632,8 @@ namespace SPIC.Ifms.Automation.Reports
 				Title = label,
 				CategoryId = job.CategoryId,
 				Status = IfmsRunStatus.Failed,
-				ErrorMessage = lastError?.Message ?? "Unknown failure."
+				ErrorMessage = lastError?.Message ?? "Unknown failure.",
+				PortalServedFile = portalServedFile
 			};
 
 			await CompleteReportRecordAsync(record.Id, failed, maxAttempts, cancellationToken);
@@ -645,17 +677,18 @@ namespace SPIC.Ifms.Automation.Reports
 
 			var reason = login.Success ? null : login.FailureReason ?? "Login failed.";
 
-			// An expired password makes the portal reject every login, which then
-			// reads as an unsolvable CAPTCHA. Greenstar spent weeks reported as
-			// "Nobody answered the CAPTCHA prompt" when the real cause was this, and
-			// it was only ever written to the journal. Put it where people look:
-			// the run's error, the alert, and the IFMS Logins page.
+			// The stored expiry is only an estimate (save date + 80 days); the portal
+			// decides. So the real login result stays first and the expiry is a note
+			// after it: SPIC passed its estimate on 7 Dec while the portal still took
+			// the password, and leading with "expired" hid that its OTP never came.
+			// The note still matters: before this, an expiry was only ever written to
+			// the journal, never to the run, the alert or the IFMS Logins page.
 			if (!login.Success && account.PasswordExpired)
 			{
 				reason =
-					$"The stored portal password expired on {account.PasswordExpiresAt:dd MMM yyyy}. " +
-					"Change it on the portal, then update it on the IFMS Logins page. " +
-					$"(Login result: {reason})";
+					$"{reason} Note: the stored password passed its expected expiry on " +
+					$"{account.PasswordExpiresAt:dd MMM yyyy}; if the portal asks for a new " +
+					"password, change it there and save it on the IFMS Logins page.";
 			}
 
 			await WithAccountStoreAsync(async store =>
@@ -684,7 +717,7 @@ namespace SPIC.Ifms.Automation.Reports
 
 				// A failed job is the moment to check the session is still alive;
 				// the check is one page load and costs nothing when it passes.
-				if (summaries.Any(r => r.Status != IfmsRunStatus.Succeeded) &&
+				if (summaries.Any(r => r.Status != IfmsRunStatus.Succeeded && !r.PortalServedFile) &&
 					!await RecoverSessionAsync(portal, account, runId, budget, cancellationToken))
 				{
 					break;
@@ -694,6 +727,50 @@ namespace SPIC.Ifms.Automation.Reports
 			return new AccountOutcome(
 				true, null, reports,
 				login.CaptchaMethod, login.CaptchaAttempts, login.OtpMethod);
+		}
+
+		/// <summary>
+		/// Null when the relay phone has spoken to the server lately; otherwise why
+		/// the run should not sign in. Every login sends an OTP SMS, and with the
+		/// phone offline (13 Dec: Wi-Fi down 01:42-07:26) the scheduled run and its
+		/// two retries sent about thirty codes that could never be forwarded.
+		/// </summary>
+		private async Task<string?> DescribeOfflineRelayAsync(CancellationToken cancellationToken)
+		{
+			if (!string.Equals(_ifms.Otp.Strategy, "SmsRelay", StringComparison.OrdinalIgnoreCase))
+				return null;
+
+			try
+			{
+				await using var scope = _scopeFactory.CreateAsyncScope();
+				var db = scope.ServiceProvider.GetRequiredService<IfmsDbContext>();
+
+				var lastSeen = await db.IfmsRelayDevices
+					.AsNoTracking()
+					.Where(d => d.IsActive && d.RevokedAt == null)
+					.MaxAsync(d => d.LastSeenAt, cancellationToken);
+
+				if (lastSeen is null)
+					return null;
+
+				var age = DateTime.UtcNow - lastSeen.Value;
+				if (age <= RelayOfflineAfter)
+					return null;
+
+				_logger.LogWarning(
+					"The relay phone last spoke to the server {Minutes:N0} minutes ago; not signing in, " +
+					"so no OTP SMS is sent that it cannot forward.", age.TotalMinutes);
+
+				return $"Not signed in: the OTP relay phone has been offline for {age.TotalMinutes:N0} minutes " +
+					   $"(last seen {lastSeen.Value.AddHours(5.5):dd MMM HH:mm} IST), so no OTP was requested. " +
+					   "Check the phone's internet and the relay app, then press Run now.";
+			}
+			catch (Exception ex)
+			{
+				// Not knowing is no reason to skip the night's download.
+				_logger.LogDebug("Could not read the relay phone's last-seen time: {Message}", ex.Message);
+				return null;
+			}
 		}
 
 		/// <summary>Re-logins are precious: each one costs a CAPTCHA and an OTP.</summary>
@@ -1023,5 +1100,14 @@ namespace SPIC.Ifms.Automation.Reports
 
 		private static string? Truncate(string? value, int max) =>
 			value is null || value.Length <= max ? value : value[..max];
+	}
+
+	/// <summary>SpicAPI received the downloaded file and refused its contents.</summary>
+	internal sealed class ImportRejectedException : InvalidOperationException
+	{
+		public ImportRejectedException(string? message)
+			: base(string.IsNullOrWhiteSpace(message) ? "SpicAPI rejected the file." : message)
+		{
+		}
 	}
 }

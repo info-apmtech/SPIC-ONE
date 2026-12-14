@@ -87,6 +87,8 @@ internal static class Program
 		// GPS Settings entity, DTOs, controller authorization, and role access.
 		GpsSettingsTests.Run();
 		Console.WriteLine();
+		ComplianceTests.Run();
+		Console.WriteLine();
 		MultiRegionHqTests.Run();
 		SessionClockTests.Run();
 		Console.WriteLine();

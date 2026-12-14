@@ -97,6 +97,16 @@ builder.Services.AddIdentity<UserInfo, IdentityRole>(options =>
 .AddDefaultTokenProviders();
 
 builder.Services.AddScoped<IUserService, UserService>();
+// Compliance module: page permission, stage designation and state-scope rules.
+builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceAccess>();
+builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceCertificateService>();
+// Compliance notifications: in-app rows + email on a background task (mail is skipped and logged without an Alerts:Email host).
+builder.Services.AddSingleton<SpicAPI.Services.Compliance.ComplianceMailService>();
+builder.Services.AddScoped<SpicAPI.Services.Compliance.IComplianceNotifier, SpicAPI.Services.Compliance.ComplianceNotifier>();
+builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceInsightsService>();
+builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceExpiryScanner>();
+// Daily Compliance expiry notices (Compliance:ExpiryJobEnabled, default false: off unless set to true).
+builder.Services.AddHostedService<SpicAPI.Services.Compliance.ComplianceExpiryService>();
 // JWT + refresh token issuing, shared by the username/password login and the farmer OTP login.
 builder.Services.AddScoped<ITokenIssuer, TokenIssuer>();
 // Farmer password sign-up: in-memory per-IP / all-sign-ups hourly caps (FarmerPortal:Signup*HourlyCap).
@@ -187,6 +197,10 @@ builder.Services.AddScoped<IAssistantProvider>(sp =>
 // from Key Vault in Azure) and saved under Uploads/Help/audio, which is Azure Files in production.
 // With no key the Listen button is hidden.
 builder.Services.Configure<HelpSpeechOptions>(builder.Configuration.GetSection(HelpSpeechOptions.SectionName));
+// App update check (docs/app-updates.md): GET api/AppUpdate answers the installed apps from the
+// AppUpdates section (AppUpdates__Android__LatestVersion etc. in Azure). Empty = nothing announced.
+builder.Services.Configure<SpicAPI.Services.AppUpdateOptions>(
+    builder.Configuration.GetSection(SpicAPI.Services.AppUpdateOptions.SectionName));
 builder.Services.AddSingleton(SPIC.Core.Help.HelpLibrary.FromEmbedded());
 builder.Services.AddSingleton<ISpeechSynthesizer, AzureSpeechSynthesizer>();
 builder.Services.AddSingleton(sp =>
@@ -315,6 +329,8 @@ builder.Services.AddAuthentication(options =>
                  path.StartsWithSegments("/api/Community/file") ||
                  path.StartsWithSegments("/api/Sas/file") ||
                  path.StartsWithSegments("/api/Publicity/file") ||
+                 // Compliance certificate files opened in a new tab / <img>: api/Compliance/certificates/files/{id}
+                 path.StartsWithSegments("/api/Compliance/certificates/files") ||
                  // Help Desk voice clips played by an <audio> tag.
                  path.StartsWithSegments("/api/Help/audio") ||
                  // SAS lab reports: api/Lab/reports/{id}/pdf|xlsx and api/Lab/batches/{id}/report/download

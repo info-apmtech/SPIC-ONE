@@ -1,0 +1,80 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@*
+    One-series line (area) chart, or vertical bars with Kind="bar" (Chart.js through
+    wwwroot/js/compliance-charts.js). Screen readers get the AriaLabel summary on the canvas and a visually
+    hidden table of the points. Re-renders only when the points change; destroyed on dispose.
+*@
+
+<div class="cmp-linechart">
+    @if (Values.Count == 0 || (HideWhenAllZero && Values.All(v => v == 0)))
+    {
+        <div class="cmp-chart-empty" role="img" aria-label="@AriaLabel" style="height:@(Height)px">
+            <i class="bi bi-graph-up" aria-hidden="true"></i>
+            <span>@EmptyText</span>
+        </div>
+    }
+    else
+    {
+        <div class="cmp-linechart__canvas" style="height:@(Height)px">
+            <canvas id="@Id" role="img" aria-label="@AriaLabel"></canvas>
+        </div>
+    }
+    <div class="cmp-sr-only"><table>
+        <caption>@AriaLabel</caption>
+        <thead><tr><th scope="col">@XTitle</th><th scope="col">@SeriesLabel</th></tr></thead>
+        <tbody>
+            @for (var i = 0; i < Math.Min(Labels.Count, Values.Count); i++)
+            {
+                <tr><th scope="row">@Labels[i]</th><td>@Values[i]</td></tr>
+            }
+        </tbody>
+    </table></div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter] public IReadOnlyList<string> Labels { get; set; } = Array.Empty<string>();
+    [Parameter] public IReadOnlyList<int> Values { get; set; } = Array.Empty<int>();
+    [Parameter] public string SeriesLabel { get; set; } = "Count";
+    [Parameter] public string XTitle { get; set; } = "Month";
+    /// <summary>"line" (default, filled area) or "bar".</summary>
+    [Parameter] public string Kind { get; set; } = "line";
+    [Parameter] public string ColorVar { get; set; } = "--cmp-green";
+    [Parameter] public string Fallback { get; set; } = "#0b6b3a";
+    [Parameter] public string AriaLabel { get; set; } = "";
+    [Parameter] public string EmptyText { get; set; } = "Nothing to show yet";
+    [Parameter] public bool HideWhenAllZero { get; set; }
+    [Parameter] public int Height { get; set; } = 240;
+
+    private string? _drawn;
+    private bool _disposed;
+
+    private bool IsEmpty => Values.Count == 0 || (HideWhenAllZero && Values.All(v => v == 0));
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_disposed) return;
+        var sig = IsEmpty ? "empty" : $"{Kind}|{ColorVar}|{string.Join(",", Labels)}|{string.Join(",", Values)}";
+        if (sig == _drawn) return;
+        _drawn = sig;
+        try
+        {
+            if (IsEmpty)
+                await JS.InvokeVoidAsync("cmpCharts.destroy", Id);
+            else
+                await JS.InvokeVoidAsync(Kind == "bar" ? "cmpCharts.bar" : "cmpCharts.line", Id, Labels, Values, SeriesLabel, ColorVar, Fallback);
+        }
+        catch (JSDisconnectedException) { }
+        catch (InvalidOperationException) { /* prerender: no JS yet */ _drawn = null; }
+        catch (JSException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        try { await JS.InvokeVoidAsync("cmpCharts.destroy", Id); }
+        catch (Exception) { /* circuit gone or page unloading */ }
+    }
+}

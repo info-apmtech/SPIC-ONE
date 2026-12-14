@@ -1,0 +1,535 @@
+@page "/Compliance/Certificates"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Compliance
+@implements IDisposable
+@inject ComplianceApi Api
+@inject ToastService Toast
+@inject NavigationManager Nav
+
+@*
+    Compliance - Certificates (spec "Pages" 3, design screens 02/03/04/06).
+    Top: "Add New Document / Request" form (CmpCertificateForm) left, "Submitted Records & Status"
+    (CmpRecentRecords) right; below, the filtered, server-paged certificate table (cards under 768px).
+    Edit and Renew open in the same form on this page through ?edit={id} (the form scrolls into view);
+    Renew first calls POST certificates/{id}/renew, then edits the new draft.
+    The page never decides rights itself: Edit, Renew and Delete draft follow the row's server flags
+    (CanEdit / CanRenew / CanDelete), and the form follows the details' CanEdit.
+*@
+
+<div class="cmp-page">
+    <PageHeader Title="Add New Document / Request" Subtitle="Select a document type and record its certificate or licence">
+        <Actions>
+            @if (_typeName is not null)
+            {
+                <span class="cmp-typechip" title="@_typeName">@_typeName</span>
+            }
+        </Actions>
+    </PageHeader>
+
+    @if (_baseError is not null)
+    {
+        <section class="cmp-card">
+            <div class="cmp-empty">
+                <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-exclamation-triangle"></i></div>
+                <p class="cmp-empty__title">Could not load the page</p>
+                <p class="cmp-empty__msg">@_baseError</p>
+                <button type="button" class="cmp-btn cmp-btn--primary" @onclick="LoadBaseAsync"><i class="bi bi-arrow-clockwise"></i> Try again</button>
+            </div>
+        </section>
+    }
+    else if (_types is null || _states is null || _specialties is null || _me is null)
+    {
+        <div class="cmp-cert-layout" aria-busy="true">
+            <section class="cmp-card cmp-card__body cmp-stack">
+                <span class="cmp-skel" style="width:50%;height:20px"></span>
+                <span class="cmp-skel" style="height:50px"></span>
+                <span class="cmp-skel" style="height:40px"></span>
+                <span class="cmp-skel" style="height:120px"></span>
+            </section>
+            <section class="cmp-card cmp-card__body cmp-stack">
+                <span class="cmp-skel" style="width:60%;height:20px"></span>
+                <span class="cmp-skel" style="height:110px"></span>
+                <span class="cmp-skel" style="height:110px"></span>
+            </section>
+        </div>
+    }
+    else
+    {
+        <div class="cmp-cert-layout">
+            @if (CanCreate || EditId is not null)
+            {
+                <div @ref="_formAnchor" tabindex="-1" style="outline:none">
+                    <CmpCertificateForm Types="_types" States="_states" Specialties="_specialties" EditId="EditId" CanCreate="CanCreate"
+                                        TypeNameChanged="OnTypeName" Changed="OnChangedAsync" EditClosed="CloseEdit" />
+                </div>
+            }
+            else
+            {
+                <section class="cmp-card">
+                    <div class="cmp-empty">
+                        <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-file-earmark-lock"></i></div>
+                        <p class="cmp-empty__title">You can view certificates here</p>
+                        <p class="cmp-empty__msg">Adding or renewing a certificate needs the Entry right on Compliance Certificates. Ask your administrator if you need it.</p>
+                    </div>
+                </section>
+            }
+            <CmpRecentRecords Version="_version" />
+        </div>
+
+        @* ---------------------------------------------------------------- table *@
+        <section class="cmp-table-wrap" aria-labelledby="cmp-list-title">
+            <h2 id="cmp-list-title" style="position:absolute;left:-9999px">Certificates</h2>
+            <div class="cmp-filters">
+                <div class="cmp-field">
+                    <label class="cmp-label" for="cmp-q-type">Document type</label>
+                    <select id="cmp-q-type" class="cmp-select" value="@(_q.TypeId?.ToString() ?? "")" @onchange="e => SetFilterAsync(() => _q.TypeId = ToInt(e))">
+                        <option value="">All types</option>
+                        @foreach (var t in _types) { <option value="@t.Id">@t.Name</option> }
+                    </select>
+                </div>
+                <div class="cmp-field">
+                    <label class="cmp-label" for="cmp-q-state">State</label>
+                    <select id="cmp-q-state" class="cmp-select" value="@(_q.StateId?.ToString() ?? "")" @onchange="e => SetFilterAsync(() => _q.StateId = ToInt(e))">
+                        <option value="">All states</option>
+                        @foreach (var s in _states) { <option value="@s.Id">@s.Name</option> }
+                    </select>
+                </div>
+                <div class="cmp-field">
+                    <label class="cmp-label" for="cmp-q-status">Status</label>
+                    <select id="cmp-q-status" class="cmp-select" value="@(_q.PendingOnly ? "pending" : ((int?)_q.Status)?.ToString() ?? "")"
+                            @onchange="e => SetFilterAsync(() => SetStatus(e.Value?.ToString()))">
+                        <option value="">All statuses</option>
+                        <option value="pending">Pending (any stage)</option>
+                        @foreach (var s in Enum.GetValues<ComplianceStatus>()) { <option value="@((int)s)">@CmpText.Status(s)</option> }
+                    </select>
+                </div>
+                <div class="cmp-field">
+                    <label class="cmp-label" for="cmp-q-validity">Validity</label>
+                    <select id="cmp-q-validity" class="cmp-select" value="@(((int?)_q.Validity)?.ToString() ?? "")"
+                            @onchange="e => SetFilterAsync(() => _q.Validity = ToInt(e) is int v ? (ComplianceValidity)v : null)">
+                        <option value="">Any validity</option>
+                        <option value="@((int)ComplianceValidity.Valid)">Valid</option>
+                        <option value="@((int)ComplianceValidity.ExpiringSoon)">Expiring soon</option>
+                        <option value="@((int)ComplianceValidity.Expired)">Expired</option>
+                    </select>
+                </div>
+                <label class="cmp-check-label">
+                    <input type="checkbox" class="cmp-check" checked="@_q.CurrentOnly" @onchange="e => SetFilterAsync(() => _q.CurrentOnly = e.Value is true)" />
+                    Current only
+                </label>
+                <label class="cmp-check-label">
+                    <input type="checkbox" class="cmp-check" checked="@_q.Mine" @onchange="e => SetFilterAsync(() => _q.Mine = e.Value is true)" />
+                    Mine
+                </label>
+            </div>
+
+            @if (_listError is not null)
+            {
+                <div class="cmp-empty">
+                    <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-exclamation-triangle"></i></div>
+                    <p class="cmp-empty__title">Could not load the certificates</p>
+                    <p class="cmp-empty__msg">@_listError</p>
+                    <button type="button" class="cmp-btn cmp-btn--primary" @onclick="LoadListAsync"><i class="bi bi-arrow-clockwise"></i> Try again</button>
+                </div>
+            }
+            else if (_list is null)
+            {
+                <div aria-busy="true">
+                    @for (var i = 0; i < 5; i++)
+                    {
+                        <div class="cmp-skel-row">
+                            <span class="cmp-skel" style="width:16%"></span><span class="cmp-skel" style="width:10%"></span><span class="cmp-skel" style="width:10%"></span>
+                            <span class="cmp-skel" style="width:10%"></span><span class="cmp-skel" style="width:16%"></span><span class="cmp-skel" style="width:12%"></span>
+                        </div>
+                    }
+                </div>
+            }
+            else if (_list.Items.Count == 0)
+            {
+                <div class="cmp-empty">
+                    <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-file-earmark-check"></i></div>
+                    <p class="cmp-empty__title">@(FiltersOn ? "No certificates match these filters" : "No certificates yet")</p>
+                    <p class="cmp-empty__msg">@(FiltersOn ? "Change or clear the filters to see more." : "Certificates you can see appear here once they are added.")</p>
+                    @if (FiltersOn)
+                    {
+                        <button type="button" class="cmp-btn cmp-btn--ghost" @onclick="ClearFiltersAsync">Clear filters</button>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="cmp-table-scroll cmp-only-desktop" style="opacity:@(_listLoading ? ".6" : "1")">
+                    <table class="cmp-table">
+                        <thead>
+                            <tr>
+                                <th>Document / Type</th>
+                                <th>State</th>
+                                <th>Date of Issue</th>
+                                <th>Date of Expiry</th>
+                                <th>Reminder</th>
+                                <th>Uploaded Doc</th>
+                                <th>Remarks / Notes</th>
+                                <th>Status</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var c in _list.Items)
+                            {
+                                <tr @key="c.Id">
+                                    <td class="cmp-doc-cell">@c.DocumentTypeName @SubLine(c)</td>
+                                    <td>@(c.StateName ?? "-")</td>
+                                    <td class="cmp-nowrap">@CmpText.Date(c.DateOfIssue)</td>
+                                    <td class="cmp-nowrap">@CmpText.Date(c.DateOfExpiry)</td>
+                                    <td class="cmp-nowrap">@CmpText.Days(c.ReminderDays)</td>
+                                    <td>@FileCell(c)</td>
+                                    <td class="cmp-cell-remarks">@(c.Remarks ?? "-")</td>
+                                    <td>@StatusCell(c)</td>
+                                    <td>@RowActions(c)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="cmp-only-phone" style="padding:12px">
+                    @foreach (var c in _list.Items)
+                    {
+                        <article class="cmp-mcard" @key="c.Id">
+                            <div class="cmp-mcard__head">
+                                <p class="cmp-mcard__title">@c.DocumentTypeName @SubLine(c)</p>
+                                @StatusCell(c)
+                            </div>
+                            <div class="cmp-mcard__row"><span class="cmp-mcard__label">State</span><span>@(c.StateName ?? "-")</span></div>
+                            <div class="cmp-mcard__row"><span class="cmp-mcard__label">Issue</span><span>@CmpText.Date(c.DateOfIssue)</span></div>
+                            <div class="cmp-mcard__row"><span class="cmp-mcard__label">Expiry</span><span>@CmpText.Date(c.DateOfExpiry)</span></div>
+                            <div class="cmp-mcard__row"><span class="cmp-mcard__label">Reminder</span><span>@CmpText.Days(c.ReminderDays)</span></div>
+                            <div class="cmp-mcard__row" style="align-items:flex-start"><span class="cmp-mcard__label">Doc</span><span style="min-width:0;text-align:right">@FileCell(c)</span></div>
+                            @if (c.Remarks is not null)
+                            {
+                                <p class="cmp-muted" style="overflow-wrap:anywhere">@c.Remarks</p>
+                            }
+                            <div class="cmp-row" style="justify-content:flex-end">@RowActions(c)</div>
+                        </article>
+                    }
+                </div>
+
+                <div class="cmp-table-foot">
+                    <span class="cmp-muted">Showing @(((_q.Page - 1) * _q.PageSize) + 1)–@(Math.Min(_q.Page * _q.PageSize, _list.Total)) of @_list.Total certificates</span>
+                    <CmpPager Page="_q.Page" PageSize="_q.PageSize" Total="_list.Total" Disabled="_listLoading" PageChanged="GoToPageAsync" Label="Certificate pages" />
+                </div>
+            }
+        </section>
+    }
+</div>
+
+@if (_menuRow is not null)
+{
+    <div class="cmp-modal" role="presentation" @onkeydown="OnMenuKey">
+        <div class="cmp-modal__backdrop" @onclick="CloseMenu"></div>
+        <div class="cmp-modal__panel" role="dialog" aria-modal="true" aria-labelledby="cmp-menu-title">
+            <div class="cmp-modal__head">
+                <h2 class="cmp-modal__title" id="cmp-menu-title">@_menuRow.DocumentTypeName <span class="cmp-muted">· @(_menuRow.StateName ?? "No state") · v@(_menuRow.VersionNo)</span></h2>
+                <button type="button" class="cmp-icon-btn" aria-label="Close" @onclick="CloseMenu" @ref="_menuClose"><i class="bi bi-x-lg"></i></button>
+            </div>
+            <div class="cmp-modal__body">
+                    <div class="cmp-menu">
+                        @if (_menuRow.CanRenew)
+                        {
+                            <button type="button" class="cmp-menu__item" disabled="@_menuBusy" @onclick="RenewAsync">
+                                <i class="bi bi-arrow-repeat" aria-hidden="true"></i> Renew
+                            </button>
+                        }
+                        <a class="cmp-menu__item" href="@($"/Compliance/Certificates/{_menuRow.Id}#history")">
+                            <i class="bi bi-clock-history" aria-hidden="true"></i> History
+                        </a>
+                        @if (_menuRow.CanDelete)
+                        {
+                            <button type="button" class="cmp-menu__item cmp-menu__item--danger" disabled="@_menuBusy" @onclick="DeleteDraftAsync">
+                                <i class="bi bi-trash" aria-hidden="true"></i> Delete draft
+                            </button>
+                        }
+                    </div>
+                    @if (!_menuRow.CanRenew && !_menuRow.CanDelete)
+                    {
+                        <p class="cmp-help">@MenuHint(_menuRow)</p>
+                    }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    // Query values are strings and parsed with TryParse: a malformed URL (edit=x) is ignored instead of
+    // failing parameter binding and ending the circuit.
+    [SupplyParameterFromQuery(Name = "edit")] public string? QEdit { get; set; }
+    private int? EditId => int.TryParse(QEdit, out var e) && e > 0 ? e : null;
+
+    private readonly CancellationTokenSource _cts = new();
+    private CmpMeDto? _me;
+    private List<CmpDocumentTypeDto>? _types;
+    private List<CmpLookupDto>? _states;
+    private List<CmpSpecialtyDto>? _specialties;
+    private string? _baseError;
+    private string? _typeName;
+    private int _version;
+    private ElementReference _formAnchor;
+    private int? _scrolledFor;
+
+    private CmpCertificateQuery _q = new() { CurrentOnly = true, PageSize = 10 };
+    private CmpPaged<CmpCertificateRowDto>? _list;
+    private string? _listError;
+    private bool _listLoading;
+
+    private CmpCertificateRowDto? _menuRow;
+    private bool _menuBusy;
+    private ElementReference _menuClose;
+    private bool _focusMenu;
+
+    private bool CanCreate => _me?.CanEntry == true;
+    private bool FiltersOn => _q.TypeId is not null || _q.StateId is not null || _q.Status is not null || _q.PendingOnly || _q.Validity is not null || _q.Mine || !_q.CurrentOnly;
+
+    // Pre-set filters from the dashboard cards (Task 8): ?typeId=&stateId=&status=<int>|pending&validity=<int>&mine=true&current=false
+    [SupplyParameterFromQuery(Name = "typeId")] public string? QTypeId { get; set; }
+    [SupplyParameterFromQuery(Name = "stateId")] public string? QStateId { get; set; }
+    [SupplyParameterFromQuery(Name = "status")] public string? QStatus { get; set; }
+    [SupplyParameterFromQuery(Name = "validity")] public string? QValidity { get; set; }
+    [SupplyParameterFromQuery(Name = "mine")] public string? QMine { get; set; }
+    [SupplyParameterFromQuery(Name = "current")] public string? QCurrent { get; set; }
+
+    private static int? PositiveInt(string? s) => int.TryParse(s, out var v) && v > 0 ? v : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _q.TypeId = PositiveInt(QTypeId);
+        _q.StateId = PositiveInt(QStateId);
+        SetStatus(QStatus);
+        _q.Validity = PositiveInt(QValidity) is int v && Enum.IsDefined(typeof(ComplianceValidity), v) ? (ComplianceValidity)v : null;
+        _q.Mine = bool.TryParse(QMine, out var mine) && mine;
+        if (bool.TryParse(QCurrent, out var current)) _q.CurrentOnly = current;
+        await Task.WhenAll(LoadBaseAsync(), LoadListAsync());
+    }
+
+    private void SetStatus(string? value)
+    {
+        _q.PendingOnly = string.Equals(value, "pending", StringComparison.OrdinalIgnoreCase);
+        _q.Status = !_q.PendingOnly && int.TryParse(value, out var s) && Enum.IsDefined(typeof(ComplianceStatus), s) ? (ComplianceStatus)s : null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (EditId is int id && _scrolledFor != id && _types is not null)
+        {
+            _scrolledFor = id;
+            try { await _formAnchor.FocusAsync(); } catch (Exception) { }
+        }
+        if (EditId is null) _scrolledFor = null;
+        if (_focusMenu)
+        {
+            _focusMenu = false;
+            try { await _menuClose.FocusAsync(); } catch (Exception) { }
+        }
+    }
+
+    private async Task LoadBaseAsync()
+    {
+        _baseError = null;
+        var me = Api.GetMeAsync(ct: _cts.Token);
+        var types = Api.GetActiveDocumentTypesAsync(_cts.Token);
+        var states = Api.GetStatesAsync(_cts.Token);
+        var specialties = Api.GetActiveSpecialtiesAsync(_cts.Token);
+        await Task.WhenAll(me, types, states, specialties);
+        if (_cts.IsCancellationRequested) return;
+        if (me.Result is null || types.Result is null || states.Result is null || specialties.Result is null)
+        {
+            _baseError = Api.LastError ?? ComplianceApi.ConnectionText;
+        }
+        else
+        {
+            _me = me.Result;
+            _types = types.Result;
+            _states = states.Result;
+            _specialties = specialties.Result;
+        }
+        StateHasChanged();
+    }
+
+    private async Task LoadListAsync()
+    {
+        _listError = null;
+        _listLoading = true;
+        var page = await Api.GetCertificatesAsync(_q, _cts.Token);
+        if (_cts.IsCancellationRequested) return;
+        _listLoading = false;
+        if (page is null) _listError = Api.LastError ?? ComplianceApi.ConnectionText;
+        else
+        {
+            _list = page;
+            // A delete can empty the last page: step back once.
+            if (page.Items.Count == 0 && _q.Page > 1)
+            {
+                _q.Page = Math.Max(1, (int)Math.Ceiling(page.Total / (double)_q.PageSize));
+                await LoadListAsync();
+                return;
+            }
+        }
+        StateHasChanged();
+    }
+
+    private static int? ToInt(ChangeEventArgs e) => int.TryParse(e.Value?.ToString(), out var v) ? v : null;
+
+    private async Task SetFilterAsync(Action set)
+    {
+        set();
+        _q.Page = 1;
+        await LoadListAsync();
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        _q = new CmpCertificateQuery { CurrentOnly = true, PageSize = _q.PageSize };
+        await LoadListAsync();
+    }
+
+    private async Task GoToPageAsync(int page)
+    {
+        _q.Page = page;
+        await LoadListAsync();
+    }
+
+    private void OnTypeName(string? name) => _typeName = name;
+
+    private async Task OnChangedAsync()
+    {
+        _version++;
+        await LoadListAsync();
+    }
+
+    private void CloseEdit()
+    {
+        if (EditId is not null) Nav.NavigateTo("/Compliance/Certificates", replace: true);
+    }
+
+    // ---------------------------------------------------------------- row parts
+
+    private RenderFragment SubLine(CmpCertificateRowDto c) => __builder =>
+    {
+        var bits = new List<string>();
+        if (c.EntityName is not null) bits.Add(c.EntityName);
+        if (c.SpecialtyName is not null) bits.Add(c.SpecialtyName);
+        if (c.VersionNo > 1) bits.Add($"v{c.VersionNo}{(c.IsRenewal ? " · Renewal" : "")}");
+        if (!c.IsCurrent && c.Status == ComplianceStatus.Approved) bits.Add("Superseded");
+        if (bits.Count > 0) { <small>@string.Join(" · ", bits)</small> }
+    };
+
+    private RenderFragment FileCell(CmpCertificateRowDto c) => __builder =>
+    {
+        var live = c.Files.Where(f => !f.IsDeleted).ToList();
+        if (live.Count == 0)
+        {
+            <span class="cmp-muted">No file</span>
+            return;
+        }
+        var f = live[0];
+        <a class="cmp-link" href="@Api.FileUrl(f.Id)" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" title="Open @f.FileName" style="font-weight:500;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block">
+            <i class="bi bi-paperclip" aria-hidden="true"></i> @f.FileName
+        </a>
+        <span class="cmp-file__meta">@CmpText.FileType(f.FileName) · @CmpText.Size(f.SizeBytes)@(live.Count > 1 ? $" · +{live.Count - 1} more" : "")</span>
+    };
+
+    private RenderFragment StatusCell(CmpCertificateRowDto c) => __builder =>
+    {
+        <div class="cmp-stack" style="gap:4px;align-items:flex-start">
+            <CmpStatusPill Status="c.Status" Title="@CmpText.StatusLong(c.Status)" />
+            @if (c.Status == ComplianceStatus.Approved && c.IsCurrent && c.Validity != ComplianceValidity.NotApplicable)
+            {
+                <CmpStatusPill Validity="c.Validity" Small="true" Dot="false" />
+            }
+        </div>
+    };
+
+    private RenderFragment RowActions(CmpCertificateRowDto c) => __builder =>
+    {
+        <div class="cmp-actions">
+            <a class="cmp-btn cmp-btn--sm cmp-link" style="min-height:32px" href="@($"/Compliance/Certificates/{c.Id}")" aria-label="View @c.DocumentTypeName">View</a>
+            @if (c.CanEdit)
+            {
+                <a class="cmp-btn cmp-btn--sm cmp-link cmp-link--muted" style="min-height:32px" href="@($"/Compliance/Certificates?edit={c.Id}")" aria-label="Edit @c.DocumentTypeName">Edit</a>
+            }
+            <button type="button" class="cmp-icon-btn" title="More actions" aria-label="More actions for @c.DocumentTypeName" aria-haspopup="dialog"
+                    @onclick="() => OpenMenu(c)">
+                <i class="bi bi-three-dots"></i>
+            </button>
+        </div>
+    };
+
+    // ---------------------------------------------------------------- "…" menu
+
+    private void OpenMenu(CmpCertificateRowDto c)
+    {
+        _menuRow = c;
+        _focusMenu = true;
+    }
+
+    private void OnMenuKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") CloseMenu();
+    }
+
+    private void CloseMenu()
+    {
+        if (_menuBusy) return;
+        _menuRow = null;
+    }
+
+    private static string MenuHint(CmpCertificateRowDto d) => d.Status switch
+    {
+        ComplianceStatus.Approved when !d.IsCurrent => "This version has been replaced by a newer one; renew the current version instead.",
+        ComplianceStatus.Approved => "A renewal of this certificate is already in progress, or you do not have the right to renew it.",
+        ComplianceStatus.Draft or ComplianceStatus.Rejected => "Only the creator can change or delete this certificate.",
+        _ => "This certificate is in approval. You can follow it on its details page."
+    };
+
+    private async Task RenewAsync()
+    {
+        if (_menuRow is null || _menuBusy) return;
+        _menuBusy = true;
+        try
+        {
+            var created = await Api.RenewCertificateAsync(_menuRow.Id);
+            if (created is null) return;
+            Toast.Success("Renewal started. Enter the new dates and upload the new file.");
+            _menuBusy = false;
+            CloseMenu();
+            _version++;
+            Nav.NavigateTo($"/Compliance/Certificates?edit={created.Id}");
+        }
+        finally { _menuBusy = false; }
+    }
+
+    private async Task DeleteDraftAsync()
+    {
+        if (_menuRow is null || _menuBusy) return;
+        var row = _menuRow;
+        if (!await Toast.ConfirmAsync("Delete this draft?", $"The {row.DocumentTypeName} draft and its files will be deleted. This cannot be undone.", "Delete draft", danger: true))
+            return;
+        _menuBusy = true;
+        try
+        {
+            if (!await Api.DeleteCertificateAsync(row.Id)) return;
+            Toast.Success("Draft deleted.");
+            _menuBusy = false;
+            CloseMenu();
+            if (EditId == row.Id) CloseEdit();
+            await OnChangedAsync();
+        }
+        finally { _menuBusy = false; }
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

@@ -1577,6 +1577,39 @@
             }
 
 
+            @* ================= COMPLIANCE (2026-12-11, mirrors NavMenu.razor) ================= *@
+            @* Pure union of the six children's CanSeeMenu; each child follows its own PagePermission. *@
+            @if (SPIC.MauiBlazorApp.Shared.Services.ShellNavigation.ComplianceKeys.Any(k => LoginState.CanSeeMenu(k)))
+            {
+                <div class="settings-menu-wrapper">
+                    <a href="javascript:void(0);"
+                       class="nav-link mt-2 @(isComplianceOpen ? "active" : "")"
+                       @onclick="() => isComplianceOpen = !isComplianceOpen">
+                        <i class="bi bi-shield-check SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                        Compliance
+                        <i class="bi @(isComplianceOpen ? "bi-chevron-up" : "bi-chevron-down") chevron-icon"></i>
+                    </a>
+
+                    @if (isComplianceOpen)
+                    {
+                        <ul class="submenu-list">
+                            @foreach (var item in ComplianceMenu)
+                            {
+                                @if (LoginState.CanSeeMenu(item.Key))
+                                {
+                                    <li class="submenu-item">
+                                        <NavLink href="@item.Href" class="submenu-link" Match="NavLinkMatch.Prefix">
+                                            <i class="bi @item.Icon SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                                            @item.Label
+                                        </NavLink>
+                                    </li>
+                                }
+                            }
+                        </ul>
+                    }
+                </div>
+            }
+
             @* ================= DEMO DOCUMENTATION (mirrors NavMenu.razor) ================= *@
             @* Same structure as the desktop sidebar: the group is a PURE UNION of its children's
                CanSeeMenu (no extra role or open-route term), and each of the seven children is
@@ -1776,6 +1809,19 @@
 
     private bool isSalesAuditOpen = false;
 
+    // Compliance group (2026-12-11): open while a /Compliance page is showing.
+    private bool isComplianceOpen = false;
+
+    private static readonly (string Key, string Label, string Href, string Icon)[] ComplianceMenu =
+    {
+        (nameof(PagePermission.ComplianceDashboard), "Dashboard", "/Compliance/Dashboard", "bi-speedometer2"),
+        (nameof(PagePermission.ComplianceCertificates), "Certificates", "/Compliance/Certificates", "bi-file-earmark-check"),
+        (nameof(PagePermission.ComplianceApprovals), "Approvals", "/Compliance/Approvals", "bi-check2-square"),
+        (nameof(PagePermission.ComplianceReports), "Reports", "/Compliance/Reports", "bi-file-earmark-bar-graph"),
+        (nameof(PagePermission.ComplianceDocumentTypes), "Document Types", "/Compliance/DocumentTypes", "bi-files"),
+        (nameof(PagePermission.ComplianceConfiguration), "Configuration", "/Compliance/Configuration", "bi-sliders2")
+    };
+
 
     protected override void OnInitialized()
     {
@@ -1788,6 +1834,7 @@
         isSasOpen = IsFarmSectionActive();
         isFarmOpen = IsFarmSectionActive();
         isSalesAuditOpen = IsSalesAuditSectionActive();
+        isComplianceOpen = Navigation.ToBaseRelativePath(Navigation.Uri).StartsWith("compliance/", StringComparison.OrdinalIgnoreCase);
 
         // The only outside state this menu reads is LoginState (role + allowed pages).
         // It is repopulated when a stored session is restored after a page refresh, so

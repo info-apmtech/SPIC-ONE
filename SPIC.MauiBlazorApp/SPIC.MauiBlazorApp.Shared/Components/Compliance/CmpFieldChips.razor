@@ -1,0 +1,30 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.Compliance
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Services
+
+@* The fields a document type shows, as chips in form order; required ones are tinted green with a red asterisk. *@
+
+@if (Visible.Count == 0)
+{
+    <span class="cmp-muted">No fields</span>
+}
+else
+{
+    <div class="cmp-tags" aria-label="Visible fields">
+        @foreach (var f in Visible)
+        {
+            <span class="cmp-tag @(f.IsRequired ? "cmp-tag--req" : "")" title="@(CmpText.Field(f.FieldKey) + (f.IsRequired ? " (required)" : " (optional)"))">@CmpText.FieldShort(f.FieldKey)</span>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public CmpDocumentTypeDto Type { get; set; } = default!;
+
+    private List<CmpDocumentTypeFieldDto> Visible => CmpText.FieldOrder
+        .Select(k => Type.Fields.FirstOrDefault(f => f.FieldKey == k))
+        .OfType<CmpDocumentTypeFieldDto>()
+        .Where(f => f.IsVisible)
+        .ToList();
+}

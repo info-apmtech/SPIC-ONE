@@ -1,0 +1,177 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.Compliance
+@using SPIC.Core.DTOs
+@using SPIC.MauiBlazorApp.Shared.Services
+@implements IDisposable
+@inject ComplianceApi Api
+
+@*
+    Entity (dealer) type-ahead for CmpCertificateForm: searches GET lookups/dealers, narrowed by the chosen
+    state / region / HQ, and shows "Firm name — code". Keyboard: type to search, Down/Up to move, Enter to
+    pick, Escape to close. Clearing or changing the text clears the chosen dealer.
+
+        <CmpDealerPicker InputId="cmp-f-entity" StateId=".." RegionId="..." HqId="..."
+                         Value="_m.DealerId" Text="_m.DealerText" Selected="OnDealer" Invalid=".." Disabled=".." />
+*@
+
+<div class="cmp-combo">
+    <input id="@InputId" type="text" class="cmp-input @(Invalid ? "is-invalid" : "")" autocomplete="off"
+           role="combobox" aria-autocomplete="list" aria-expanded="@(_open ? "true" : "false")" aria-controls="@($"{InputId}-list")"
+           aria-activedescendant="@(_open && _active >= 0 ? $"{InputId}-opt-{_active}" : null)"
+           placeholder="Select Entity" value="@_text" disabled="@Disabled"
+           @oninput="OnInput" @onfocus="OnFocus" @onblur="OnBlur" @onkeydown="OnKeyDown" />
+    @if (_open)
+    {
+        <ul class="cmp-combo__list" id="@($"{InputId}-list")" role="listbox" aria-label="Dealers">
+            @if (_loading && _results is null)
+            {
+                <li class="cmp-combo__empty"><span class="cmp-spinner" aria-hidden="true"></span> Searching...</li>
+            }
+            else if (_results is null || _results.Count == 0)
+            {
+                <li class="cmp-combo__empty">No dealers found@(StateId is null ? "" : " for the chosen location"). Try another name or code.</li>
+            }
+            else
+            {
+                @for (var i = 0; i < _results.Count; i++)
+                {
+                    var d = _results[i];
+                    var index = i;
+                    <li id="@($"{InputId}-opt-{i}")" role="option" aria-selected="@(index == _active ? "true" : "false")"
+                        class="cmp-combo__opt @(index == _active ? "is-active" : "")"
+                        @onmousedown="() => PickAsync(d)" @onmousedown:preventDefault="true">
+                        @d.Name <small>— @Code(d)</small>
+                    </li>
+                }
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    [Parameter] public string InputId { get; set; } = "cmp-entity";
+    [Parameter] public int? StateId { get; set; }
+    [Parameter] public int? RegionId { get; set; }
+    [Parameter] public int? HqId { get; set; }
+    /// <summary>The chosen dealer id (null = none).</summary>
+    [Parameter] public int? Value { get; set; }
+    /// <summary>Display text of the chosen dealer ("Firm — code").</summary>
+    [Parameter] public string? Text { get; set; }
+    [Parameter] public EventCallback<CmpDealerLookupDto?> Selected { get; set; }
+    [Parameter] public bool Invalid { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    private string _text = "";
+    private int? _shownValue;
+    private bool _open;
+    private bool _loading;
+    private int _active = -1;
+    private List<CmpDealerLookupDto>? _results;
+    private CancellationTokenSource? _search;
+    private (int?, int?, int?) _scope;
+
+    public static string Code(CmpDealerLookupDto d) => d.Code ?? d.GreenStarCode ?? "-";
+    public static string Display(CmpDealerLookupDto d) => $"{d.Name} — {Code(d)}";
+
+    protected override void OnParametersSet()
+    {
+        // Follow the parent when it sets or clears the dealer (edit load, Clear Form, a new state / region / HQ).
+        if (Value != _shownValue)
+        {
+            _shownValue = Value;
+            _text = Value is null ? "" : Text ?? "";
+        }
+        var scope = (StateId, RegionId, HqId);
+        if (scope != _scope)
+        {
+            _scope = scope;
+            _results = null; // location changed: search again next time
+        }
+    }
+
+    private async Task OnInput(ChangeEventArgs e)
+    {
+        _text = e.Value?.ToString() ?? "";
+        _open = true;
+        if (Value is not null)
+        {
+            _shownValue = null;
+            await Selected.InvokeAsync(null);
+        }
+        await SearchAsync(debounce: true);
+    }
+
+    private async Task OnFocus()
+    {
+        _open = true;
+        if (_results is null) await SearchAsync(debounce: false);
+    }
+
+    private async Task OnBlur()
+    {
+        await Task.Delay(150);
+        _open = false;
+        _active = -1;
+        if (Value is null) _text = "";
+        StateHasChanged();
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                if (!_open) { _open = true; if (_results is null) await SearchAsync(false); }
+                else if (_results is { Count: > 0 }) _active = Math.Min(_active + 1, _results.Count - 1);
+                break;
+            case "ArrowUp":
+                if (_results is { Count: > 0 }) _active = Math.Max(_active - 1, 0);
+                break;
+            case "Enter":
+                if (_open && _results is { Count: > 0 } && _active >= 0) await PickAsync(_results[_active]);
+                break;
+            case "Escape":
+                _open = false;
+                _active = -1;
+                break;
+        }
+    }
+
+    private async Task PickAsync(CmpDealerLookupDto d)
+    {
+        _text = Display(d);
+        _shownValue = d.Id;
+        _open = false;
+        _active = -1;
+        await Selected.InvokeAsync(d);
+    }
+
+    private async Task SearchAsync(bool debounce)
+    {
+        _search?.Cancel();
+        _search = new CancellationTokenSource();
+        var ct = _search.Token;
+        try
+        {
+            if (debounce) await Task.Delay(300, ct);
+            _loading = true;
+            StateHasChanged();
+            var q = Value is null ? _text : null;
+            var rows = await Api.GetDealersAsync(StateId, RegionId, HqId, string.IsNullOrWhiteSpace(q) ? null : q.Trim(), ct);
+            if (ct.IsCancellationRequested) return;
+            _results = rows ?? new List<CmpDealerLookupDto>();
+            _active = _results.Count > 0 ? 0 : -1;
+        }
+        catch (TaskCanceledException) { return; }
+        finally
+        {
+            if (!ct.IsCancellationRequested) _loading = false;
+        }
+        StateHasChanged();
+    }
+
+    public void Dispose()
+    {
+        _search?.Cancel();
+        _search?.Dispose();
+    }
+}

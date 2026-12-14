@@ -17,6 +17,7 @@
 @inject SPIC.MauiBlazorApp.Shared.Services.NavHistoryService NavHistory
 @inject SPIC.MauiBlazorApp.Shared.Services.PublicityApi PubApi
 @inject SPIC.MauiBlazorApp.Shared.Services.PublicityNotificationState PubNotify
+@inject SPIC.MauiBlazorApp.Shared.Services.ComplianceNotificationState CmpNotify
 
 <PageGuard />
 
@@ -110,7 +111,7 @@
                                  class="iconimg" />
                             @if (HasPublicityAccess && PubNotify.UnreadCount > 0)
                             {
-                                <span class="icon-btn__badge">@UnreadBadgeText</span>
+                                <span class="icon-btn__badge">@PubBadgeText</span>
                             }
 
                         </a>
@@ -129,7 +130,7 @@
                     <img src="_content/SPIC.MauiBlazorApp.Shared/Images/LayoutImages/NotificationBell.svg"
                          alt="Notification"
                          class="iconimg" />
-                    @if (HasPublicityAccess && PubNotify.UnreadCount > 0)
+                    @if (BellUnread > 0)
                     {
                         <span class="icon-btn__badge">@UnreadBadgeText</span>
                     }
@@ -280,7 +281,16 @@ else
     // dispatchers, request creators) - everyone else never starts polling and the bell stays exactly
     // as inert as it already was for them.
     private bool HasPublicityAccess => PubApi.IsApprover || PubApi.IsDispatcher || PubApi.CanCreate;
-    private string UnreadBadgeText => PubNotify.UnreadCount > 99 ? "99+" : PubNotify.UnreadCount.ToString();
+    private string PubBadgeText => PubNotify.UnreadCount > 99 ? "99+" : PubNotify.UnreadCount.ToString();
+    private string UnreadBadgeText => BellUnread > 99 ? "99+" : BellUnread.ToString();
+
+    // Compliance (2026-12-11): the bell button's badge shows Publicity + Compliance unread (the Alerts quick
+    // link above is untouched). CmpNotify.HasAccess is false for users without any Compliance page, so for
+    // them BellUnread and the bell's click target are exactly what they were before.
+    private int PubUnread => HasPublicityAccess ? PubNotify.UnreadCount : 0;
+    private int CmpUnread => CmpNotify.HasAccess ? CmpNotify.UnreadCount : 0;
+    private int BellUnread => PubUnread + CmpUnread;
+    private bool OpensCompliance => CmpUnread > 0 && PubUnread == 0;
 
     private void HandlePubNotifyChanged() => InvokeAsync(StateHasChanged);
 
@@ -293,13 +303,17 @@ else
 
     private void OpenPublicityNotifications()
     {
-        if (HasPublicityAccess) Navigation.NavigateTo($"{PubApi.Home}/notifications");
+        // Publicity first when it has unread; Compliance when only it has unread (or the user has no Publicity).
+        if (OpensCompliance || (!HasPublicityAccess && CmpNotify.HasAccess)) Navigation.NavigateTo("/Compliance/Notifications");
+        else if (HasPublicityAccess) Navigation.NavigateTo($"{PubApi.Home}/notifications");
     }
 
     protected override async Task OnInitializedAsync()
     {
         PubNotify.OnChange += HandlePubNotifyChanged;
         PubNotify.OnNewNotification += HandleNewPublicityNotification;
+        CmpNotify.OnChange += HandlePubNotifyChanged;
+        CmpNotify.EnsurePolling();
         await StartPublicityNotificationsIfEligibleAsync();
     }
 
@@ -542,6 +556,7 @@ else
                 // the synchronous-token-already-present case (there, OnAfterRenderAsync's restore
                 // block above never runs at all, because _isReady was already true before it got here).
                 await StartPublicityNotificationsIfEligibleAsync();
+                CmpNotify.EnsurePolling();
 
                 StateHasChanged();
             }
@@ -786,6 +801,7 @@ else
         Navigation.LocationChanged -= OnLocationChanged;
         PubNotify.OnChange -= HandlePubNotifyChanged;
         PubNotify.OnNewNotification -= HandleNewPublicityNotification;
+        CmpNotify.OnChange -= HandlePubNotifyChanged;
 
         if (ReferenceEquals(Shell.LogoutHandler, _logoutHandler))
         {

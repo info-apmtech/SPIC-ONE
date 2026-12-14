@@ -1,0 +1,119 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.Feedback
+@implements IDisposable
+@inject SPIC.MauiBlazorApp.Shared.Services.AppUpdateService Updates
+@inject IJSRuntime JS
+
+@*
+    AppUpdatePrompt (docs/app-updates.md): placed ONCE in Routes.razor so it covers every layout,
+    the login screen included. Installed apps only (AppUpdateService does nothing on the Web host).
+    - Optional update: slim dismissible banner at the bottom.
+    - Required update: full-screen block with only an Update button.
+    Checks once after the first render and again every 6 hours while the app stays open.
+*@
+
+@if (Updates.IsRequired)
+{
+    <div class="fb-update-block" role="alertdialog" aria-modal="true" aria-labelledby="fbUpdateTitle">
+        <div class="fb-update-block__card">
+            <i class="bi bi-arrow-up-circle-fill fb-update-block__icon" aria-hidden="true"></i>
+            <h2 id="fbUpdateTitle" class="fb-update-block__title">Update required</h2>
+            <p class="fb-update-block__text">
+                This version of SPIC ONE (@Updates.InstalledVersion) is no longer supported.
+                Please install version @(Updates.Current?.LatestVersion ?? Updates.Current?.MinimumVersion) to continue.
+            </p>
+            @if (!string.IsNullOrWhiteSpace(Updates.Current?.Notes))
+            {
+                <p class="fb-update-block__notes">@Updates.Current!.Notes</p>
+            }
+            @if (HasUrl)
+            {
+                <button type="button" class="btn btn-success fb-update-block__btn" @onclick="OpenUpdateAsync">
+                    Update now
+                </button>
+            }
+            else
+            {
+                <p class="fb-update-block__notes">Open the app store on this device and update SPIC ONE.</p>
+            }
+        </div>
+    </div>
+}
+else if (Updates.ShowOptional)
+{
+    <div class="fb-update-banner" role="status" aria-live="polite">
+        <i class="bi bi-arrow-up-circle" aria-hidden="true"></i>
+        <span class="fb-update-banner__text">
+            SPIC ONE @Updates.Current!.LatestVersion is available.
+            @if (!string.IsNullOrWhiteSpace(Updates.Current.Notes))
+            {
+                <span class="fb-update-banner__notes">@Updates.Current.Notes</span>
+            }
+        </span>
+        @if (HasUrl)
+        {
+            <button type="button" class="fb-update-banner__action" @onclick="OpenUpdateAsync">Update</button>
+        }
+        <button type="button" class="fb-update-banner__close" aria-label="Later" @onclick="Updates.DismissOptional">
+            <i class="bi bi-x-lg" aria-hidden="true"></i>
+        </button>
+    </div>
+}
+
+@code {
+    private static readonly TimeSpan RecheckEvery = TimeSpan.FromHours(6);
+
+    private readonly CancellationTokenSource _cts = new();
+    private bool _disposed;
+
+    private bool HasUrl => !string.IsNullOrWhiteSpace(Updates.Current?.UpdateUrl);
+
+    protected override void OnInitialized() => Updates.OnChange += HandleChange;
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && Updates.IsEnabled) _ = RunChecksAsync();
+        return Task.CompletedTask;
+    }
+
+    private async Task RunChecksAsync()
+    {
+        try
+        {
+            await Updates.CheckAsync(_cts.Token);
+            using var timer = new PeriodicTimer(RecheckEvery);
+            while (await timer.WaitForNextTickAsync(_cts.Token))
+            {
+                await Updates.CheckAsync(_cts.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task OpenUpdateAsync()
+    {
+        var url = Updates.Current?.UpdateUrl;
+        if (string.IsNullOrWhiteSpace(url)) return;
+        // maui-interop.js routes window.open to DeviceInterop.OpenExternal (Play Store, App Store,
+        // or the Windows .appinstaller link in the default browser).
+        try { await JS.InvokeVoidAsync("open", url, "_blank"); }
+        catch (JSException) { }
+        catch (JSDisconnectedException) { }
+    }
+
+    private void HandleChange()
+    {
+        if (_disposed) return;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Updates.OnChange -= HandleChange;
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

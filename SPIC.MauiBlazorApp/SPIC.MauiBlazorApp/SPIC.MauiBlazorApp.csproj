@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Razor">
+﻿<Project Sdk="Microsoft.NET.Sdk.Razor">
 
   <PropertyGroup>
     <TargetFrameworks>net10.0-android</TargetFrameworks>
@@ -25,13 +25,15 @@
     <ApplicationId>com.apmiot.spicone</ApplicationId>
   </PropertyGroup>
 
-  <!-- ===== App Versions ===== -->
-  <!-- DEFAULT: Used for macOS/Windows/other platforms -->
+  <!-- ===== App Version: ONE number for every platform (docs/app-updates.md) =====
+       ApplicationDisplayVersion: MAJOR.MINOR.PATCH, what users see and what the update check
+       compares (api/AppUpdate). ApplicationVersion: whole number, +1 on EVERY store upload (Play
+       versionCode, iOS/Mac CFBundleVersion, Windows MSIX 4th part). Bump both for each release. -->
   <PropertyGroup>
-    <ApplicationDisplayVersion>1.4.1</ApplicationDisplayVersion>
-    <ApplicationVersion>8</ApplicationVersion>
+    <ApplicationDisplayVersion>1.4.0</ApplicationDisplayVersion>
+    <ApplicationVersion>7</ApplicationVersion>
 
-    <PackageVersion>1.4.1</PackageVersion>
+    <PackageVersion>1.4.0</PackageVersion>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">

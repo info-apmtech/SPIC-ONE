@@ -1,0 +1,242 @@
+@page "/Compliance/Approvals/{Id:int}"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Compliance
+@implements IDisposable
+@inject ComplianceApi Api
+@inject ToastService Toast
+@inject NavigationManager Nav
+
+@*
+    Compliance - approval screen (design screens 07 State / 09 Central / 10 Government). Title by the
+    certificate's pending stage. The submitted details are read-only; files can be viewed, and removed or
+    added while the server allows it (CanUpload). CmpApprovalPanel holds the comment boxes and Reject /
+    ApproveLabel. When the certificate is not (or no longer) waiting at a stage the caller holds, the same
+    details are shown read-only with a notice and a link to the details page.
+*@
+
+<div class="cmp-page">
+    <PageHeader Title="@Title" Subtitle="@Subtitle" ShowBack="true" BackHref="@BackHref" />
+
+    @if (_error is not null)
+    {
+        <section class="cmp-card">
+            <div class="cmp-empty">
+                <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-exclamation-triangle"></i></div>
+                <p class="cmp-empty__title">Could not load this certificate</p>
+                <p class="cmp-empty__msg">@_error</p>
+                <div class="cmp-row" style="justify-content:center">
+                    <button type="button" class="cmp-btn cmp-btn--primary" @onclick="LoadAsync"><i class="bi bi-arrow-clockwise"></i> Try again</button>
+                    <a class="cmp-btn cmp-btn--ghost" href="@BackHref">Back to approvals</a>
+                </div>
+            </div>
+        </section>
+    }
+    else if (_c is null)
+    {
+        <section class="cmp-card cmp-card__body cmp-stack" aria-busy="true">
+            <div class="cmp-grid cmp-grid-2"><span class="cmp-skel" style="height:50px"></span><span class="cmp-skel" style="height:50px"></span></div>
+            <div class="cmp-grid cmp-grid-3"><span class="cmp-skel" style="height:40px"></span><span class="cmp-skel" style="height:40px"></span><span class="cmp-skel" style="height:40px"></span></div>
+            <span class="cmp-skel" style="height:110px"></span>
+        </section>
+    }
+    else if (_c.CanApprove && _c.PendingStage is { } stage)
+    {
+        <CmpApprovalPanel Certificate="_c" Stage="stage" Decided="OnDecided">
+            @ReadOnlyDetails(_c)
+        </CmpApprovalPanel>
+    }
+    else
+    {
+        <div class="cmp-alert cmp-alert--info" role="status">
+            <i class="bi bi-info-circle" aria-hidden="true"></i>
+            <span style="flex:1">
+                <span class="cmp-alert__title">This certificate is not waiting for your approval.</span>
+                It is @CmpText.StatusLong(_c.Status).ToLowerInvariant()@(_c.PendingStage is null ? "" : " and the stage is not one you approve").
+                <a class="cmp-link" href="@($"/Compliance/Certificates/{_c.Id}")">Open its details</a>
+            </span>
+        </div>
+        <section class="cmp-card">
+            <div class="cmp-card__body cmp-stack">@ReadOnlyDetails(_c)</div>
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private readonly CancellationTokenSource _cts = new();
+    private CmpCertificateDetailDto? _c;
+    private string? _error;
+    private int _loadedId;
+    private List<IBrowserFile> _files = new();
+    private bool _fileBusy;
+    private ComplianceStage? _stageAtLoad;
+
+    private string Title => _c?.PendingStage is { } s && _c.CanApprove ? CmpText.StageTitle(s) : "Approval";
+    private string? Subtitle => _c is null ? null : $"{_c.DocumentTypeName} · {_c.StateName ?? "No state"} · submitted by {_c.CreatedByName ?? "-"}";
+    private string BackHref => _stageAtLoad is { } s ? $"/Compliance/Approvals?stage={s}" : "/Compliance/Approvals";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Id == _loadedId) return;
+        _loadedId = Id;
+        _stageAtLoad = null;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        _c = null;
+        var c = await Api.GetCertificateAsync(Id, _cts.Token);
+        if (_cts.IsCancellationRequested) return;
+        if (c is null) _error = Api.LastError ?? ComplianceApi.ConnectionText;
+        else
+        {
+            _c = c;
+            _stageAtLoad ??= c.PendingStage;
+        }
+        StateHasChanged();
+    }
+
+    /// <summary>Reload after a file change without blanking the screen (the panel keeps the typed comments).</summary>
+    private async Task RefreshAsync()
+    {
+        var c = await Api.GetCertificateAsync(Id, _cts.Token);
+        if (c is not null) _c = c;
+    }
+
+    private void OnDecided(string message)
+    {
+        Toast.Success(message);
+        Nav.NavigateTo(BackHref);
+    }
+
+    // ---------------------------------------------------------------- read-only part
+
+    private RenderFragment ReadOnlyDetails(CmpCertificateDetailDto c) => __builder =>
+    {
+        var values = new List<(string Label, string Value)>();
+        if (c.StateName is not null) values.Add(("State", c.StateName));
+        if (c.RegionName is not null) values.Add(("Region", c.RegionName));
+        if (c.HeadquarterName is not null) values.Add(("HQ", c.HeadquarterName));
+        if (c.EntityName is not null) values.Add(("Entity", $"{c.EntityName} — {c.EntityCode ?? "-"}"));
+        if (c.SpecialtyName is not null) values.Add(("Specialty", c.SpecialtyName));
+        values.Add(("Date of Issue", CmpText.DateDash(c.DateOfIssue)));
+        values.Add(("Date of Expiry", CmpText.DateDash(c.DateOfExpiry)));
+        var live = c.Files.Where(f => !f.IsDeleted).ToList();
+
+        <div class="cmp-grid cmp-grid-2">
+            <div class="cmp-field">
+                <label class="cmp-section-title" for="cmp-v-type">Document / Application Type</label>
+                <input id="cmp-v-type" class="cmp-input cmp-select--lg" readonly value="@c.DocumentTypeName" />
+            </div>
+            <div class="cmp-field">
+                <label class="cmp-section-title" for="cmp-v-sub">@(c.IsRenewal ? "Submission of Renewal" : "Submitted On")</label>
+                <input id="cmp-v-sub" class="cmp-input cmp-select--lg" readonly value="@CmpText.DateDash(c.SubmittedAt)" />
+            </div>
+        </div>
+
+        <div class="cmp-grid cmp-grid-3">
+            @for (var i = 0; i < values.Count; i++)
+            {
+                var (label, value) = values[i];
+                var id = $"cmp-v-{i}";
+                <div class="cmp-field">
+                    <label class="cmp-label" for="@id">@label</label>
+                    <input id="@id" class="cmp-input" readonly value="@value" />
+                </div>
+            }
+        </div>
+
+        <div class="cmp-grid cmp-grid-2" style="grid-template-columns:minmax(0,1fr) minmax(0,2fr)">
+            <div class="cmp-stack">
+                <div class="cmp-field">
+                    <label class="cmp-label" for="cmp-v-rem">Reminder Days</label>
+                    <div class="cmp-input-group">
+                        <input id="cmp-v-rem" class="cmp-input" readonly value="@(c.ReminderDays?.ToString() ?? "-")" />
+                        <span class="cmp-input-suffix">Days</span>
+                    </div>
+                </div>
+                <div class="cmp-field">
+                    <label class="cmp-label" for="cmp-v-notes">Remarks / Notes</label>
+                    <textarea id="cmp-v-notes" class="cmp-textarea" readonly rows="4">@(c.Remarks ?? "")</textarea>
+                </div>
+            </div>
+            <div class="cmp-field">
+                <span class="cmp-label" id="cmp-v-files">Upload Doc</span>
+                @if (live.Count == 0)
+                {
+                    <p class="cmp-muted"><i class="bi bi-paperclip" aria-hidden="true"></i> No file uploaded.</p>
+                }
+                <div class="cmp-stack" style="gap:10px" aria-labelledby="cmp-v-files">
+                    @foreach (var f in live)
+                    {
+                        <div class="cmp-row" style="flex-wrap:nowrap;gap:12px" @key="f.Id">
+                            <div class="cmp-filebar">
+                                <i class="bi bi-paperclip" aria-hidden="true" style="color:var(--cmp-muted)"></i>
+                                <span class="cmp-filebar__name" title="@f.FileName">@f.FileName</span>
+                                <span class="cmp-filebar__meta">@CmpText.FileType(f.FileName) · @CmpText.Size(f.SizeBytes)</span>
+                            </div>
+                            <a class="cmp-icon-btn cmp-icon-btn--fill-green" href="@Api.FileUrl(f.Id, download: !CmpText.IsPreviewable(f.FileName))" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"
+                               title="View" aria-label="View @f.FileName"><i class="bi bi-eye-fill"></i></a>
+                            @if (c.CanUpload)
+                            {
+                                <button type="button" class="cmp-icon-btn cmp-icon-btn--fill-red" title="Remove" aria-label="Remove @f.FileName"
+                                        disabled="@_fileBusy" @onclick="() => RemoveFileAsync(f)"><i class="bi bi-trash-fill"></i></button>
+                            }
+                        </div>
+                    }
+                    @if (c.CanUpload)
+                    {
+                        <CmpFileDrop Files="_files" FilesChanged="UploadAsync" InputId="cmp-v-upload" Disabled="_fileBusy" ShowList="false" />
+                        @if (_fileBusy) { <span class="cmp-muted"><span class="cmp-spinner" aria-hidden="true"></span> Working on the files...</span> }
+                    }
+                </div>
+            </div>
+        </div>
+    };
+
+    private async Task UploadAsync(List<IBrowserFile> files)
+    {
+        if (_c is null || files.Count == 0 || _fileBusy) return;
+        _fileBusy = true;
+        try
+        {
+            var uploaded = await Api.UploadFilesAsync(_c.Id, files);
+            if (uploaded is not null)
+            {
+                Toast.Success(uploaded.Count == 1 ? "File uploaded." : $"{uploaded.Count} files uploaded.");
+                await RefreshAsync();
+            }
+        }
+        finally
+        {
+            _files = new();
+            _fileBusy = false;
+        }
+    }
+
+    private async Task RemoveFileAsync(CmpFileDto f)
+    {
+        if (_c is null || _fileBusy) return;
+        if (!await Toast.ConfirmAsync("Remove this file?", $"\"{f.FileName}\" will be removed. It stays in the certificate's history.", "Remove", danger: true)) return;
+        _fileBusy = true;
+        try
+        {
+            if (await Api.DeleteFileAsync(_c.Id, f.Id))
+            {
+                Toast.Success("File removed.");
+                await RefreshAsync();
+            }
+        }
+        finally { _fileBusy = false; }
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

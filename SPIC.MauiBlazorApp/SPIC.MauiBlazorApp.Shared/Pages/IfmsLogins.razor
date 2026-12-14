@@ -116,19 +116,19 @@
                         <div class="il-k">Password set</div>
                         <div class="il-v">
                             @(account.HasPassword
-                                ? account.PasswordSetAt.ToLocalTime().ToString("dd MMM yyyy")
+                                ? Ist(account.PasswordSetAt).ToString("dd MMM yyyy")
                                 : "never")
                         </div>
                     </div>
                     <div class="il-kv">
                         <div class="il-k">Expires</div>
-                        <div class="il-v">@account.PasswordExpiresAt.ToLocalTime().ToString("dd MMM yyyy")</div>
+                        <div class="il-v">@Ist(account.PasswordExpiresAt).ToString("dd MMM yyyy")</div>
                     </div>
                     <div class="il-kv">
                         <div class="il-k">Last login</div>
                         <div class="il-v">
                             @(account.LastLoginAt.HasValue
-                                ? account.LastLoginAt.Value.ToLocalTime().ToString("dd MMM HH:mm")
+                                ? Ist(account.LastLoginAt.Value).ToString("dd MMM HH:mm")
                                 : "never")
                         </div>
                     </div>
@@ -219,6 +219,10 @@
 </div>
 
 @code {
+    // The API returns UTC; ToLocalTime() on the Azure web container is UTC too.
+    private static DateTime Ist(DateTime utc) =>
+        SPIC.MauiBlazorApp.Shared.Components.FarmerPortal.FpUi.ToIst(utc);
+
     private List<IfmsPortalAccountDto> accounts = new();
     private readonly Dictionary<string, string> passwords = new();
     private readonly Dictionary<string, string> mobiles = new();

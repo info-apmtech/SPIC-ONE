@@ -1,0 +1,104 @@
+@using System.Globalization
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@*
+    Doughnut chart (Chart.js through wwwroot/js/compliance-charts.js) with an HTML centre label and an
+    HTML legend with counts. Screen readers get the AriaLabel summary on the canvas and a visually hidden
+    table of the same numbers. Re-renders only when the numbers change; the chart is destroyed on dispose.
+*@
+
+<div class="cmp-donut">
+    @if (Total == 0)
+    {
+        <div class="cmp-chart-empty" role="img" aria-label="@AriaLabel">
+            <i class="bi bi-pie-chart" aria-hidden="true"></i>
+            <span>@EmptyText</span>
+        </div>
+    }
+    else
+    {
+        <div class="cmp-donut__chart" style="height:@(Height)px;width:@(Height)px">
+            <canvas id="@Id" role="img" aria-label="@AriaLabel"></canvas>
+            @if (!string.IsNullOrEmpty(CenterValue))
+            {
+                <div class="cmp-donut__center" aria-hidden="true">
+                    <span class="cmp-donut__value">@CenterValue</span>
+                    <span class="cmp-donut__label">@CenterLabel</span>
+                </div>
+            }
+        </div>
+    }
+    <ul class="cmp-legend">
+        @foreach (var s in Segments)
+        {
+            <li class="cmp-legend__item">
+                <span class="cmp-legend__dot" style="background:var(@s.ColorVar, @s.Fallback)" aria-hidden="true"></span>
+                <span class="cmp-legend__label">@s.Label</span>
+                <span class="cmp-legend__value">@s.Value</span>
+                @if (Total > 0)
+                {
+                    <span class="cmp-legend__pct">@Pct(s.Value)</span>
+                }
+            </li>
+        }
+    </ul>
+    <div class="cmp-sr-only"><table>
+        <caption>@AriaLabel</caption>
+        <thead><tr><th scope="col">Part</th><th scope="col">Count</th></tr></thead>
+        <tbody>
+            @foreach (var s in Segments)
+            {
+                <tr><th scope="row">@s.Label</th><td>@s.Value</td></tr>
+            }
+        </tbody>
+    </table></div>
+</div>
+
+@code {
+    /// <summary>One slice: label, count and the --cmp-* colour variable (with a fallback colour).</summary>
+    public sealed record Segment(string Label, int Value, string ColorVar, string Fallback);
+
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter] public IReadOnlyList<Segment> Segments { get; set; } = Array.Empty<Segment>();
+    [Parameter] public string? CenterValue { get; set; }
+    [Parameter] public string? CenterLabel { get; set; }
+    [Parameter] public string AriaLabel { get; set; } = "";
+    [Parameter] public string EmptyText { get; set; } = "Nothing to show yet";
+    [Parameter] public int Height { get; set; } = 200;
+
+    private string? _drawn;
+    private bool _disposed;
+
+    private int Total => Segments.Sum(s => s.Value);
+
+    private string Pct(int value) => (value * 100.0 / Total).ToString("0", CultureInfo.InvariantCulture) + "%";
+
+    private string Signature => string.Join("|", Segments.Select(s => $"{s.Label}:{s.Value}:{s.ColorVar}"));
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_disposed) return;
+        var sig = Total == 0 ? "empty" : Signature;
+        if (sig == _drawn) return;
+        _drawn = sig;
+        try
+        {
+            if (Total == 0)
+                await JS.InvokeVoidAsync("cmpCharts.destroy", Id);
+            else
+                await JS.InvokeVoidAsync("cmpCharts.donut", Id,
+                    Segments.Select(s => new { label = s.Label, value = s.Value, colorVar = s.ColorVar, fallback = s.Fallback }).ToArray());
+        }
+        catch (JSDisconnectedException) { }
+        catch (InvalidOperationException) { /* prerender: no JS yet */ _drawn = null; }
+        catch (JSException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        try { await JS.InvokeVoidAsync("cmpCharts.destroy", Id); }
+        catch (Exception) { /* circuit gone or page unloading */ }
+    }
+}
