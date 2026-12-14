@@ -678,6 +678,21 @@ namespace SpicAPI.Controllers
 			if (selected.Distinct(StringComparer.OrdinalIgnoreCase).Count() != selected.Count)
 				return BadRequest(new { Success = false, Message = "Duplicate room numbers cannot be assigned." });
 
+			// Guests must still fit the room's authoritative capacity when Check-In increases Number of
+			// Persons (or adds beds) beyond what was booked - same rule CreateBooking already enforces,
+			// mirrored here so it cannot be bypassed by editing persons only at Check-In.
+			if (request.NumberOfPersons.HasValue && request.NumberOfPersons.Value >= 1 && booking.GuestHouseRoom != null)
+			{
+				var effectiveCapacity = GuestHouseRoomInventory.ResolveEffectiveCapacity(booking.GuestHouseRoom);
+				if (effectiveCapacity is > 0)
+				{
+					var effectiveExtraBeds = request.ExtraBeds.HasValue ? Math.Max(0, request.ExtraBeds.Value) : (booking.ExtraCotQuantity ?? 0);
+					var allowedGuests = effectiveCapacity.Value + effectiveExtraBeds;
+					if (request.NumberOfPersons.Value > allowedGuests)
+						return BadRequest(new { Success = false, Message = $"This room allows up to {allowedGuests} guest(s). Please reduce the number of guests, or select an additional bed." });
+				}
+			}
+
 			// The free-room re-check and the allocation insert must happen atomically. An
 			// EXCLUDE constraint on the allocation table (added with the required schema
 			// migration) makes PostgreSQL reject the same physical room number being assigned
@@ -2424,7 +2439,7 @@ namespace SpicAPI.Controllers
 		private async Task<GuestHouseBooking?> LoadBookingAsync(int bookingId)		{
 			var query = _db.GuestHouseBookings
 				.Include(b => b.GuestHouse)
-				.Include(b => b.GuestHouseRoom)
+				.Include(b => b.GuestHouseRoom).ThenInclude(r => r!.RoomTypeMaster)
 				.Include(b => b.Guests)
 				.Include(b => b.Payments)
 				.Include(b => b.RoomAllocations)

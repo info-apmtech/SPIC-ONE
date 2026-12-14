@@ -266,6 +266,7 @@ namespace SpicAPI.Controllers
 					Id = rt.Id,
 					Name = rt.Name,
 					IsActive = rt.IsActive,
+					MaxPersons = rt.MaxPersons,
 					RoomCount = rt.Rooms.Count,
 					CreatedAt = rt.CreatedAt,
 					UpdatedAt = rt.UpdatedAt
@@ -518,6 +519,28 @@ namespace SpicAPI.Controllers
 		// ROOM TYPE CRUD (admin page form)
 		// =====================================================================
 
+		// Sanity ceiling for a single room's capacity - prevents obviously-wrong data entry while leaving
+		// room for genuinely large dormitory-style guest house rooms.
+		private const int MaxPersonsCeiling = 20;
+
+		private static bool TryValidateMaxPersons(int? value, bool required, out string? error)
+		{
+			if (!value.HasValue)
+			{
+				error = required ? "Maximum Persons Per Room is required." : null;
+				return !required;
+			}
+
+			if (value.Value < 1 || value.Value > MaxPersonsCeiling)
+			{
+				error = $"Maximum Persons Per Room must be between 1 and {MaxPersonsCeiling}.";
+				return false;
+			}
+
+			error = null;
+			return true;
+		}
+
 		[HttpPost("room-types")]
 		public async Task<IActionResult> CreateRoomType([FromBody] GuestHouseRoomTypePayload? payload)
 		{
@@ -530,6 +553,9 @@ namespace SpicAPI.Controllers
 			if (payload is null || string.IsNullOrWhiteSpace(payload.Name))
 				return BadRequest(new { Success = false, Message = "Room Type Name is required." });
 
+			if (!TryValidateMaxPersons(payload.MaxPersons, required: true, out var maxPersonsError))
+				return BadRequest(new { Success = false, Message = maxPersonsError });
+
 			var name = payload.Name.Trim();
 			if (await _db.GuestHouseRoomTypes.AnyAsync(rt => rt.Name.ToLower() == name.ToLower()))
 				return Conflict(new { Success = false, Message = $"Room Type '{name}' already exists." });
@@ -539,6 +565,7 @@ namespace SpicAPI.Controllers
 			{
 				Name = name,
 				IsActive = payload.IsActive,
+				MaxPersons = payload.MaxPersons,
 				CreatedBy = actorId,
 				CreatedAt = now,
 				UpdatedBy = actorId,
@@ -562,6 +589,9 @@ namespace SpicAPI.Controllers
 			if (payload is null || string.IsNullOrWhiteSpace(payload.Name))
 				return BadRequest(new { Success = false, Message = "Room Type Name is required." });
 
+			if (!TryValidateMaxPersons(payload.MaxPersons, required: false, out var maxPersonsError))
+				return BadRequest(new { Success = false, Message = maxPersonsError });
+
 			var roomType = await _db.GuestHouseRoomTypes.FindAsync(id);
 			if (roomType == null)
 				return NotFound(new { Success = false, Message = "Room Type not found." });
@@ -574,6 +604,7 @@ namespace SpicAPI.Controllers
 
 			roomType.Name = name;
 			roomType.IsActive = payload.IsActive;
+			roomType.MaxPersons = payload.MaxPersons;
 			roomType.UpdatedBy = actorId;
 			roomType.UpdatedAt = DateTime.UtcNow;
 
@@ -645,15 +676,18 @@ namespace SpicAPI.Controllers
 			if (payload is null)
 				return BadRequest(new { Success = false, Message = "Invalid request." });
 
-			if (payload.RoomTypeId.HasValue && payload.RoomTypeId.Value > 0)
-			{
-				var masterType = await _db.GuestHouseRoomTypes.FindAsync(payload.RoomTypeId.Value);
-				if (masterType == null)
-					return BadRequest(new { Success = false, Message = "Selected Room Type Master does not exist." });
+			if (!payload.RoomTypeId.HasValue || payload.RoomTypeId.Value <= 0)
+				return BadRequest(new { Success = false, Message = "Please select a Room Type (Master) so this room's capacity can be managed." });
 
-				if (string.IsNullOrWhiteSpace(payload.RoomType))
-					payload.RoomType = masterType.Name;
-			}
+			var masterType = await _db.GuestHouseRoomTypes.FindAsync(payload.RoomTypeId.Value);
+			if (masterType == null)
+				return BadRequest(new { Success = false, Message = "Selected Room Type Master does not exist." });
+			if (!masterType.IsActive)
+				return BadRequest(new { Success = false, Message = "Selected Room Type Master is inactive. Please select an active Room Type." });
+
+			// The Room Type Master is the single source of truth for the name - never trust a
+			// client-submitted free-text value, even if one was sent.
+			payload.RoomType = masterType.Name;
 
 			var validation = ValidateRoomPayload(payload);
 			if (validation != null) return validation;
@@ -661,7 +695,9 @@ namespace SpicAPI.Controllers
 			if (!await _db.GuestHouses.AnyAsync(h => h.Id == payload.GuestHouseId))
 				return BadRequest(new { Success = false, Message = "Selected Guest House does not exist." });
 
-			var effectiveQty = payload.AvailableQuantity < 1 ? 1 : payload.AvailableQuantity;
+			var effectiveQty = payload.AvailableQuantity.HasValue
+				? Math.Max(1, payload.AvailableQuantity.Value)
+				: 1;
 			var normalizedRoomNumber = NullIfEmpty(payload.RoomNumber);
 			if (payload.IsActive)
 			{
@@ -710,15 +746,18 @@ namespace SpicAPI.Controllers
 			if (payload is null)
 				return BadRequest(new { Success = false, Message = "Invalid request." });
 
-			if (payload.RoomTypeId.HasValue && payload.RoomTypeId.Value > 0)
-			{
-				var masterType = await _db.GuestHouseRoomTypes.FindAsync(payload.RoomTypeId.Value);
-				if (masterType == null)
-					return BadRequest(new { Success = false, Message = "Selected Room Type Master does not exist." });
+			if (!payload.RoomTypeId.HasValue || payload.RoomTypeId.Value <= 0)
+				return BadRequest(new { Success = false, Message = "Please select a Room Type (Master) so this room's capacity can be managed." });
 
-				if (string.IsNullOrWhiteSpace(payload.RoomType))
-					payload.RoomType = masterType.Name;
-			}
+			var masterType = await _db.GuestHouseRoomTypes.FindAsync(payload.RoomTypeId.Value);
+			if (masterType == null)
+				return BadRequest(new { Success = false, Message = "Selected Room Type Master does not exist." });
+			if (!masterType.IsActive)
+				return BadRequest(new { Success = false, Message = "Selected Room Type Master is inactive. Please select an active Room Type." });
+
+			// The Room Type Master is the single source of truth for the name - never trust a
+			// client-submitted free-text value, even if one was sent.
+			payload.RoomType = masterType.Name;
 
 			var validation = ValidateRoomPayload(payload);
 			if (validation != null) return validation;
@@ -730,7 +769,9 @@ namespace SpicAPI.Controllers
 			if (!await _db.GuestHouses.AnyAsync(h => h.Id == payload.GuestHouseId))
 				return BadRequest(new { Success = false, Message = "Selected Guest House does not exist." });
 
-			var effectiveQty = payload.AvailableQuantity < 1 ? 1 : payload.AvailableQuantity;
+			var effectiveQty = payload.AvailableQuantity.HasValue
+				? Math.Max(1, payload.AvailableQuantity.Value)
+				: Math.Max(1, room.AvailableQuantity);
 			var normalizedRoomNumber = NullIfEmpty(payload.RoomNumber);
 			if (payload.IsActive)
 			{
@@ -928,6 +969,17 @@ namespace SpicAPI.Controllers
 				.Where(g => g.Key.Length > 0)
 				.ToDictionary(g => g.Key, g => g.First());
 
+			// The uploaded "RoomType" column resolves to an existing Room Type Master - it is never
+			// stored as free text anymore (same rule as the admin Room form). Same GroupBy(...).First()
+			// defensive pattern as houses above, in case of any legacy duplicate names.
+			var roomTypes = await _db.GuestHouseRoomTypes
+				.AsNoTracking()
+				.ToListAsync();
+			var roomTypeByName = roomTypes
+				.GroupBy(rt => MasterNormalizer.Normalize(rt.Name))
+				.Where(g => g.Key.Length > 0)
+				.ToDictionary(g => g.Key, g => g.First());
+
 			var rooms = await _db.GuestHouseRooms
 				.AsNoTracking()
 				.Include(r => r.GuestHouse)
@@ -980,6 +1032,23 @@ namespace SpicAPI.Controllers
 						continue;
 					}
 
+					// RoomType resolves deterministically to an existing, active Room Type Master -
+					// never auto-created here. The matched master's own canonical Name replaces
+					// whatever was typed in the cell, so the stored value is never client free text.
+					if (!roomTypeByName.TryGetValue(MasterNormalizer.Normalize(roomType), out var matchedRoomType))
+					{
+						AddGrouped("RoomType not found in database",
+							$"Row {row.RowNumber()}: Room Type '{roomType}' does not match any existing Room Type Master. Create it on the Room Type tab first, then retry.");
+						continue;
+					}
+					if (!matchedRoomType.IsActive)
+					{
+						AddGrouped("RoomType is inactive",
+							$"Row {row.RowNumber()}: Room Type Master '{matchedRoomType.Name}' is inactive. Activate it or choose a different Room Type, then retry.");
+						continue;
+					}
+					roomType = matchedRoomType.Name;
+
 					if (!int.TryParse(noOfRoomsRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var noOfRooms) || noOfRooms < 1)
 					{
 						AddGrouped("Invalid NoOfRooms", $"Row {row.RowNumber()}: '{noOfRoomsRaw}' is not a valid positive whole number");
@@ -1024,6 +1093,7 @@ namespace SpicAPI.Controllers
 						}
 
 						existing.RoomType = roomType;
+						existing.RoomTypeId = matchedRoomType.Id;
 						existing.RoomNumber = string.IsNullOrWhiteSpace(roomNumber) ? null : roomNumber;
 						existing.PricePerNight = rate;
 						existing.AvailableQuantity = noOfRooms;
@@ -1054,6 +1124,7 @@ namespace SpicAPI.Controllers
 						{
 							GuestHouseId = house.Id,
 							RoomType = roomType,
+							RoomTypeId = matchedRoomType.Id,
 							RoomNumber = string.IsNullOrWhiteSpace(roomNumber) ? null : roomNumber,
 							PricePerNight = rate,
 							AvailableQuantity = noOfRooms,
@@ -1198,6 +1269,7 @@ namespace SpicAPI.Controllers
 		public int Id { get; set; }
 		public string Name { get; set; } = "";
 		public bool IsActive { get; set; }
+		public int? MaxPersons { get; set; }
 		public int RoomCount { get; set; }
 		public DateTime CreatedAt { get; set; }
 		public DateTime UpdatedAt { get; set; }
@@ -1207,6 +1279,7 @@ namespace SpicAPI.Controllers
 	{
 		public string Name { get; set; } = "";
 		public bool IsActive { get; set; } = true;
+		public int? MaxPersons { get; set; }
 	}
 
 	public class GuestHouseRoomDto
@@ -1241,7 +1314,7 @@ namespace SpicAPI.Controllers
 		public string RoomType { get; set; } = "";
 		public string? RoomNumber { get; set; }
 		public decimal PricePerNight { get; set; }
-		public int AvailableQuantity { get; set; } = 1;
+		public int? AvailableQuantity { get; set; }
 		public bool IsActive { get; set; } = true;
 	}
 

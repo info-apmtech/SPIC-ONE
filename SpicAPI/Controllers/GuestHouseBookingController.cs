@@ -488,6 +488,7 @@ namespace SpicAPI.Controllers
 
 			var rooms = await _db.GuestHouseRooms
 				.AsNoTracking()
+				.Include(r => r.RoomTypeMaster)
 				.Where(r => r.GuestHouseId == guestHouseId && r.IsActive)
 				.OrderBy(r => r.RoomType)
 				.ToListAsync();
@@ -555,6 +556,7 @@ namespace SpicAPI.Controllers
 					ExtraCotPrice = room.ExtraCotPrice,
 					Capacity = room.Capacity,
 					NumberOfAdults = room.NumberOfAdults,
+					EffectiveCapacity = GuestHouseRoomInventory.ResolveEffectiveCapacity(room),
 					AvailableQuantity = periodAvailability > 0 ? periodAvailability : 0
 				});
 			}
@@ -578,6 +580,7 @@ namespace SpicAPI.Controllers
 			var room = await _db.GuestHouseRooms
 				.AsNoTracking()
 				.Include(r => r.GuestHouse)
+				.Include(r => r.RoomTypeMaster)
 				.FirstOrDefaultAsync(r => r.Id == roomId && r.IsActive);
 			if (room == null || !await IsGuestHouseInScopeAsync(room.GuestHouseId))
 				return NotFound(new { Success = false, Message = "Room not found." });
@@ -594,7 +597,8 @@ namespace SpicAPI.Controllers
 				PricePerNight = room.PricePerNight,
 				ExtraCotPrice = room.ExtraCotPrice,
 				Capacity = room.Capacity,
-				NumberOfAdults = room.NumberOfAdults
+				NumberOfAdults = room.NumberOfAdults,
+				EffectiveCapacity = GuestHouseRoomInventory.ResolveEffectiveCapacity(room)
 			});
 		}
 
@@ -627,7 +631,7 @@ namespace SpicAPI.Controllers
             if (house == null)
                 return NotFound(new { Success = false, Message = "Guest House not found." });
 
-            var room = await _db.GuestHouseRooms.AsNoTracking().FirstOrDefaultAsync(r => r.Id == request.RoomTypeId && r.GuestHouseId == request.GuestHouseId && r.IsActive);
+            var room = await _db.GuestHouseRooms.AsNoTracking().Include(r => r.RoomTypeMaster).FirstOrDefaultAsync(r => r.Id == request.RoomTypeId && r.GuestHouseId == request.GuestHouseId && r.IsActive);
             if (room == null)
                 return NotFound(new { Success = false, Message = "Room not found." });
 
@@ -669,9 +673,13 @@ namespace SpicAPI.Controllers
             if (guestCountError != null)
                 return BadRequest(new { Success = false, Message = guestCountError });
 
-            // Guests must fit the selected room (plus any additional bed). A room with no capacity
-            // configured is not limited.
-            var roomCapacity = room.Capacity ?? room.NumberOfAdults;
+            // Guests must fit the selected room (plus any additional bed). Authoritative capacity is
+            // resolved server-side (room override, else the mapped Room Type's configured MaxPersons,
+            // else the legacy NumberOfAdults convention) - never trusted from the request. A room with
+            // no capacity configured anywhere is not limited (legacy behaviour preserved). Since a
+            // booking is always exactly one room (MaxRoomsPerBooking, enforced above), the allowed
+            // total is this one room's capacity plus any additional bed.
+            var roomCapacity = GuestHouseRoomInventory.ResolveEffectiveCapacity(room);
             if (roomCapacity is > 0)
             {
                 var guestCount = request.NumberOfPersons!.Value;
@@ -2569,6 +2577,10 @@ namespace SpicAPI.Controllers
 		public decimal? ExtraCotPrice { get; set; }
 		public int? Capacity { get; set; }
 		public int? NumberOfAdults { get; set; }
+		// Authoritative per-room capacity resolved server-side: Room.Capacity override, else the
+		// mapped Room Type's configured MaxPersons, else the legacy NumberOfAdults convention. Null
+		// means nothing is configured anywhere - callers must preserve legacy (uncapped) behaviour.
+		public int? EffectiveCapacity { get; set; }
 		public int AvailableQuantity { get; set; }
 	}
 
@@ -2594,6 +2606,8 @@ namespace SpicAPI.Controllers
 		public decimal? ExtraCotPrice { get; set; }
 		public int? Capacity { get; set; }
 		public int? NumberOfAdults { get; set; }
+		// See AvailableRoomDto.EffectiveCapacity - same resolution, same legacy-preserving null meaning.
+		public int? EffectiveCapacity { get; set; }
 	}
 
 	public class VerifyPaymentRequest

@@ -50,6 +50,25 @@ namespace SpicAPI.Services
 				: new[] { PrimaryRoomId };
 		}
 
+		/// <summary>
+		/// Authoritative per-room-night guest capacity, shared by booking creation and Front Office
+		/// Check-In so both enforce the same limit. The Room Type master's configured MaxPersons is
+		/// the governing business limit for that room type - a room's own Capacity, when set, can only
+		/// narrow it further (a genuine physical-room safety limit, e.g. one numbered room of that type
+		/// is smaller than the rest) and can never silently raise or replace it. When the Room Type has
+		/// no configured MaxPersons, capacity falls back to the legacy Room.Capacity ?? NumberOfAdults
+		/// convention unchanged. Null means nothing is configured anywhere - callers must preserve
+		/// legacy (uncapped) behaviour rather than treating null as zero/unlimited.
+		/// </summary>
+		public static int? ResolveEffectiveCapacity(GuestHouseRoom room)
+		{
+			var roomTypeMax = room.RoomTypeMaster?.MaxPersons;
+			if (roomTypeMax is > 0)
+				return room.Capacity is > 0 ? Math.Min(room.Capacity.Value, roomTypeMax.Value) : roomTypeMax;
+
+			return room.Capacity ?? room.NumberOfAdults;
+		}
+
 		public sealed record FreeRoomsResult(List<string> Free, List<string> Occupied);
 
 		public sealed record CompatibleFreeRoomsResult(

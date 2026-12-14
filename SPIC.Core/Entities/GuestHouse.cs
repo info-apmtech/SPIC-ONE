@@ -141,6 +141,11 @@ public class GuestHouseRoomType
 	public int Id { get; set; }                                          // Primary key
 	public string Name { get; set; } = string.Empty;                     // Name of the room type (e.g. "AC Deluxe Room")
 	public bool IsActive { get; set; } = true;                           // Whether the room type is active
+	// Maximum persons a single room of this type accommodates (nullable: existing room types
+	// created before this field existed have no configured value - this is a deliberate backward
+	// compatibility gap, never auto-assigned, never defaulted to a guessed number. Required by
+	// GuestHouseMasterController validation for every new create/update going forward).
+	public int? MaxPersons { get; set; }
 	public string? CreatedBy { get; set; }                               // User who created the record
 	public DateTime CreatedAt { get; set; } = DateTime.Now;              // When the record was created
 	public string? UpdatedBy { get; set; }                               // User who last updated the record
