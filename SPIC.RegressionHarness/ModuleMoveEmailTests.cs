@@ -49,6 +49,11 @@ internal static class ModuleMoveEmailTests
 		StockReport_SwitchOn_AttachmentOverLimit_UsesOldPath();
 		StockReport_SwitchOn_EnqueueThrows_Returns502Shape();
 		StockDaily_SwitchOn_EnqueueThrows_Returns502Shape();
+		StockReport_SwitchOn_UpperCaseTo_Queued_SameMailbox();
+		StockReport_SwitchOn_RepeatedTo_Queued_OnceOnHeader();
+		StockReport_SwitchOn_DisplayNameTo_UsesOldPath();
+		ContactUs_SwitchOn_UpperCaseConfiguredTo_Queued();
+		StockReport_SwitchOn_CcCaseRepeatAndToCcOverlap_Unchanged();
 		StockReport_SwitchOn_BadAddress_UsesOldPath();
 		StockReport_SwitchOn_EmptyTo_UsesOldPath();
 		ContactUs_SwitchOn_BadConfiguredAddress_UsesOldPath();
@@ -219,6 +224,9 @@ internal static class ModuleMoveEmailTests
 
 	private static string Mailboxes(InternetAddressList list) => string.Join("|", list.Mailboxes.Select(m => $"{m.Name}<{m.Address}>"));
 
+	private static string Addresses(InternetAddressList list) =>
+		string.Join("|", list.Mailboxes.Select(m => m.Address.ToLowerInvariant()).Distinct());
+
 	private static string Attachments(MimeMessage m) => string.Join("|", m.Attachments.OfType<MimePart>().Select(p =>
 	{
 		using var ms = new MemoryStream();
@@ -229,7 +237,7 @@ internal static class ModuleMoveEmailTests
 	private static void SameMessage(string name, MimeMessage old, MimeMessage neu, bool withAttachment)
 	{
 		Check.Equal($"{name}: From name and address", Mailboxes(old.From), Mailboxes(neu.From));
-		Check.Equal($"{name}: To addresses in order", Mailboxes(old.To), Mailboxes(neu.To));
+		Check.Equal($"{name}: To addresses in order (ignoring case, first occurrence of a repeat)", Addresses(old.To), Addresses(neu.To));
 		Check.Equal($"{name}: Cc", Mailboxes(old.Cc), Mailboxes(neu.Cc));
 		Check.Equal($"{name}: Reply-To address and name", Mailboxes(old.ReplyTo), Mailboxes(neu.ReplyTo));
 		Check.Equal($"{name}: Subject", old.Subject, neu.Subject);
@@ -432,6 +440,69 @@ internal static class ModuleMoveEmailTests
 		Check.That("StockDaily_SwitchOn_EnqueueThrows: Attempted, not Sent", Outcome(result) is { Attempted: true, Sent: false });
 	}
 
+	private static void SendStockAndCompare(string testName, string to, string? cc, string expectedTo)
+	{
+		var off = new Fx();
+		SendEmail(off.StockController(), SendRequest(to, cc));
+		var o = off.Old.Reports.Single();
+		var oldMessage = ContactUsMailService.BuildReportMessage(off.Mail, o.To, o.Cc, o.Subject, o.Html, o.FileName, o.Content, o.ContentType);
+
+		var on = new Fx(NotificationModules.StockReconciliation);
+		var result = SendEmail(on.StockController(), SendRequest(to, cc));
+		Check.Equal($"{testName}: queued, answers 200", 200, Code(result));
+		Check.Equal($"{testName}: queued, old service not used", 0, on.Old.Reports.Count);
+		Check.Equal($"{testName}: one request", 1, on.Notifications.Requests.Count);
+		var neu = Deliver(on.Notifications.Requests.Single(), on.Email);
+		Check.Equal($"{testName}: To header shows the mailbox(es) in lower case, once", expectedTo, string.Join("|", neu.To.Mailboxes.Select(m => m.Address)));
+		SameMessage(testName, oldMessage, neu, withAttachment: true);
+	}
+
+	private static void StockReport_SwitchOn_UpperCaseTo_Queued_SameMailbox() =>
+		SendStockAndCompare("StockReport_SwitchOn_UpperCaseTo_Queued_SameMailbox", "Boss@X.com; b@x.com", null, "boss@x.com|b@x.com");
+
+	private static void StockReport_SwitchOn_RepeatedTo_Queued_OnceOnHeader() =>
+		SendStockAndCompare("StockReport_SwitchOn_RepeatedTo_Queued_OnceOnHeader", "a@x.com; b@x.com, A@x.com;a@x.com", null, "a@x.com|b@x.com");
+
+	private static void StockReport_SwitchOn_DisplayNameTo_UsesOldPath()
+	{
+		var fx = new Fx(NotificationModules.StockReconciliation);
+		SendEmail(fx.StockController(), SendRequest("Boss <a@x.com>"));
+		Check.That("StockReport_SwitchOn_DisplayNameTo_UsesOldPath: old path, nothing queued", fx.Old.Reports.Count == 1 && fx.Notifications.Requests.Count == 0);
+	}
+
+	private static void ContactUs_SwitchOn_UpperCaseConfiguredTo_Queued()
+	{
+		var off = new Fx();
+		off.Mail.To = new() { "Ops@Spic.test", "team@spic.test", "OPS@spic.test" };
+		Enquire(off.ContactUs(), Enquiry());
+		var o = off.Old.Enquiries.Single();
+		var oldMessage = ContactUsMailService.BuildContactUsMessage(off.Mail, o.ReplyToEmail, o.ReplyToName, o.Subject, o.Html);
+
+		var on = new Fx(NotificationModules.ContactUs);
+		on.Mail.To = off.Mail.To;
+		var result = Enquire(on.ContactUs(), Enquiry());
+		Check.Equal("ContactUs_SwitchOn_UpperCaseConfiguredTo: answers 200", 200, Code(result));
+		Check.Equal("ContactUs_SwitchOn_UpperCaseConfiguredTo: queued, old service not used", 0, on.Old.Enquiries.Count);
+		var neu = Deliver(on.Notifications.Requests.Single(), on.Email);
+		Check.Equal("ContactUs_SwitchOn_UpperCaseConfiguredTo: To header lower case, once", "ops@spic.test|team@spic.test", string.Join("|", neu.To.Mailboxes.Select(m => m.Address)));
+		SameMessage("ContactUs_SwitchOn_UpperCaseConfiguredTo_Queued", oldMessage, neu, withAttachment: false);
+	}
+
+	private static void StockReport_SwitchOn_CcCaseRepeatAndToCcOverlap_Unchanged()
+	{
+		// The channel keeps Cc as typed (no case change, no de-duplication) and keeps an address that is also in To: same as the old path.
+		var off = new Fx();
+		SendEmail(off.StockController(), SendRequest("a@x.com", "A@x.com; c@x.com, C@X.com"));
+		var o = off.Old.Reports.Single();
+		var oldMessage = ContactUsMailService.BuildReportMessage(off.Mail, o.To, o.Cc, o.Subject, o.Html, o.FileName, o.Content, o.ContentType);
+		var on = new Fx(NotificationModules.StockReconciliation);
+		SendEmail(on.StockController(), SendRequest("a@x.com", "A@x.com; c@x.com, C@X.com"));
+		Check.Equal("Cc case/repeat/overlap: queued", 1, on.Notifications.Requests.Count);
+		var neu = Deliver(on.Notifications.Requests.Single(), on.Email);
+		Check.Equal("Cc case/repeat/overlap: Cc identical to the old message, as typed", Mailboxes(oldMessage.Cc), Mailboxes(neu.Cc));
+		Check.Equal("Cc case/repeat/overlap: all three Cc entries kept", 3, neu.Cc.Count);
+	}
+
 	private static void StockReport_SwitchOn_BadAddress_UsesOldPath()
 	{
 		// An address the channel would drop silently but the old path fails on: the caller must keep seeing the old failure.
@@ -479,8 +550,8 @@ internal static class ModuleMoveEmailTests
 			ModuleEmail.StockReport(to, cc, subject, html, name, content ?? new byte[] { 1, 2 }, type, 100);
 
 		Check.That("ModuleEmail: a plain request is representable", Report("a@x.com") != null);
-		Check.That("ModuleEmail: an upper-case To (the library lower-cases it) uses the old path", Report("Boss@x.com") == null);
-		Check.That("ModuleEmail: a repeated To (the library de-duplicates) uses the old path", Report("a@x.com; a@x.com") == null);
+		Check.That("ModuleEmail: an upper-case To is queued", Report("Boss@x.com") != null);
+		Check.That("ModuleEmail: a repeated To is queued", Report("a@x.com; A@x.com") != null);
 		Check.That("ModuleEmail: a display-name To uses the old path", Report("Boss <a@x.com>") == null);
 		Check.That("ModuleEmail: a Cc with a display name is kept (the library keeps it)", Report("a@x.com", "Boss <b@x.com>") != null);
 		Check.That("ModuleEmail: a 201-character To uses the old path", Report(new string('a', 195) + "@x.com") == null);
@@ -500,6 +571,7 @@ internal static class ModuleMoveEmailTests
 		Check.That("ModuleEmail.ContactUs: no configured Host uses the old path", ModuleEmail.ContactUs(new ContactUsMailOptions { To = new() { "a@x.com" } }, "r@x.com", "R", "S", "<p>b</p>") == null);
 		Check.That("ModuleEmail.ContactUs: no configured To uses the old path", ModuleEmail.ContactUs(MailOptions("", " "), "r@x.com", "R", "S", "<p>b</p>") == null);
 		Check.That("ModuleEmail.ContactUs: an unparsable reply-to uses the old path", ModuleEmail.ContactUs(MailOptions(), "not an address", "R", "S", "<p>b</p>") == null);
+		Check.That("ModuleEmail.ContactUs: an upper-case configured To is queued", ModuleEmail.ContactUs(MailOptions("Ops@Spic.test"), "r@x.com", "R", "S", "<p>b</p>") != null);
 		Check.That("ModuleEmail.ContactUs: a configured To with a trailing space is trimmed as the old path does", ModuleEmail.ContactUs(MailOptions(" a@x.com "), "r@x.com", "R", "S", "<p>b</p>")?.EmailAddresses.SequenceEqual(new[] { "a@x.com" }) == true);
 	}
 

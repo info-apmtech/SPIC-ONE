@@ -15,8 +15,9 @@ namespace SpicAPI.Notifications.Modules;
 /// then sends that one message by the old path, so with the switch on nobody receives anything different:
 ///   - the subject is empty, has leading or trailing spaces, or is longer than 200 characters (the library trims
 ///     and truncates a title);
-///   - a To address is not a plain address, has an upper-case letter, is longer than 200 characters or repeats
-///     another To address (the library lower-cases and de-duplicates the To list, and keeps no display name);
+///   - a To address is not a plain address (the library keeps no display name) or is longer than 200 characters.
+///     Letter case and a repeated To address are NOT reasons: the library sends one message to the same mailbox, and
+///     only the To header text differs (lower case, once);
 ///   - a To or Cc entry would not be accepted by the old path's own parsing or by the channel's (the channel drops
 ///     such an entry silently where the old path fails the whole send);
 ///   - the To list is empty, the HTML body is empty, or the attachment is empty, nameless or over the limit;
@@ -94,9 +95,8 @@ public static class ModuleEmail
         var list = new List<string>();
         foreach (var entry in entries)
         {
-            if (entry.Length > MaxRecipientLength || entry != entry.ToLowerInvariant()) return null;
+            if (entry.Length > MaxRecipientLength) return null;
             if (!Accepted(entry) || !MailboxAddress.TryParse(entry, out var parsed) || parsed.Address != entry) return null;
-            if (list.Contains(entry, StringComparer.OrdinalIgnoreCase)) return null;
             list.Add(entry);
         }
         return list.Count == 0 ? null : list;
