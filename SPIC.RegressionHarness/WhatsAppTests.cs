@@ -31,6 +31,8 @@ internal static class WhatsAppTests
 		Wiring();
 		WhatsAppService_ConnectionError_SetsNotAttempted();
 		WhatsAppService_Timeout_DoesNotSetNotAttempted();
+		ConnectionError_WithConnectionRefused_IsNotAttempted();
+		ConnectionError_WithoutSocketRefusal_StaysAmbiguous();
 	}
 
 	private static WhatsAppMessageResponse SendHi(FakeMeta meta, CancellationToken ct = default) =>
