@@ -45,6 +45,119 @@ internal static class NotificationQueuePostgresTests
 		Queue_StaleEmailIsRequeued(cs);
 		Queue_StaleWhatsAppBecomesUnknown(cs);
 		Queue_FreshLockIsLeftAlone(cs);
+		Pg_ClaimKind_OnlyThatKindAndHonoursLimit(cs);
+		Pg_ClaimKind_TwoConnectionsNeverShareARow(cs);
+		Pg_DueKinds_OrderAndOnlyDue(cs);
+	}
+
+	// ---- per-kind claim (dispatcher lanes) --------------------------------------------------------
+
+	private static List<NotificationClaim> ClaimKind(PostgresNotificationQueue q, NotificationChannelKind kind, int limit) =>
+		q.ClaimKindAsync(kind, limit, Lock, default).GetAwaiter().GetResult().ToList();
+
+	private static void Pg_ClaimKind_OnlyThatKindAndHonoursLimit(string cs)
+	{
+		using var rows = new Rows(cs);
+		// Ten years overdue and High: ahead of any other row of the same kind in the database.
+		var email = rows.Insert(5, NotificationChannelKind.Email, NotificationStatus.Queued, NotificationPriority.High, nextAttemptOffset: -3650 * 86400.0).ToHashSet();
+		var sms = rows.Insert(5, NotificationChannelKind.Sms, NotificationStatus.Queued, NotificationPriority.High, nextAttemptOffset: -3650 * 86400.0).ToHashSet();
+
+		InRolledBackTx(cs, (db, q) =>
+		{
+			Check.Equal("claim kind: a limit of 0 claims nothing", 0, ClaimKind(q, NotificationChannelKind.Email, 0).Count);
+			var claims = ClaimKind(q, NotificationChannelKind.Email, 3);
+			Check.Equal("claim kind: the limit (3) is honoured", 3, claims.Count);
+			Check.That("claim kind: only Email rows of ours, each carrying its channel", claims.All(c => email.Contains(c.Id) && c.Channel == NotificationChannelKind.Email));
+			var state = Read(db, rows.Module);
+			Check.That("claim kind: claimed rows are Sending, attempt 1, locked", claims.All(c => state[c.Id] is { Status: 1, AttemptCount: 1, Locked: true } && c.AttemptCount == 1));
+			Check.That("claim kind: no Sms row touched", sms.All(id => state[id] is { Status: 0, AttemptCount: 0, Locked: false }));
+			Check.Equal("claim kind: the other two Email rows stay Queued", 2, email.Count(id => state[id].Status == 0));
+			var rest = ClaimKind(q, NotificationChannelKind.Email, 10).Where(c => email.Contains(c.Id)).ToList();
+			Check.That("claim kind: a second claim takes the other two, never a row already claimed",
+				rest.Count == 2 && !rest.Any(c => claims.Any(x => x.Id == c.Id)), rest.Count.ToString());
+			return 0;
+		});
+	}
+
+	private static void Pg_ClaimKind_TwoConnectionsNeverShareARow(string cs)
+	{
+		using var rows = new Rows(cs);
+		var ids = rows.Insert(200, NotificationChannelKind.Email, NotificationStatus.Queued, NotificationPriority.High, nextAttemptOffset: -3650 * 86400.0).ToHashSet();
+
+		// Two connections (two replicas' Email lanes) claim the same kind in lock-step rounds, each inside its own
+		// transaction that stays open to the end, so each must skip the rows the other has locked.
+		var counts = new int[2];
+		var done = false;
+		using var rounds = new Barrier(2, _ => done = counts[0] + counts[1] == 0);
+		List<Guid> Claimer(int me) => InRolledBackTx(cs, (db, q) =>
+		{
+			db.Database.ExecuteSqlRaw("SELECT 1"); // connect before the first round
+			var mine = new List<Guid>();
+			try
+			{
+				rounds.SignalAndWait(TimeSpan.FromSeconds(60));
+				while (true)
+				{
+					var batch = ClaimKind(q, NotificationChannelKind.Email, 7);
+					mine.AddRange(batch.Select(c => c.Id));
+					counts[me] = batch.Count;
+					if (!rounds.SignalAndWait(TimeSpan.FromSeconds(60)) || done) break;
+				}
+			}
+			catch
+			{
+				rounds.RemoveParticipant();
+				throw;
+			}
+			return mine;
+		});
+
+		var a = Task.Run(() => Claimer(0));
+		var b = Task.Run(() => Claimer(1));
+		try { Task.WaitAll(a, b); }
+		catch (AggregateException ex)
+		{
+			Check.That("claim kind, two connections: both finish without error", false, ex.InnerExceptions.First().Message);
+			return;
+		}
+		var mineA = a.Result.Where(ids.Contains).ToList();
+		var mineB = b.Result.Where(ids.Contains).ToList();
+		Check.That("claim kind, two connections: both got rows (they really competed)", mineA.Count > 0 && mineB.Count > 0, $"A {mineA.Count}, B {mineB.Count}");
+		Check.That("claim kind, two connections: no connection saw a row twice", mineA.Distinct().Count() == mineA.Count && mineB.Distinct().Count() == mineB.Count);
+		Check.Equal("claim kind, two connections: the id sets are disjoint", 0, mineA.Intersect(mineB).Count());
+		Check.That("claim kind, two connections: together they claimed all 200", mineA.Union(mineB).ToHashSet().SetEquals(ids), $"A {mineA.Count}, B {mineB.Count}");
+	}
+
+	private static void Pg_DueKinds_OrderAndOnlyDue(string cs)
+	{
+		using var rows = new Rows(cs);
+		// Windows: High, ten years overdue. Fcm: Normal, ten years overdue. WebPush: Normal, one minute overdue.
+		// Apns: only a future Queued row and a Sent row, so not due. No other code creates rows of these kinds yet.
+		rows.Insert(1, NotificationChannelKind.Windows, NotificationStatus.Queued, NotificationPriority.High, nextAttemptOffset: -3650 * 86400.0 + 60);
+		rows.Insert(1, NotificationChannelKind.Fcm, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0);
+		rows.Insert(1, NotificationChannelKind.WebPush, NotificationStatus.Queued, nextAttemptOffset: -60);
+		rows.Insert(1, NotificationChannelKind.Apns, NotificationStatus.Queued, nextAttemptOffset: 3600);
+		rows.Insert(1, NotificationChannelKind.Apns, NotificationStatus.Sent, nextAttemptOffset: -60);
+
+		InRolledBackTx(cs, (db, q) =>
+		{
+			var others = db.Database.SqlQueryRaw<int>($"""
+				SELECT count(*)::int AS "Value" FROM "NotificationMessages"
+				WHERE "SourceModule" <> @module AND "Status" = 0 AND "Channel" IN (4, 5, 6, 7)
+				""", new NpgsqlParameter("module", rows.Module)).AsEnumerable().Single();
+			var kinds = q.DueKindsAsync(default).GetAwaiter().GetResult().ToList();
+			var ours = kinds.Where(k => k is NotificationChannelKind.Windows or NotificationChannelKind.Fcm or NotificationChannelKind.WebPush or NotificationChannelKind.Apns).ToList();
+			Check.That("due kinds: each kind once", kinds.Distinct().Count() == kinds.Count, string.Join(",", kinds));
+			if (others == 0)
+				Check.That("due kinds: High first, then the oldest; a kind with nothing due is left out",
+					ours.SequenceEqual(new[] { NotificationChannelKind.Windows, NotificationChannelKind.Fcm, NotificationChannelKind.WebPush }), string.Join(",", ours));
+			else
+				Check.That("due kinds: our three due kinds are listed (other push rows in the database: order not checked)",
+					new[] { NotificationChannelKind.Windows, NotificationChannelKind.Fcm, NotificationChannelKind.WebPush }.All(ours.Contains), string.Join(",", ours));
+			var state = Read(db, rows.Module);
+			Check.That("due kinds: reading changes no row", state.Values.All(r => r.AttemptCount == 0 && !r.Locked));
+			return 0;
+		});
 	}
 
 	// ---- fixture ----------------------------------------------------------------------------------

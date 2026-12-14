@@ -373,6 +373,8 @@ internal static class NotificationPushBaseTests
 	private sealed class Queue(AppDbContext db) : INotificationQueue
 	{
 		public Task<IReadOnlyList<NotificationClaim>> ClaimBatchAsync(int batchSize, int perChannelLimit, TimeSpan lockFor, CancellationToken ct) => throw new NotSupportedException();
+		public Task<IReadOnlyList<NotificationChannelKind>> DueKindsAsync(CancellationToken ct) => throw new NotSupportedException();
+		public Task<IReadOnlyList<NotificationClaim>> ClaimKindAsync(NotificationChannelKind kind, int limit, TimeSpan lockFor, CancellationToken ct) => throw new NotSupportedException();
 		public Task<int> RecoverStaleAsync(IReadOnlySet<NotificationChannelKind> resendableKinds, CancellationToken ct) => throw new NotSupportedException();
 		public async Task<bool> RecordAsync(NotificationClaim claim, ClaimOutcome outcome, CancellationToken ct)
 		{

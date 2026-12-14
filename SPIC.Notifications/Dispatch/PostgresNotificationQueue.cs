@@ -139,10 +139,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
 
     private async Task<List<NotificationClaim>> ClaimInTransactionAsync(int batchSize, int perChannelLimit, TimeSpan lockFor, CancellationToken ct)
     {
-        var kinds = new List<int>();
-        await using (var cmd = NewCommand(DueKindsSql))
-        await using (var reader = await cmd.ExecuteReaderAsync(ct))
-            while (await reader.ReadAsync(ct)) kinds.Add(reader.GetInt32(0));
+        var kinds = await ReadDueKindsAsync(ct);
 
         var claims = new List<NotificationClaim>();
         foreach (var kind in kinds)
@@ -150,17 +147,66 @@ public sealed class PostgresNotificationQueue : INotificationQueue
             var limit = Math.Min(perChannelLimit, batchSize - claims.Count);
             if (limit <= 0) break;
 
-            await using (var cmd = NewCommand(ClaimSql))
-            {
-                cmd.Parameters.Add(new NpgsqlParameter("lock", lockFor));
-                cmd.Parameters.Add(new NpgsqlParameter("channel", kind));
-                cmd.Parameters.Add(new NpgsqlParameter("limit", limit));
-                await using var reader = await cmd.ExecuteReaderAsync(ct);
-                while (await reader.ReadAsync(ct))
-                    claims.Add(new NotificationClaim(reader.GetGuid(0), (NotificationChannelKind)reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3)));
-            }
-            AfterKindClaimed?.Invoke((NotificationChannelKind)kind);
+            claims.AddRange(await ClaimStatementAsync(kind, limit, lockFor, ct));
+            AfterKindClaimed?.Invoke(kind);
         }
+        return claims;
+    }
+
+    public async Task<IReadOnlyList<NotificationChannelKind>> DueKindsAsync(CancellationToken ct)
+    {
+        await _db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            return await ReadDueKindsAsync(ct);
+        }
+        finally
+        {
+            await _db.Database.CloseConnectionAsync();
+        }
+    }
+
+    /// <summary>
+    /// One <c>ClaimSql</c> statement: atomic on its own (inside the caller's transaction, if one is open). It runs and its
+    /// rows are read with <see cref="CancellationToken.None"/>: cancelling it midway could leave rows the database already
+    /// claimed with no claim in hand, Sending until the stale-lock sweep, which makes an unsent SMS or WhatsApp Unknown.
+    /// A shutdown is honoured before the statement, and the caller releases claims it cannot start.
+    /// </summary>
+    public async Task<IReadOnlyList<NotificationClaim>> ClaimKindAsync(NotificationChannelKind kind, int limit, TimeSpan lockFor, CancellationToken ct)
+    {
+        if (limit <= 0) return Array.Empty<NotificationClaim>();
+
+        await _db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            return await ClaimStatementAsync(kind, limit, lockFor, CancellationToken.None);
+        }
+        finally
+        {
+            await _db.Database.CloseConnectionAsync();
+        }
+    }
+
+    private async Task<List<NotificationChannelKind>> ReadDueKindsAsync(CancellationToken ct)
+    {
+        var kinds = new List<NotificationChannelKind>();
+        await using var cmd = NewCommand(DueKindsSql);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) kinds.Add((NotificationChannelKind)reader.GetInt32(0));
+        return kinds;
+    }
+
+    private async Task<List<NotificationClaim>> ClaimStatementAsync(NotificationChannelKind kind, int limit, TimeSpan lockFor, CancellationToken ct)
+    {
+        var claims = new List<NotificationClaim>();
+        await using var cmd = NewCommand(ClaimSql);
+        cmd.Parameters.Add(new NpgsqlParameter("lock", lockFor));
+        cmd.Parameters.Add(new NpgsqlParameter("channel", (int)kind));
+        cmd.Parameters.Add(new NpgsqlParameter("limit", limit));
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            claims.Add(new NotificationClaim(reader.GetGuid(0), (NotificationChannelKind)reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3)));
         return claims;
     }
 

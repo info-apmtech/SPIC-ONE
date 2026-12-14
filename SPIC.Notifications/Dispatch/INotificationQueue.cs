@@ -33,6 +33,20 @@ public interface INotificationQueue
     Task<IReadOnlyList<NotificationClaim>> ClaimBatchAsync(int batchSize, int perChannelLimit, TimeSpan lockFor, CancellationToken ct);
 
     /// <summary>
+    /// The channel kinds that have due Queued rows, each once: the kind holding the highest priority row first, then the
+    /// kind with the oldest due row. Reads only.
+    /// </summary>
+    Task<IReadOnlyList<NotificationChannelKind>> DueKindsAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Atomically claims at most <paramref name="limit"/> due Queued rows of <paramref name="kind"/> only, High priority
+    /// first, as <see cref="ClaimBatchAsync"/> does (Sending, locked for <paramref name="lockFor"/>, one more attempt).
+    /// Two claimers never get the same row. Once the statement has started it is not cancelled, so a claim that the
+    /// database made is always returned (never left Sending for the stale-lock sweep).
+    /// </summary>
+    Task<IReadOnlyList<NotificationClaim>> ClaimKindAsync(NotificationChannelKind kind, int limit, TimeSpan lockFor, CancellationToken ct);
+
+    /// <summary>
     /// Rows left Sending past their lock: back to Queued when the channel is in <paramref name="resendableKinds"/>
     /// (and the row is not sensitive), otherwise Unknown. Returns the number of rows changed.
     /// </summary>
