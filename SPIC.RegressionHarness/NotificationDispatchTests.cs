@@ -342,7 +342,8 @@ internal static class NotificationDispatchTests
 			_provider = services.BuildServiceProvider();
 			var scopes = _provider.GetRequiredService<IServiceScopeFactory>();
 			Processor = new NotificationProcessor(scopes, channels, new Monitor<NotificationOptions>(Options), NullLogger<NotificationProcessor>.Instance);
-			Service = new NotificationService(scopes, new NoAudience(), new Monitor<NotificationOptions>(Options), Signal, NullLogger<NotificationService>.Instance);
+			Service = new NotificationService(scopes, new NoAudience(), new NotificationContactResolver(new Monitor<SPIC.WhatsApp.Models.WhatsAppOptions>(new SPIC.WhatsApp.Models.WhatsAppOptions())),
+				new Monitor<SPIC.WhatsApp.Models.WhatsAppOptions>(new SPIC.WhatsApp.Models.WhatsAppOptions()), new Monitor<NotificationOptions>(Options), Signal, NullLogger<NotificationService>.Instance);
 		}
 
 		public AppDbContext NewDb() => new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(_dbName)

@@ -19,6 +19,7 @@ public static class NotificationServiceExtensions
         services.Configure<NotificationOptions>(config.GetSection(NotificationOptions.SectionName));
 
         services.AddScoped<INotificationAudienceResolver, NotificationAudienceResolver>();
+        services.AddScoped<INotificationContactResolver, NotificationContactResolver>();
         services.AddScoped<INotificationService, NotificationService>();
 
         // Dispatch. The hosted NotificationDispatcher is registered by the API (Program.cs), not here.

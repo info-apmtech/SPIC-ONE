@@ -74,7 +74,7 @@ public sealed class WelfareWhatsAppNotifier : IWelfareWhatsAppNotifier
 		_logger = logger;
 	}
 
-	private sealed record Recipient(string? UserId, string? RawPhone, string? Name, string Label);
+	internal sealed record Recipient(string? UserId, string? RawPhone, string? Name, string Label);
 
 	private sealed record CommittedApplication(WelfareApplicationStatus Status, WelfareSchemeType Scheme, int DealerId, string? ApplicationNumber);
 
@@ -278,7 +278,7 @@ public sealed class WelfareWhatsAppNotifier : IWelfareWhatsAppNotifier
 
 	// The login a user acts with is the current row of EmployeeloginSelection (active first, then highest Id) -
 	// that row's location is what ends up in their token, so only a user whose CURRENT row matches can act on the dealer.
-	private async Task<IReadOnlyList<Recipient>> LoginRecipientsAsync(AppRole role, Func<EmployeeRegistration.Employeelogin, bool> inScope, string label)
+	internal async Task<IReadOnlyList<Recipient>> LoginRecipientsAsync(AppRole role, Func<EmployeeRegistration.Employeelogin, bool> inScope, string label)
 	{
 		var rows = await (
 			from login in _db.Employeelogins.AsNoTracking()
@@ -295,7 +295,7 @@ public sealed class WelfareWhatsAppNotifier : IWelfareWhatsAppNotifier
 	}
 
 	// DGM-MD&CS / SDWA Admin: active designation granting the permission, on an active user (same check as the approval API).
-	private async Task<IReadOnlyList<Recipient>> PermissionRecipientsAsync(PagePermission permission, string label)
+	internal async Task<IReadOnlyList<Recipient>> PermissionRecipientsAsync(PagePermission permission, string label)
 	{
 		var designations = await _db.Designations.AsNoTracking().Where(d => d.IsActive).Select(d => new { d.Id, d.RoleAccess }).ToListAsync();
 		var designationIds = designations.Where(d => RoleAccessPermissions.HasPage(d.RoleAccess, permission)).Select(d => d.Id).ToList();

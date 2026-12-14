@@ -97,7 +97,8 @@ public sealed class WhatsAppChannel : INotificationChannel
     private static bool IsPlausibleNumber(string s)
     {
         if (s.StartsWith('+')) s = s[1..];
-        return s.Length is >= 10 and <= 15 && s.All(char.IsAsciiDigit);
+        // 8 to 15 digits, the same range WhatsAppService.NormalizePhoneNumber accepts.
+        return s.Length is >= 8 and <= 15 && s.All(char.IsAsciiDigit);
     }
 
     private static string? Truncate(string? s, int max) => s is { Length: > 0 } && s.Length > max ? s[..max] : s;

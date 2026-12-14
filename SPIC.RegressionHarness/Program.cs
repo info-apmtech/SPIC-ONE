@@ -114,6 +114,8 @@ internal static class Program
 		Console.WriteLine();
 		NotificationQueuePostgresTests.Run();
 		Console.WriteLine();
+		NotificationRecipientPostgresTests.Run();
+		Console.WriteLine();
 		NotificationAdminPostgresTests.Run();
 		Console.WriteLine();
 		NotificationOutsideApiTests.Run();

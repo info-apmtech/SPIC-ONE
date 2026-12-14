@@ -8,6 +8,8 @@ using SPIC.Notifications;
 using SPIC.Notifications.Abstractions;
 using SPIC.Notifications.Dispatch;
 using SPIC.Notifications.Recipients;
+using SPIC.WhatsApp.Models;
+using SPIC.WhatsApp.Services;
 using Spic.Infrastructure.Data;
 
 namespace SPIC.RegressionHarness;
@@ -40,6 +42,8 @@ internal static class NotificationEnqueueTests
 		Enqueue_DoesNotTouchAnyChannel();
 		Enqueue_RejectsInvalidRequests();
 		PhoneNumbers_Normalize_Table();
+		PhoneFormat_Indian_Unchanged();
+		PhoneFormat_International_MatchesWhatsAppLibrary();
 		Audience_RoleHqAndPermission();
 	}
 
@@ -79,6 +83,7 @@ internal static class NotificationEnqueueTests
 			if (withThrowingChannel) services.AddSingleton<INotificationChannel, ThrowingChannel>();
 			_provider = services.BuildServiceProvider();
 			Service = new NotificationService(_provider.GetRequiredService<IServiceScopeFactory>(), resolver ?? new FakeResolver(),
+				new NotificationContactResolver(new Monitor<WhatsAppOptions>(new WhatsAppOptions())), new Monitor<WhatsAppOptions>(new WhatsAppOptions()),
 				new Monitor<NotificationOptions>(options ?? new NotificationOptions()), new NotificationSignal(), NullLogger<NotificationService>.Instance);
 		}
 
@@ -350,6 +355,60 @@ internal static class NotificationEnqueueTests
 		Check.That("Normalize(null) is null", PhoneNumbers.Normalize(null) == null);
 		Check.Equal("other country code", "449876543210", PhoneNumbers.Normalize("9876543210", "44"));
 		Check.Equal("Mask", "********3210", PhoneNumbers.Mask("919876543210"));
+	}
+
+	private static void PhoneFormat_Indian_Unchanged()
+	{
+		// The default format is the library's own Indian-only rule, whatever the request does not say.
+		Check.That("default PhoneFormat is Indian", new NotificationRequest().PhoneFormat == NotificationPhoneFormat.Indian);
+		Check.That("default ContactRule is the library default", new NotificationRequest().ContactRule == NotificationContactRule.Default);
+		foreach (var raw in new[] { "9876543210", "+91 98765 43210", "09876543210", "91 98765-43210", "(98765) 43210" })
+		{
+			using var fx = new Fx();
+			var r = Req(NotificationChannelKind.Sms); r.PhoneNumbers = new() { raw };
+			Enqueue(fx, r);
+			Check.Equal($"Indian format: row recipient for \"{raw}\"", "919876543210", fx.Rows().Single().Recipient);
+		}
+		foreach (var raw in new[] { "12345678", "1234567", "00447911123456", "+1 415 555 2671", "" })
+		{
+			using var fx = new Fx();
+			var r = Req(NotificationChannelKind.Sms); r.PhoneNumbers = new() { raw, "9876543210" };
+			Enqueue(fx, r);
+			Check.Equal($"Indian format: \"{raw}\" gives no row (only the valid number is queued)", 1, fx.Rows().Count);
+		}
+	}
+
+	private static void PhoneFormat_International_MatchesWhatsAppLibrary()
+	{
+		foreach (var raw in new[] { "9876543210", "+91 98765 43210", "09876543210", "00447911123456", "+1 415 555 2671", "12345678", "1234567", "" })
+		{
+			var expected = WhatsAppService.NormalizePhoneNumber(raw, "91");
+			using var fx = new Fx();
+			var r = Req(NotificationChannelKind.WhatsApp); r.PhoneNumbers = new() { raw };
+			r.PhoneFormat = NotificationPhoneFormat.International;
+			r.WhatsAppTemplate = new WhatsAppTemplateInput("t", "en", new());
+			// A valid recipient next to it keeps the request valid when the listed number is dropped.
+			r.PhoneNumbers.Add("919000000000");
+			Enqueue(fx, r);
+			var rows = fx.Rows().Where(x => x.Recipient != "919000000000").ToList();
+			if (expected == null) Check.Equal($"International: \"{raw}\" gives no row (library returns null)", 0, rows.Count);
+			else Check.Equal($"International: \"{raw}\" gives the library's digits", expected, rows.Single().Recipient);
+		}
+
+		// Looked-up numbers follow the same format (and a request's own format, not a global one).
+		using var fx2 = new Fx(new FakeResolver("u1"));
+		fx2.Seed(db =>
+		{
+			db.Users.Add(User("u1", phone: "00447911123456"));
+		});
+		var q = Req(NotificationChannelKind.Sms); q.UserIds = new() { "u1" }; q.PhoneFormat = NotificationPhoneFormat.International;
+		Enqueue(fx2, q);
+		Check.Equal("International: a user's Identity phone is normalised by the library rule", "447911123456", fx2.Rows().Single().Recipient);
+		using var fx3 = new Fx();
+		fx3.Seed(db => db.Users.Add(User("u1", phone: "00447911123456")));
+		var q3 = Req(NotificationChannelKind.Sms); q3.UserIds = new() { "u1" };
+		Enqueue(fx3, q3);
+		Check.Equal("Indian (default): the same Identity phone gives no row", 0, fx3.Rows().Count);
 	}
 
 	private static void Audience_RoleHqAndPermission()

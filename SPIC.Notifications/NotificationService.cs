@@ -8,6 +8,7 @@ using SPIC.Core.Entities;
 using SPIC.Notifications.Abstractions;
 using SPIC.Notifications.Dispatch;
 using SPIC.Notifications.Recipients;
+using SPIC.WhatsApp.Models;
 using Spic.Infrastructure.Data;
 
 namespace SPIC.Notifications;
@@ -32,15 +33,19 @@ public sealed class NotificationService : INotificationService
 
     private readonly IServiceScopeFactory _scopes;
     private readonly INotificationAudienceResolver _audiences;
+    private readonly INotificationContactResolver _contacts;
+    private readonly IOptionsMonitor<WhatsAppOptions> _whatsApp;
     private readonly IOptionsMonitor<NotificationOptions> _options;
     private readonly NotificationSignal _signal;
     private readonly ILogger<NotificationService> _log;
 
-    public NotificationService(IServiceScopeFactory scopes, INotificationAudienceResolver audiences,
-        IOptionsMonitor<NotificationOptions> options, NotificationSignal signal, ILogger<NotificationService> log)
+    public NotificationService(IServiceScopeFactory scopes, INotificationAudienceResolver audiences, INotificationContactResolver contacts,
+        IOptionsMonitor<WhatsAppOptions> whatsApp, IOptionsMonitor<NotificationOptions> options, NotificationSignal signal, ILogger<NotificationService> log)
     {
         _scopes = scopes;
         _audiences = audiences;
+        _contacts = contacts;
+        _whatsApp = whatsApp;
         _options = options;
         _signal = signal;
         _log = log;
@@ -176,8 +181,6 @@ public sealed class NotificationService : INotificationService
 
     // ---- building the rows -----------------------------------------------------------------------
 
-    private sealed record Contact(string? Email, string? Phone);
-
     private sealed record Candidate(NotificationChannelKind Channel, string Recipient, string? UserId, int? DeviceId);
 
     private async Task<NotificationReceipt> BuildAsync(NotificationRequest r, List<NotificationChannelKind> channels, AppDbContext db, CancellationToken ct)
@@ -261,8 +264,8 @@ public sealed class NotificationService : INotificationService
     private async Task<List<Candidate>> ExpandAsync(NotificationRequest r, List<NotificationChannelKind> channels, List<string> userIds, AppDbContext db, CancellationToken ct)
     {
         var contacts = userIds.Count > 0 && channels.Any(c => c is NotificationChannelKind.Email or NotificationChannelKind.Sms or NotificationChannelKind.WhatsApp)
-            ? await LoadContactsAsync(userIds, db, ct)
-            : new Dictionary<string, Contact>();
+            ? await _contacts.ResolveAsync(userIds, r.ContactRule ?? NotificationContactRule.Default, r.PhoneFormat, db, ct)
+            : new Dictionary<string, NotificationContact>();
 
         var list = new List<Candidate>();
         var seen = new HashSet<(NotificationChannelKind, string)>();
@@ -287,8 +290,8 @@ public sealed class NotificationService : INotificationService
                     foreach (var id in userIds) if (contacts.TryGetValue(id, out var cp)) Add(channel, cp.Phone, id);
                     foreach (var p in r.PhoneNumbers)
                     {
-                        var phone = PhoneNumbers.Normalize(p);
-                        if (phone == null) _log.LogWarning("Notification for {Module}: a listed phone number is not a valid 10-digit number; skipped.", r.SourceModule);
+                        var phone = NotificationContactResolver.NormalizePhone(p, r.PhoneFormat, _whatsApp.CurrentValue.DefaultCountryCode);
+                        if (phone == null) _log.LogWarning("Notification for {Module}: a listed phone number is not valid for the {Format} format; skipped.", r.SourceModule, r.PhoneFormat);
                         Add(channel, phone, null);
                     }
                     break;
@@ -309,37 +312,6 @@ public sealed class NotificationService : INotificationService
         }
 
         return list;
-    }
-
-    /// <summary>
-    /// Email: the user's own address (Identity), else the employee record's. Phone: the employee's official number
-    /// (the one WelfareWhatsAppNotifier uses, via the user's current active <c>Employeelogin</c>), else the Identity phone.
-    /// </summary>
-    private async Task<Dictionary<string, Contact>> LoadContactsAsync(List<string> userIds, AppDbContext db, CancellationToken ct)
-    {
-        var users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
-            .Select(u => new { u.Id, u.Email, u.PhoneNumber }).ToListAsync(ct);
-        var logins = await db.Employeelogins.AsNoTracking().Where(l => l.IsActive && userIds.Contains(l.UserId))
-            .Select(l => new { l.Id, l.UserId, l.EmployeeInformationID }).ToListAsync(ct);
-        var currentInfoId = logins.GroupBy(l => l.UserId).ToDictionary(g => g.Key, g => g.OrderByDescending(l => l.Id).First().EmployeeInformationID);
-        var infoIds = currentInfoId.Values.Distinct().ToList();
-        var infos = infoIds.Count == 0
-            ? new Dictionary<int, (string? Email, string? Phone)>()
-            : (await db.EmployeeInformation.AsNoTracking().Where(e => infoIds.Contains(e.Id))
-                .Select(e => new { e.Id, e.Email, e.OfficialPhoneNumber }).ToListAsync(ct))
-                .ToDictionary(e => e.Id, e => ((string?)e.Email, (string?)e.OfficialPhoneNumber));
-
-        var result = new Dictionary<string, Contact>(StringComparer.Ordinal);
-        foreach (var u in users)
-        {
-            (string? Email, string? Phone) info = default;
-            if (currentInfoId.TryGetValue(u.Id, out var infoId)) infos.TryGetValue(infoId, out info);
-
-            var email = !string.IsNullOrWhiteSpace(u.Email) ? u.Email.Trim() : (string.IsNullOrWhiteSpace(info.Email) ? null : info.Email.Trim());
-            var phone = PhoneNumbers.Normalize(info.Phone) ?? PhoneNumbers.Normalize(u.PhoneNumber);
-            result[u.Id] = new Contact(email, phone);
-        }
-        return result;
     }
 
     private static async Task<Dictionary<(NotificationChannelKind, string), NotificationMessage>> LoadExistingAsync(NotificationRequest r, AppDbContext db, CancellationToken ct)

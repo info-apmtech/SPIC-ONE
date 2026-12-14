@@ -63,9 +63,7 @@ public sealed class ComplianceNotifier : IComplianceNotifier
 
         try
         {
-            var emails = await _db.Users.AsNoTracking()
-                .Where(u => recipients.Contains(u.Id) && u.Email != null && u.Email != "")
-                .Select(u => u.Email!).ToListAsync();
+            var emails = await EmailAddressesAsync(_db, recipients);
             if (emails.Count == 0) return;
             var subject = $"SPIC ONE Compliance: {title} — {docType}";
             var body = $"<p>{WebUtility.HtmlEncode(message)}</p><p>Open SPIC ONE and go to Compliance to view the certificate.</p>";
@@ -82,6 +80,12 @@ public sealed class ComplianceNotifier : IComplianceNotifier
             _log.LogWarning(ex, "Could not prepare Compliance email for certificate {Id} ({Type}).", cert.Id, type);
         }
     }
+
+    /// <summary>The address each recipient is mailed at: the Identity email only, no employee-record fallback (extracted unchanged).</summary>
+    internal static Task<List<string>> EmailAddressesAsync(AppDbContext db, IReadOnlyList<string> recipients) =>
+        db.Users.AsNoTracking()
+            .Where(u => recipients.Contains(u.Id) && u.Email != null && u.Email != "")
+            .Select(u => u.Email!).ToListAsync();
 
     /// <summary>Title (short) and message (names the document, state, stage and actor) for one event.</summary>
     internal static (string Title, string Message) Compose(ComplianceCertificate cert, ComplianceNotificationType type,
