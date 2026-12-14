@@ -128,6 +128,8 @@ internal static class Program
 		Console.WriteLine();
 		NotificationWiringTests.Run();
 		Console.WriteLine();
+		ModuleMoveEmailTests.Run();
+		Console.WriteLine();
 		MultiRegionHqTests.Run();
 		SessionClockTests.Run();
 		Console.WriteLine();
