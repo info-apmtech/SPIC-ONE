@@ -3,7 +3,6 @@
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
-@inject SPIC.MauiBlazorApp.Shared.Services.PlatformService AppPlatform
 
 @*
     Page title row every page can adopt.
@@ -89,7 +88,7 @@
         {
             var path = Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].Trim('/');
             if (path.Length == 0) return true;
-            return SPIC.MauiBlazorApp.Shared.Services.ShellNavigation.GetPhoneTabs(LoginState, AppPlatform.IsIOS)
+            return SPIC.MauiBlazorApp.Shared.Services.ShellNavigation.GetPhoneTabs(LoginState)
                 .Any(t => string.Equals(t.Href.Trim('/'), path, StringComparison.OrdinalIgnoreCase));
         }
     }

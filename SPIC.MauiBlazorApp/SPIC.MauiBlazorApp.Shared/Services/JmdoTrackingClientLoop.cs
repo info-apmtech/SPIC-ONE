@@ -16,9 +16,8 @@ namespace SPIC.MauiBlazorApp.Shared.Services;
 ///   - Native MAUI host (BlazorWebView): one root component scope for the whole app run, so Scoped
 ///     behaves like a de-facto singleton for that single user's session - exactly what's wanted.
 /// Either way the loop now survives in-app navigation for as long as the circuit/app session does,
-/// which is the fix this type exists for. On Android, this is a foreground-only complement to the
-/// native background service (see DeviceInterop.StartBackgroundTracking). The iOS app does not
-/// start JMDO live tracking.
+/// which is the fix this type exists for. On Android and iOS, this is a foreground-only complement
+/// to the platform-native background location implementation (see DeviceInterop.StartBackgroundTracking).
 /// </summary>
 public sealed class JmdoTrackingClientLoop : IDisposable
 {
