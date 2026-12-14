@@ -37,6 +37,12 @@ internal static class NotificationWhatsAppChannelTests
 		WhatsApp_Other400_IsPermanent();
 		WhatsApp_ResendAfterCrash_IsFalse();
 		WhatsApp_IsConfigured_MirrorsCanSend();
+		Channel_NotAttempted_IsRetryable();
+		Channel_ServiceResolutionFailure_IsRetryable();
+		Channel_NoStatusWithoutNotAttempted_StillThrows();
+		Codes_EveryRetryableCode_IsRetryableWhateverTheHttpStatus();
+		Code131048_IsPermanent();
+		Code131049_IsPermanent();
 		Receipt_Delivered_Then_Read_MovesForward();
 		Receipt_DeliveredAfterRead_ChangesNothing();
 		Receipt_Failed_RecordsError();
@@ -182,7 +188,7 @@ internal static class NotificationWhatsAppChannelTests
 
 	private static void WhatsApp_Http500WithRateLimitCode_IsRetryable()
 	{
-		foreach (var code in new[] { 130429, 131048, 131056, 131000, 133004 })
+		foreach (var code in new[] { 130429, 131056, 131000, 133004 })
 			Check.Equal($"WA HTTP 500 carrying code {code} is retryable (the code check comes first)", ChannelOutcome.RetryableFailure,
 				OutcomeFor(WhatsAppMessageResponse.Fail("rate", 500, code)));
 		Check.Equal("WA HTTP 503 carrying 133004 is retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("down", 503, 133004)));
@@ -192,7 +198,6 @@ internal static class NotificationWhatsAppChannelTests
 	{
 		Check.Equal("WA 429 retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("slow down", 429)));
 		Check.Equal("WA 130429 rate limit retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("rate", 400, 130429)));
-		Check.Equal("WA 131048 spam rate limit retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("rate", 400, 131048)));
 		Check.Equal("WA 131056 pair rate limit retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("rate", 400, 131056)));
 		Check.Equal("WA 131000 generic retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("generic", 400, 131000)));
 		Check.Equal("WA 133004 server unavailable retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("down", 400, 133004)));
@@ -281,6 +286,74 @@ internal static class NotificationWhatsAppChannelTests
 		Check.That("WA permanent keeps code and message", r.ErrorCode == "132000" && r.ErrorMessage == "bad");
 		Check.That("WA error text never carries the token", !(r.ErrorMessage ?? "").Contains("tok"));
 	}
+
+	private static void Channel_NotAttempted_IsRetryable()
+	{
+		var fx = new Fx { Meta = { Result = new WhatsAppMessageResponse { Success = false, ErrorMessage = "Could not reach the WhatsApp API.", NotAttempted = true } } };
+		var r = Send(fx, Template());
+		Check.Equal("NotAttempted response is retryable", ChannelOutcome.RetryableFailure, r.Outcome);
+		Check.Equal("NotAttempted code", "NotAttempted", r.ErrorCode);
+		Check.That("the error text carries no number", !(r.ErrorMessage ?? "").Contains(Real));
+		var text = new Fx { Meta = { Result = new WhatsAppMessageResponse { Success = false, ErrorMessage = "x", NotAttempted = true } } };
+		Check.Equal("free text NotAttempted is retryable too", ChannelOutcome.RetryableFailure, Send(text, new NotificationPayload { AllowWhatsAppFreeText = true }).Outcome);
+		var withStatus = new Fx { Meta = { Result = new WhatsAppMessageResponse { Success = false, HttpStatusCode = 500, NotAttempted = true } } };
+		Check.Equal("NotAttempted wins over an HTTP 500", ChannelOutcome.RetryableFailure, Send(withStatus, Template()).Outcome);
+	}
+
+	private sealed class NoServiceProvider : IServiceScopeFactory
+	{
+		public int Creates;
+		public IServiceScope CreateScope() { Creates++; throw new ObjectDisposedException("container"); }
+	}
+
+	private static void Channel_ServiceResolutionFailure_IsRetryable()
+	{
+		// the scope cannot be created: nothing was called, so nothing can have been sent
+		var noScope = new NoServiceProvider();
+		var ch = new WhatsAppChannel(noScope, new Monitor<WhatsAppOptions>(Fx.Configured()), NullLogger<WhatsAppChannel>.Instance);
+		var r = ch.SendAsync(Delivery(Template()), CancellationToken.None).GetAwaiter().GetResult();
+		Check.Equal("scope creation failure is retryable", ChannelOutcome.RetryableFailure, r.Outcome);
+		Check.Equal("scope creation failure code", "NotAttempted", r.ErrorCode);
+		Check.Equal("scope creation attempted once", 1, noScope.Creates);
+
+		// the service is not registered
+		var empty = new ServiceCollection().BuildServiceProvider();
+		var ch2 = new WhatsAppChannel(empty.GetRequiredService<IServiceScopeFactory>(), new Monitor<WhatsAppOptions>(Fx.Configured()), NullLogger<WhatsAppChannel>.Instance);
+		var r2 = ch2.SendAsync(Delivery(Template()), CancellationToken.None).GetAwaiter().GetResult();
+		Check.Equal("unresolvable IWhatsAppService is retryable", ChannelOutcome.RetryableFailure, r2.Outcome);
+		Check.Equal("unresolvable code", "NotAttempted", r2.ErrorCode);
+
+		// a failure DURING the call still throws (Unknown)
+		var during = new Fx { Meta = { Throw = true } };
+		Check.That("a throw during the call is still no clear answer", SendThrows(during, Template()) is IOException);
+	}
+
+	private static void Channel_NoStatusWithoutNotAttempted_StillThrows()
+	{
+		var fx = new Fx { Meta = { Result = new WhatsAppMessageResponse { Success = false, ErrorMessage = "The WhatsApp API request timed out." } } };
+		Check.That("no status and not NotAttempted throws IOException", SendThrows(fx, Template()) is IOException);
+		var fx2 = new Fx { Meta = { Result = WhatsAppMessageResponse.Fail("Could not reach the WhatsApp API.") } };
+		Check.That("an unmarked 'could not reach' still throws", SendThrows(fx2, Template()) is IOException);
+	}
+
+	private static void Codes_EveryRetryableCode_IsRetryableWhateverTheHttpStatus()
+	{
+		foreach (var code in new[] { 130429, 131056, 131000, 133004, 131016, 2, 4, 80007 })
+			foreach (var http in new[] { 400, 500, 503 })
+				Check.Equal($"WA code {code} with HTTP {http} is retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("x", http, code)));
+		Check.Equal("WA code 2 with HTTP 500 is retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("service", 500, 2)));
+		Check.Equal("WA code 131016 with HTTP 503 is retryable", ChannelOutcome.RetryableFailure, OutcomeFor(WhatsAppMessageResponse.Fail("service", 503, 131016)));
+	}
+
+	private static void Code131048_IsPermanent()
+	{
+		Check.Equal("WA 131048 with HTTP 400 is permanent (a quality restriction, no retry advice)", ChannelOutcome.PermanentFailure,
+			OutcomeFor(WhatsAppMessageResponse.Fail("spam", 400, 131048)));
+		Check.That("WA 131048 with HTTP 500 is no longer made retryable by its code", SendThrows(new Fx { Meta = { Result = WhatsAppMessageResponse.Fail("spam", 500, 131048) } }, Template()) is IOException);
+	}
+
+	private static void Code131049_IsPermanent() =>
+		Check.Equal("WA 131049 is permanent (Meta: wait 24 hours)", ChannelOutcome.PermanentFailure, OutcomeFor(WhatsAppMessageResponse.Fail("ecosystem", 400, 131049)));
 
 	private static void WhatsApp_ResendAfterCrash_IsFalse()
 	{

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http;
 using System.Reflection;
 using System.Text;
 using Microsoft.AspNetCore.Http;
@@ -28,6 +29,44 @@ internal static class WhatsAppTests
 		Signature();
 		Sending();
 		Wiring();
+		WhatsAppService_ConnectionError_SetsNotAttempted();
+		WhatsAppService_Timeout_DoesNotSetNotAttempted();
+	}
+
+	private static WhatsAppMessageResponse SendHi(FakeMeta meta, CancellationToken ct = default) =>
+		Sender(Configured(), meta).SendTextAsync(new WhatsAppTextMessageRequest { To = "9876543210", Body = "Hi" }, ct).GetAwaiter().GetResult();
+
+	private static void WhatsAppService_ConnectionError_SetsNotAttempted()
+	{
+		foreach (var e in new[] { HttpRequestError.NameResolutionError, HttpRequestError.ConnectionError, HttpRequestError.SecureConnectionError })
+		{
+			var r = SendHi(new FakeMeta(throws: new HttpRequestException(e, "boom")));
+			Check.That($"{e}: failed result with NotAttempted set", !r.Success && r.NotAttempted);
+		}
+		foreach (var e in new[] { HttpRequestError.Unknown, HttpRequestError.ResponseEnded, HttpRequestError.InvalidResponse, HttpRequestError.ProxyTunnelError })
+		{
+			var r = SendHi(new FakeMeta(throws: new HttpRequestException(e, "boom")));
+			Check.That($"{e}: failed but NotAttempted stays false", !r.Success && !r.NotAttempted);
+		}
+		Check.That("an HttpRequestException without an error value is not NotAttempted", !SendHi(new FakeMeta(throws: new HttpRequestException("boom"))).NotAttempted);
+		Check.That("a successful send and a Meta rejection are not NotAttempted",
+			!SendHi(new FakeMeta(HttpStatusCode.OK, """{"messages":[{"id":"w"}]}""")).NotAttempted
+			&& !SendHi(new FakeMeta(HttpStatusCode.BadRequest, """{"error":{"message":"x","code":131030}}""")).NotAttempted
+			&& !SendHi(new FakeMeta(HttpStatusCode.InternalServerError, "{}")).NotAttempted);
+		Check.That("the default response is not NotAttempted", !new WhatsAppMessageResponse().NotAttempted && !WhatsAppMessageResponse.Fail("x").NotAttempted);
+	}
+
+	private static void WhatsAppService_Timeout_DoesNotSetNotAttempted()
+	{
+		var timeout = SendHi(new FakeMeta(throws: new TaskCanceledException()));
+		Check.That("timeout is a failure and not NotAttempted", !timeout.Success && !timeout.NotAttempted && (timeout.ErrorMessage ?? "").Contains("timed out"));
+		var inner = SendHi(new FakeMeta(throws: new HttpRequestException(HttpRequestError.ConnectionError, "x", new TaskCanceledException())));
+		Check.That("a connection error stays NotAttempted even with an inner exception", inner.NotAttempted);
+		using var cts = new CancellationTokenSource();
+		cts.Cancel();
+		Exception? thrown = null;
+		try { SendHi(new FakeMeta(throws: new TaskCanceledException()), cts.Token); } catch (Exception ex) { thrown = ex; }
+		Check.That("a cancelled caller is not turned into a NotAttempted result", thrown is OperationCanceledException);
 	}
 
 	private static IOptionsMonitor<WhatsAppOptions> Opts(WhatsAppOptions o) => new FixedOptions(o);

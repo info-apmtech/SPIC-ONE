@@ -150,7 +150,13 @@ public sealed class WhatsAppService : IWhatsAppService
         catch (HttpRequestException ex)
         {
             _logger.LogError(ex, "WhatsApp {Kind} request failed to reach the WhatsApp API.", kind);
-            return WhatsAppMessageResponse.Fail("Could not reach the WhatsApp API.");
+            var neverLeft = ex.HttpRequestError is HttpRequestError.NameResolutionError
+                or HttpRequestError.ConnectionError
+                or HttpRequestError.SecureConnectionError;
+            var failed = WhatsAppMessageResponse.Fail("Could not reach the WhatsApp API.");
+            return neverLeft
+                ? new WhatsAppMessageResponse { Success = false, ErrorMessage = failed.ErrorMessage, NotAttempted = true }
+                : failed;
         }
     }
 

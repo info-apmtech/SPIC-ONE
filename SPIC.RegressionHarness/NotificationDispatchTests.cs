@@ -62,6 +62,58 @@ internal static class NotificationDispatchTests
 		Lanes_NeverExceedPerChannelConcurrency();
 		Lanes_QueueFailureBacksOffAndRecovers();
 		Lanes_ShutdownAwaitsSmsButCutsEmail();
+		Process_SmsNotAttempted_IsRequeued_AmbiguousIsUnknown_SensitiveSendNowIsFailed();
+	}
+
+	// ---- "nothing was sent" SMS failures through the real SmsChannel ------------------------------
+
+	private sealed class SmsStub(SPIC.Core.Interfaces.SmsFailureKind kind) : SPIC.Core.Interfaces.ISmsSender
+	{
+		public string ProviderName => "Stub";
+		public bool DeliversRealSms => true;
+		public int Calls;
+		public Task<SPIC.Core.Interfaces.SmsSendResult> SendOtpAsync(string phone, string code, CancellationToken ct = default) { Calls++; return Task.FromResult(SPIC.Core.Interfaces.SmsSendResult.Fail(kind, "SMS could not be sent.")); }
+		public Task<SPIC.Core.Interfaces.SmsSendResult> SendTextAsync(string phone, string text, string? templateId, IReadOnlyDictionary<string, string>? variables, CancellationToken ct = default) { Calls++; return Task.FromResult(SPIC.Core.Interfaces.SmsSendResult.Fail(kind, "SMS could not be sent.")); }
+	}
+
+	private sealed class DevEnv : Microsoft.Extensions.Hosting.IHostEnvironment
+	{
+		public string EnvironmentName { get; set; } = "Development";
+		public string ApplicationName { get; set; } = "Test";
+		public string ContentRootPath { get; set; } = ".";
+		public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
+	}
+
+	private static void Process_SmsNotAttempted_IsRequeued_AmbiguousIsUnknown_SensitiveSendNowIsFailed()
+	{
+		var notAttempted = new SPIC.Notifications.Channels.Sms.SmsChannel(new SmsStub(SPIC.Core.Interfaces.SmsFailureKind.NotAttempted), new DevEnv());
+		using var fx = new Fx(null, notAttempted);
+		var id = fx.AddRow(NotificationChannelKind.Sms, m => m.Body = "text");
+		var before = DateTime.UtcNow;
+		fx.ClaimAndProcess(id);
+		var row = fx.Row(id);
+		Check.Equal("NotAttempted SMS goes back to Queued", NotificationStatus.Queued, row.Status);
+		Check.That("NextAttemptAt is set in the future", row.NextAttemptAt > before);
+		Check.Equal("error code is SmsNotAttempted", "SmsNotAttempted", row.ErrorCode);
+		Check.That("lock released", row.LockedUntil == null);
+
+		var ambiguous = new SPIC.Notifications.Channels.Sms.SmsChannel(new SmsStub(SPIC.Core.Interfaces.SmsFailureKind.Ambiguous), new DevEnv());
+		using var fx2 = new Fx(null, ambiguous);
+		var id2 = fx2.AddRow(NotificationChannelKind.Sms, m => m.Body = "text");
+		fx2.ClaimAndProcess(id2);
+		Check.Equal("Ambiguous SMS still ends Unknown", NotificationStatus.Unknown, fx2.Row(id2).Status);
+
+		var sensitiveSms = new SmsStub(SPIC.Core.Interfaces.SmsFailureKind.NotAttempted);
+		using var fx3 = new Fx(null, new SPIC.Notifications.Channels.Sms.SmsChannel(sensitiveSms, new DevEnv()));
+		var r = new NotificationRequest
+		{
+			Title = "OTP", SourceModule = "FarmerOtp", Channels = new() { NotificationChannelKind.Sms }, PhoneNumbers = new() { "9876543210" }, Sensitive = true,
+		};
+		var result = fx3.Service.SendNowAsync(r, "123456").GetAwaiter().GetResult();
+		var srow = fx3.Rows().Single();
+		Check.That("sensitive SendNow with NotAttempted is reported as failed", !result.Success);
+		Check.Equal("sensitive SendNow with NotAttempted ends Failed, not requeued", NotificationStatus.Failed, srow.Status);
+		Check.Equal("the sender was called once", 1, sensitiveSms.Calls);
 	}
 
 	// ---- dispatcher lanes -------------------------------------------------------------------------
