@@ -6,7 +6,9 @@ Design: `docs/superpowers/specs/2026-12-12-notification-service-design.md`. Code
 
 A request becomes one row per recipient per channel in `NotificationMessages` (the outbox and the log). The hosted
 `NotificationDispatcher` claims due rows (`FOR UPDATE SKIP LOCKED`, safe with several API replicas), hands each to its
-channel and records the result. `NotificationRetentionService` deletes old log rows once a day.
+channel and records the result. It keeps one lane per channel kind (Email, SMS, WhatsApp and each push channel), so a slow
+channel, for example a WhatsApp send that waits for its timeout, no longer holds up the others: emails go out within one
+poll. `NotificationRetentionService` deletes old log rows once a day.
 
 ## Sending from a module
 
@@ -29,9 +31,24 @@ await _notifications.EnqueueAsync(new NotificationRequest
 
 - **Idempotency**: `SourceModule` + `SourceKey` + channel + recipient identify a row. Enqueueing the same thing again does
   nothing if the row is Queued, Sending, Sent, Delivered, Read or Unknown (`AlreadyPresent`), and puts a Failed, NotSent,
-  Skipped or Expired row back to Queued with its attempts reset (`Requeued`).
+  Skipped or Expired row back to Queued with its attempts reset (`Requeued`). On a requeue an email row takes the new
+  request's attachments (the old ones are removed, so there are never two sets).
 - Recipients may also be `UserIds` or an `Audience` (role, optionally an HQ, or a permission), resolved when enqueued.
 - Options: `Priority` (Normal / High, High is claimed first), `ExpiresAt` (not sent after this, UTC).
+- **Which address or number a user id gives** (`ContactRule` on the request). By default the library reads the Identity
+  email first and falls back to the employee record's email, and reads the employee's official phone first and falls back
+  to the Identity phone. `ContactRule` can narrow that: `NotificationEmailSource.IdentityOnly` (no employee-record email)
+  and `NotificationPhoneSource.OfficialOnly` (no Identity phone). Compliance uses `IdentityOnly`.
+- **How a phone number is read** (`PhoneFormat` on the request). `Indian` (the default) accepts exactly 10 local digits,
+  removes a leading 0 or the country code 91, and writes `91XXXXXXXXXX`; anything else is dropped. `International` is the
+  WhatsApp library's own rule, used by Guest House and Welfare: 8 to 15 digits, a `00` prefix removed, the default country
+  code (`WhatsApp:DefaultCountryCode`) added to a 10-digit number. A single leading 0 is **not** removed (`09876543210`
+  stays as it is), exactly as the WhatsApp library does today.
+- **One email for several addresses** (`EmailAsOneMessage`). Email channel only, listed `EmailAddresses` only (not with
+  `UserIds` or an audience). The default is one email per address. With this option set there is one row and one
+  message: the first address is the row's `Recipient`, the others go on the To header (they are kept in the row's
+  payload as `AlsoTo`). The admin list therefore shows only the first address. Contact Us and Stock Reconciliation use it,
+  because they send one message to all addresses today.
 - **OTP and other secrets** go only through `SendNowAsync(request, secretText)`: one recipient, one channel, sent inline,
   returns the provider's answer (including a code the provider generated). The row is written with `Sensitive = true`:
   the title stored as the fixed text "Sensitive message" (the real title, the email subject, is sent but never
@@ -43,8 +60,21 @@ await _notifications.EnqueueAsync(new NotificationRequest
 | Channel | Config read | A clear failure | No clear provider answer (timeout, network error, crash) |
 |---|---|---|---|
 | Email | `Alerts:Email` | retried (connection, timeout, SMTP 4xx, login refused); an SMTP 5xx refusal is Failed | retried: a repeat email is harmless |
-| SMS | `Sms` (Log / Msg91 / ApmGateway) | rate limit retried; refused or rejected is Failed | **Unknown**, never resent automatically |
-| WhatsApp | `WhatsApp` | 429 and Meta's retryable codes (130429, 131048, 131056, 131000, 133004, whatever the HTTP status) are retried; other 4xx Failed | **Unknown**, never resent automatically; an HTTP 5xx without a retryable code counts as no clear answer, as for SMS |
+| SMS | `Sms` (Log / Msg91 / ApmGateway) | rate limit retried; failure before the provider was contacted (see below) retried; refused or rejected is Failed | **Unknown**, never resent automatically |
+| WhatsApp | `WhatsApp` | 429 and Meta's retryable codes (130429, 131056, 131000, 133004, 131016, 2, 4, 80007, whatever the HTTP status) are retried; failure before Meta was contacted (see below) retried; other 4xx Failed | **Unknown**, never resent automatically; an HTTP 5xx without a retryable code counts as no clear answer, as for SMS |
+
+- **Failure before the provider was contacted.** If nothing can have left the server, a retry cannot send twice, so SMS
+  and WhatsApp retry it by the normal schedule (SMS code `SmsNotAttempted`, WhatsApp code `NotAttempted`). That is only:
+  the address could not be looked up (DNS failure), the secure connection could not be set up (TLS failure), or the
+  connection was refused. A connection error is counted only when its cause is a refusal; any other connection error
+  stays unclear. For WhatsApp it also covers the case where the sender could not be created inside the process. A timeout,
+  a connection that broke after it opened, or anything else unclear still ends **Unknown**.
+- **Meta's retryable codes** (checked against Meta's error-code page on 2026-12-14): 130429 throughput limit, 131056 too
+  many messages to the same pair, 131000 generic error, 133004 server temporarily unavailable, 131016 service
+  unavailable, 2 API service temporarily down, 4 too many API calls, 80007 rate limit on the business account. Code
+  131048 (spam rate limit) was removed from the list: Meta gives no retry advice for it (it is a quality restriction), so
+  it is now Failed and a person has to resend it. Code 131049 stays Failed: Meta says wait at least 24 hours, and our
+  retry schedule is faster.
 
 - WhatsApp sends templates only unless a module sets `AllowWhatsAppFreeText` (outside callers never can). Meta's delivery
   receipts (webhook) move a WhatsApp row to Delivered, Read or Failed by its provider message id (`WhatsAppReceiptHandler`);
@@ -262,12 +292,19 @@ a valid push token for this platform." otherwise. A user has at most 10 active d
 
 | Status | Actions offered |
 |---|---|
-| Failed, NotSent, Expired, Skipped | Resend: back to Queued, attempts reset, a past `ExpiresAt` cleared (noted in the audit text) |
-| Unknown | Mark as sent (status Sent, code `MARKED_SENT`, `SentAt` left empty) or Resend anyway (needs `confirmDuplicate: true`: the recipient may get it twice) |
+| Failed, NotSent, Expired, Skipped | Resend: back to Queued, attempts reset, a past `ExpiresAt` cleared (noted in the audit text). Refused (`400`) when the row's attachment is no longer stored (see "Attachments" below) |
+| Unknown | Mark as sent (status Sent, code `MARKED_SENT`, `SentAt` left empty) or Resend anyway (needs `confirmDuplicate: true`: the recipient may get it twice). Resend is refused in the same way when the attachment is gone |
 | Queued | Cancel: status Skipped, code `CANCELLED` |
 | Sending | none: "This message is being sent right now. Try again in a minute." (`409`) |
 | Sent, Delivered, Read | none |
 | any sensitive row (OTP) | none: no body is stored, so it cannot be resent (`400`) |
+
+  **Attachments.** The bytes of an attachment are emptied as soon as its message reaches any final status (Sent,
+  Delivered, Read, Failed, NotSent, Skipped, Expired or Unknown, also when an administrator marks it sent or cancels it).
+  A message waiting for a retry keeps its bytes. Resend on a row whose attachment was emptied is refused with: "The
+  attachment is no longer stored. Send it again from the module." Nothing is changed and no audit row is written. In
+  practice: a failed Stock Reconciliation email cannot be resent from this screen; send the report again from the module
+  (a repeat of the same `SourceKey` stores the new request's bytes again).
 
   Unknown means the provider never confirmed (the process stopped mid-send on SMS, WhatsApp or a sensitive row). Check
   with the provider before Resend anyway. Each resend adds one to `RequeueCount`; a claim from before the resend can no
@@ -283,6 +320,197 @@ a valid push token for this platform." otherwise. A user has at most 10 active d
   server, times and date filters are 5 h 30 min behind IST).
 
 
+## Moving modules onto the service
+
+Every sender that existed before this service (Contact Us, Stock Reconciliation, Compliance, Welfare, Guest House,
+Farmer OTP and the IFMS push hook) can now send through it. Each module keeps its own business logic (who gets a
+message, which template, when). Only the last step, the actual send, branches: the module's own old sender when its switch
+is off, `INotificationService` when it is on. **Every switch is off by default, so nothing changes until you turn one on.**
+The old code is still there. The IFMS run summary email, its WhatsApp alert and the OTP relay are not moved; the report
+`send-mail` stubs send nothing and are not touched.
+
+### The switches
+
+One true / false value per module under `Notifications:Modules:<Name>`. They are listed, all `false`, in
+`SpicAPI/appsettings.json`. To switch one on in Azure, set the environment variable (for example
+`Notifications__Modules__GuestHouse=true`) and restart. The value is read on every send, so switching back is the same
+steps with `false` (or removing the variable). A missing key, an unknown name or any value that is not `true` is off.
+`Ifms` is read from the IFMS automation's own configuration, because it is a separate process.
+
+| Switch | Where | Old path (switch off) | New path (switch on) | Still goes by the old path even when on |
+|---|---|---|---|---|
+| `ContactUs` | `SpicAPI` | `ContactUsMailService` (MailKit) sends one email to the list in `Alerts:Email:To`, Reply-To the enquirer | one email row, all configured addresses on one message, same Reply-To, subject and body | the message cannot be copied exactly (see below) |
+| `StockReconciliation` | `SpicAPI` | `ContactUsMailService` sends the report (`send-email`) or the daily mail with the `.xlsx` to the typed To / Cc | one email row with the same workbook, To and Cc | the message cannot be copied exactly (see below) |
+| `Compliance` | `SpicAPI` | `ComplianceMailService` sends one email per address on a background task | one email row per address, found by user id | the message cannot be copied exactly, or the enqueue failed (see below) |
+| `Welfare` | `SpicAPI` | `WelfareWhatsAppNotifier` sends the template through the WhatsApp library and records it in `GuestHouseWhatsAppNotifications` | one WhatsApp row per recipient, same template, language and parameters | a number typed with a doubled `00`; a request the library rejects |
+| `GuestHouse` | `SpicAPI` | `GuestHouseWhatsAppNotifier` sends the template through the WhatsApp library and records it in `GuestHouseWhatsAppNotifications` | one WhatsApp row for the first guest, same template, language and parameters | a number typed with a doubled `00`; a request the library rejects |
+| `FarmerOtp` | `SpicAPI` | `ISmsSender.SendOtpAsync` | `SendNowAsync` (inline, a sensitive row) over the same sender | nothing: there is no fallback |
+| `Ifms` | `SPIC.Ifms.Automation` (its own `appsettings.json` / environment) | the push sink posts to `api/IfmsAutomation/notify`, which does nothing | the push sink posts to `api/notifications/send` with an API key | nothing |
+
+What stays the same on every module: who is chosen to get a message, the subject or template (name, language,
+parameters) and the body, and everything the module checks before the send. Where the service cannot reproduce a message
+exactly, that one message goes by the old path and one warning is logged (never an address or a number). The old
+path is also used when the new path's request is rejected as invalid (`ArgumentException`), except Farmer OTP.
+
+Before you switch **any** module on: the notification tables and the dispatcher must be live in that environment
+(`Notifications:DispatcherEnabled`, not a Development host), and the channel must be switched on and set up as
+described in "Channel rules" (`Notifications:ChannelEnabled:<Kind>` not `false`, provider settings present). A message
+queued for a channel that is off ends Skipped; one queued with no dispatcher waits as Queued.
+
+### What to do before each switch, and what changes
+
+**Contact Us** (`ContactUs`). Needs the Email channel and `Alerts:Email` with a Host, a From address and the `To` list. The
+notification service reads the same `Alerts:Email` section as the old sender, but through a second options class whose
+From name defaults differ ("SPIC IFMS Automation" against "SPIC"): if the two would send a different From address or From
+name, the module stays on the old path with a warning. Changes:
+- The page still answers "sent" at once, but that now means **queued**. The email leaves within one poll. If SMTP then
+  fails, it is retried up to 5 times and ends `NotSent`; the visitor never sees that, the admin screen does.
+  Only a failure to save the message (database down) gives the caller the same 500 as before. There is **no fallback**
+  to the old sender for that.
+- Old path used for this one message: a missing Host (the old service then throws its own error, the same 500), a
+  configured address with a display name or that cannot be parsed, a subject that is blank, has outer spaces or is
+  longer than 200 characters, an empty body, a From mismatch as above.
+- The To header shows each address in lower case and once. The mailbox is the same.
+- The admin list shows only the first address in the Recipient column (the rest are in the payload).
+
+**Stock Reconciliation** (`StockReconciliation`). Same prerequisites as Contact Us. Covers both the report email
+(`send-email`) and the daily mail. Changes:
+- "Emailed successfully" now means **queued**, as for Contact Us. A failure to queue still gives the same 502 or
+  `Sent=false` message as before.
+- Old path used for this one message: a To address with a display name or that cannot be parsed, an empty To list, a
+  subject that is blank, has outer spaces or is over 200 characters, an attachment over `Notifications:MaxAttachmentBytes`
+  (default 10 MB), an empty or nameless attachment, a content type that is not plain `type/subtype`, an empty body, a
+  From mismatch. No To / Cc address is dropped or changed (Cc keeps its case and repeats).
+- No `SourceKey`: every call sends, as today.
+- Because the workbook is emptied once the email reaches a final status, an administrator **cannot resend it** from the
+  admin screen; send the report again from the module.
+
+**Compliance** (`Compliance`). Switch on `Compliance:EmailEnabled=true` as well, or nothing is sent either way (with it off
+the switch changes nothing: the old path would send nothing too). Needs the Email channel and `Alerts:Email` with a Host and From
+address, the same From as in Contact Us. Changes:
+- One email per distinct address, found from the user ids by the rule "Identity email only" (`ContactRule`). A user with no
+  Identity email gets no mail, even if the employee record has one, exactly as today.
+- Old mail was one background attempt and never retried. Now it is queued, retried up to 5 times and visible on the
+  admin screen. A temporary SMTP outage delivers late instead of never.
+- If the message cannot be copied exactly (sender mismatch, subject blank, over 200 characters or with outer spaces,
+  empty body, an address over 200 characters or with a display name), or the enqueue fails for any reason, that event
+  goes by the **old sender** with one warning (exception type only). In that rare case a repeat email is possible. The
+  in-app notices are always written and no push is added.
+
+**Welfare** (`Welfare`) **and Guest House** (`GuestHouse`). Need the WhatsApp channel and settings
+(`WhatsApp:AccessToken`, `PhoneNumberId`, `ApiVersion`, `DefaultCountryCode`) and the module's own settings exactly as
+today: `WelfareWhatsApp:Enabled` or `GuestHouseWhatsApp:Enabled`, and each template's name and the exact registered
+language code. The switch changes only the final send. Phone numbers are read with `PhoneFormat = International`, so a
+foreign number reaches Meta with the same digits as before. Changes:
+- Delivery is no longer inside the request: the message leaves at the dispatcher's next poll.
+- Retries: today nothing is retried. With the switch on, a clear Meta answer with a retryable code, or a failure before
+  Meta was contacted, is retried up to `Notifications:MaxRetries` and then ends `NotSent`.
+- **An unclear answer** (timeout, network error, HTTP 5xx without a retryable code) ends `Unknown` and is **never
+  resent**. A repeat of the same event does not send it again either; an administrator decides on the admin screen. Today
+  a repeat event after an unclear answer would re-send. A `Failed` or `NotSent` row is requeued by a repeat event, as the old path re-claimed
+  a Failed row.
+- Where the messages are recorded: the admin screen (module `Welfare` or `GuestHouse`, title "Welfare: <type>" or "Guest
+  House: <type>", key `app:{id}:{type}:c{cycle}` per recipient for Welfare, `booking:{id}:{type}` for Guest House), **not**
+  `GuestHouseWhatsAppNotifications`. The rows have no `TargetUserId`, so Welfare's `RecipientUserId` is not kept. A person
+  with no usable number leaves no row at all (the old path wrote a Failed row; Meta was never called either way).
+- Old path used for that one message: a number that still starts with `00` after the first clean-up (a doubled prefix, so a second
+  clean-up by the library would change it), or a request the library rejects with `ArgumentException`. Welfare decides this
+  per recipient.
+- Any other failure while saving the row: nothing is sent by the old path as well, because the row may have been
+  stored and a second WhatsApp must never be possible. One error is logged with the exception type.
+- Guest House sends to the first guest by Id (never the booker); Welfare keeps its own recipient rules (below).
+
+**Farmer OTP** (`FarmerOtp`). Needs `Notifications:ChannelEnabled:Sms` true (it is in `appsettings.json`) and the `Sms`
+provider set up as today. If the SMS channel is off every code gets a 502. Everything before the send is unchanged: the
+bad-number 400, the Production gate (503 without a real SMS provider), the 30-second cooldown, the per-number, per-IP
+and global caps, the staff and dealer 409, and the challenge row. The same 10 digits reach the SMS sender as today. Changes:
+- **Any failure answers 502 and never falls back to the old sender**, whatever the cause (provider refusal, unclear
+  answer, a throw inside the service, a database error saving the notification row). The farmer asks again after the cooldown.
+- Each OTP now writes one sensitive row: title "Sensitive message", no body or code in any column, phone masked to its
+  last four digits, kept 7 days. Status Sent, Failed, Skipped or Unknown. It is never retried and never resent. An unclear
+  answer still gives the farmer a 502 and the row is Unknown.
+- A code made by the provider (the APM gateway) is still passed back, re-hashed into the challenge row and checked as before.
+- The send is cut off after the send timeout (`LockSeconds` minus 20, 100 s by default) and recorded Unknown. Two
+  small database writes are added per OTP.
+
+**IFMS** (`Ifms`). Only the push hook moves. Today it posts to an endpoint that does nothing, so **switching it on
+creates push messages that did not exist before**: that is its purpose. First:
+1. Make sure the push channels (Fcm, Apns, WebPush, Windows) are set up and switched on in the API, as in "Push channels".
+2. In the administrator's screen, create an API client for IFMS (Notifications > API clients > New API client). Allowed
+   channels: Fcm, Apns, WebPush, Windows. Give it a **fixed audience**: a role and / or the permission `IfmsAutoImport`
+   (the page right behind the IFMS Auto Import menu entry). Without a fixed audience the door answers 400 and nothing
+   is sent. Copy the key (shown once).
+3. On the automation server put the key in `Alerts__Push__NotificationKey` (in `/opt/spic-ifms/secrets.env`, never in
+   `appsettings.json`), keep `Alerts:Push:Enabled` true and `Alerts:Push:ApiBaseUrl` at the SpicAPI address, set
+   `Notifications__Modules__Ifms=true` and restart the automation service.
+
+With it on, the push goes to `POST /api/notifications/send` with `X-Notify-Key`, `toMyAudience: true`, the four push
+channels and route `/IfmsAutoImport` (the page a tap opens). The title and text are the same as the old payload. The
+people who receive it are the active users the client's audience resolves to (the role AND a designation that grants the
+permission; Admin and SuperAdmin only if their designation grants it), on every active device. Source keys keep a repeat
+from sending twice: `ifms:run:{RunId}` for a run summary, `ifms:captcha:{challengeId}:{round}` for a CAPTCHA wait, and for
+a notice the title plus the UTC minute (two different notices with the same title inside one minute become one push). An
+empty key sends nothing and logs one warning that names only the setting. A failed post is logged (status number) and
+never stops the run. An urgent CAPTCHA prompt goes at normal priority. The IFMS email and WhatsApp alerts are untouched.
+
+### Switching on, and switching back, without losing or doubling a message
+
+The module switch only decides where **new** sends go. Rows already queued in the service are still sent by the
+dispatcher after you switch back; nothing is deleted.
+
+For Guest House and Welfare, a message caught in the middle of a switch is guarded in both directions, so the guest or
+staff member does not get it twice:
+- **Switch on after it was off.** Before queueing, the new path looks in `GuestHouseWhatsAppNotifications`. A row there that
+  is not `Failed` (Sent, or still Sending) means the old path already owns that message, and nothing new is sent. A
+  `Failed` old row does not block it. If that old table cannot be read, nothing is sent for that message (logged), because
+  it might be a repeat.
+- **Switch back to off after it was on.** Before sending, the old path looks for a WhatsApp row for the same module and key
+  (and the same recipient for Welfare) in the notification table. A row that is Queued, Sending, Sent, Delivered, Read or
+  Unknown means the service owns that message, and the old path does not send. A Failed, NotSent, Skipped or Expired row
+  does not own it, so the old path may send. If the notification table cannot be read (tables missing, database briefly
+  down), the old path sends as it always did: this check never stops a send.
+- **Rolling restart.** While replicas restart, one may run with the switch off and another with it on. If the **same**
+  event for the **same** booking or application reaches both at the same instant, each can see the other's record
+  still empty, and the message can go twice. Switch at a quiet hour, or with one replica.
+
+Contact Us, Stock Reconciliation, Compliance and Farmer OTP have no once-only rule today, so they have no such guard: each call
+sends, on whichever path is active.
+
+### The order to turn them on
+
+One at a time. After each, send a real message, then open `/NotificationAdmin` (Messages tab, filter by module) and check
+the row appears, reaches `Sent` and that the Channels tab shows the channel `Ready`. Wait a day if you can. Only then
+switch the next one.
+
+1. **Contact Us.** Plain email, one recipient list, the smallest and most visible. A visitor's test enquiry proves the
+   Email channel and `Alerts:Email` work through the service.
+2. **Stock Reconciliation.** The same email path, now with an attachment: proves attachments and the From-name match.
+3. **Compliance.** Email again but many messages per event and a user-id lookup; also needs `Compliance:EmailEnabled`.
+4. **Welfare.** The first WhatsApp module, several recipients per event, no money or booking attached. Proves the
+   WhatsApp channel, `Unknown` handling and the switch-over guard.
+5. **Guest House.** WhatsApp to guests (including foreign numbers), tied to bookings and payments, so it goes after
+   Welfare has shown the WhatsApp path is sound.
+6. **Farmer OTP.** SMS to the public, and the code is what lets a farmer sign in: a failure locks people out (502, no
+   fallback). It goes late, once the SMS channel has proved itself.
+7. **IFMS.** Last, because it needs the push channels live and an API client first, and it adds pushes that never existed.
+
+### Which address or number each module uses
+
+| Module | Where the address or number comes from | Library rule used |
+|---|---|---|
+| Contact Us | `Alerts:Email:To` (a list of configured addresses); Reply-To the enquirer | listed addresses, `EmailAsOneMessage` |
+| Stock Reconciliation | the typed To and Cc, split on `;` `,` and line breaks | listed addresses, `EmailAsOneMessage` |
+| Compliance | `AspNetUsers.Email` only (no employee-record email), trimmed, one message per distinct address ignoring case | user ids, `ContactRule` Identity only |
+| Welfare | dealer: `DealerRegistration.WhatsAppNumber`; staff (RM by region, SMM by state, holders of SDWA and SDWAAdmin): `EmployeeInformation.OfficialPhoneNumber` only (no Identity phone), de-duplicated by the cleaned number | listed numbers, `PhoneFormat.International` |
+| Guest House | `GuestHouseBookingGuest.PhoneNumber` of the first guest by Id | listed number, `PhoneFormat.International` |
+| Farmer OTP | the farmer's own request, cleaned to 10 digits starting 6 to 9 (`FarmerPhone.Normalise`) | listed number, sent to the SMS sender as the bare 10 digits |
+| IFMS | the API client's fixed audience | audience (`toMyAudience`) |
+
+The modules do not agree with each other, and none was changed to agree: the library's default (Identity email, then the
+employee's email; the official phone, then the Identity phone) is **not** used by any module today. Welfare takes the
+newest active login of the same role for RM and SMM, where the library default would take the newest active login of any
+role, so Welfare keeps choosing its own recipients and hands the library the numbers.
+
 ## Configuration (`Notifications` section)
 
 | Key | Default | Meaning |
@@ -290,11 +518,12 @@ a valid push token for this platform." otherwise. A user has at most 10 active d
 | `DispatcherEnabled` | `true` (`false` in `appsettings.Development.json`) | Run the dispatcher loop and the retention clean-up in this process. |
 | `MaxRetries` | `5` | Retries after the first try; then `NotSent`. |
 | `RetryDelaysMinutes` | `[1, 5, 30, 120, 360]` | Wait before retry n (the last value repeats if there are more retries). |
-| `PollSeconds`, `BatchSize` | `5`, `20` | Loop interval (an enqueue in the same process wakes it at once) and rows per pass. After a failed pass (database down, migration missing, bad config value) the loop waits `PollSeconds` x 2^failures, at most 5 minutes, logging the first failure as an error and the rest as one warning each, until a pass succeeds. |
+| `PollSeconds`, `BatchSize` | `5`, `20` | Loop interval (an enqueue in the same process wakes it at once) and the most rows one lane takes in one claim (each channel kind has its own lane; a lane also never has more than `PerChannelConcurrency` sends in progress, so with the defaults 4 is what binds). After a failed pass (database down, migration missing, bad config value) the loop waits `PollSeconds` x 2^failures, at most 5 minutes, logging the first failure as an error and the rest as one warning each, until a pass succeeds. |
 | `LockSeconds` | `120` (at least 30) | How long a claim holds a row; a send is cut off 20 seconds before. |
-| `PerChannelConcurrency` | `4` | Rows of one channel sent at once, per replica (each API replica runs its own dispatcher). |
+| `PerChannelConcurrency` | `4` | Rows of one channel kind (one lane) sent at once, per replica (each API replica runs its own dispatcher, and every channel kind has its own lane, so the total can be up to 4 per kind). |
 | `RetentionDays`, `SensitiveRetentionDays` | `180`, `7` | Daily clean-up of final rows by age (`CreatedAt`). Queued and Sending rows are kept, except a sensitive row stuck Sending whose lock expired over 7 days ago. `0` turns a rule off. Nothing is deleted while `DispatcherEnabled` is false. |
 | `MaxAttachmentBytes` | `10485760` | Attachment total per message. |
+| `Modules:<Name>` | `false` for every module | One switch per module: `true` sends that module's messages through this service instead of its own old sender. Read on every send. See "Moving modules onto the service". |
 | `Push:DefaultTimeToLiveHours` | `72` | How long a provider holds an undelivered push (see Push channels). |
 | `ChannelEnabled` | Email, Sms, WhatsApp `true`; push (Fcm, Apns, WebPush, Windows) `false` | `false` marks that channel's rows `Skipped`. |
 
