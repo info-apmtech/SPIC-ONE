@@ -138,6 +138,8 @@ internal static class Program
 		Console.WriteLine();
 		ModuleMoveFarmerOtpTests.Run();
 		Console.WriteLine();
+		ModuleMoveIfmsTests.Run();
+		Console.WriteLine();
 		MultiRegionHqTests.Run();
 		SessionClockTests.Run();
 		Console.WriteLine();
