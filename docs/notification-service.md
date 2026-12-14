@@ -32,7 +32,10 @@ await _notifications.EnqueueAsync(new NotificationRequest
 - **Idempotency**: `SourceModule` + `SourceKey` + channel + recipient identify a row. Enqueueing the same thing again does
   nothing if the row is Queued, Sending, Sent, Delivered, Read or Unknown (`AlreadyPresent`), and puts a Failed, NotSent,
   Skipped or Expired row back to Queued with its attempts reset (`Requeued`). On a requeue an email row takes the new
-  request's attachments (the old ones are removed, so there are never two sets).
+  request's attachments (the old ones are removed, so there are never two sets). Two repeats at the same moment requeue
+  a row once: on PostgreSQL the second waits for the first and then counts the row `AlreadyPresent`. This holds when the
+  service saves the rows itself (no `db` passed), and when you pass your own context **with a transaction open**; with
+  your own context and no transaction, two simultaneous repeats can still both requeue the row.
 - Recipients may also be `UserIds` or an `Audience` (role, optionally an HQ, or a permission), resolved when enqueued.
 - Options: `Priority` (Normal / High, High is claimed first), `ExpiresAt` (not sent after this, UTC).
 - **Which address or number a user id gives** (`ContactRule` on the request). By default the library reads the Identity
@@ -301,10 +304,11 @@ a valid push token for this platform." otherwise. A user has at most 10 active d
 
   **Attachments.** The bytes of an attachment are emptied as soon as its message reaches any final status (Sent,
   Delivered, Read, Failed, NotSent, Skipped, Expired or Unknown, also when an administrator marks it sent or cancels it).
-  A message waiting for a retry keeps its bytes. Resend on a row whose attachment was emptied is refused with: "The
-  attachment is no longer stored. Send it again from the module." Nothing is changed and no audit row is written. In
-  practice: a failed Stock Reconciliation email cannot be resent from this screen; send the report again from the module
-  (a repeat of the same `SourceKey` stores the new request's bytes again).
+  A message waiting for a retry keeps its bytes. When a module repeats a request with the same `SourceKey` and that
+  requeues a Failed, NotSent, Skipped or Expired row, the new request's bytes are stored again. Resend on a row whose
+  attachment was emptied is refused with: "The attachment is no longer stored. Send it again from the module." Nothing is
+  changed and no audit row is written. In practice: a failed Stock Reconciliation email cannot be resent from this screen;
+  send the report again from the module (it has no `SourceKey`, so that queues a new message).
 
   Unknown means the provider never confirmed (the process stopped mid-send on SMS, WhatsApp or a sensitive row). Check
   with the provider before Resend anyway. Each resend adds one to `RequeueCount`; a claim from before the resend can no
@@ -349,8 +353,17 @@ steps with `false` (or removing the variable). A missing key, an unknown name or
 
 What stays the same on every module: who is chosen to get a message, the subject or template (name, language,
 parameters) and the body, and everything the module checks before the send. Where the service cannot reproduce a message
-exactly, that one message goes by the old path and one warning is logged (never an address or a number). The old
-path is also used when the new path's request is rejected as invalid (`ArgumentException`), except Farmer OTP.
+exactly, that one message goes by the old path and one warning is logged (never an address or a number). When the
+enqueue itself fails, each module does something different:
+- **Compliance**: any enqueue failure sends that event by the old path (one warning).
+- **Guest House and Welfare**: only a request the library rejects as invalid (`ArgumentException`) goes by the old path;
+  any other failure sends nothing (one warning), because the row may have been stored.
+- **Contact Us and Stock Reconciliation**: no fallback; the caller gets the error (500 for Contact Us, 502 or `Sent=false`
+  for Stock Reconciliation).
+- **Farmer OTP**: no fallback; the farmer gets a 502.
+
+If the `Notifications` settings cannot be read at all (a malformed value, for example `Notifications__PollSeconds=abc`),
+every switch counts as off, so every module uses its old path; one warning naming the exception type is logged.
 
 Before you switch **any** module on: the notification tables and the dispatcher must be live in that environment
 (`Notifications:DispatcherEnabled`, not a Development host), and the channel must be switched on and set up as
@@ -362,7 +375,9 @@ queued for a channel that is off ends Skipped; one queued with no dispatcher wai
 **Contact Us** (`ContactUs`). Needs the Email channel and `Alerts:Email` with a Host, a From address and the `To` list. The
 notification service reads the same `Alerts:Email` section as the old sender, but through a second options class whose
 From name defaults differ ("SPIC IFMS Automation" against "SPIC"): if the two would send a different From address or From
-name, the module stays on the old path with a warning. Changes:
+name, the module stays on the old path with a warning. **Set `Alerts:Email:FromName` explicitly, to the same name the
+library's Email settings use**; if it is left out, the two defaults differ and the switch stays on the old path for every
+message, with only a warning. Changes:
 - The page still answers "sent" at once, but that now means **queued**. The email leaves within one poll. If SMTP then
   fails, it is retried up to 5 times and ends `NotSent`; the visitor never sees that, the admin screen does.
   Only a failure to save the message (database down) gives the caller the same 500 as before. There is **no fallback**
@@ -441,8 +456,10 @@ creates push messages that did not exist before**: that is its purpose. First:
    (the page right behind the IFMS Auto Import menu entry). Without a fixed audience the door answers 400 and nothing
    is sent. Copy the key (shown once).
 3. On the automation server put the key in `Alerts__Push__NotificationKey` (in `/opt/spic-ifms/secrets.env`, never in
-   `appsettings.json`), keep `Alerts:Push:Enabled` true and `Alerts:Push:ApiBaseUrl` at the SpicAPI address, set
-   `Notifications__Modules__Ifms=true` and restart the automation service.
+   `appsettings.json`), **set** `Alerts__Push__Enabled=true` and `Alerts__Push__ApiBaseUrl` to the SpicAPI address (the
+   shipped defaults are `false` and empty), set `Notifications__Modules__Ifms=true` and restart the automation service.
+   If the module switch is on but push is not enabled (or the base address is empty), nothing is sent **and nothing is
+   logged**: the push sink returns silently.
 
 With it on, the push goes to `POST /api/notifications/send` with `X-Notify-Key`, `toMyAudience: true`, the four push
 channels and route `/IfmsAutoImport` (the page a tap opens). The title and text are the same as the old payload. The
@@ -464,7 +481,8 @@ staff member does not get it twice:
   is not `Failed` (Sent, or still Sending) means the old path already owns that message, and nothing new is sent. A
   `Failed` old row does not block it. If that old table cannot be read, nothing is sent for that message (logged), because
   it might be a repeat.
-- **Switch back to off after it was on.** Before sending, the old path looks for a WhatsApp row for the same module and key
+- **Switch back to off after it was on.** First cancel that module's rows that are still `Queued` (admin screen, Messages
+  tab, filter by module, Cancel): they block the old path for those events. Before sending, the old path looks for a WhatsApp row for the same module and key
   (and the same recipient for Welfare) in the notification table. A row that is Queued, Sending, Sent, Delivered, Read or
   Unknown means the service owns that message, and the old path does not send. A Failed, NotSent, Skipped or Expired row
   does not own it, so the old path may send. If the notification table cannot be read (tables missing, database briefly
