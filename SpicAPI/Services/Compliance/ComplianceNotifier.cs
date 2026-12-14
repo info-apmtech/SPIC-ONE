@@ -1,8 +1,13 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Spic.Infrastructure.Data;
 using SPIC.Core.Compliance;
 using SPIC.Core.Entities;
+using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Channels.Email;
+using SPIC.Notifications.Modules;
+using SpicAPI.Notifications.Modules;
 
 namespace SpicAPI.Services.Compliance;
 
@@ -20,10 +25,20 @@ public sealed class ComplianceNotifier : IComplianceNotifier
     private readonly ComplianceMailService _mail;
     private readonly ILogger<ComplianceNotifier> _log;
     private readonly IServiceScopeFactory _scopes;
+    private readonly INotificationModuleSwitch _moduleSwitch;
+    private readonly IOptions<ContactUsMailOptions> _mailOptions;
+    private readonly IOptionsMonitor<EmailOptions> _emailOptions;
+    private readonly IConfiguration _config;
 
-    public ComplianceNotifier(AppDbContext db, ComplianceAccess access, ComplianceMailService mail, IServiceScopeFactory scopes, ILogger<ComplianceNotifier> log)
+    public ComplianceNotifier(AppDbContext db, ComplianceAccess access, ComplianceMailService mail, IServiceScopeFactory scopes,
+        INotificationModuleSwitch moduleSwitch, IOptions<ContactUsMailOptions> mailOptions, IOptionsMonitor<EmailOptions> emailOptions,
+        IConfiguration config, ILogger<ComplianceNotifier> log)
     {
         _scopes = scopes;
+        _moduleSwitch = moduleSwitch;
+        _mailOptions = mailOptions;
+        _emailOptions = emailOptions;
+        _config = config;
         _db = db;
         _access = access;
         _mail = mail;
@@ -67,6 +82,8 @@ public sealed class ComplianceNotifier : IComplianceNotifier
             if (emails.Count == 0) return;
             var subject = $"SPIC ONE Compliance: {title} — {docType}";
             var body = $"<p>{WebUtility.HtmlEncode(message)}</p><p>Open SPIC ONE and go to Compliance to view the certificate.</p>";
+            // Switch on: the notification library sends it unless it cannot reproduce these exact messages; then the old path below.
+            if (_moduleSwitch.IsOn(NotificationModules.Compliance) && await TryQueueAsync(recipients, emails, subject, body, cert.Id, type)) return;
             var mail = _mail;
             var log = _log;
             _ = Task.Run(async () =>
@@ -78,6 +95,41 @@ public sealed class ComplianceNotifier : IComplianceNotifier
         catch (Exception ex)
         {
             _log.LogWarning(ex, "Could not prepare Compliance email for certificate {Id} ({Type}).", cert.Id, type);
+        }
+    }
+
+    /// <summary>
+    /// True when the event is handled: queued through the notification library, or deliberately not sent because
+    /// <c>Compliance:EmailEnabled</c> is not true (the old path would send nothing either). False when the library cannot
+    /// reproduce the messages exactly, so the old path must send them. Never throws; a failed enqueue is logged and is not
+    /// repeated by the old path.
+    /// </summary>
+    private async Task<bool> TryQueueAsync(IReadOnlyList<string> recipients, List<string> emails, string subject, string body, int certificateId, ComplianceNotificationType type)
+    {
+        try
+        {
+            if (!ComplianceSwitches.IsOn(_config, "Compliance:EmailEnabled", _log))
+            {
+                _log.LogInformation("Compliance mail skipped (Compliance:EmailEnabled is off) ({Count} recipient(s)).", recipients.Count);
+                return true;
+            }
+
+            var request = ComplianceEmail.Build(_mailOptions.Value, _emailOptions.CurrentValue, recipients, emails, subject, body);
+            if (request is null)
+            {
+                _log.LogWarning("A Compliance email for certificate {Id} ({Type}) cannot be queued exactly as it is sent today; it is sent directly.", certificateId, type);
+                return false;
+            }
+
+            // A scope of its own: the mail is sent after the event is saved and never rolls back with it, and the caller's context is not shared.
+            using var scope = _scopes.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<INotificationService>().EnqueueAsync(request);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Could not queue the Compliance email for certificate {Id} ({Type}).", certificateId, type);
+            return true;
         }
     }
 

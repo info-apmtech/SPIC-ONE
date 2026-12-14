@@ -130,6 +130,8 @@ internal static class Program
 		Console.WriteLine();
 		ModuleMoveEmailTests.Run();
 		Console.WriteLine();
+		ModuleMoveComplianceTests.Run();
+		Console.WriteLine();
 		MultiRegionHqTests.Run();
 		SessionClockTests.Run();
 		Console.WriteLine();
