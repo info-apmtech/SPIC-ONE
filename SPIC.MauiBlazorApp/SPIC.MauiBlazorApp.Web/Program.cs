@@ -107,6 +107,8 @@ builder.Services.AddSingleton(new ClientInfo(TelemetryApp.Web,
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion));
 builder.Services.AddSingleton<TelemetryCircuitRegistry>();
 builder.Services.AddScoped<ClientTelemetry>();
+// Routes.razor's AppUpdatePrompt needs it; it does nothing on the Web host (docs/app-updates.md).
+builder.Services.AddScoped<AppUpdateService>();
 builder.Services.AddScoped<CircuitHandler, TelemetryCircuitHandler>();
 // Farmer portal OTP: pass each browser's IP to the API (Services/FarmerClientIp.cs) so its per-IP
 // limit is per farmer rather than one bucket for the whole web portal.

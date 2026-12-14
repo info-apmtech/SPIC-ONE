@@ -113,6 +113,8 @@ namespace SPIC.MauiBlazorApp
 			builder.Services.AddSingleton(new ClientInfo(CurrentApp(), AppInfo.Current.VersionString));
 			builder.Services.AddSingleton<TelemetryCircuitRegistry>();
 			builder.Services.AddScoped<ClientTelemetry>();
+			// Update check against api/AppUpdate (docs/app-updates.md); shown by AppUpdatePrompt in Routes.razor.
+			builder.Services.AddScoped<AppUpdateService>();
 			builder.Logging.Services.AddSingleton<ILoggerProvider>(sp => new TelemetryLoggerProvider(
 				sp.GetRequiredService<ClientInfo>(),
 				sp.GetRequiredService<TelemetryCircuitRegistry>(),
