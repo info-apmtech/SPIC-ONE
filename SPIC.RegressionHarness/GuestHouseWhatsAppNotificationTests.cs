@@ -55,7 +55,10 @@ internal static class GuestHouseWhatsAppNotificationTests
 		Step("10. notifier refuses states that are not a real confirmation / cancellation", RefusesWrongStates);
 		Step("11. wiring (source checks)", Wiring);
 		Step("12. Check-Out -> checkout_room to the guest, once, failure-safe", CheckOutNotification);
-		Step("13. Check-In sends no booking confirmation", CheckInSendsNothing);
+		Step("13. Check-In sends its own welcome message", CheckInSendsWelcomeMessage);
+		Step("14. Check-Out reminder: only CheckedIn, claim-once, unconfigured template skips", CheckOutReminderNotification);
+		Step("15. Check-Out reminder sweep eligibility: future-and-within-2h only, never overdue", CheckOutReminderSweepEligibility);
+		Step("16. Consent, opt-out, and test-recipient safeguards", ConsentOptOutAndTestRecipientSafeguards);
 	}
 
 	private static void Step(string name, Func<Task> body)
@@ -117,7 +120,11 @@ internal static class GuestHouseWhatsAppNotificationTests
 		BookingConfirmation = new GuestHouseWhatsAppTemplate { TemplateName = "room_booking_confirmation", LanguageCode = "en" },
 		CancellationTirupathi = new GuestHouseWhatsAppTemplate { TemplateName = "room_cancellation_tirupathi", LanguageCode = "en" },
 		CancellationTNagar = new GuestHouseWhatsAppTemplate { TemplateName = "room_cancellation_tnagar", LanguageCode = "en" },
-		CheckOutRoom = new GuestHouseWhatsAppTemplate { TemplateName = "checkout_room", LanguageCode = "en" }
+		CheckOutRoom = new GuestHouseWhatsAppTemplate { TemplateName = "checkout_room", LanguageCode = "en" },
+		CheckInWelcome = new GuestHouseWhatsAppTemplate { TemplateName = "checkin_welcome", LanguageCode = "en" },
+		// Configured here only so the claim/send path itself can be tested; production appsettings.json
+		// deliberately leaves this template's LanguageCode blank until it is approved in WhatsApp Manager.
+		CheckOutReminder = new GuestHouseWhatsAppTemplate { TemplateName = "checkout_reminder", LanguageCode = "en" }
 	};
 
 	private sealed class Fx : IDisposable
@@ -196,6 +203,14 @@ internal static class GuestHouseWhatsAppNotificationTests
 			};
 			Db.GuestHouseBookings.Add(b);
 			await Db.SaveChangesAsync();
+			Db.GuestHouseWhatsAppConsents.Add(new GuestHouseWhatsAppConsent
+			{
+				GuestHouseBookingId = b.Id,
+				ConsentGiven = true,
+				ConsentedAt = DateTime.Now,
+				ConsentSource = "TestSeed"
+			});
+			await Db.SaveChangesAsync();
 			return b;
 		}
 
@@ -217,7 +232,8 @@ internal static class GuestHouseWhatsAppNotificationTests
 		GuestHouseId = houseId, RoomTypeId = roomId, NumberOfRooms = 1,
 		CheckInDate = CheckIn, CheckInTime = new TimeSpan(12, 0, 0), CheckOutDate = CheckOut, CheckOutTime = new TimeSpan(11, 0, 0),
 		ExtraBeds = 0, NumberOfPersons = 2, NumberOfAdults = 2, NumberOfChildren = 0,
-		GuestName = guest, PhoneNumber = phone, Email = "g@example.com", Nationality = "Indian", PaymentMethod = method
+		GuestName = guest, PhoneNumber = phone, Email = "g@example.com", Nationality = "Indian", PaymentMethod = method,
+		WhatsAppConsentGiven = true
 	};
 
 	private static IEnumerable<WhatsAppTemplateMessageRequest> Confirmations(Fx fx) => fx.Meta.Sent.Where(s => s.TemplateName == "room_booking_confirmation");
@@ -593,15 +609,19 @@ internal static class GuestHouseWhatsAppNotificationTests
 		var coCommit = front.IndexOf("await transaction.CommitAsync();", co, StringComparison.Ordinal);
 		var coNotify = front.IndexOf("NotifyCheckedOutAsync", co, StringComparison.Ordinal);
 		var checkIn = front.IndexOf("public async Task<IActionResult> CheckIn(", StringComparison.Ordinal);
+		var checkInCommit = front.IndexOf("await transaction.CommitAsync();", checkIn, StringComparison.Ordinal);
+		var checkInNotify = front.IndexOf("NotifyCheckedInAsync", checkIn, StringComparison.Ordinal);
 		Check.That("CheckOut: checkout message is sent after the commit", coCommit > 0 && coNotify > coCommit);
-		Check.That("CheckIn never sends a notification", !front.Substring(checkIn, co - checkIn).Contains("Notify"));
+		Check.That("CheckIn: welcome message is sent after the commit", checkInCommit > 0 && checkInNotify > checkInCommit && checkInNotify < co);
 		Check.That("checkout_room is configured", settings.Contains("checkout_room"));
+		Check.That("checkin_welcome is configured", settings.Contains("checkin_welcome"));
 		return Task.CompletedTask;
 	}
 
 	// ---- 13 ---------------------------------------------------------------------------------------
+	// SDWA corrections #4: Check-In now sends its own "checkin_welcome" message (previously sent nothing).
 
-	private static async Task CheckInSendsNothing()
+	private static async Task CheckInSendsWelcomeMessage()
 	{
 		using var fx = new Fx();
 		var res = await fx.Booking().CreateBooking(Req(1, 1, GuestHousePaymentMethod.PayAfterStay));
@@ -617,11 +637,18 @@ internal static class GuestHouseWhatsAppNotificationTests
 		var checkIn = await c.CheckIn(new CheckInRequest { BookingId = id, SelectedRoomNumbers = new List<string> { "101" } });
 		Check.Equal("check-in succeeded", 200, Status(checkIn));
 		Check.Equal("booking is CheckedIn", GuestHouseBookingStatus.CheckedIn, (await fx.Db.GuestHouseBookings.AsNoTracking().SingleAsync(b => b.Id == id)).BookingStatus);
-		Check.Equal("check-in sent no further message of any kind", 1, fx.Meta.Sent.Count);
-		Check.Equal("still a single notification row", 1, (await fx.Rows()).Count);
+		Check.Equal("exactly two messages total: confirmation then welcome", 2, fx.Meta.Sent.Count);
+		var welcome = fx.Meta.Sent[1];
+		Check.Equal("second message template is checkin_welcome", "checkin_welcome", welcome.TemplateName);
+		Check.Equal("still two distinct notification rows", 2, (await fx.Rows()).Count);
+
+		// Repeated check-in-style calls to the notifier: no duplicate welcome message.
+		await fx.Notifier.NotifyCheckedInAsync(id);
+		await fx.Notifier.NotifyCheckedInAsync(id);
+		Check.Equal("still two messages: a CheckedIn booking never re-sends the welcome", 2, fx.Meta.Sent.Count);
 
 		await fx.Notifier.NotifyBookingConfirmedAsync(id);
-		Check.Equal("a CheckedIn booking never re-sends the confirmation", 1, fx.Meta.Sent.Count);
+		Check.Equal("a CheckedIn booking never re-sends the confirmation either", 2, fx.Meta.Sent.Count);
 	}
 
 	// ---- 12 ---------------------------------------------------------------------------------------
@@ -689,6 +716,188 @@ internal static class GuestHouseWhatsAppNotificationTests
 		var b4 = await fx4.SeedBookingAsync(1, GuestHouseBookingStatus.Completed, "BK-OUT4");
 		await fx4.Notifier.NotifyCheckedOutAsync(b4.Id);
 		Check.Equal("no language code: nothing sent, no claim row", 0, fx4.Meta.Sent.Count + (await fx4.Rows()).Count);
+	}
+
+	// ---- 14 ---------------------------------------------------------------------------------------
+
+	private static async Task CheckOutReminderNotification()
+	{
+		using var fx = new Fx();
+		var b = await fx.SeedBookingAsync(1, GuestHouseBookingStatus.CheckedIn, "BK-REM", phone: "98765 43210", guest: "Rajesh", method: GuestHousePaymentMethod.PayAfterStay);
+
+		await fx.Notifier.NotifyCheckOutReminderAsync(b.Id);
+		Check.Equal("exactly one reminder message", 1, fx.Meta.Sent.Count);
+		var m = fx.Meta.Sent[0];
+		Check.Equal("template is checkout_reminder", "checkout_reminder", m.TemplateName);
+		Check.Equal("recipient is the guest PhoneNumber", "98765 43210", m.To);
+		Check.That("exactly one parameter: the guest name", m.BodyParameters.SequenceEqual(new[] { "Rajesh" }));
+		var row = (await fx.Rows()).Single();
+		Check.Equal("distinct notification type", GuestHouseWhatsAppNotificationType.CheckOutReminder, row.NotificationType);
+		Check.Equal("row Sent", GuestHouseWhatsAppNotificationStatus.Sent, row.Status);
+
+		// Claim-once: repeated calls (as the sweep's own re-offering does every tick) send nothing more.
+		await fx.Notifier.NotifyCheckOutReminderAsync(b.Id);
+		await fx.Notifier.NotifyCheckOutReminderAsync(b.Id);
+		Check.Equal("still exactly one reminder: claim-once holds across repeated sweep ticks", 1, fx.Meta.Sent.Count);
+		Check.Equal("still exactly one notification row", 1, (await fx.Rows()).Count);
+
+		// Never for a booking that is not actually CheckedIn (already checked out, or cancelled, or
+		// still only Confirmed) - the notifier re-checks the committed status itself.
+		using var fx2 = new Fx();
+		var completed = await fx2.SeedBookingAsync(1, GuestHouseBookingStatus.Completed, "BK-REM-DONE", method: GuestHousePaymentMethod.PayAfterStay);
+		await fx2.Notifier.NotifyCheckOutReminderAsync(completed.Id);
+		Check.Equal("no reminder for an already Completed (checked-out) booking", 0, fx2.Meta.Sent.Count);
+		Check.Equal("no claim row left behind either", 0, (await fx2.Rows()).Count);
+
+		using var fx3 = new Fx();
+		var cancelled = await fx3.SeedBookingAsync(1, GuestHouseBookingStatus.Cancelled, "BK-REM-CANC", method: GuestHousePaymentMethod.PayAfterStay);
+		await fx3.Notifier.NotifyCheckOutReminderAsync(cancelled.Id);
+		Check.Equal("no reminder for a Cancelled booking", 0, fx3.Meta.Sent.Count);
+
+		using var fx4 = new Fx();
+		var confirmedOnly = await fx4.SeedBookingAsync(1, GuestHouseBookingStatus.Confirmed, "BK-REM-NOTYET", method: GuestHousePaymentMethod.PayAfterStay);
+		await fx4.Notifier.NotifyCheckOutReminderAsync(confirmedOnly.Id);
+		Check.Equal("no reminder for a booking that has not even checked in yet", 0, fx4.Meta.Sent.Count);
+
+		// Unconfigured template (production default: blank LanguageCode until Meta-approved) is skipped,
+		// never guessed, and claims no row (so a later configuration change can still send it).
+		var unconfigured = FullOptions();
+		unconfigured.CheckOutReminder.LanguageCode = "";
+		using var fx5 = new Fx(unconfigured);
+		var b5 = await fx5.SeedBookingAsync(1, GuestHouseBookingStatus.CheckedIn, "BK-REM-NOLANG", method: GuestHousePaymentMethod.PayAfterStay);
+		await fx5.Notifier.NotifyCheckOutReminderAsync(b5.Id);
+		Check.Equal("unconfigured template: nothing sent, no claim row", 0, fx5.Meta.Sent.Count + (await fx5.Rows()).Count);
+
+		// Enabled=false (master switch): skipped entirely, same as every other Guest House notification.
+		var off = FullOptions(); off.Enabled = false;
+		using var fx6 = new Fx(off);
+		var b6 = await fx6.SeedBookingAsync(1, GuestHouseBookingStatus.CheckedIn, "BK-REM-OFF", method: GuestHousePaymentMethod.PayAfterStay);
+		await fx6.Notifier.NotifyCheckOutReminderAsync(b6.Id);
+		Check.Equal("Enabled=false: nothing sent", 0, fx6.Meta.Sent.Count);
+	}
+
+	// ---- 15 ---------------------------------------------------------------------------------------
+
+	private static Task CheckOutReminderSweepEligibility()
+	{
+		var now = new DateTime(2027, 6, 1, 15, 0, 0); // 15:00 reference instant
+
+		Check.That("CheckedIn, checkout in 1h (within the 2h window) is eligible",
+			SpicAPI.Services.GuestHouseCheckOutReminderSweepService.IsEligible(
+				GuestHouseBookingStatus.CheckedIn, now.Date, new TimeSpan(16, 0, 0), now));
+
+		Check.That("CheckedIn, checkout in exactly 2h (boundary) is eligible",
+			SpicAPI.Services.GuestHouseCheckOutReminderSweepService.IsEligible(
+				GuestHouseBookingStatus.CheckedIn, now.Date, new TimeSpan(17, 0, 0), now));
+
+		Check.That("CheckedIn, checkout in 2h01m (just past the window) is NOT yet eligible",
+			!SpicAPI.Services.GuestHouseCheckOutReminderSweepService.IsEligible(
+				GuestHouseBookingStatus.CheckedIn, now.Date, new TimeSpan(17, 1, 0), now));
+
+		Check.That("CheckedIn, checkout 1 minute ago (overdue) is NOT eligible - never a misleading upcoming-checkout reminder",
+			!SpicAPI.Services.GuestHouseCheckOutReminderSweepService.IsEligible(
+				GuestHouseBookingStatus.CheckedIn, now.Date, new TimeSpan(14, 59, 0), now));
+
+		Check.That("CheckedIn, checkout exactly now (remaining = 0) is NOT eligible - remaining must be strictly > 0",
+			!SpicAPI.Services.GuestHouseCheckOutReminderSweepService.IsEligible(
+				GuestHouseBookingStatus.CheckedIn, now.Date, new TimeSpan(15, 0, 0), now));
+
+		Check.That("Confirmed (not yet checked in) with the same in-window time is NOT eligible",
+			!SpicAPI.Services.GuestHouseCheckOutReminderSweepService.IsEligible(
+				GuestHouseBookingStatus.Confirmed, now.Date, new TimeSpan(16, 0, 0), now));
+
+		Check.That("Completed (already checked out) is NOT eligible", !SpicAPI.Services.GuestHouseCheckOutReminderSweepService.IsEligible(
+			GuestHouseBookingStatus.Completed, now.Date, new TimeSpan(16, 0, 0), now));
+
+		Check.That("Cancelled is NOT eligible", !SpicAPI.Services.GuestHouseCheckOutReminderSweepService.IsEligible(
+			GuestHouseBookingStatus.Cancelled, now.Date, new TimeSpan(16, 0, 0), now));
+
+		Check.That("no check-out date at all is NOT eligible (never guessed)", !SpicAPI.Services.GuestHouseCheckOutReminderSweepService.IsEligible(
+			GuestHouseBookingStatus.CheckedIn, null, new TimeSpan(16, 0, 0), now));
+
+		return Task.CompletedTask;
+	}
+
+	// ---- 16 ---------------------------------------------------------------------------------------
+
+	private static async Task ConsentOptOutAndTestRecipientSafeguards()
+	{
+		// 1. Booking without explicit consent never sends even when a phone number is present.
+		using var fx = new Fx();
+		var req = Req(1, 1, GuestHousePaymentMethod.PayAfterStay);
+		req.WhatsAppConsentGiven = false;
+		var res = await fx.Booking().CreateBooking(req);
+		Check.Equal("booking without consent still succeeds", 200, Status(res));
+		var id = ((BookingResultDto)((ObjectResult)res).Value!).BookingId;
+		Check.Equal("no confirmation sent without consent", 0, fx.Meta.Sent.Count);
+
+		var booking = await fx.Db.GuestHouseBookings.SingleAsync(b => b.Id == id);
+		booking.BookingStatus = GuestHouseBookingStatus.CheckedIn;
+		await fx.Db.SaveChangesAsync();
+		await fx.Notifier.NotifyCheckedInAsync(id);
+		await fx.Notifier.NotifyCheckOutReminderAsync(id);
+		Check.Equal("no welcome or reminder sent without consent", 0, fx.Meta.Sent.Count);
+
+		// 2. Opt-out / withdrawal stops future notifications.
+		using var fx2 = new Fx();
+		var b2 = await fx2.SeedBookingAsync(1, GuestHouseBookingStatus.CheckedIn, "BK-OPTOUT", phone: "98765 43210");
+		var optOut = await fx2.Booking().WithdrawWhatsAppConsent(b2.Id);
+		Check.Equal("opt-out succeeds", 200, Status(optOut));
+		await fx2.Notifier.NotifyCheckOutReminderAsync(b2.Id);
+		Check.Equal("opted-out booking receives no reminder", 0, fx2.Meta.Sent.Count);
+
+		// 3. Non-Production outbound safeguards in WhatsAppService.
+		var httpCalls = 0;
+		var handler = new CountingHttpHandler(() => httpCalls++);
+		var factory = new SingleHttpClientFactory(new HttpClient(handler));
+
+		var devDisabled = new WhatsAppOptions
+		{
+			AccessToken = "test-token", PhoneNumberId = "123", ApiVersion = "v25.0",
+			EnvironmentName = "Development", AllowSendingInNonProduction = false,
+			AllowedTestRecipients = new List<string> { "9876543210" }
+		};
+		var svcDisabled = new WhatsAppService(factory, new Monitor<WhatsAppOptions>(devDisabled), NullLogger<WhatsAppService>.Instance);
+		var r1 = await svcDisabled.SendTemplateAsync(new WhatsAppTemplateMessageRequest { To = "9876543210", TemplateName = "checkout_room", LanguageCode = "en" });
+		Check.That("Development disabled by default blocks send", !r1.Success && httpCalls == 0);
+
+		var devAllowlist = new WhatsAppOptions
+		{
+			AccessToken = "test-token", PhoneNumberId = "123", ApiVersion = "v25.0",
+			EnvironmentName = "Development", AllowSendingInNonProduction = true,
+			AllowedTestRecipients = new List<string> { "9876543210" }
+		};
+		var svcAllowlist = new WhatsAppService(factory, new Monitor<WhatsAppOptions>(devAllowlist), NullLogger<WhatsAppService>.Instance);
+		var rBlocked = await svcAllowlist.SendTemplateAsync(new WhatsAppTemplateMessageRequest { To = "9999999999", TemplateName = "checkout_room", LanguageCode = "en" });
+		Check.That("non-allowlisted recipient blocked in Development", !rBlocked.Success && httpCalls == 0);
+
+		var rAllowed = await svcAllowlist.SendTemplateAsync(new WhatsAppTemplateMessageRequest { To = "98765 43210", TemplateName = "checkout_room", LanguageCode = "en" });
+		Check.That("allowlisted test recipient allowed in Development", rAllowed.Success && httpCalls == 1);
+
+		// 4. Default configuration flags remain safe / disabled.
+		var defGhOpts = new GuestHouseWhatsAppOptions();
+		Check.That("CheckOutReminderSweepEnabled defaults to false", !defGhOpts.CheckOutReminderSweepEnabled);
+		Check.That("CheckInWelcome and CheckOutReminder LanguageCode default to empty",
+			string.IsNullOrEmpty(defGhOpts.CheckInWelcome.LanguageCode) && string.IsNullOrEmpty(defGhOpts.CheckOutReminder.LanguageCode));
+		var defWaOpts = new WhatsAppOptions();
+		Check.That("AllowSendingInNonProduction defaults to false", !defWaOpts.AllowSendingInNonProduction);
+	}
+
+	private sealed class CountingHttpHandler(Action onSend) : HttpMessageHandler
+	{
+		protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+		{
+			onSend();
+			return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+			{
+				Content = new StringContent("{\"messages\":[{\"id\":\"wamid.TEST\"}]}")
+			});
+		}
+	}
+
+	private sealed class SingleHttpClientFactory(HttpClient client) : IHttpClientFactory
+	{
+		public HttpClient CreateClient(string name) => client;
 	}
 
 	private static string FindRepoRoot()

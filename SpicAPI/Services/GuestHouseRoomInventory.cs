@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Spic.Infrastructure.Data;
 using SPIC.Core.Entities;
@@ -51,6 +52,46 @@ namespace SpicAPI.Services
 
 		public sealed record FreeRoomsResult(List<string> Free, List<string> Occupied);
 
+		public sealed record CompatibleFreeRoomsResult(
+			List<string> Free,
+			List<string> Occupied,
+			Dictionary<string, int> RecordByFreeNumber);
+
+		private static readonly IComparer<string> NaturalRoomNumberComparer = Comparer<string>.Create((a, b) =>
+		{
+			if (int.TryParse(a, out var aNum) && int.TryParse(b, out var bNum))
+			{
+				var cmp = aNum.CompareTo(bNum);
+				if (cmp != 0) return cmp;
+			}
+			return StringComparer.OrdinalIgnoreCase.Compare(a, b);
+		});
+
+		private static readonly TimeZoneInfo? IndiaTimeZone = FindIndiaTimeZone();
+
+		private static TimeZoneInfo? FindIndiaTimeZone()
+		{
+			foreach (var id in new[] { "Asia/Kolkata", "India Standard Time" })
+			{
+				try { return TimeZoneInfo.FindSystemTimeZoneById(id); }
+				catch (Exception) { /* try the next id */ }
+			}
+			return null;
+		}
+
+		/// <summary>Current date and time in India Standard Time (Asia/Kolkata).</summary>
+		public static DateTime IndiaNow()
+		{
+			var utcNow = DateTime.UtcNow;
+			var local = IndiaTimeZone is { } tz
+				? TimeZoneInfo.ConvertTimeFromUtc(utcNow, tz)
+				: utcNow.AddHours(5.5);
+			return DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
+		}
+
+		/// <summary>Current calendar date in India Standard Time (Asia/Kolkata).</summary>
+		public static DateTime IndiaToday() => IndiaNow().Date;
+
 		/// <summary>
 		/// Returns true if the exception or any inner exception is a PostgreSQL serialization
 		/// failure (SQLSTATE 40001: could not serialize access due to concurrent read/write dependencies).
@@ -63,6 +104,75 @@ namespace SpicAPI.Services
 					return true;
 			}
 			return false;
+		}
+
+		/// <summary>
+		/// Returns true if the exception is a concurrency or constraint conflict during room
+		/// allocation (serialization failure 40001, exclusion constraint 23P01, or unique violation 23505).
+		/// </summary>
+		public static bool IsAllocationConflict(Exception? ex)
+		{
+			for (var current = ex; current != null; current = current.InnerException)
+			{
+				if (current is PostgresException { SqlState: "40001" or "23P01" or "23505" })
+					return true;
+			}
+			return false;
+		}
+
+		/// <summary>
+		/// Rolls back <paramref name="transaction"/> only if it is still open; PostgreSQL / Npgsql
+		/// automatically completes a transaction when a 40001 or constraint error aborts it, causing
+		/// a direct RollbackAsync() call to throw InvalidOperationException.
+		/// </summary>
+		public static async Task SafeRollbackAsync(IDbContextTransaction transaction)
+		{
+			try
+			{
+				await transaction.RollbackAsync();
+			}
+			catch (InvalidOperationException)
+			{
+				// Transaction already completed/aborted by PostgreSQL.
+			}
+			catch (PostgresException)
+			{
+				// Transaction already aborted server-side.
+			}
+		}
+
+		/// <summary>
+		/// Enumerates physical room numbers derived from <paramref name="roomNumber"/> and
+		/// <paramref name="quantity"/> and returns any numbers already claimed by active rows in the
+		/// same Guest House that specify a non-empty base RoomNumber. Different Guest Houses are
+		/// caller-excluded so identical room numbers across distinct Guest Houses remain valid.
+		/// </summary>
+		public static List<string> FindConflictingPhysicalRoomNumbers(
+			string? roomNumber,
+			int quantity,
+			IEnumerable<GuestHouseRoom> otherRoomsInSameHouse)
+		{
+			if (string.IsNullOrWhiteSpace(roomNumber))
+				return new List<string>();
+
+			var candidateNumbers = EnumeratePhysicalRoomNumbers(
+				new GuestHouseRoom { RoomNumber = roomNumber.Trim() },
+				Math.Max(1, quantity));
+
+			var existingNumbers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var other in otherRoomsInSameHouse)
+			{
+				if (!other.IsActive || string.IsNullOrWhiteSpace(other.RoomNumber))
+					continue;
+				foreach (var num in EnumeratePhysicalRoomNumbers(other, other.AvailableQuantity))
+					existingNumbers.Add(num);
+			}
+
+			return candidateNumbers
+				.Where(n => existingNumbers.Contains(n))
+				.Distinct(StringComparer.OrdinalIgnoreCase)
+				.OrderBy(n => n, NaturalRoomNumberComparer)
+				.ToList();
 		}
 
 		public static bool IsMultiRecordBooking(int primaryRoomId, IEnumerable<GuestHouseRoomAllocation>? rows) =>
@@ -111,15 +221,17 @@ namespace SpicAPI.Services
 			DateTime checkInDate,
 			DateTime checkOutDate,
 			DateTime pendingPaymentHoldCutoff,
-			int? excludeBookingId = null)
+			int? excludeBookingId = null,
+			DateTime? asOfDate = null)
 		{
 			if (roomIds.Count == 0)
 				return new List<RoomHolding>();
 
 			// A CheckedIn guest physically occupies the room until the actual check-out, even past the
-			// scheduled check-out date: such an overdue stay still holds today, so it blocks any
-			// requested window that includes today. (Scheduled-date overlap is unchanged for everyone else.)
-			var today = DateTime.Today;
+			// scheduled check-out date: such an overdue stay still holds today (in IST / Asia/Kolkata),
+			// so it blocks any requested window that includes today. (Scheduled-date overlap is
+			// unchanged for everyone else.)
+			var today = (asOfDate ?? IndiaToday()).Date;
 			var query = db.GuestHouseBookings
 				.AsNoTracking()
 				.Where(b => (roomIds.Contains(b.GuestHouseRoomId)
@@ -232,7 +344,8 @@ namespace SpicAPI.Services
 			DateTime checkInDate,
 			DateTime checkOutDate,
 			DateTime pendingPaymentHoldCutoff,
-			int excludeBookingId = 0)
+			int excludeBookingId = 0,
+			DateTime? asOfDate = null)
 		{
 			var room = await db.GuestHouseRooms
 				.AsNoTracking()
@@ -241,10 +354,39 @@ namespace SpicAPI.Services
 				return new FreeRoomsResult(new List<string>(), new List<string>());
 
 			var numbers = EnumeratePhysicalRoomNumbers(room, room.AvailableQuantity);
+			var stayStart = checkInDate.Date;
+			var stayEnd = checkOutDate.Date;
+
+			// Date-specific blocks or capacity reductions configured in Room Availability Master
+			// must exclude blocked physical rooms from Check-In just as they reduce booking inventory.
+			var availabilityRows = await db.GuestHouseRoomAvailabilities
+				.AsNoTracking()
+				.Where(a => a.GuestHouseRoomId == roomId && a.Date >= stayStart && a.Date < stayEnd)
+				.ToListAsync();
+
+			var effectiveCapacity = room.AvailableQuantity;
+			if (availabilityRows.Count > 0)
+			{
+				if (availabilityRows.Any(a => a.IsBlocked))
+				{
+					effectiveCapacity = 0;
+				}
+				else
+				{
+					foreach (var nightGroup in availabilityRows.GroupBy(a => a.Date.Date))
+					{
+						var nightAvailable = Math.Max(0, nightGroup.Min(a => a.AvailableRooms));
+						effectiveCapacity = Math.Min(effectiveCapacity, nightAvailable);
+						if (effectiveCapacity <= 0)
+							break;
+					}
+				}
+			}
 
 			var holdings = await GetHoldingsAsync(
 				db, new[] { roomId }, checkInDate, checkOutDate, pendingPaymentHoldCutoff,
-				excludeBookingId > 0 ? excludeBookingId : null);
+				excludeBookingId > 0 ? excludeBookingId : null,
+				asOfDate);
 
 			// Exact rows of those bookings on this record.
 			var exactRows = holdings
@@ -265,7 +407,9 @@ namespace SpicAPI.Services
 			var remaining = numbers
 				.Where(n => !ContainsNumber(occupiedExact, n))
 				.ToList();
-			var countBlocked = Math.Min(Math.Max(0, unallocatedCommitted), remaining.Count);
+			var unallocatedBlocked = Math.Min(Math.Max(0, unallocatedCommitted), remaining.Count);
+			var allowedFreeFromEffectiveCap = Math.Max(0, effectiveCapacity - occupiedExact.Count - unallocatedCommitted);
+			var countBlocked = Math.Clamp(remaining.Count - allowedFreeFromEffectiveCap, unallocatedBlocked, remaining.Count);
 
 			var occupied = occupiedExact
 				.Union(remaining.Take(countBlocked), StringComparer.OrdinalIgnoreCase)
@@ -273,6 +417,130 @@ namespace SpicAPI.Services
 			var free = remaining.Skip(countBlocked).ToList();
 
 			return new FreeRoomsResult(free, occupied);
+		}
+
+		/// <summary>
+		/// All physical room numbers free over <paramref name="booking"/>'s stay window across every
+		/// active compatible GuestHouseRoom record for the same Guest House and Room Type. Ensures
+		/// single-room and multi-room check-in popups see all free compatible rooms (e.g. when a room
+		/// type is modeled as separate room rows) while excluding occupied, overlapping-booked, and
+		/// date-blocked rooms.
+		/// </summary>
+		public static async Task<CompatibleFreeRoomsResult> GetCompatibleFreePhysicalRoomsAsync(
+			AppDbContext db,
+			GuestHouseBooking booking,
+			DateTime pendingPaymentHoldCutoff,
+			DateTime? asOfDate = null)
+		{
+			if (booking.GuestHouseRoomId <= 0 || !booking.CheckInDate.HasValue || !booking.CheckOutDate.HasValue)
+			{
+				return new CompatibleFreeRoomsResult(
+					new List<string>(),
+					new List<string>(),
+					new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
+			}
+
+			var checkInDate = booking.CheckInDate.Value.Date;
+			var checkOutDate = booking.CheckOutDate.Value.Date;
+
+			var primary = await db.GuestHouseRooms
+				.AsNoTracking()
+				.FirstOrDefaultAsync(r => r.Id == booking.GuestHouseRoomId);
+			if (primary == null)
+			{
+				return new CompatibleFreeRoomsResult(
+					new List<string>(),
+					new List<string>(),
+					new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
+			}
+
+			var preferredIds = new HashSet<int> { booking.GuestHouseRoomId };
+			if (booking.RoomAllocations != null)
+			{
+				foreach (var alloc in booking.RoomAllocations)
+					preferredIds.Add(alloc.GuestHouseRoomId);
+			}
+
+			var candidates = (await db.GuestHouseRooms
+					.AsNoTracking()
+					.Where(r => r.GuestHouseId == booking.GuestHouseId && r.IsActive)
+					.ToListAsync())
+				.Where(r => AreCompatible(primary, r))
+				.OrderBy(r => r.Id == booking.GuestHouseRoomId ? 0 : (preferredIds.Contains(r.Id) ? 1 : 2))
+				.ThenBy(r => r.RoomNumber ?? string.Empty, NaturalRoomNumberComparer)
+				.ThenBy(r => r.Id)
+				.ToList();
+
+			var recordByFreeNumber = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+			var occupiedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+			foreach (var candidate in candidates)
+			{
+				var perRecord = await GetFreePhysicalRoomsAsync(
+					db, candidate.Id, checkInDate, checkOutDate, pendingPaymentHoldCutoff, booking.Id, asOfDate);
+
+				foreach (var num in perRecord.Free)
+					recordByFreeNumber.TryAdd(num, candidate.Id);
+
+				foreach (var num in perRecord.Occupied)
+					occupiedSet.Add(num);
+			}
+
+			// If an occupied/blocked physical room number collides with another compatible record in the
+			// same room type, remove the ambiguous number from Free so it can never be double-assigned.
+			foreach (var ambiguous in occupiedSet)
+				recordByFreeNumber.Remove(ambiguous);
+
+			var free = recordByFreeNumber.Keys
+				.OrderBy(n => n, NaturalRoomNumberComparer)
+				.ToList();
+			var occupied = occupiedSet
+				.Where(n => !recordByFreeNumber.ContainsKey(n))
+				.OrderBy(n => n, NaturalRoomNumberComparer)
+				.ToList();
+
+			return new CompatibleFreeRoomsResult(free, occupied, recordByFreeNumber);
+		}
+
+		/// <summary>
+		/// Revalidates inside an active Check-In transaction whether any selected physical room number
+		/// already has a live overlapping allocation on any of the compatible room records.
+		/// </summary>
+		public static async Task<List<string>> FindOverlappingAllocatedRoomsAsync(
+			AppDbContext db,
+			IReadOnlyCollection<int> compatibleRoomIds,
+			IReadOnlyCollection<string> selectedRoomNumbers,
+			DateTime checkInDate,
+			DateTime checkOutDate,
+			int excludeBookingId,
+			DateTime? asOfDate = null)
+		{
+			if (compatibleRoomIds.Count == 0 || selectedRoomNumbers.Count == 0)
+				return new List<string>();
+
+			var today = (asOfDate ?? IndiaToday()).Date;
+			var normalizedSelected = selectedRoomNumbers
+				.Select(s => s.Trim())
+				.Where(s => !string.IsNullOrWhiteSpace(s))
+				.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+			var candidates = await db.GuestHouseRoomAllocations
+				.AsNoTracking()
+				.Where(a => a.GuestHouseBookingId != excludeBookingId
+					&& compatibleRoomIds.Contains(a.GuestHouseRoomId)
+					&& a.GuestHouseBooking != null
+					&& a.GuestHouseBooking.BookingStatus != GuestHouseBookingStatus.Cancelled
+					&& a.GuestHouseBooking.BookingStatus != GuestHouseBookingStatus.Completed
+					&& a.CheckInDate.Date < checkOutDate.Date
+					&& (a.CheckOutDate.Date > checkInDate.Date
+						|| (a.GuestHouseBooking.BookingStatus == GuestHouseBookingStatus.CheckedIn && a.CheckInDate.Date <= today)))
+				.Select(a => a.RoomNumber)
+				.ToListAsync();
+
+			return candidates
+				.Where(n => !string.IsNullOrWhiteSpace(n) && normalizedSelected.Contains(n.Trim()))
+				.Distinct(StringComparer.OrdinalIgnoreCase)
+				.ToList();
 		}
 	}
 }

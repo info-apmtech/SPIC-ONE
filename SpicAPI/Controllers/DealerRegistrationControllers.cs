@@ -943,9 +943,7 @@ namespace SpicAPI.Controllers
             var maintenanceRequested = string.Equals(flow, "existing-maintenance", StringComparison.OrdinalIgnoreCase);
             var isApprovedNewDealerMaintenance = maintenanceRequested
                 && dealer != null
-                && HasNewDealerRegistrationEvidence(dealer)
-                && dealer.AVPApproved == true
-                && !string.IsNullOrWhiteSpace(dealer.DealerCode);
+                && await HasFinalAvpApprovalAsync(dealerId);
 
             DealerCreditLimitProposal? maintenanceProposal = null;
             DealerRegistrationDocuments? maintenanceDocs = null;
@@ -1504,9 +1502,6 @@ namespace SpicAPI.Controllers
             if (dealer.Status != DealerStatus.Active)
                 return (false, StatusCodes.Status400BadRequest, "Credit Limit updates are allowed only for Active dealers.", false, false);
 
-            if (dealer.IsCreditLimitConsentGiven)
-                return (false, StatusCodes.Status400BadRequest, "Credit Limit is not applicable for consent dealers.", false, false);
-
             if (string.IsNullOrWhiteSpace(dealer.DealerCode))
                 return (false, StatusCodes.Status400BadRequest, "A valid Dealer Code is required before standalone Credit Limit updates.", false, false);
 
@@ -1544,6 +1539,20 @@ namespace SpicAPI.Controllers
             }
 
             return (true, StatusCodes.Status200OK, string.Empty, false, hasCompletedMaintenance);
+        }
+
+        [HttpGet("{id:int}/previous-final-approval")]
+        public async Task<IActionResult> HasPreviousFinalApproval(int id)
+        {
+            var dealer = await _repo.GetByIdAsync(id);
+            if (dealer == null)
+                return NotFound(new { hasFinalAvpApproval = false });
+
+            if (!await HasUserLocationAccessAsync(dealer))
+                return Forbid();
+
+            var hasFinalAvpApproval = await HasFinalAvpApprovalAsync(id);
+            return Ok(new { hasFinalAvpApproval });
         }
 
         [HttpGet("{id:int}/credit-limit-eligibility")]
@@ -1714,7 +1723,6 @@ namespace SpicAPI.Controllers
                     }
 
                     if (fresh.Status != DealerStatus.Active ||
-                        fresh.IsCreditLimitConsentGiven ||
                         string.IsNullOrWhiteSpace(fresh.DealerCode) ||
                         fresh.IsSubmittedForReview != true ||
                         fresh.AVPApproved != true ||
@@ -1762,6 +1770,9 @@ namespace SpicAPI.Controllers
 
                     // Reuse the existing MO -> RM -> SMM -> AVP approval mechanism while
                     // preserving DealerCode, company flags, registration type, deposits, and details.
+                    // Entering an explicit standalone Credit Limit cycle supersedes prior registration consent
+                    // so downstream review/approval persists the submitted Credit Limit instead of forcing 0.
+                    fresh.IsCreditLimitConsentGiven = false;
                     fresh.RMApproved = null;
                     fresh.SMApproved = null;
                     fresh.AVPApproved = null;
@@ -1791,19 +1802,22 @@ namespace SpicAPI.Controllers
                 "existing-maintenance",
                 StringComparison.OrdinalIgnoreCase);
 
+            // Verify previous final AVP approval using persisted approval/history evidence,
+            // never DealerCode alone. Initial New Dealers have hasFinalAvpApproval == false.
+            var hasFinalAvpApproval = await HasFinalAvpApprovalAsync(id);
+
             // existing-maintenance is valid only for a New Dealer that already completed
-            // its first AVP approval and therefore already owns a real DealerCode. The
-            // permanent IsNewDealerRegistration flag is deliberately NOT changed.
+            // its initial Final AVP approval (even if AVPApproved was later reset to null
+            // during a subsequent maintenance or Credit Limit review cycle).
             var isExistingMaintenance =
                 maintenanceRequested &&
-                HasNewDealerRegistrationEvidence(dealer) &&
-                !string.IsNullOrWhiteSpace(dealer.DealerCode);
+                hasFinalAvpApproval;
 
             if (maintenanceRequested && !isExistingMaintenance)
             {
                 return BadRequest(new
                 {
-                    message = "Existing Dealer maintenance is available only after the New Dealer has received a Dealer Code."
+                    message = "Existing Dealer maintenance is available only after initial Final AVP approval is complete."
                 });
             }
 
@@ -1814,7 +1828,7 @@ namespace SpicAPI.Controllers
                 dealer.IsNewDealerRegistration = true;
 
             var isOriginalNewDealerSubmission =
-                dealer.IsNewDealerRegistration && !isExistingMaintenance;
+                dealer.IsNewDealerRegistration && !isExistingMaintenance && !hasFinalAvpApproval;
 
             // Initial New Dealer Creation reuses the two Credit Limit routes for the
             // SPIC/GFL trade-deposit forms. Validate those saved fields only for the
@@ -1926,7 +1940,7 @@ namespace SpicAPI.Controllers
             // active approved dealers, so keep them active while their credit-limit update
             // passes through a fresh approval cycle. Initial New Dealers still receive
             // active status only at their first final AVP approval.
-            if ((!dealer.IsNewDealerRegistration || isExistingMaintenance) &&
+            if ((!dealer.IsNewDealerRegistration || isExistingMaintenance || hasFinalAvpApproval) &&
                 dealer.Status != DealerStatus.InActive &&
                 dealer.Status != DealerStatus.Terminated)
             {
@@ -4171,8 +4185,6 @@ namespace SpicAPI.Controllers
             var dealer = await db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == entity.DealerId);
             if (dealer == null) return NotFound(new { message = "Dealer registration was not found." });
             if (!await HasAccessAsync(dealer, forWrite: true)) return Forbid();
-            if (dealer.IsCreditLimitConsentGiven)
-                return BadRequest(new { message = "Credit limit is not applicable for consent dealers." });
 
             var result = await base.Create(entity);
             if (result is OkObjectResult && entity.Id > 0)
@@ -4212,8 +4224,6 @@ namespace SpicAPI.Controllers
             var dealer = await db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == existing.DealerId);
             if (dealer == null) return NotFound(new { message = "Dealer registration was not found." });
             if (!await HasAccessAsync(dealer, forWrite: true)) return Forbid();
-            if (dealer.IsCreditLimitConsentGiven)
-                return BadRequest(new { message = "Credit limit is not applicable for consent dealers." });
 
             var result = await base.Update(id, entity);
             if (result is OkObjectResult)
@@ -4289,8 +4299,6 @@ namespace SpicAPI.Controllers
             var dealer = await db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == entity.DealerId);
             if (dealer == null) return NotFound(new { message = "Dealer registration was not found." });
             if (!await DealerScopeAccessHelper.HasAccessAsync(db, User, dealer, allowDealerSelfRead: false, forWrite: true)) return Forbid();
-            if (dealer.IsCreditLimitConsentGiven)
-                return BadRequest(new { message = "Credit limit is not applicable for consent dealers." });
 
             var result = await base.Create(entity);
             if (result is OkObjectResult && entity.Id > 0)
@@ -4328,8 +4336,6 @@ namespace SpicAPI.Controllers
             var dealer = await db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == existing.DealerId);
             if (dealer == null) return NotFound(new { message = "Dealer registration was not found." });
             if (!await DealerScopeAccessHelper.HasAccessAsync(db, User, dealer, allowDealerSelfRead: false, forWrite: true)) return Forbid();
-            if (dealer.IsCreditLimitConsentGiven)
-                return BadRequest(new { message = "Credit limit is not applicable for consent dealers." });
 
             return await base.Update(id, entity);
         }

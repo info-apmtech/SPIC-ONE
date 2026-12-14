@@ -1800,7 +1800,7 @@
          (loginState.IsAdmin && (string.Equals(details.Status, "SubmittedForValidation", StringComparison.OrdinalIgnoreCase) ||
                                 string.Equals(details.Status, "Validated", StringComparison.OrdinalIgnoreCase)))) &&
         (loginState.IsAdmin ||
-         (IsHQScope && (loginState.UserRole == AppRole.RM || loginState.UserRole == AppRole.RMD)) ||
+         (IsHQScope && loginState.UserRole == AppRole.RM) ||
          (IsStateScope && loginState.UserRole == AppRole.SMM));
 
     private bool IsAwaitingValidation => !IsThreeLevelWorkflow && LegacyIsAwaitingValidation;
@@ -1809,7 +1809,7 @@
         (string.Equals(details.Status, "SubmittedForValidation", StringComparison.OrdinalIgnoreCase) ||
          string.Equals(details.Status, "Submitted", StringComparison.OrdinalIgnoreCase) ||
          string.Equals(details.Status, "Pending", StringComparison.OrdinalIgnoreCase)) &&
-        ((IsHQScope && (loginState.UserRole == AppRole.RM || loginState.UserRole == AppRole.RMD)) ||
+        ((IsHQScope && loginState.UserRole == AppRole.RM) ||
          (IsStateScope && loginState.UserRole == AppRole.SMM));
 
     private bool LegacyCanReject =>

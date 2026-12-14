@@ -643,10 +643,25 @@ namespace SPIC.Ifms.Automation.Reports
 
 			var login = await portal.LoginAsync(account, runId, cancellationToken);
 
+			var reason = login.Success ? null : login.FailureReason ?? "Login failed.";
+
+			// An expired password makes the portal reject every login, which then
+			// reads as an unsolvable CAPTCHA. Greenstar spent weeks reported as
+			// "Nobody answered the CAPTCHA prompt" when the real cause was this, and
+			// it was only ever written to the journal. Put it where people look:
+			// the run's error, the alert, and the IFMS Logins page.
+			if (!login.Success && account.PasswordExpired)
+			{
+				reason =
+					$"The stored portal password expired on {account.PasswordExpiresAt:dd MMM yyyy}. " +
+					"Change it on the portal, then update it on the IFMS Logins page. " +
+					$"(Login result: {reason})";
+			}
+
 			await WithAccountStoreAsync(async store =>
 			{
 				await store.RecordLoginAsync(
-					account.AccountId, login.Success, login.FailureReason, cancellationToken);
+					account.AccountId, login.Success, reason, cancellationToken);
 
 				return true;
 			});
@@ -654,7 +669,7 @@ namespace SPIC.Ifms.Automation.Reports
 			if (!login.Success)
 			{
 				return new AccountOutcome(
-					false, login.FailureReason ?? "Login failed.", reports,
+					false, reason, reports,
 					login.CaptchaMethod, login.CaptchaAttempts, login.OtpMethod);
 			}
 

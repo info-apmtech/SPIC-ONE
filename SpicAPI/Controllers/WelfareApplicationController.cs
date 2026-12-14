@@ -81,6 +81,27 @@ namespace SpicAPI.Controllers
                     return deathReliefError;
             }
 
+            // Direct Dealer beneficiary group: re-verify the nominee/beneficiary association by the real
+            // foreign keys (DealerOwnershipInfo.Id / PartnerFamilyDetails.OwnershipPartnerId) rather than
+            // trusting NomineeName/BeneficiaryName alone, so a stale or manipulated beneficiary selection
+            // cannot be submitted under the wrong nominee (final submit only; drafts skip this check).
+            if (!isDraft && dto.BeneficiaryGroup == "Direct Dealer" && dto.NomineeOwnershipPartnerId.HasValue)
+            {
+                var ownerBelongsToDealer = await _db.DealerOwnershipInfos
+                    .AnyAsync(o => o.Id == dto.NomineeOwnershipPartnerId.Value && o.DealerId == dealer.Id);
+                if (!ownerBelongsToDealer)
+                    return BadRequest(new { Message = "Selected nominee does not belong to this dealer." });
+
+                if (dto.BeneficiaryFamilyMemberId.HasValue)
+                {
+                    var beneficiaryBelongsToNominee = await _db.PartnerFamilyDetails
+                        .AnyAsync(f => f.Id == dto.BeneficiaryFamilyMemberId.Value
+                            && f.OwnershipPartnerId == dto.NomineeOwnershipPartnerId.Value);
+                    if (!beneficiaryBelongsToNominee)
+                        return BadRequest(new { Message = "Selected beneficiary does not belong to the selected nominee." });
+                }
+            }
+
             var applicationNumber = GenerateApplicationNumber(schemeEnum.Value);
 
             var app = new WelfareApplication

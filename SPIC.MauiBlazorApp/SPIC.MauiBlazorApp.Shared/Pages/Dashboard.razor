@@ -1136,18 +1136,24 @@
     private bool CanShowHeaderActions => LoginState.UserRole == AppRole.Admin || LoginState.UserRole == AppRole.AVP;
     private bool CanShowcreatebutton => LoginState.UserRole == AppRole.MO || LoginState.UserRole == AppRole.MDO || LoginState.UserRole == AppRole.JMDO|| LoginState.IsAdmin;
 
-    // Approved New Dealer maintenance: shown only after initial final AVP approval and before
-    // the full Update Dealer maintenance cycle completes final approval. Users still need
-    // Dashboard Update permission; existing Draft/Review ownership rules remain unchanged.
+    // Approved New Dealer maintenance: shown after initial final AVP approval until full Update Dealer
+    // maintenance completes and standalone Credit Limit becomes available to this user. If the user lacks
+    // required Credit Limit permissions (or Credit Limit is unavailable) while holding Dashboard Update access,
+    // keep Update Dealer visible; existing Draft/Review ownership rules remain unchanged.
     private bool CanShowApprovedNewDealerMaintenanceButton(DealerDto dealer)
     {
         if (dealer == null) return false;
         if (!LoginState.Can("Dashboard", "Update")) return false;
 
-        return dealer.IsNewDealerRegistration
-            && dealer.AVPApproved == true
-            && !dealer.HasCompletedExistingMaintenance
-            && !string.IsNullOrWhiteSpace(dealer.DealerCode);
+        if (!dealer.IsNewDealerRegistration
+            || dealer.AVPApproved != true
+            || string.IsNullOrWhiteSpace(dealer.DealerCode))
+        {
+            return false;
+        }
+
+        return !dealer.HasCompletedExistingMaintenance
+            || !CanShowCreditLimitButton(dealer);
     }
 
     // Completion display rule:
@@ -1173,9 +1179,9 @@
     // Visibility is restricted to Admin and MO roles only.
     // Page-level CreditLimit permissions are reused; approval/edit/review routing is untouched.
     // Standalone Credit Limit action is available only after final approval
-    // (and completed Update Dealer maintenance for New Dealers), for Active non-consent
+    // (and completed Update Dealer maintenance for New Dealers), for Active
     // dealers with a real Dealer Code, when the caller holds permissions for every
-    // registered company on the dealer.
+    // registered company on the dealer. Prior registration consent alone does not block this.
     private bool HasSpicCreditLimitPermission =>
         LoginState.Can("CreditLimit", "Entry") || LoginState.Can("CreditLimit", "Update");
 
@@ -1189,8 +1195,6 @@
         if (LoginState.UserRole != AppRole.Admin && LoginState.UserRole != AppRole.MO) return false;
 
         if (dealer.Status != (int)DealerStatus.Active) return false;
-
-        if (dealer.IsCreditLimitConsentGiven) return false;
 
         if (dealer.IsSubmittedForReview != true ||
             dealer.AVPApproved != true ||
@@ -1819,8 +1823,16 @@ private string GetStatusName(int status) => status switch
         }
     }
 
-    private void EditDealer(DealerDto dealer) =>
+    private void EditDealer(DealerDto dealer)
+    {
+        if (dealer.IsNewDealerRegistration && dealer.IsFinalAvpApproved)
+        {
+            NavManager.NavigateTo($"/Register?dealerId={dealer.Id}&flow=existing-maintenance");
+            return;
+        }
+
         NavManager.NavigateTo($"/Register?dealerId={dealer.Id}{GetDealerFlowParameter(dealer)}");
+    }
 
     private void UpdateApprovedNewDealerAsExisting(DealerDto dealer)
     {

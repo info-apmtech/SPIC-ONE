@@ -105,6 +105,24 @@
     pointer-events: none;
 }
 
+/* Root cause of the "two icons" look: appearance:none on .ghb-form-control above does not remove
+   Chromium/WebKit's own built-in calendar/clock icon on <input type="date"|"time"> - that native
+   indicator keeps rendering next to our custom SVG (.ghb-input-icon). Fix: keep the native indicator
+   functional (still the full click target that opens the picker) but invisible, so only the one
+   custom SVG icon is ever seen. Firefox has no equivalent pseudo-element to target here; it already
+   renders a single built-in icon with no duplicate. */
+.ghb-input-with-icon input[type="date"]::-webkit-calendar-picker-indicator,
+.ghb-input-with-icon input[type="time"]::-webkit-calendar-picker-indicator {
+    opacity: 0;
+    position: absolute;
+    right: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    cursor: pointer;
+}
+
 /* Important Information Box */
 .ghb-info-box {
     background-color: #EEF2FF;

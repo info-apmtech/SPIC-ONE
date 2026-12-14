@@ -98,8 +98,27 @@ namespace SpicAPI.Services
 			return row != null && row.PaymentStatus == GuestHousePaymentStatus.Paid ? row.Amount : 0m;
 		}
 
-		/// <summary>Rows that are the booking's real (original) payment - excludes the late-charge row.</summary>
+		/// <summary>Rows that are the booking's real (original) payment - excludes late-charge and credit-settlement rows.</summary>
 		public static bool IsOriginalPayment(GuestHouseBookingPayment p) =>
-			p.PaymentReference == null || !p.PaymentReference.StartsWith(PaymentReferencePrefix, StringComparison.Ordinal);
+			p.PaymentReference == null
+			|| (!p.PaymentReference.StartsWith(PaymentReferencePrefix, StringComparison.Ordinal)
+				&& !GuestHouseCreditSettlement.IsCreditSettlement(p));
+	}
+
+	/// <summary>
+	/// Helpers for Front Office settlement rows of Credit bills stored in GuestHouseBookingPayments
+	/// with a bill-scoped PaymentReference prefix so they never affect advance or cancellation math.
+	/// </summary>
+	public static class GuestHouseCreditSettlement
+	{
+		public const string PaymentReferencePrefix = "CREDIT-SETTLE-";
+
+		public static bool IsCreditSettlement(GuestHouseBookingPayment p) =>
+			p.PaymentReference != null
+			&& p.PaymentReference.StartsWith(PaymentReferencePrefix, StringComparison.Ordinal);
+
+		public static bool IsSettlementForBill(GuestHouseBookingPayment p, int billId) =>
+			p.PaymentReference != null
+			&& p.PaymentReference.StartsWith($"{PaymentReferencePrefix}{billId}-", StringComparison.Ordinal);
 	}
 }

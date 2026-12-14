@@ -304,7 +304,15 @@
                     
                     <div class="col-md-6">
                         <label class="form-label">Employee ID / Dealer Code</label>
-                        @if (_codeLocked)
+                        @if (_isDealer)
+                        {
+                            @* Dealer role: the account's own Dealer Code, fully read-only - no edit icon,
+                               no manual entry. CreateBooking also never trusts a submitted value for this
+                               role (see GuestHouseBookerIdentity / GetBookerIdentity server-side). *@
+                            <input type="text" class="form-control-custom" value="@_form.EmployeeOrDealerCode" readonly
+                                   aria-label="Dealer Code" title="Your Dealer Code">
+                        }
+                        else if (_codeLocked)
                         {
                             @* Pre-filled from the account. Edit changes ONLY this booking's guest code (the
                                account, master records and booking owner are never touched). *@
@@ -346,22 +354,31 @@
                         <input type="text" class="form-control-custom" placeholder="Enter Guest Name" @bind="_form.GuestName">
                     </div>
 
-                    <div class="col-md-6">
-                        <label class="form-label">Company Name</label>
-                        <select class="form-select-custom" @bind="_form.CompanyName" @bind:after="OnCompanyChanged">
-                            <option value="">-- Select Company --</option>
-                            @foreach (var company in _companies)
-                            {
-                                var label = string.IsNullOrWhiteSpace(company.ShortCode)
-                                    ? company.CompanyName
-                                    : company.ShortCode;
-                                <option value="@company.CompanyName">@label</option>
-                            }
-                        </select>
-                    </div>
+                    @if (!_isDealer)
+                    {
+                        <div class="col-md-6">
+                            <label class="form-label">Company Name</label>
+                            <select class="form-select-custom" @bind="_form.CompanyName" @bind:after="OnCompanyChanged">
+                                <option value="">-- Select Company --</option>
+                                @foreach (var company in _companies)
+                                {
+                                    var label = string.IsNullOrWhiteSpace(company.ShortCode)
+                                        ? company.CompanyName
+                                        : company.ShortCode;
+                                    <option value="@company.CompanyName">@label</option>
+                                }
+                            </select>
+                        </div>
+                    }
                     <div class="col-md-6">
                         <label class="form-label">Phone Number</label>
                         <input type="text" class="form-control-custom" placeholder="Enter Phone Number" @bind="_form.PhoneNumber">
+                        <div class="form-check mt-1">
+                            <input class="form-check-input" type="checkbox" id="ghWhatsAppConsent" @bind="_form.WhatsAppConsentGiven" />
+                            <label class="form-check-label" for="ghWhatsAppConsent" style="font-size: 0.85rem; color: #475569;">
+                                Receive booking updates &amp; reminders on WhatsApp
+                            </label>
+                        </div>
                     </div>
 
                     <div class="col-md-6">
@@ -592,6 +609,10 @@
 
     // Employee ID / Dealer Code binding and guest-count validation state.
     private bool _codeLocked;
+    // Dealer role only (from booker-identity's Kind, the same authenticated-user resolution used to
+    // fill the code itself): Dealer Code is read-only with no edit icon, and Company Name is hidden.
+    // Complimentary employee roles (also _codeLocked) keep the existing edit behaviour unchanged.
+    private bool _isDealer;
     // Edit of the pre-filled code: a draft is edited and only copied into the form on Save.
     private bool _codeEditing;
     private bool _codeEdited;
@@ -619,6 +640,11 @@
 
     protected override async Task OnInitializedAsync()
     {
+        // Resume the WhatsApp consent checkbox exactly as the guest last left it (checked by default
+        // for a fresh session - see GuestHouseBookingState.Clear() - but preserved, not reset, if they
+        // navigate back to this page from Preview/Payment within the same booking).
+        _form.WhatsAppConsentGiven = BookingState.WhatsAppConsentGiven;
+
         // Resume an already-staged ID Proof if the customer navigated back to this page.
         if (!string.IsNullOrEmpty(BookingState.IdProofTempToken))
         {
@@ -656,10 +682,15 @@
         await LoadRoomAsync();
 
         // Employee ID / Dealer Code is pre-filled from the signed-in user's own record (editable for this booking's guest).
+        // Sets _isDealer, which the Company Name load below also depends on.
         await LoadBookerIdentityAsync();
 
         // Company Master dropdown — load companies applicable to the selected Guest House.
-        await LoadCompaniesAsync();
+        // Dealer bookings never show or submit a Company Name, so skip the lookup entirely for them.
+        if (!_isDealer)
+        {
+            await LoadCompaniesAsync();
+        }
 
         // Dealer-only: automatically bind the dealer's Phone Number and Email from
         // the same Dealer/proprietor data source used by the Proprietor page.
@@ -679,6 +710,7 @@
     {
         _identityError = null;
         _codeLocked = false;
+        _isDealer = false;
         try
         {
             var identity = await Http.GetFromJsonAsync<BookerIdentityDto>("api/GuestHouseBooking/booker-identity");
@@ -687,6 +719,11 @@
                 _identityError = "We could not verify your Employee ID / Dealer Code. Please try again.";
                 return;
             }
+
+            // Same server-resolved Kind (BookerCodeKind, from the authenticated user's own AppRole
+            // claim - never the URL or the displayed code format) used below to decide the Dealer Code
+            // field's read-only/no-edit-icon behaviour and to hide Company Name.
+            _isDealer = identity.Kind == "Dealer";
 
             if (!identity.Bound)
                 return; // role without a fixed code: manual entry, unchanged
@@ -1065,6 +1102,11 @@
         BookingState.SdwaCompanyId = _selectedSdwaCompanyId;
         BookingState.GstinNumber = _selectedGstin;
         BookingState.PhoneNumber = _form.PhoneNumber?.Trim();
+        // The actual checkbox state the guest left it in (checked by default, but a prechecked box
+        // alone is never treated as proof of opt-in on its own - this records exactly what the user
+        // chose, never a hardcoded value). Withdrawing afterward remains available from the booking's
+        // details page (GuestHouseBookingController.WithdrawWhatsAppConsent).
+        BookingState.WhatsAppConsentGiven = _form.WhatsAppConsentGiven;
         BookingState.Email = _form.Email?.Trim();
         BookingState.AadhaarOrPassport = _form.AadhaarOrPassport?.Trim();
         BookingState.Nationality = _form.Nationality;
@@ -1138,6 +1180,9 @@
         public string? GuestName { get; set; }
         public string? CompanyName { get; set; }
         public string? PhoneNumber { get; set; }
+        // Checked by default (UI preference); the user can uncheck it, and the actual final state is
+        // what gets recorded as consent - never hardcoded true regardless of this value.
+        public bool WhatsAppConsentGiven { get; set; } = true;
         public string? Email { get; set; }
         public string? AadhaarOrPassport { get; set; }
         public string? Nationality { get; set; }
@@ -1164,6 +1209,7 @@
     {
         public int Id { get; set; }
         public string? PhoneNumber { get; set; }
+        public bool WhatsAppConsentGiven { get; set; }
         public string? Email { get; set; }
     }
 

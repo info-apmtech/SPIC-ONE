@@ -12,6 +12,40 @@
 
     <PageHeader Title="CSR-1 Management" CssClass="csrm-page-header" />
 
+    @if (IsRmdoListUser)
+    {
+        <div class="csrm-filter-card" style="padding:16px;margin-bottom:18px">
+            <label class="csrm-form-label" for="csr1ListRmdoTarget"><strong>View CSR-1 For</strong></label>
+            <select id="csr1ListRmdoTarget" class="csrm-form-select"
+                    style="display:block;width:100%;max-width:480px;margin-top:6px"
+                    value="@rmdoListTargetId" @onchange="OnRmdoListTargetChangedAsync"
+                    disabled="@(rmdoListTargetsLoading || isLoading || isCSR1ProgramDetailsDrawerOpen || isDeletingCSR1)">
+                <option value="-1">Select RMDO / Headquarters</option>
+                @foreach (var target in rmdoListScope?.Targets ?? new List<RmdoListTarget>())
+                {
+                    <option value="@target.Id">@target.Name</option>
+                }
+            </select>
+            @if (rmdoListScope != null)
+            {
+                <small class="d-block text-muted mt-2">@rmdoListScope.State | @rmdoListScope.Region. Select one target at a time.</small>
+            }
+            @if (rmdoListTargetsLoading)
+            {
+                <small class="d-block text-muted mt-2">Loading assigned targets...</small>
+            }
+            @if (!string.IsNullOrWhiteSpace(rmdoListTargetError))
+            {
+                <div class="text-danger mt-2" role="alert">@rmdoListTargetError</div>
+                <button type="button" class="csrm-btn csrm-btn-outline mt-2"
+                        disabled="@(rmdoListTargetsLoading || isLoading || isCSR1ProgramDetailsDrawerOpen || isDeletingCSR1)"
+                        @onclick="LoadRmdoListTargetsAsync">
+                    Reload Targets
+                </button>
+            }
+        </div>
+    }
+
     <div class="csrm-stats-grid">
 
         <div class="csrm-stat-card csrm-theme-blue">
@@ -258,7 +292,8 @@
                        @bind:event="oninput"
                        @bind:after="ResetPage">
 
-                <button type="button" class="csrm-btn-outline" @onclick="LoadCSR1">
+                <button type="button" class="csrm-btn-outline" @onclick="LoadCSR1"
+                        disabled="@(isLoading || rmdoListTargetsLoading || isDeletingCSR1 || (IsRmdoListUser && !HasRmdoListTarget))">
                     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"></path><path d="M3 12a9 9 0 1 0 2.13-5.88L2 9"></path></svg>
                     Refresh Data
                 </button>
@@ -301,10 +336,16 @@
                     </tr>
                 </thead>
                 <tbody>
-                    @if (isLoading)
+                    @if (isLoading || rmdoListTargetsLoading)
                     {
                         <tr>
                             <td colspan="10" class="text-center py-4">Loading CSR-1 records...</td>
+                        </tr>
+                    }
+                    else if (IsRmdoListUser && !HasRmdoListTarget)
+                    {
+                        <tr>
+                            <td colspan="10" class="text-center py-4">Select RMDO / Headquarters to view CSR-1 records.</td>
                         </tr>
                     }
                     else if (!FilteredCSR1List.Any())
@@ -584,6 +625,90 @@
     private List<CSR1ListDto> csr1List = new();
     private bool isLoading = false;
     private string csr1LoadError = "";
+    private bool isDeletingCSR1;
+
+    // Use the same RMDO target API and ID contract as Create CSR-1.
+    private bool IsRmdoListUser => (LoginState.UserRole?.ToString() ?? "")
+        .Trim().ToUpperInvariant() is "RMD" or "RMDO";
+    private int rmdoListTargetId = -1;
+    private bool rmdoListTargetsLoading;
+    private string rmdoListTargetError = "";
+    private RmdoListScope? rmdoListScope;
+    private bool HasRmdoListTarget => rmdoListTargetId >= 0 &&
+        rmdoListScope?.Targets.Any(x => x.Id == rmdoListTargetId) == true;
+
+    private sealed class RmdoListScope
+    {
+        public string State { get; set; } = "";
+        public string Region { get; set; } = "";
+        public List<RmdoListTarget> Targets { get; set; } = new();
+    }
+
+    private sealed class RmdoListTarget
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+    }
+
+    private async Task LoadRmdoListTargetsAsync()
+    {
+        if (!IsRmdoListUser || rmdoListTargetsLoading || isLoading ||
+            isCSR1ProgramDetailsDrawerOpen || isDeletingCSR1) return;
+
+        rmdoListTargetsLoading = true;
+        int previousTarget = rmdoListTargetId;
+        rmdoListTargetId = -1;
+        rmdoListScope = null;
+        rmdoListTargetError = "";
+        csr1LoadError = "";
+        csr1List = new();
+        ResetPage();
+        try
+        {
+            rmdoListScope = await Http.GetFromJsonAsync<RmdoListScope>("api/CSR1/rmdo-targets");
+            if (rmdoListScope == null || rmdoListScope.Targets.Count == 0)
+            {
+                rmdoListTargetError = "No assigned RMDO targets are available.";
+                return;
+            }
+
+            // Preserve the selected target on a retry; otherwise default to RMDO own.
+            // If the own target is absent, require an explicit selection.
+            if (previousTarget >= 0 && rmdoListScope.Targets.Any(x => x.Id == previousTarget))
+                rmdoListTargetId = previousTarget;
+            else if (rmdoListScope.Targets.Any(x => x.Id == 0))
+                rmdoListTargetId = 0;
+
+            ClearFilters();
+            await LoadCSR1();
+        }
+        catch (Exception ex)
+        {
+            rmdoListTargetError = $"Unable to load assigned RMDO targets: {ex.Message}";
+            rmdoListScope = null;
+            rmdoListTargetId = -1;
+            csr1List = new();
+            ResetPage();
+        }
+        finally { rmdoListTargetsLoading = false; }
+    }
+
+    private async Task OnRmdoListTargetChangedAsync(ChangeEventArgs e)
+    {
+        if (!IsRmdoListUser || rmdoListTargetsLoading || isLoading ||
+            isCSR1ProgramDetailsDrawerOpen || isDeletingCSR1 ||
+            !int.TryParse(e.Value?.ToString(), out var target) || target == rmdoListTargetId ||
+            (target != -1 && (target < 0 || rmdoListScope?.Targets.Any(x => x.Id == target) != true)))
+            return;
+
+        rmdoListTargetId = target;
+        selectedCSR1Id = 0;
+        csr1LoadError = "";
+        csr1List = new();
+        // Reset the counts, filters and page before fetching another HQ.
+        ClearFilters();
+        await LoadCSR1();
+    }
 
     private DateTime? selectedFromDate;
     private DateTime? selectedToDate;
@@ -646,17 +771,31 @@
 
     protected override async Task OnInitializedAsync()
     {
-        await LoadCSR1();
+        if (IsRmdoListUser)
+            await LoadRmdoListTargetsAsync();
+        else
+            await LoadCSR1();
     }
 
     private async Task LoadCSR1()
     {
+        if (isLoading) return;
+        if (IsRmdoListUser && !HasRmdoListTarget)
+        {
+            csr1List = new();
+            ResetPage();
+            return;
+        }
+
         try
         {
             isLoading = true;
             csr1LoadError = "";
+            var url = "api/CSR1/list?mine=false";
+            if (IsRmdoListUser)
+                url += $"&targetHeadquarterId={rmdoListTargetId.ToString(CultureInfo.InvariantCulture)}";
 
-            using var response = await Http.GetAsync("api/CSR1/list?mine=false");
+            using var response = await Http.GetAsync(url);
             var body = await response.Content.ReadAsStringAsync();
 
             if (!response.IsSuccessStatusCode)
@@ -822,6 +961,8 @@
 
     private async Task DeleteCSR1(int id)
     {
+        if (isDeletingCSR1 || isLoading || (IsRmdoListUser && !HasRmdoListTarget)) return;
+        isDeletingCSR1 = true;
         try
         {
             using var response = await Http.DeleteAsync($"api/CSR1/{id}");
@@ -846,6 +987,7 @@
             Console.WriteLine($"CSR1 Delete Error: {ex.Message}");
             ShowCSRPopup($"Unable to delete CSR-1. {ex.Message}", false);
         }
+        finally { isDeletingCSR1 = false; }
     }
 
     // The list DTO intentionally uses a string status. Resolve its enum meaning

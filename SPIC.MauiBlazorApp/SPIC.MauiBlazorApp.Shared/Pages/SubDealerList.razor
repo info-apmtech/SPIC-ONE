@@ -642,17 +642,16 @@
         .sd-list-page {
             padding: 8px 0 24px;
         }
+            /* Header actions live inside PageHeader now: they drop under the title as two compact
+               columns. PageHeader's .shell-page-actions never shrinks, so let the header wrap. */
+            .sd-list-page .shell-page-header {
+                flex-wrap: wrap;
+            }
 
-        /* Header actions live inside PageHeader now: they drop under the title as two compact
-           columns. PageHeader's .shell-page-actions never shrinks, so let the header wrap. */
-        .sd-list-page .shell-page-header {
-            flex-wrap: wrap;
-        }
-
-        .sd-list-page .shell-page-actions {
-            flex: 1 1 100%;
-            min-width: 0;
-        }
+            .sd-list-page .shell-page-actions {
+                flex: 1 1 100%;
+                min-width: 0;
+            }
 
         .sd-header-actions {
             display: grid;
@@ -679,10 +678,9 @@
             align-items: flex-start;
             padding: 10px;
         }
-
             /* "Total Sub Dealers" wraps onto two lines at 392px while "Active" and
-               "Inactive" do not, which left the three counts on different baselines.
-               Let the text block fill the card so the values always line up. */
+                   "Inactive" do not, which left the three counts on different baselines.
+                   Let the text block fill the card so the values always line up. */
             .sd-summary-card > div:last-child {
                 display: flex;
                 flex-direction: column;
@@ -711,9 +709,8 @@
             align-items: flex-start;
             gap: 6px 12px;
         }
-
         /* Both lists (main + state summary): each row becomes a card that fits the
-           screen width, cells show their column label on the left. */
+               screen width, cells show their column label on the left. */
         .sd-list-page .sd-table-scroll {
             overflow-x: hidden;
         }
@@ -773,25 +770,23 @@
                     min-width: 0;
                 }
 
-                .sd-list-page .sd-table tr > td:last-child {
-                    border-bottom: 0;
-                }
+            .sd-list-page .sd-table tr > td:last-child {
+                border-bottom: 0;
+            }
 
-                .sd-list-page .sd-table td.sd-cell-no {
-                    display: none;
-                }
+            .sd-list-page .sd-table td.sd-cell-no {
+                display: none;
+            }
 
         .sd-list-page .sd-name {
             min-width: 0;
         }
-
         /* GST/PAN and Contact: value + second line stacked on the right. */
         .sd-cell-stack {
             display: flex;
             flex-direction: column;
             align-items: flex-end;
         }
-
         /* State summary: the state name reads as the card title; totals row tinted. */
         .sd-state-summary-table td.sd-cell-state {
             font-weight: 700;
@@ -803,9 +798,9 @@
             border-bottom: 0;
         }
 
-            .sd-state-summary-table tfoot td {
-                background: transparent;
-            }
+        .sd-state-summary-table tfoot td {
+            background: transparent;
+        }
 
         .sd-state-summary-table td.sd-state-datatable-empty {
             display: block;
@@ -816,7 +811,6 @@
             .sd-state-summary-table td.sd-state-datatable-empty::before {
                 content: none;
             }
-
         /* Action buttons: compact 32px icons, right-aligned. */
         .sd-list-page .sd-table td.sd-cell-actions {
             padding-top: 8px;
@@ -832,9 +826,8 @@
             border-radius: 7px;
             font-size: .85rem;
         }
-
         /* Pagination: one compact row - same as the other list pages. Only
-           prev / current / next stay visible so the row never wraps. */
+               prev / current / next stay visible so the row never wraps. */
         .sd-list-page .sd-pagination {
             flex-direction: row;
             flex-wrap: nowrap;
@@ -874,7 +867,6 @@
             min-height: 32px;
             font-size: .8rem;
         }
-
         /* Import modal and delete modal slide up as bottom sheets. */
         .subdealer-import-backdrop {
             align-items: flex-end;
@@ -926,589 +918,606 @@
     <PageHeader Title="Sub Dealer Master"
                 Subtitle="View Sub Dealers saved or updated through the Sub Dealer form in your assigned geography.">
         <Actions>
-        <div class="sd-header-actions" data-help="sdl-actions">
-            <button type="button"
-                    class="sd-btn"
-                    @onclick="RefreshAsync"
-                    disabled="@_isLoading">
-                <i class="bi bi-arrow-clockwise"></i>
-                Refresh
-            </button>
-
-            <button type="button"
-                    class="sd-btn"
-                    @onclick="ExportAllSavedSubDealersAsync"
-                    disabled="@_isExporting">
-                @if (_isExporting)
-                {
-                    <span class="spinner-border spinner-border-sm"
-                          role="status"
-                          aria-hidden="true"></span>
-                    <span>Exporting...</span>
-                }
-                else
-                {
-                    <i class="bi bi-file-earmark-excel"></i>
-                    <span>Export All Saved</span>
-                }
-            </button>
-
-            @if (CanImportSubDealers)
+            @if (CanViewSubDealer)
             {
-                <button type="button"
-                        class="sd-btn import"
-                        @onclick="OpenImportModal">
-                    <i class="bi bi-file-earmark-excel"></i>
-                    Import Sub Dealers
-                </button>
-            }
-
-
-            @if (CanCorrectSubDealerCodes)
-            {
-                <button type="button"
-                        class="sd-btn import"
-                        @onclick="OpenCodeCorrectionModal">
-                    <i class="bi bi-pencil-square"></i>
-                    Correct Sub Dealer Codes
-                </button>
-            }
-
-            @if (CanCorrectSubDealerCodes)
-            {
-                <button type="button"
-                        class="sd-btn import"
-                        @onclick="OpenMissingCodeRepairModal">
-                    <i class="bi bi-shield-check"></i>
-                    Repair Missing Codes
-                </button>
-            }
-
-            @if (CanCreateSubDealer)
-            {
-                <button type="button"
-                        class="sd-btn primary"
-                        @onclick="CreateSubDealer">
-                    <i class="bi bi-plus-lg"></i>
-                    Maintain Sub Dealer
-                </button>
-            }
-        </div>
-        </Actions>
-    </PageHeader>
-
-    @if (!string.IsNullOrWhiteSpace(_pageMessage))
-    {
-        <div class="alert @(_pageMessageIsError ? "alert-danger" : "alert-success") alert-dismissible fade show py-2 mb-3" role="alert">
-            @_pageMessage
-            <button type="button" class="btn-close" @onclick='() => _pageMessage = null'></button>
-        </div>
-    }
-
-    @if (!string.IsNullOrWhiteSpace(RoleScopeMessage))
-    {
-        <div class="sd-scope-note">
-            <i class="bi bi-geo-alt me-1"></i>
-            @RoleScopeMessage
-        </div>
-    }
-
-    <div class="sd-summary-grid" data-help="sdl-cards">
-        <div class="sd-summary-card">
-            <div class="sd-summary-icon">
-                <i class="bi bi-people"></i>
-            </div>
-            <div>
-                <div class="sd-summary-label">Total Sub Dealers</div>
-                <div class="sd-summary-value">@(_response.ActiveCount + _response.InactiveCount)</div>
-            </div>
-        </div>
-
-        <div class="sd-summary-card active">
-            <div class="sd-summary-icon">
-                <i class="bi bi-check-circle"></i>
-            </div>
-            <div>
-                <div class="sd-summary-label">Active</div>
-                <div class="sd-summary-value">@_response.ActiveCount</div>
-            </div>
-        </div>
-
-        <div class="sd-summary-card inactive">
-            <div class="sd-summary-icon">
-                <i class="bi bi-pause-circle"></i>
-            </div>
-            <div>
-                <div class="sd-summary-label">Inactive</div>
-                <div class="sd-summary-value">@_response.InactiveCount</div>
-            </div>
-        </div>
-    </div>
-
-    <div class="sd-filter-card" data-help="sdl-filters">
-        <div class="sd-filter-grid">
-
-            <div>
-                <label class="sd-label">Search</label>
-                <div class="sd-search-wrap">
-                    <i class="bi bi-search"></i>
-                    <input class="sd-input"
-                           value="@_searchText"
-                           @oninput="OnSearchInput"
-                           placeholder="Code, name, mobile, GST, PAN or mFMS ID" />
-                </div>
-            </div>
-
-            <div>
-                <label class="sd-label">State</label>
-                <select class="sd-select"
-                        value="@_stateId"
-                        @onchange="OnStateChanged"
-                        disabled="@IsStateLocked">
-                    <option value="0">All States</option>
-                    @foreach (var state in AllowedStates)
-                    {
-                        <option value="@state.Id">@state.StateName</option>
-                    }
-                </select>
-            </div>
-
-            <div>
-                <label class="sd-label">Region</label>
-                <select class="sd-select"
-                        value="@_regionId"
-                        @onchange="OnRegionChanged"
-                        disabled="@IsRegionLocked">
-                    <option value="0">All Regions</option>
-                    @foreach (var region in FilteredRegions)
-                    {
-                        <option value="@region.Id">@region.RegionName</option>
-                    }
-                </select>
-            </div>
-
-            <div>
-                <label class="sd-label">HQ</label>
-                <select class="sd-select"
-                        value="@_hqId"
-                        @onchange="OnHqChanged"
-                        disabled="@IsHqLocked">
-                    <option value="0">All HQs</option>
-                    @foreach (var hq in FilteredHqs)
-                    {
-                        <option value="@hq.Id">@hq.HeadquarterName</option>
-                    }
-                </select>
-            </div>
-
-            <div>
-                <label class="sd-label">Status</label>
-                <select class="sd-select"
-                        value="@_statusFilter"
-                        @onchange="OnStatusChanged">
-                    <option value="">All Status</option>
-                    <option value="0">Active</option>
-                    <option value="1">Inactive</option>
-                </select>
-            </div>
-
-        </div>
-    </div>
-
-    <div class="sd-table-card" data-help="sdl-table">
-        <div class="sd-table-head">
-            <div class="sd-result-text">
-                @if (_response.TotalCount == 0)
-                {
-                    <span>No records</span>
-                }
-                else
-                {
-                    <span>
-                        Showing <strong>@FirstVisibleRecord</strong>–<strong>@LastVisibleRecord</strong>
-                        of <strong>@_response.TotalCount</strong>
-                    </span>
-                }
-            </div>
-        </div>
-
-        @if (_isLoading)
-        {
-            <div class="sd-loading sd-loading--skeleton">
-                <Skeleton Variant="table" Rows="6" LoadingText="Loading Sub Dealers..." />
-            </div>
-        }
-        else if (_response.Items.Count == 0)
-        {
-            <EmptyState Icon="bi-inbox"
-                        Title="No saved Sub Dealers found"
-                        Message="Untouched bulk-upload master rows are not shown here." />
-        }
-        else
-        {
-            <div class="sd-table-scroll">
-                <table class="sd-table sd-main-table">
-                    <thead>
-                        <tr>
-                            <th style="width:55px;">#</th>
-                            <th>Sub Dealer Code</th>
-                            <th>Sub Dealer Name</th>
-                            <th>State</th>
-                            <th>Region</th>
-                            <th>HQ</th>
-                            <th>GST / PAN</th>
-                            <th>Contact</th>
-                            <th>Status</th>
-                            <th style="text-align:right;">Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @{
-                            var rowIndex = 0;
-                        }
-                        @foreach (var item in _response.Items)
-                        {
-                            <tr @key="item.Id">
-                                <td class="sd-cell-no" data-label="#">
-                                    @((_response.Page - 1) * _response.PageSize + rowIndex + 1)
-                                </td>
-
-                                <td data-label="Sub Dealer Code">
-                                    <span class="sd-code">
-                                        @(string.IsNullOrWhiteSpace(item.SubDealerCode)
-                                            ? "-"
-                                            : item.SubDealerCode)
-                                    </span>
-                                </td>
-
-                                <td data-label="Sub Dealer Name">
-                                    <div class="sd-name">
-                                        @(string.IsNullOrWhiteSpace(item.FirmName)
-                                            ? "-"
-                                            : item.FirmName)
-                                    </div>
-                                </td>
-
-                                <td data-label="State">@StateName(item.StateId)</td>
-                                <td data-label="Region">@RegionName(item.RegionId)</td>
-                                <td data-label="HQ">@HqName(item.HQId)</td>
-
-                                <td data-label="GST / PAN">
-                                    <div class="sd-cell-stack">
-                                        <div>
-                                            @(string.IsNullOrWhiteSpace(item.GSTNumber)
-                                                ? "-"
-                                                : item.GSTNumber)
-                                        </div>
-                                        <div class="sd-small-value mt-1">
-                                            PAN:
-                                            @(string.IsNullOrWhiteSpace(item.PANNo)
-                                                ? "-"
-                                                : item.PANNo)
-                                        </div>
-                                    </div>
-                                </td>
-
-                                <td data-label="Contact">
-                                    <div class="sd-cell-stack">
-                                        <div>
-                                            @(string.IsNullOrWhiteSpace(item.OfficialContactNumber)
-                                                ? "-"
-                                                : item.OfficialContactNumber)
-                                        </div>
-                                        @if (!string.IsNullOrWhiteSpace(item.WhatsAppNumber))
-                                        {
-                                            <div class="sd-small-value mt-1">
-                                                WA: @item.WhatsAppNumber
-                                            </div>
-                                        }
-                                    </div>
-                                </td>
-
-                                <td data-label="Status">
-                                    @if (item.Status == SubDealerStatus.Active)
-                                    {
-                                        <span class="sd-status active">
-                                            <span class="sd-dot"></span>
-                                            Active
-                                        </span>
-                                    }
-                                    else
-                                    {
-                                        <span class="sd-status inactive">
-                                            <span class="sd-dot"></span>
-                                            Inactive
-                                        </span>
-                                    }
-                                </td>
-
-                                <td class="sd-cell-actions" data-label="Action">
-                                    <div class="sd-action-wrap">
-                                        <button type="button"
-                                                class="sd-action-btn"
-                                                title="View"
-                                                @onclick="() => ViewSubDealer(item.Id)">
-                                            <i class="bi bi-eye"></i>
-                                        </button>
-
-                                        <button type="button"
-                                                class="sd-action-btn"
-                                                title="Edit"
-                                                disabled="@(!CanEditSubDealer)"
-                                                @onclick="() => EditSubDealer(item.Id)">
-                                            <i class="bi bi-pencil-square"></i>
-                                        </button>
-
-                                        <button type="button"
-                                                class="sd-action-btn"
-                                                title="Delete Details"
-                                                disabled="@(!CanEditSubDealer)"
-                                                @onclick="() => RequestDelete(item)">
-                                            <i class="bi bi-trash"></i>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-
-                            rowIndex++;
-                        }
-                    </tbody>
-                </table>
-            </div>
-        }
-
-        <div class="sd-pagination">
-            <div class="sd-page-size">
-                <span>Items per page</span>
-                <select value="@_pageSize" @onchange="OnPageSizeChanged">
-                    <option value="10">10</option>
-                    <option value="20">20</option>
-                    <option value="50">50</option>
-                    <option value="100">100</option>
-                </select>
-            </div>
-
-            <div class="sd-page-buttons">
-                <button type="button"
-                        class="sd-page-button"
-                        disabled="@(_response.Page <= 1 || _isLoading)"
-                        @onclick="PreviousPage">
-                    <i class="bi bi-chevron-left"></i>
-                </button>
-
-                @foreach (var pageNo in VisiblePageNumbers)
-                {
+                <div class="sd-header-actions" data-help="sdl-actions">
                     <button type="button"
-                            class="sd-page-button @(pageNo == _response.Page ? "active" : "")"
-                            disabled="@_isLoading"
-                            @onclick="() => GoToPage(pageNo)">
-                        @pageNo
+                            class="sd-btn"
+                            @onclick="RefreshAsync"
+                            disabled="@_isLoading">
+                        <i class="bi bi-arrow-clockwise"></i>
+                        Refresh
                     </button>
-                }
 
-                <button type="button"
-                        class="sd-page-button"
-                        disabled="@(_response.TotalPages == 0 || _response.Page >= _response.TotalPages || _isLoading)"
-                        @onclick="NextPage">
-                    <i class="bi bi-chevron-right"></i>
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <div class="sd-table-card sd-state-summary-card" data-help="sdl-summary">
-        <div class="sd-table-head">
-            <div>
-                <div class="sd-state-summary-title">
-                    <i class="bi bi-bar-chart-line"></i>
-                    State-wise Sub Dealer Summary
-                </div>
-                <div class="sd-result-text">
-                    Total master records compared with saved Active and Inactive Sub Dealers.
-                </div>
-            </div>
-
-            @if (!_isStateSummaryLoading && string.IsNullOrWhiteSpace(_stateSummaryError))
-            {
-                <div class="sd-result-text">
-                    <strong>@_stateWiseSummary.Count</strong> state(s)
-                </div>
-            }
-        </div>
-
-        @if (!_isStateSummaryLoading &&
-                                     string.IsNullOrWhiteSpace(_stateSummaryError) &&
-                                     _stateWiseSummary.Count > 0)
-        {
-            <div class="sd-state-datatable-tools">
-                <div class="sd-search-wrap sd-state-search-wrap">
-                    <i class="bi bi-search"></i>
-                    <input class="sd-input"
-                           value="@_stateSummarySearchText"
-                           @oninput="OnStateSummarySearchInput"
-                           placeholder="Search state or count" />
-                </div>
-
-                <div class="sd-state-page-size">
-                    <span>Show</span>
-                    <select value="@_stateSummaryPageSize"
-                            @onchange="OnStateSummaryPageSizeChanged"
-                            aria-label="State summary rows per page">
-                        <option value="5">5</option>
-                        <option value="10">10</option>
-                        <option value="20">20</option>
-                        <option value="50">50</option>
-                    </select>
-                    <span>entries</span>
-                </div>
-            </div>
-        }
-
-        @if (_isStateSummaryLoading)
-        {
-            <div class="sd-loading sd-loading--skeleton">
-                <Skeleton Variant="table" Rows="4" LoadingText="Loading state-wise summary..." />
-            </div>
-        }
-        else if (!string.IsNullOrWhiteSpace(_stateSummaryError))
-        {
-            <div class="alert alert-danger sd-state-summary-error" role="alert">
-                @_stateSummaryError
-            </div>
-        }
-        else if (_stateWiseSummary.Count == 0)
-        {
-            <EmptyState Icon="bi-bar-chart" Title="No state-wise Sub Dealer data found" />
-        }
-        else
-        {
-            <div class="sd-table-scroll">
-                <table class="sd-table sd-state-summary-table">
-                    <thead>
-                        <tr>
-                            <th style="width:55px;">#</th>
-                            <th aria-sort="@StateSummaryAriaSort("State")">
-                                <button type="button"
-                                        class="sd-state-sort-button"
-                                        @onclick='() => SortStateSummary("State")'>
-                                    State
-                                    <i class="bi @StateSummarySortIcon("State")"></i>
-                                </button>
-                            </th>
-                            <th aria-sort="@StateSummaryAriaSort("Total")">
-                                <button type="button"
-                                        class="sd-state-sort-button"
-                                        @onclick='() => SortStateSummary("Total")'>
-                                    Total Sub Dealers
-                                    <i class="bi @StateSummarySortIcon("Total")"></i>
-                                </button>
-                            </th>
-                            <th aria-sort="@StateSummaryAriaSort("Saved")">
-                                <button type="button"
-                                        class="sd-state-sort-button"
-                                        @onclick='() => SortStateSummary("Saved")'>
-                                    Total Saved Sub Dealers
-                                    <i class="bi @StateSummarySortIcon("Saved")"></i>
-                                </button>
-                            </th>
-                            <th aria-sort="@StateSummaryAriaSort("Active")">
-                                <button type="button"
-                                        class="sd-state-sort-button"
-                                        @onclick='() => SortStateSummary("Active")'>
-                                    Active
-                                    <i class="bi @StateSummarySortIcon("Active")"></i>
-                                </button>
-                            </th>
-                            <th aria-sort="@StateSummaryAriaSort("Inactive")">
-                                <button type="button"
-                                        class="sd-state-sort-button"
-                                        @onclick='() => SortStateSummary("Inactive")'>
-                                    Inactive
-                                    <i class="bi @StateSummarySortIcon("Inactive")"></i>
-                                </button>
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @if (_filteredStateWiseSummary.Count == 0)
+                    <button type="button"
+                            class="sd-btn"
+                            @onclick="ExportAllSavedSubDealersAsync"
+                            disabled="@_isExporting">
+                        @if (_isExporting)
                         {
-                            <tr>
-                                <td colspan="6" class="sd-state-datatable-empty">
-                                    No matching states found
-                                </td>
-                            </tr>
+                            <span class="spinner-border spinner-border-sm"
+                                  role="status"
+                                  aria-hidden="true"></span>
+                            <span>Exporting...</span>
                         }
                         else
                         {
-                            @for (var index = 0; index < _pagedStateWiseSummary.Count; index++)
-                            {
-                                var item = _pagedStateWiseSummary[index];
-
-                                <tr @key="item.StateId">
-                                    <td class="sd-cell-no" data-label="#">@(((_stateSummaryPage - 1) * _stateSummaryPageSize) + index + 1)</td>
-                                    <td class="sd-cell-state" data-label="State">
-                                        <div class="sd-name">@item.StateName</div>
-                                    </td>
-                                    <td data-label="Total Sub Dealers"><span class="sd-state-count">@item.TotalSubDealers</span></td>
-                                    <td data-label="Total Saved"><span class="sd-state-count">@item.SavedSubDealers</span></td>
-                                    <td data-label="Active"><span class="sd-status active">@item.ActiveSubDealers</span></td>
-                                    <td data-label="Inactive"><span class="sd-status inactive">@item.InactiveSubDealers</span></td>
-                                </tr>
-                            }
+                            <i class="bi bi-file-earmark-excel"></i>
+                            <span>Export All Saved</span>
                         }
-                    </tbody>
-                    <tfoot>
-                        <tr>
-                            <td class="sd-cell-no"></td>
-                            <td class="sd-cell-state" data-label="State">
-                                @(string.IsNullOrWhiteSpace(_stateSummarySearchText)
-                                    ? "Grand Total"
-                                    : "Filtered Total")
-                            </td>
-                            <td data-label="Total Sub Dealers">@_filteredStateWiseSummary.Sum(x => x.TotalSubDealers)</td>
-                            <td data-label="Total Saved">@_filteredStateWiseSummary.Sum(x => x.SavedSubDealers)</td>
-                            <td data-label="Active">@_filteredStateWiseSummary.Sum(x => x.ActiveSubDealers)</td>
-                            <td data-label="Inactive">@_filteredStateWiseSummary.Sum(x => x.InactiveSubDealers)</td>
-                        </tr>
-                    </tfoot>
-                </table>
+                    </button>
+
+                    @if (CanImportSubDealers)
+                    {
+                        <button type="button"
+                                class="sd-btn import"
+                                @onclick="OpenImportModal">
+                            <i class="bi bi-file-earmark-excel"></i>
+                            Import Sub Dealers
+                        </button>
+                    }
+
+
+                    @if (CanCorrectSubDealerCodes)
+                    {
+                        <button type="button"
+                                class="sd-btn import"
+                                @onclick="OpenCodeCorrectionModal">
+                            <i class="bi bi-pencil-square"></i>
+                            Correct Sub Dealer Codes
+                        </button>
+                    }
+
+                    @if (CanCorrectSubDealerCodes)
+                    {
+                        <button type="button"
+                                class="sd-btn import"
+                                @onclick="OpenMissingCodeRepairModal">
+                            <i class="bi bi-shield-check"></i>
+                            Repair Missing Codes
+                        </button>
+                    }
+
+                    @if (CanCreateSubDealer)
+                    {
+                        <button type="button"
+                                class="sd-btn primary"
+                                @onclick="CreateSubDealer">
+                            <i class="bi bi-plus-lg"></i>
+                            Maintain Sub Dealer
+                        </button>
+                    }
+                </div>
+            }
+        </Actions>
+    </PageHeader>
+
+    @if (!CanViewSubDealer)
+    {
+        <div class="alert alert-warning" role="alert">
+            You do not have permission to view Sub Dealer Master.
+        </div>
+    }
+    else
+    {
+
+        @if (!string.IsNullOrWhiteSpace(_pageMessage))
+        {
+            <div class="alert @(_pageMessageIsError ? "alert-danger" : "alert-success") alert-dismissible fade show py-2 mb-3" role="alert">
+                @_pageMessage
+                <button type="button" class="btn-close" @onclick='() => _pageMessage = null'></button>
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(RoleScopeMessage))
+        {
+            <div class="sd-scope-note">
+                <i class="bi bi-geo-alt me-1"></i>
+                @RoleScopeMessage
+            </div>
+        }
+
+        <div class="sd-summary-grid" data-help="sdl-cards">
+            <div class="sd-summary-card">
+                <div class="sd-summary-icon">
+                    <i class="bi bi-people"></i>
+                </div>
+                <div>
+                    <div class="sd-summary-label">Total Sub Dealers</div>
+                    <div class="sd-summary-value">@(_response.ActiveCount + _response.InactiveCount)</div>
+                </div>
             </div>
 
-            <div class="sd-pagination sd-state-summary-pagination">
+            <div class="sd-summary-card active">
+                <div class="sd-summary-icon">
+                    <i class="bi bi-check-circle"></i>
+                </div>
+                <div>
+                    <div class="sd-summary-label">Active</div>
+                    <div class="sd-summary-value">@_response.ActiveCount</div>
+                </div>
+            </div>
+
+            <div class="sd-summary-card inactive">
+                <div class="sd-summary-icon">
+                    <i class="bi bi-pause-circle"></i>
+                </div>
+                <div>
+                    <div class="sd-summary-label">Inactive</div>
+                    <div class="sd-summary-value">@_response.InactiveCount</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="sd-filter-card" data-help="sdl-filters">
+            <div class="sd-filter-grid">
+
+                <div>
+                    <label class="sd-label">Search</label>
+                    <div class="sd-search-wrap">
+                        <i class="bi bi-search"></i>
+                        <input class="sd-input"
+                               value="@_searchText"
+                               @oninput="OnSearchInput"
+                               placeholder="Code, name, mobile, GST, PAN or mFMS ID" />
+                    </div>
+                </div>
+
+                <div>
+                    <label class="sd-label">State</label>
+                    <select class="sd-select"
+                            value="@_stateId"
+                            @onchange="OnStateChanged"
+                            disabled="@IsStateLocked">
+                        <option value="0">All States</option>
+                        @foreach (var state in AllowedStates)
+                        {
+                            <option value="@state.Id">@state.StateName</option>
+                        }
+                    </select>
+                </div>
+
+                <div>
+                    <label class="sd-label">Region</label>
+                    <select class="sd-select"
+                            value="@_regionId"
+                            @onchange="OnRegionChanged"
+                            disabled="@IsRegionLocked">
+                        <option value="0">All Regions</option>
+                        @foreach (var region in FilteredRegions)
+                        {
+                            <option value="@region.Id">@region.RegionName</option>
+                        }
+                    </select>
+                </div>
+
+                <div>
+                    <label class="sd-label">HQ</label>
+                    <select class="sd-select"
+                            value="@_hqId"
+                            @onchange="OnHqChanged"
+                            disabled="@IsHqLocked">
+                        <option value="0">All HQs</option>
+                        @foreach (var hq in FilteredHqs)
+                        {
+                            <option value="@hq.Id">@hq.HeadquarterName</option>
+                        }
+                    </select>
+                </div>
+
+                <div>
+                    <label class="sd-label">Status</label>
+                    <select class="sd-select"
+                            value="@_statusFilter"
+                            @onchange="OnStatusChanged">
+                        <option value="">All Status</option>
+                        <option value="0">Active</option>
+                        <option value="1">Inactive</option>
+                    </select>
+                </div>
+
+            </div>
+        </div>
+
+        <div class="sd-table-card" data-help="sdl-table">
+            <div class="sd-table-head">
                 <div class="sd-result-text">
-                    Showing <strong>@StateSummaryFirstVisibleRecord</strong>–<strong>@StateSummaryLastVisibleRecord</strong>
-                    of <strong>@_filteredStateWiseSummary.Count</strong> state(s)
+                    @if (_response.TotalCount == 0)
+                    {
+                        <span>No records</span>
+                    }
+                    else
+                    {
+                        <span>
+                            Showing <strong>@FirstVisibleRecord</strong>–<strong>@LastVisibleRecord</strong>
+                            of <strong>@_response.TotalCount</strong>
+                        </span>
+                    }
+                </div>
+            </div>
+
+            @if (_isLoading)
+            {
+                <div class="sd-loading sd-loading--skeleton">
+                    <Skeleton Variant="table" Rows="6" LoadingText="Loading Sub Dealers..." />
+                </div>
+            }
+            else if (_response.Items.Count == 0)
+            {
+                <EmptyState Icon="bi-inbox"
+                            Title="No saved Sub Dealers found"
+                            Message="Untouched bulk-upload master rows are not shown here." />
+            }
+            else
+            {
+                <div class="sd-table-scroll">
+                    <table class="sd-table sd-main-table">
+                        <thead>
+                            <tr>
+                                <th style="width:55px;">#</th>
+                                <th>Sub Dealer Code</th>
+                                <th>Sub Dealer Name</th>
+                                <th>State</th>
+                                <th>Region</th>
+                                <th>HQ</th>
+                                <th>GST / PAN</th>
+                                <th>Contact</th>
+                                <th>Status</th>
+                                <th style="text-align:right;">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @{
+                                var rowIndex = 0;
+                            }
+                            @foreach (var item in _response.Items)
+                            {
+                                <tr @key="item.Id">
+                                    <td class="sd-cell-no" data-label="#">
+                                        @((_response.Page - 1) * _response.PageSize + rowIndex + 1)
+                                    </td>
+
+                                    <td data-label="Sub Dealer Code">
+                                        <span class="sd-code">
+                                            @(string.IsNullOrWhiteSpace(item.SubDealerCode)
+                                                ? "-"
+                                                : item.SubDealerCode)
+                                        </span>
+                                    </td>
+
+                                    <td data-label="Sub Dealer Name">
+                                        <div class="sd-name">
+                                            @(string.IsNullOrWhiteSpace(item.FirmName)
+                                                ? "-"
+                                                : item.FirmName)
+                                        </div>
+                                    </td>
+
+                                    <td data-label="State">@StateName(item.StateId)</td>
+                                    <td data-label="Region">@RegionName(item.RegionId)</td>
+                                    <td data-label="HQ">@HqName(item.HQId)</td>
+
+                                    <td data-label="GST / PAN">
+                                        <div class="sd-cell-stack">
+                                            <div>
+                                                @(string.IsNullOrWhiteSpace(item.GSTNumber)
+                                                    ? "-"
+                                                    : item.GSTNumber)
+                                            </div>
+                                            <div class="sd-small-value mt-1">
+                                                PAN:
+                                                @(string.IsNullOrWhiteSpace(item.PANNo)
+                                                    ? "-"
+                                                    : item.PANNo)
+                                            </div>
+                                        </div>
+                                    </td>
+
+                                    <td data-label="Contact">
+                                        <div class="sd-cell-stack">
+                                            <div>
+                                                @(string.IsNullOrWhiteSpace(item.OfficialContactNumber)
+                                                    ? "-"
+                                                    : item.OfficialContactNumber)
+                                            </div>
+                                            @if (!string.IsNullOrWhiteSpace(item.WhatsAppNumber))
+                                            {
+                                                <div class="sd-small-value mt-1">
+                                                    WA: @item.WhatsAppNumber
+                                                </div>
+                                            }
+                                        </div>
+                                    </td>
+
+                                    <td data-label="Status">
+                                        @if (item.Status == SubDealerStatus.Active)
+                                        {
+                                            <span class="sd-status active">
+                                                <span class="sd-dot"></span>
+                                                Active
+                                            </span>
+                                        }
+                                        else
+                                        {
+                                            <span class="sd-status inactive">
+                                                <span class="sd-dot"></span>
+                                                Inactive
+                                            </span>
+                                        }
+                                    </td>
+
+                                    <td class="sd-cell-actions" data-label="Action">
+                                        <div class="sd-action-wrap">
+                                            <button type="button"
+                                                    class="sd-action-btn"
+                                                    title="View"
+                                                    @onclick="() => ViewSubDealer(item.Id)">
+                                                <i class="bi bi-eye"></i>
+                                            </button>
+
+                                            @if (CanEditSubDealer)
+                                            {
+                                                <button type="button"
+                                                        class="sd-action-btn"
+                                                        title="Edit"
+                                                        @onclick="() => EditSubDealer(item.Id)">
+                                                    <i class="bi bi-pencil-square"></i>
+                                                </button>
+                                            }
+
+                                            @if (CanDeleteSubDealer)
+                                            {
+                                                <button type="button"
+                                                        class="sd-action-btn"
+                                                        title="Delete Details"
+                                                        @onclick="() => RequestDelete(item)">
+                                                    <i class="bi bi-trash"></i>
+                                                </button>
+                                            }
+                                        </div>
+                                    </td>
+                                </tr>
+
+                                rowIndex++;
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+
+            <div class="sd-pagination">
+                <div class="sd-page-size">
+                    <span>Items per page</span>
+                    <select value="@_pageSize" @onchange="OnPageSizeChanged">
+                        <option value="10">10</option>
+                        <option value="20">20</option>
+                        <option value="50">50</option>
+                        <option value="100">100</option>
+                    </select>
                 </div>
 
                 <div class="sd-page-buttons">
                     <button type="button"
                             class="sd-page-button"
-                            disabled="@(_stateSummaryPage <= 1)"
-                            @onclick="PreviousStateSummaryPage"
-                            aria-label="Previous state summary page">
+                            disabled="@(_response.Page <= 1 || _isLoading)"
+                            @onclick="PreviousPage">
                         <i class="bi bi-chevron-left"></i>
                     </button>
 
-                    @foreach (var pageNo in VisibleStateSummaryPageNumbers)
+                    @foreach (var pageNo in VisiblePageNumbers)
                     {
                         <button type="button"
-                                class="sd-page-button @(pageNo == _stateSummaryPage ? "active" : "")"
-                                @onclick="() => GoToStateSummaryPage(pageNo)">
+                                class="sd-page-button @(pageNo == _response.Page ? "active" : "")"
+                                disabled="@_isLoading"
+                                @onclick="() => GoToPage(pageNo)">
                             @pageNo
                         </button>
                     }
 
                     <button type="button"
                             class="sd-page-button"
-                            disabled="@(StateSummaryTotalPages == 0 || _stateSummaryPage >= StateSummaryTotalPages)"
-                            @onclick="NextStateSummaryPage"
-                            aria-label="Next state summary page">
+                            disabled="@(_response.TotalPages == 0 || _response.Page >= _response.TotalPages || _isLoading)"
+                            @onclick="NextPage">
                         <i class="bi bi-chevron-right"></i>
                     </button>
                 </div>
             </div>
-        }
-    </div>
+        </div>
+
+        <div class="sd-table-card sd-state-summary-card" data-help="sdl-summary">
+            <div class="sd-table-head">
+                <div>
+                    <div class="sd-state-summary-title">
+                        <i class="bi bi-bar-chart-line"></i>
+                        State-wise Sub Dealer Summary
+                    </div>
+                    <div class="sd-result-text">
+                        Total master records compared with saved Active and Inactive Sub Dealers.
+                    </div>
+                </div>
+
+                @if (!_isStateSummaryLoading && string.IsNullOrWhiteSpace(_stateSummaryError))
+                {
+                    <div class="sd-result-text">
+                        <strong>@_stateWiseSummary.Count</strong> state(s)
+                    </div>
+                }
+            </div>
+
+            @if (!_isStateSummaryLoading &&
+                                         string.IsNullOrWhiteSpace(_stateSummaryError) &&
+                                         _stateWiseSummary.Count > 0)
+            {
+                <div class="sd-state-datatable-tools">
+                    <div class="sd-search-wrap sd-state-search-wrap">
+                        <i class="bi bi-search"></i>
+                        <input class="sd-input"
+                               value="@_stateSummarySearchText"
+                               @oninput="OnStateSummarySearchInput"
+                               placeholder="Search state or count" />
+                    </div>
+
+                    <div class="sd-state-page-size">
+                        <span>Show</span>
+                        <select value="@_stateSummaryPageSize"
+                                @onchange="OnStateSummaryPageSizeChanged"
+                                aria-label="State summary rows per page">
+                            <option value="5">5</option>
+                            <option value="10">10</option>
+                            <option value="20">20</option>
+                            <option value="50">50</option>
+                        </select>
+                        <span>entries</span>
+                    </div>
+                </div>
+            }
+
+            @if (_isStateSummaryLoading)
+            {
+                <div class="sd-loading sd-loading--skeleton">
+                    <Skeleton Variant="table" Rows="4" LoadingText="Loading state-wise summary..." />
+                </div>
+            }
+            else if (!string.IsNullOrWhiteSpace(_stateSummaryError))
+            {
+                <div class="alert alert-danger sd-state-summary-error" role="alert">
+                    @_stateSummaryError
+                </div>
+            }
+            else if (_stateWiseSummary.Count == 0)
+            {
+                <EmptyState Icon="bi-bar-chart" Title="No state-wise Sub Dealer data found" />
+            }
+            else
+            {
+                <div class="sd-table-scroll">
+                    <table class="sd-table sd-state-summary-table">
+                        <thead>
+                            <tr>
+                                <th style="width:55px;">#</th>
+                                <th aria-sort="@StateSummaryAriaSort("State")">
+                                    <button type="button"
+                                            class="sd-state-sort-button"
+                                            @onclick='() => SortStateSummary("State")'>
+                                        State
+                                        <i class="bi @StateSummarySortIcon("State")"></i>
+                                    </button>
+                                </th>
+                                <th aria-sort="@StateSummaryAriaSort("Total")">
+                                    <button type="button"
+                                            class="sd-state-sort-button"
+                                            @onclick='() => SortStateSummary("Total")'>
+                                        Total Sub Dealers
+                                        <i class="bi @StateSummarySortIcon("Total")"></i>
+                                    </button>
+                                </th>
+                                <th aria-sort="@StateSummaryAriaSort("Saved")">
+                                    <button type="button"
+                                            class="sd-state-sort-button"
+                                            @onclick='() => SortStateSummary("Saved")'>
+                                        Total Saved Sub Dealers
+                                        <i class="bi @StateSummarySortIcon("Saved")"></i>
+                                    </button>
+                                </th>
+                                <th aria-sort="@StateSummaryAriaSort("Active")">
+                                    <button type="button"
+                                            class="sd-state-sort-button"
+                                            @onclick='() => SortStateSummary("Active")'>
+                                        Active
+                                        <i class="bi @StateSummarySortIcon("Active")"></i>
+                                    </button>
+                                </th>
+                                <th aria-sort="@StateSummaryAriaSort("Inactive")">
+                                    <button type="button"
+                                            class="sd-state-sort-button"
+                                            @onclick='() => SortStateSummary("Inactive")'>
+                                        Inactive
+                                        <i class="bi @StateSummarySortIcon("Inactive")"></i>
+                                    </button>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if (_filteredStateWiseSummary.Count == 0)
+                            {
+                                <tr>
+                                    <td colspan="6" class="sd-state-datatable-empty">
+                                        No matching states found
+                                    </td>
+                                </tr>
+                            }
+                            else
+                            {
+                                @for (var index = 0; index < _pagedStateWiseSummary.Count; index++)
+                                {
+                                    var item = _pagedStateWiseSummary[index];
+
+                                    <tr @key="item.StateId">
+                                        <td class="sd-cell-no" data-label="#">@(((_stateSummaryPage - 1) * _stateSummaryPageSize) + index + 1)</td>
+                                        <td class="sd-cell-state" data-label="State">
+                                            <div class="sd-name">@item.StateName</div>
+                                        </td>
+                                        <td data-label="Total Sub Dealers"><span class="sd-state-count">@item.TotalSubDealers</span></td>
+                                        <td data-label="Total Saved"><span class="sd-state-count">@item.SavedSubDealers</span></td>
+                                        <td data-label="Active"><span class="sd-status active">@item.ActiveSubDealers</span></td>
+                                        <td data-label="Inactive"><span class="sd-status inactive">@item.InactiveSubDealers</span></td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr>
+                                <td class="sd-cell-no"></td>
+                                <td class="sd-cell-state" data-label="State">
+                                    @(string.IsNullOrWhiteSpace(_stateSummarySearchText)
+                                        ? "Grand Total"
+                                        : "Filtered Total")
+                                </td>
+                                <td data-label="Total Sub Dealers">@_filteredStateWiseSummary.Sum(x => x.TotalSubDealers)</td>
+                                <td data-label="Total Saved">@_filteredStateWiseSummary.Sum(x => x.SavedSubDealers)</td>
+                                <td data-label="Active">@_filteredStateWiseSummary.Sum(x => x.ActiveSubDealers)</td>
+                                <td data-label="Inactive">@_filteredStateWiseSummary.Sum(x => x.InactiveSubDealers)</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+
+                <div class="sd-pagination sd-state-summary-pagination">
+                    <div class="sd-result-text">
+                        Showing <strong>@StateSummaryFirstVisibleRecord</strong>–<strong>@StateSummaryLastVisibleRecord</strong>
+                        of <strong>@_filteredStateWiseSummary.Count</strong> state(s)
+                    </div>
+
+                    <div class="sd-page-buttons">
+                        <button type="button"
+                                class="sd-page-button"
+                                disabled="@(_stateSummaryPage <= 1)"
+                                @onclick="PreviousStateSummaryPage"
+                                aria-label="Previous state summary page">
+                            <i class="bi bi-chevron-left"></i>
+                        </button>
+
+                        @foreach (var pageNo in VisibleStateSummaryPageNumbers)
+                        {
+                            <button type="button"
+                                    class="sd-page-button @(pageNo == _stateSummaryPage ? "active" : "")"
+                                    @onclick="() => GoToStateSummaryPage(pageNo)">
+                                @pageNo
+                            </button>
+                        }
+
+                        <button type="button"
+                                class="sd-page-button"
+                                disabled="@(StateSummaryTotalPages == 0 || _stateSummaryPage >= StateSummaryTotalPages)"
+                                @onclick="NextStateSummaryPage"
+                                aria-label="Next state summary page">
+                            <i class="bi bi-chevron-right"></i>
+                        </button>
+                    </div>
+                </div>
+            }
+        </div>
+    }
 </div>
 
 
@@ -1569,8 +1578,12 @@
                             <table class="table table-sm table-bordered align-middle">
                                 <thead>
                                     <tr>
-                                        <th>Excel Row</th><th>Existing Code</th><th>New Code</th>
-                                        <th>Sub Dealer Name</th><th>Status</th><th>Explanation</th>
+                                        <th>Excel Row</th>
+                                        <th>Existing Code</th>
+                                        <th>New Code</th>
+                                        <th>Sub Dealer Name</th>
+                                        <th>Status</th>
+                                        <th>Explanation</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -1607,7 +1620,9 @@
             </div>
             <div class="subdealer-import-modal-footer">
                 <button class="btn btn-outline-secondary" type="button" disabled="@_codeCorrectionBusy"
-                        @onclick="CloseCodeCorrectionModal">Cancel</button>
+                        @onclick="CloseCodeCorrectionModal">
+                    Cancel
+                </button>
                 <button class="btn btn-outline-success" type="button"
                         disabled="@(_codeCorrectionBusy || _codeCorrectionFile == null)"
                         @onclick="PreviewCodeCorrectionsAsync">
@@ -1691,13 +1706,19 @@
             </div>
             <div class="subdealer-import-modal-footer">
                 <button type="button" class="btn btn-outline-secondary"
-                        disabled="@_missingCodeRepairBusy" @onclick="CloseMissingCodeRepairModal">Cancel</button>
+                        disabled="@_missingCodeRepairBusy" @onclick="CloseMissingCodeRepairModal">
+                    Cancel
+                </button>
                 <button type="button" class="btn btn-outline-success"
                         disabled="@(_missingCodeRepairBusy || !_missingCodeRecordId.HasValue || _missingCodeRecordId <= 0 || string.IsNullOrWhiteSpace(_missingCodeActualCode))"
-                        @onclick="PreviewMissingCodeRepairAsync">Preview (no save)</button>
+                        @onclick="PreviewMissingCodeRepairAsync">
+                    Preview (no save)
+                </button>
                 <button type="button" class="btn btn-success"
                         disabled="@(_missingCodeRepairBusy || _missingCodePreview?.Success != true || _missingCodePreview.Ready != true || !_missingCodeRepairConfirmed)"
-                        @onclick="ApplyMissingCodeRepairAsync">Apply Actual Code</button>
+                        @onclick="ApplyMissingCodeRepairAsync">
+                    Apply Actual Code
+                </button>
             </div>
         </div>
     </div>
@@ -1731,7 +1752,7 @@
                         </div>
 
                         <a class="btn btn-outline-success btn-sm"
-                               href="@GetFileUrl("Downloads/Sample-DealerRegistration/SubDealerImportSample_v29.xlsx")">
+                           href="@GetFileUrl("Downloads/Sample-DealerRegistration/SubDealerImportSample_v29.xlsx")">
                             <i class="bi bi-download me-1"></i>
                             Download Sample Format
                         </a>
@@ -1922,7 +1943,7 @@
     </div>
 }
 
-@if (_showDeleteConfirm)
+@if (_showDeleteConfirm && CanDeleteSubDealer)
 {
     <div class="modal-backdrop fade show"></div>
     <div class="modal fade show d-block sd-modal" tabindex="-1" role="dialog">
@@ -1938,7 +1959,7 @@
                         <strong>@(_deleteTarget?.SubDealerCode)</strong>?
                     </p>
                     <p class="text-muted mb-0">
-                       The Sub Dealer record will remain available, and the details can be added again later.
+                        The Sub Dealer record will remain available, and the details can be added again later.
                     </p>
                 </div>
                 <div class="modal-footer">
@@ -2112,12 +2133,29 @@
     // This governs dropdown options only. The API independently restricts AVP to its zone.
     private bool IsUnrestricted => LoginState != null && (IsAdminMaster || LoginState.IsDirectorOrAVP);
 
+    // Screen action permissions are separate from the existing role/geography rules.
+    // View is required for every operation exposed by this list.
+    private bool CanViewSubDealer =>
+        !_isDisposed && LoginState != null && LoginState.Can(PagePermission.SubDealerList, "View");
+
+    private bool CanAddSubDealer =>
+        CanViewSubDealer && LoginState.Can(PagePermission.SubDealerList, "Entry");
+
+    private bool CanUpdateSubDealer =>
+        CanViewSubDealer && LoginState.Can(PagePermission.SubDealerList, "Update");
+
+    private bool CanDeleteSubDealerPermission =>
+        CanViewSubDealer && LoginState.Can(PagePermission.SubDealerList, "Delete");
+
+    private bool CanMaintainSubDealerRole => IsMoRole || IsUnrestricted;
+
     private bool CanCreateSubDealer =>
-        IsMoRole || IsUnrestricted;
+        CanAddSubDealer && CanMaintainSubDealerRole;
 
 
     // Temporary, strictly SuperAdmin-only bulk SubDealerCode correction.
     private bool CanCorrectSubDealerCodes =>
+        CanUpdateSubDealer &&
         string.Equals(CurrentRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase);
 
     private bool _showCodeCorrectionModal;
@@ -2172,10 +2210,13 @@
         public string ActualCode { get; set; } = string.Empty;
     }
 
-    private bool CanImportSubDealers => IsAdminMaster;
+    private bool CanImportSubDealers => CanAddSubDealer && IsAdminMaster;
 
     private bool CanEditSubDealer =>
-        IsMoRole || IsUnrestricted;
+        CanUpdateSubDealer && CanMaintainSubDealerRole;
+
+    private bool CanDeleteSubDealer =>
+        CanDeleteSubDealerPermission && CanMaintainSubDealerRole;
 
     private bool IsStateLocked =>
         !IsUnrestricted && (IsMoRole || IsRmRole || IsSmmRole);
@@ -2297,7 +2338,10 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (!CanViewSubDealer) return;
+
         await LookupCache.EnsureLoadedAsync();
+        if (!CanViewSubDealer) return;
 
         _states = LookupCache.States;
         _regions = LookupCache.Regions;
@@ -2394,7 +2438,7 @@
 
     private async Task LoadListAsync()
     {
-        if (_isDisposed)
+        if (!CanViewSubDealer)
             return;
 
         _listLoadCts?.Cancel();
@@ -2436,7 +2480,7 @@
                     url,
                     requestCts.Token);
 
-            if (requestId != _listLoadRequestId || requestCts.IsCancellationRequested)
+            if (!CanViewSubDealer || requestId != _listLoadRequestId || requestCts.IsCancellationRequested)
                 return;
 
             _response = result ?? new SubDealerPagedListResponse
@@ -2482,7 +2526,7 @@
 
     private async Task LoadStateWiseSummaryAsync()
     {
-        if (_isDisposed) return;
+        if (!CanViewSubDealer) return;
         _stateSummaryLoadCts?.Cancel();
         var requestCts = new CancellationTokenSource();
         _stateSummaryLoadCts = requestCts;
@@ -2492,7 +2536,7 @@
         {
             var rows = await Http.GetFromJsonAsync<List<StateWiseSubDealerSummaryRow>>(
                 "api/SubDealerRegistration/state-summary", requestCts.Token) ?? new();
-            if (_isDisposed || !ReferenceEquals(_stateSummaryLoadCts, requestCts)) return;
+            if (!CanViewSubDealer || !ReferenceEquals(_stateSummaryLoadCts, requestCts)) return;
             _stateWiseSummary = rows;
             _stateSummaryPage = 1;
             UpdateStateSummaryView();
@@ -2593,6 +2637,8 @@
 
     private void OnStateSummarySearchInput(ChangeEventArgs e)
     {
+        if (!CanViewSubDealer) return;
+
         _stateSummarySearchText = e.Value?.ToString() ?? string.Empty;
         _stateSummaryPage = 1;
         UpdateStateSummaryView();
@@ -2600,6 +2646,8 @@
 
     private void OnStateSummaryPageSizeChanged(ChangeEventArgs e)
     {
+        if (!CanViewSubDealer) return;
+
         if (!int.TryParse(e.Value?.ToString(), out var value) || value <= 0)
             value = 10;
 
@@ -2610,6 +2658,8 @@
 
     private void SortStateSummary(string column)
     {
+        if (!CanViewSubDealer) return;
+
         if (string.Equals(
             _stateSummarySortColumn,
             column,
@@ -2659,6 +2709,8 @@
 
     private void PreviousStateSummaryPage()
     {
+        if (!CanViewSubDealer) return;
+
         if (_stateSummaryPage > 1)
         {
             _stateSummaryPage--;
@@ -2668,6 +2720,8 @@
 
     private void NextStateSummaryPage()
     {
+        if (!CanViewSubDealer) return;
+
         if (_stateSummaryPage < StateSummaryTotalPages)
         {
             _stateSummaryPage++;
@@ -2677,6 +2731,8 @@
 
     private void GoToStateSummaryPage(int pageNo)
     {
+        if (!CanViewSubDealer) return;
+
         if (pageNo >= 1 && pageNo <= StateSummaryTotalPages)
         {
             _stateSummaryPage = pageNo;
@@ -2686,6 +2742,8 @@
 
     private async Task RefreshAsync()
     {
+        if (!CanViewSubDealer) return;
+
         _page = 1;
         await Task.WhenAll(
             LoadListAsync(),
@@ -2694,7 +2752,7 @@
 
     private async Task ExportAllSavedSubDealersAsync()
     {
-        if (_isExporting || _isDisposed)
+        if (_isExporting || !CanViewSubDealer)
             return;
 
         var requestCts = new CancellationTokenSource();
@@ -2709,12 +2767,16 @@
 
             while (true)
             {
+                if (!CanViewSubDealer || requestCts.IsCancellationRequested) return;
+
                 var result =
                     await Http.GetFromJsonAsync<SubDealerPagedListResponse>(
                         BuildAllSavedSubDealerExportUrl(
                             exportPage,
                             ExportPageSize),
                         requestCts.Token);
+
+                if (!CanViewSubDealer || requestCts.IsCancellationRequested) return;
 
                 if (result == null || result.Items.Count == 0)
                     break;
@@ -2784,6 +2846,8 @@
             var workbookBytes = CreateSubDealerExcelWorkbook(exportRows);
             var fileName =
                 $"Saved_Sub_Dealers_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx";
+
+            if (!CanViewSubDealer || requestCts.IsCancellationRequested) return;
 
             await JS.InvokeVoidAsync(
                 "downloadFileFromBytes",
@@ -3296,6 +3360,8 @@
 
     private async Task OnSearchInput(ChangeEventArgs e)
     {
+        if (!CanViewSubDealer) return;
+
         _searchText = e.Value?.ToString() ?? string.Empty;
 
         _searchCts?.Cancel();
@@ -3321,6 +3387,8 @@
 
     private async Task OnStateChanged(ChangeEventArgs e)
     {
+        if (!CanViewSubDealer) return;
+
         if (!int.TryParse(e.Value?.ToString(), out var value))
             value = 0;
 
@@ -3334,6 +3402,8 @@
 
     private async Task OnRegionChanged(ChangeEventArgs e)
     {
+        if (!CanViewSubDealer) return;
+
         if (!int.TryParse(e.Value?.ToString(), out var value))
             value = 0;
 
@@ -3346,6 +3416,8 @@
 
     private async Task OnHqChanged(ChangeEventArgs e)
     {
+        if (!CanViewSubDealer) return;
+
         if (!int.TryParse(e.Value?.ToString(), out var value))
             value = 0;
 
@@ -3357,6 +3429,8 @@
 
     private async Task OnStatusChanged(ChangeEventArgs e)
     {
+        if (!CanViewSubDealer) return;
+
         _statusFilter = e.Value?.ToString() ?? string.Empty;
         _page = 1;
 
@@ -3365,6 +3439,8 @@
 
     private async Task OnPageSizeChanged(ChangeEventArgs e)
     {
+        if (!CanViewSubDealer) return;
+
         if (!int.TryParse(e.Value?.ToString(), out var value))
             value = 20;
 
@@ -3376,6 +3452,8 @@
 
     private async Task PreviousPage()
     {
+        if (!CanViewSubDealer) return;
+
         if (_page <= 1)
             return;
 
@@ -3385,6 +3463,8 @@
 
     private async Task NextPage()
     {
+        if (!CanViewSubDealer) return;
+
         if (_response.TotalPages <= 0 ||
             _page >= _response.TotalPages)
         {
@@ -3397,6 +3477,8 @@
 
     private async Task GoToPage(int pageNo)
     {
+        if (!CanViewSubDealer) return;
+
         if (pageNo < 1 ||
             pageNo > _response.TotalPages ||
             pageNo == _page)
@@ -3433,6 +3515,8 @@
 
     private void SelectCodeCorrectionFile(InputFileChangeEventArgs e)
     {
+        if (!CanCorrectSubDealerCodes || _codeCorrectionBusy) return;
+
         _codeCorrectionPreview = null;
         _codeCorrectionConfirmed = false;
         _codeCorrectionError = false;
@@ -3452,6 +3536,9 @@
 
     private async Task<CodeCorrectionResponseDto> SendCodeCorrectionAsync(string action)
     {
+        if (!CanCorrectSubDealerCodes)
+            return new CodeCorrectionResponseDto { Message = "You do not have permission to correct Sub Dealer codes." };
+
         if (_codeCorrectionFile == null)
             return new CodeCorrectionResponseDto { Message = "Choose an Excel file." };
 
@@ -3592,6 +3679,9 @@
 
     private async Task<MissingCodeRepairResponseDto> SendMissingCodeRepairAsync(string action)
     {
+        if (!CanCorrectSubDealerCodes)
+            return new MissingCodeRepairResponseDto { Message = "You do not have permission to repair Sub Dealer codes." };
+
         using var response = await Http.PostAsJsonAsync(
             $"api/SubDealerRegistration/missing-code-repair/{action}",
             new
@@ -3720,6 +3810,8 @@
 
     private void HandleImportFileSelected(InputFileChangeEventArgs e)
     {
+        if (!CanImportSubDealers || _isImporting) return;
+
         _importMessage = null;
         _importHasError = false;
         ClearImportResults();
@@ -3760,7 +3852,7 @@
         if (!CanImportSubDealers)
         {
             _importHasError = true;
-            _importMessage = "Only Admin roles can import the Sub Dealer master.";
+            _importMessage = "Import requires an Admin role and Sub Dealer List View and Entry permissions.";
             return;
         }
 
@@ -3975,6 +4067,14 @@
                 Rows = mappedRows
             };
 
+            // Recheck after the Excel parse request, before sending the preview.
+            if (!CanImportSubDealers)
+            {
+                _importHasError = true;
+                _importMessage = "You no longer have permission to import Sub Dealers.";
+                return;
+            }
+
             sentRowCount = mappedRows.Count;
 
             var saveResponse = await Http.PostAsJsonAsync(
@@ -4101,7 +4201,7 @@
 
     private async Task ProceedImportAsync()
     {
-        if (_isImporting || !_importAwaitingConfirmation || _pendingImportRequest == null)
+        if (!CanImportSubDealers || _isImporting || !_importAwaitingConfirmation || _pendingImportRequest == null)
             return;
 
         _isImporting = true;
@@ -4228,11 +4328,15 @@
 
     private void CreateSubDealer()
     {
+        if (!CanCreateSubDealer) return;
+
         Nav.NavigateTo("/SubDealerRegistration");
     }
 
     private void ViewSubDealer(int id)
     {
+        if (!CanViewSubDealer) return;
+
         Nav.NavigateTo(
             $"/SubDealerRegistration?subDealerId={id}&mode=view");
     }
@@ -4246,7 +4350,7 @@
 
     private void RequestDelete(SubDealerListItemDto item)
     {
-        if (!CanEditSubDealer) return;
+        if (!CanDeleteSubDealer || _isDeleting) return;
         _deleteTarget = item;
         _showDeleteConfirm = true;
     }
@@ -4259,7 +4363,7 @@
 
     private async Task ConfirmDelete()
     {
-        if (!CanEditSubDealer || _deleteTarget is null || _isDeleting)
+        if (!CanDeleteSubDealer || _deleteTarget is null || _isDeleting)
             return;
 
         var id = _deleteTarget.Id;

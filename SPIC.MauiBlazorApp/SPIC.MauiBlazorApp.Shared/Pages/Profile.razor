@@ -306,9 +306,9 @@
     {
         <div class="dp-banner" data-help="ma-prf-banner">
             <div class="dp-profile-img-box">
-                @if (!string.IsNullOrWhiteSpace(_profileImageUrl))
+                @if (!string.IsNullOrWhiteSpace(_profileImageUrl) && !_profileImageFailed)
                 {
-                    <img src="@_profileImageUrl" alt="Dealer Profile">
+                    <img src="@_profileImageUrl" alt="Dealer Profile" @onerror="() => _profileImageFailed = true">
                 }
                 else
                 {
@@ -570,7 +570,7 @@
                         <div class="dp-info-row">
                             <div class="dp-info-box flex-1"><div class="dp-box-lbl">WhatsApp Number</div><div class="dp-box-val">@(_registration?.WhatsAppNumber ?? "—")</div></div>
                             <div class="dp-info-box flex-1"><div class="dp-box-lbl">Alternative Number</div><div class="dp-box-val">@(_registration?.AlternativeNumber ?? "—")</div></div>
-                            <div class="dp-info-box flex-1"><div class="dp-box-lbl">Email</div><div class="dp-box-val">@(_headerInfo?.Email ?? "—")</div></div>
+                            <div class="dp-info-box flex-1"><div class="dp-box-lbl">Email</div><div class="dp-box-val">@(DealerDisplayEmail ?? "—")</div></div>
                             <div class="dp-info-box flex-1">
                                 <div class="dp-box-lbl">Entity Type</div>
                                 <div class="dp-pill-blue mt-1">@(_headerInfo?.EntityType ?? "—")</div>
@@ -596,55 +596,48 @@
                 @if (_hasDealer && _owners.Any())
                 {
                     <div class="dp-card-body">
-                        @foreach (var owner in _owners)
-                        {
-                            <div class="dp-info-row">
-                                <div class="dp-info-box flex-1">
-                                    <div class="dp-box-lbl">Proprietor Name</div>
-                                    <div class="dp-box-val">@owner.Name</div>
-                                </div>
-                                <div class="dp-info-box flex-1">
-                                    <div class="dp-box-lbl">Father / Mother Name</div>
-                                    <div class="dp-box-val">@(owner.FatherName ?? "—")</div>
-                                </div>
-                                <div class="dp-info-box flex-1">
-                                    <div class="dp-box-lbl">Gender</div>
-                                    <div class="dp-box-val">@owner.Gender</div>
-                                </div>
-                            </div>
-                            <div class="dp-info-row">
-                                <div class="dp-info-box flex-1">
-                                    <div class="dp-box-lbl">Age</div>
-                                    <div class="dp-box-val">@GetAge(owner.DOB) Years</div>
-                                </div>
-                                <div class="dp-info-box flex-1">
-                                    <div class="dp-box-lbl">Date of Birth</div>
-                                    <div class="dp-box-val">@owner.DOB.ToString("dd MMM yyyy")</div>
-                                </div>
-                                <div class="dp-info-box flex-1">
-                                    <div class="dp-box-lbl">Marital Status</div>
-                                    <div class="dp-box-val">@owner.MaritalStatus</div>
-                                </div>
-                                <div class="dp-info-box flex-1">
-                                    <div class="dp-box-lbl">Educational Qualification</div>
-                                    <div class="dp-box-val">@(owner.EducationalQualification ?? "—")</div>
-                                </div>
-                            </div>
-                            <div class="dp-info-row">
-                                <div class="dp-info-box flex-1">
-                                    <div class="dp-box-lbl">Phone Number</div>
-                                    <div class="dp-box-val">@(owner.PhoneNumber ?? "—")</div>
-                                </div>
-                                <div class="dp-info-box flex-1">
-                                    <div class="dp-box-lbl">Email</div>
-                                    <div class="dp-box-val">@(owner.Email ?? "—")</div>
-                                </div>
-                                <div class="dp-info-box flex-1-8">
-                                    <div class="dp-box-lbl">Residential Address</div>
-                                    <div class="dp-box-val">@BuildOwnerAddress(owner)</div>
-                                </div>
-                            </div>
-                        }
+                        <!-- One row per DealerOwnershipInfo row (sole proprietor -> one row, partnership -> one
+                             row per partner). owner.Id is the same DealerOwnershipInfo.Id used by the Nominees
+                             tab's PartnerFamilyDetails.OwnershipPartnerId grouping - unchanged by this view. -->
+                        <div class="dp-table-wrapper" style="width:100%;">
+                            <table class="dp-turnover-table">
+                                <thead>
+                                    <tr>
+                                        <th>S.No</th>
+                                        <th>Proprietor / Partner Name</th>
+                                        <th>Father / Mother Name</th>
+                                        <th>Gender</th>
+                                        <th>Date of Birth</th>
+                                        <th>Age</th>
+                                        <th>Marital Status</th>
+                                        <th>Educational Qualification</th>
+                                        <th>Phone Number</th>
+                                        <th>Email</th>
+                                        <th>Residential Address</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @{ var _ownerRowNo = 0; }
+                                    @foreach (var owner in _owners)
+                                    {
+                                        _ownerRowNo++;
+                                        <tr>
+                                            <td>@_ownerRowNo</td>
+                                            <td><b>@owner.Name</b></td>
+                                            <td>@(owner.FatherName ?? "—")</td>
+                                            <td>@owner.Gender</td>
+                                            <td>@owner.DOB.ToString("dd MMM yyyy")</td>
+                                            <td>@GetAge(owner.DOB) Years</td>
+                                            <td>@owner.MaritalStatus</td>
+                                            <td>@(owner.EducationalQualification ?? "—")</td>
+                                            <td>@(owner.PhoneNumber ?? "—")</td>
+                                            <td>@(owner.Email ?? "—")</td>
+                                            <td>@BuildOwnerAddress(owner)</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 }
                 else if (_hasDealer)
@@ -668,30 +661,70 @@
                 @if (_hasDealer && _familyMembers.Any())
                 {
                     <div class="dp-card-body">
-                        <div class="dp-info-row" style="flex-wrap:wrap;">
-                            @foreach (var fm in _familyMembers)
-                            {
-                                <div class="dp-sub-card">
-                                    <div class="dp-profile-row">
-                                        <div class="dp-mini-avatar" style="display:flex;align-items:center;justify-content:center;background:#fce7f3;color:#c026d3;font-weight:700;font-size:1.1rem;">
-                                            @GetInitials(fm.FamilyMemberName)
-                                        </div>
-                                        <div>
-                                            <h4 class="dp-profile-name">@fm.FamilyMemberName</h4>
-                                            <p class="dp-profile-relation">@GetRelationshipName(fm.RelationshipId)</p>
-                                        </div>
-                                    </div>
-                                    <div class="dp-info-row">
-                                        <div class="dp-info-box flex-1"><div class="dp-box-lbl">Beneficiary</div><div class="dp-box-val">@fm.FamilyMemberName</div></div>
-                                        <div class="dp-info-box flex-1"><div class="dp-box-lbl">Date of Birth</div><div class="dp-box-val">@fm.DateOfBirth.ToString("dd MMM yyyy")</div></div>
-                                    </div>
-                                    <div class="dp-info-row">
-                                        <div class="dp-info-box flex-1"><div class="dp-box-lbl">Age</div><div class="dp-box-val">@fm.Age Years</div></div>
-                                        <div class="dp-info-box flex-1"><div class="dp-box-lbl">Marital Status</div><div class="dp-box-val">@(fm.MaritalStatus?.ToString() ?? "—")</div></div>
-                                        <div class="dp-info-box flex-1"><div class="dp-box-lbl">Education</div><div class="dp-box-val">@(fm.EducationalQualification ?? "—")</div></div>
-                                    </div>
-                                </div>
-                            }
+                        <!-- Partner/Proprietor -> Nominee mapping is by PartnerFamilyDetails.OwnershipPartnerId
+                             (a real foreign key to DealerOwnershipInfo.Id) - never guessed from name, initials or
+                             card order. Rows are grouped by owner (all of one partner's nominees together, in the
+                             same order the Proprietorship tab lists partners), matching the ticket's requirement
+                             to make that ownership relationship explicit instead of implied. -->
+                        <div class="dp-table-wrapper" style="width:100%;">
+                            <table class="dp-turnover-table">
+                                <thead>
+                                    <tr>
+                                        <th>S.No</th>
+                                        <th>Partner / Proprietor Name</th>
+                                        <th>Nominee Name</th>
+                                        <th>Relationship</th>
+                                        <th>Beneficiary Name</th>
+                                        <th>Date of Birth</th>
+                                        <th>Age</th>
+                                        <th>Marital Status</th>
+                                        <th>Education</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @{ var _rowNo = 0; }
+                                    @foreach (var owner in _owners)
+                                    {
+                                        @foreach (var fm in _familyMembers.Where(f => f.OwnershipPartnerId == owner.Id))
+                                        {
+                                            _rowNo++;
+                                            <tr>
+                                                <td>@_rowNo</td>
+                                                <td><b>@owner.Name</b></td>
+                                                <td>@fm.FamilyMemberName</td>
+                                                <td>@GetRelationshipName(fm.RelationshipId)</td>
+                                                <!-- Beneficiary Name: the data model has no separate beneficiary field -
+                                                     this duplicates Nominee Name exactly as the previous card view did,
+                                                     preserved as-is per the ticket's "preserve all information already
+                                                     displayed" (see final report for why this is a data gap, not a UI bug). -->
+                                                <td>@fm.FamilyMemberName</td>
+                                                <td>@fm.DateOfBirth.ToString("dd MMM yyyy")</td>
+                                                <td>@fm.Age Years</td>
+                                                <td>@(fm.MaritalStatus?.ToString() ?? "—")</td>
+                                                <td>@(fm.EducationalQualification ?? "—")</td>
+                                            </tr>
+                                        }
+                                    }
+                                    @{ var _matchedOwnerIds = _owners.Select(o => o.Id).ToHashSet(); }
+                                    @foreach (var fm in _familyMembers.Where(f => !_matchedOwnerIds.Contains(f.OwnershipPartnerId)))
+                                    {
+                                        _rowNo++;
+                                        <tr>
+                                            <td>@_rowNo</td>
+                                            <!-- OwnershipPartnerId does not match any partner currently on this dealer's
+                                                 Proprietorship tab - reported as unmatched rather than guessed. -->
+                                            <td class="text-muted">Unmatched (Partner #@fm.OwnershipPartnerId)</td>
+                                            <td>@fm.FamilyMemberName</td>
+                                            <td>@GetRelationshipName(fm.RelationshipId)</td>
+                                            <td>@fm.FamilyMemberName</td>
+                                            <td>@fm.DateOfBirth.ToString("dd MMM yyyy")</td>
+                                            <td>@fm.Age Years</td>
+                                            <td>@(fm.MaritalStatus?.ToString() ?? "—")</td>
+                                            <td>@(fm.EducationalQualification ?? "—")</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
                         </div>
                     </div>
                 }
@@ -1200,6 +1233,7 @@
     private SDWADashboardDealerDto? _headerInfo;
     private DealerRegistration? _registration;
     private string? _profileImageUrl;
+    private bool _profileImageFailed;
     private string? _fmsId;
 
     private List<DealerOwnershipInfo> _owners = new();
@@ -1435,12 +1469,39 @@
         catch { return default; }
     }
 
+    // Confirmed root cause (email not showing consistently): the Dealer Info tab's Email came only
+    // from _headerInfo.Email, which api/SDWADashboard/dealer-details sources from the dealer's
+    // Identity account (AppUsers.Email) - frequently empty for dealer accounts, since the email a
+    // dealer actually registered with is captured on DealerOwnershipInfo.Email instead (already
+    // shown correctly on the Proprietorship tab). What looked like a timing/loading issue was
+    // really two different fields: blank on Dealer Info, populated on Proprietorship. Falls back to
+    // the same first-owner-with-a-value rule the photo already uses, from data already loaded by
+    // OnInitializedAsync - no extra API call. Never hardcoded.
+    private string? DealerDisplayEmail =>
+        !string.IsNullOrWhiteSpace(_headerInfo?.Email)
+            ? _headerInfo!.Email
+            : _owners.FirstOrDefault(o => !string.IsNullOrWhiteSpace(o.Email))?.Email;
+
+    // Confirmed root cause #1 (fixed previously): this built the URL from Nav.BaseUri (this Blazor
+    // app's OWN hosting origin) instead of the actual SpicAPI origin, and used a "token" query
+    // parameter SpicAPI's JWT handler never reads.
+    //
+    // Confirmed root cause #2 (still broken after that fix, found by comparing against Proprietor.razor's
+    // working GetFileUrl): DealerFileUploadController's ViewFile route is a catch-all, "view/{*filePath}",
+    // which expects literal "/" between path segments. Uri.EscapeDataString() on the whole path turns
+    // every "/" into "%2F" and this method never undid that, so the request path became
+    // ".../view/Uploads%2FDealer%2F123%2Fphoto.jpg" - ASP.NET Core's routing rejects encoded slashes in
+    // the path by default (400 Bad Request) rather than treating them as segment separators, so the
+    // request never reached the controller at all. Proprietor.razor's own working GetFileUrl escapes the
+    // path then un-escapes "%2F" back to "/" for exactly this reason; this method now does the same.
     private string GetFileUrl(string? filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath)) return "";
-        var baseUrl = Nav.BaseUri.TrimEnd('/');
-        var escaped = Uri.EscapeDataString(filePath.TrimStart('/'));
-        return $"{baseUrl}/api/DealerFile/view/{escaped}?token={Uri.EscapeDataString(LoginState.Token ?? "")}";
+        var baseUrl = Http.BaseAddress?.ToString().TrimEnd('/') ?? "";
+        var escaped = Uri.EscapeDataString(filePath.TrimStart('/')).Replace("%2F", "/");
+        var token = LoginState.Token ?? "";
+        var rawToken = token.StartsWith("Bearer ", StringComparison.Ordinal) ? token["Bearer ".Length..] : token;
+        return $"{baseUrl}/api/DealerFile/view/{escaped}?access_token={rawToken}";
     }
 
     private string GetInitials(string? name)

@@ -16,5 +16,19 @@ namespace SPIC.MauiBlazorApp.Shared.Services
         /// because the card shows its own row number.
         /// </summary>
         public bool HideInCard { get; set; }
+
+        /// <summary>
+        /// Optional: for a money/number column, the raw numeric value behind <see cref="ValueSelector"/>'s
+        /// formatted display text. When set, <c>SpicDataTable.ExportExcel</c> writes this column as a true
+        /// numeric cell (with <see cref="NumberFormat"/> applied) instead of a text cell - so, e.g., a
+        /// rupee amount stays numeric/sortable/summable in Excel rather than becoming a text string.
+        /// Copy/CSV/PDF/Print are unaffected and keep using <see cref="ValueSelector"/>'s text. Null
+        /// (the default) preserves the exact existing text-cell behaviour for every other caller.
+        /// </summary>
+        public Func<T, decimal?>? NumericSelector { get; set; }
+
+        /// <summary>Excel number format applied when <see cref="NumericSelector"/> is set (e.g. an
+        /// INR format). Ignored otherwise. Defaults to a plain thousands-separated 2-decimal format.</summary>
+        public string NumberFormat { get; set; } = "#,##0.00";
     }
 }

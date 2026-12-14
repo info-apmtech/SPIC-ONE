@@ -36,6 +36,7 @@ internal static class GuestHouseFrontOfficeBookingListTests
 		Step("6. India business date", IndiaDate);
 		Step("7. extra beds at check-in and one bill line", ExtraBedsAtCheckInAndBill);
 		Step("8. extra bed bill quantity and rate", ExtraBedBillQuantityAndRate);
+		Step("9. default priority order (Action Required, Pending Check-In, Pending Check-Out) and export fields", PriorityOrderAndExportFields);
 	}
 
 	private static void Step(string name, Func<Task> body)
@@ -100,8 +101,14 @@ internal static class GuestHouseFrontOfficeBookingListTests
 		Check.That("check-in tomorrow => Upcoming", P(startsTomorrow) == FrontOfficeBookingPeriod.Upcoming);
 		Check.That("checked-in guest => Today", P(inHouse) == FrontOfficeBookingPeriod.Today);
 		Check.That("Confirmed stay whose check-out date is today (not checked in) is excluded", P(checkOutToday) == null);
-		Check.That("Today rows are ordered before Upcoming rows",
-			rows.Select(r => r.Period).SequenceEqual(rows.Select(r => r.Period).OrderBy(p => p)));
+		// Superseded by the newer "Action Required / Pending Check-In / Pending Check-Out / Other"
+		// priority ordering (see PriorityOrderAndExportFields below) - Period Today/Upcoming is still a
+		// correct label on each row, but no longer the sort key, so this only checks internal
+		// self-consistency against the documented contract rather than a hardcoded Period order.
+		Check.That("rows are ordered by Action priority group, then by the relevant scheduled date/time",
+			rows.Select(r => (r.ActionPriority, r.ActionDateTime, r.BookingId)).SequenceEqual(
+				rows.Select(r => (r.ActionPriority, r.ActionDateTime, r.BookingId))
+					.OrderBy(x => x.ActionPriority).ThenBy(x => x.ActionDateTime).ThenBy(x => x.BookingId)));
 
 		// The business date drives the split: move it forward one day and tomorrow's booking becomes Today.
 		var c = fx.FrontOffice();
@@ -323,6 +330,53 @@ internal static class GuestHouseFrontOfficeBookingListTests
 		Check.Equal("second bill refused", 400, Status(await c.GenerateBill(billRequest)));
 		Check.Equal("still one bill", 1, await fx.Db.GuestHouseBills.CountAsync());
 		Check.Equal("still one bed line", 1, await fx.Db.GuestHouseBillLineItems.CountAsync(x => x.Description.Contains("Additional Beds")));
+	}
+
+	private static async Task PriorityOrderAndExportFields()
+	{
+		using var fx = new Fx();
+
+		// Fixed CheckInTime 14:00 / CheckOutTime 10:00 (Fx.Add). All four scenarios share one "now" of
+		// 15:00 today, chosen so every priority bucket is exercised at once:
+		var overdueCheckout = fx.Add(GuestHouseBookingStatus.CheckedIn, T.AddDays(-2), T, allocated: "101");            // checkout 10:00 today -> already passed -> overdue
+		var overdueCheckin = fx.Add(GuestHouseBookingStatus.Confirmed, T, T.AddDays(2));                                // check-in 14:00 today -> already passed, never checked in -> overdue
+		var pendingCheckin = fx.Add(GuestHouseBookingStatus.Confirmed, T.AddDays(1), T.AddDays(3));                     // check-in tomorrow 14:00 -> still ahead
+		var pendingCheckout = fx.Add(GuestHouseBookingStatus.CheckedIn, T.AddDays(-1), T.AddDays(1), allocated: "201"); // checkout tomorrow 10:00 -> still ahead
+
+		var fo = fx.FrontOffice();
+		fo.Clock = () => T.AddHours(15);
+
+		var rows = await List(fo);
+		var orderedIds = rows.Select(r => r.BookingId).ToList();
+		var expectedOrder = new[] { overdueCheckout.Id, overdueCheckin.Id, pendingCheckin.Id, pendingCheckout.Id };
+		Check.That("Action Required (overdue check-out, then overdue check-in) sorts before Pending Check-In, which sorts before Pending Check-Out",
+			orderedIds.SequenceEqual(expectedOrder));
+
+		var overdueCheckoutRow = rows.Single(r => r.BookingId == overdueCheckout.Id);
+		var overdueCheckinRow = rows.Single(r => r.BookingId == overdueCheckin.Id);
+		var pendingCheckinRow = rows.Single(r => r.BookingId == pendingCheckin.Id);
+		var pendingCheckoutRow = rows.Single(r => r.BookingId == pendingCheckout.Id);
+		Check.Equal("overdue checkout row is bucketed as Action Required (0)", (int)FrontOfficeActionPriority.ActionRequired, (int)overdueCheckoutRow.ActionPriority);
+		Check.Equal("overdue checkin row is bucketed as Action Required (0)", (int)FrontOfficeActionPriority.ActionRequired, (int)overdueCheckinRow.ActionPriority);
+		Check.Equal("pending checkin row is bucketed as Pending Check-In (1)", (int)FrontOfficeActionPriority.PendingCheckIn, (int)pendingCheckinRow.ActionPriority);
+		Check.Equal("pending checkout row is bucketed as Pending Check-Out (2)", (int)FrontOfficeActionPriority.PendingCheckOut, (int)pendingCheckoutRow.ActionPriority);
+
+		// Enriched export-only fields are populated from real, already-verified relationships (never guessed).
+		Check.Equal("CheckInTime carried through for export/countdown use", new TimeSpan(14, 0, 0), overdueCheckinRow.CheckInTime);
+		Check.Equal("CheckOutTime carried through for export/countdown use", new TimeSpan(10, 0, 0), overdueCheckoutRow.CheckOutTime);
+		Check.That("ActualCheckInAt is populated for a CheckedIn booking", overdueCheckoutRow.ActualCheckInAt.HasValue);
+		Check.That("RoomNumbers lists the real allocation, not a guess", overdueCheckoutRow.RoomNumbers.SequenceEqual(new[] { "101" }));
+		Check.Equal("RoomCharges comes from the booking's own SubTotal", 3000m, overdueCheckoutRow.RoomCharges);
+		Check.Equal("AdvanceAmount comes from the verified Paid payment (never a Pending amount)", 3000m, overdueCheckoutRow.AdvanceAmount);
+		Check.That("PaymentReference is populated from the verified payment", !string.IsNullOrWhiteSpace(overdueCheckoutRow.PaymentReference));
+		Check.Equal("FoodCharges defaults to 0 with no food bills recorded", 0m, overdueCheckoutRow.FoodCharges);
+		Check.Equal("this endpoint never returns a Cancelled booking, so CancellationStatus is always \"Not Cancelled\"",
+			"Not Cancelled", overdueCheckoutRow.CancellationStatus);
+		// No Employee/Dealer Code was set on this fixture's guest, so State/Region/HQ/Designation stay null
+		// rather than guessing - never a fabricated value.
+		Check.That("no code -> no State/Region/HQ/Designation guessed",
+			overdueCheckoutRow.StateName == null && overdueCheckoutRow.RegionName == null
+			&& overdueCheckoutRow.HeadquartersName == null && overdueCheckoutRow.Designation == null);
 	}
 
 	// ---- fixture ---------------------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -17,6 +17,11 @@ namespace SpicAPI.Services;
 /// Rules every method follows:
 ///  - call it only AFTER the booking / cancellation transaction has committed (it re-reads the committed
 ///    state and refuses to send unless the booking really is Confirmed / Cancelled);
+///  - requires valid, non-withdrawn WhatsApp opt-in consent on the booking (GuestHouseWhatsAppConsents) -
+///    this applies uniformly to every Guest House message type, not only the newer SDWA templates: a
+///    guest who never opted in (or who later opted out) receives no Guest House WhatsApp message at all.
+///    Scoped to this module only - Welfare and every other SPIC module's WhatsApp notifications are
+///    independent and have no consent requirement;
 ///  - once per booking and type: the unique row in GuestHouseWhatsAppNotifications is claimed first, so
 ///    a concurrent or repeated call finds the claim and sends nothing;
 ///  - it NEVER throws and never touches the booking, payment, allocation or refund data - a WhatsApp
@@ -32,6 +37,14 @@ public interface IGuestHouseWhatsAppNotifier
 
 	/// <summary>Sends checkout_room (thank-you) to the guest for a booking whose Front Office Check-Out has just been committed.</summary>
 	Task NotifyCheckedOutAsync(int bookingId);
+
+	/// <summary>Sends checkin_welcome to the guest for a booking whose Front Office Check-In has just been committed.</summary>
+	Task NotifyCheckedInAsync(int bookingId);
+
+	/// <summary>Sends checkout_reminder to the guest ~2 hours before a still-CheckedIn booking's scheduled
+	/// Check-Out. Intended to be called from a periodic sweep, not a single user action - claim-once still
+	/// guarantees it is only ever sent a single time per booking.</summary>
+	Task NotifyCheckOutReminderAsync(int bookingId);
 }
 
 public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
@@ -64,6 +77,7 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 
 			var b = await LoadAsync(bookingId);
 			if (b == null) return;
+			if (!await HasValidConsentAsync(bookingId)) return;
 			// Confirmation must have really happened (PendingPayment / Cancelled never notify).
 			if (b.BookingStatus != GuestHouseBookingStatus.Confirmed)
 			{
@@ -101,6 +115,7 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 
 			var b = await LoadAsync(bookingId);
 			if (b == null) return;
+			if (!await HasValidConsentAsync(bookingId)) return;
 			// Only a booking that is really Cancelled with an approved cancellation record (never a pending,
 			// rejected or failed request).
 			if (b.BookingStatus != GuestHouseBookingStatus.Cancelled || b.CancellationApproval != GuestHouseCancellationApprovalStatus.Approved)
@@ -144,6 +159,7 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 
 			var b = await LoadAsync(bookingId);
 			if (b == null) return;
+			if (!await HasValidConsentAsync(bookingId)) return;
 			// Check-Out must really be committed: only a Completed booking (never CheckedIn / Confirmed / Cancelled).
 			if (b.BookingStatus != GuestHouseBookingStatus.Completed)
 			{
@@ -161,6 +177,67 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 		catch (Exception ex)
 		{
 			_logger.LogError(ex, "Guest House WhatsApp checkout message for booking {BookingId} failed unexpectedly; the check-out is unaffected.", bookingId);
+		}
+	}
+
+	public async Task NotifyCheckedInAsync(int bookingId)
+	{
+		try
+		{
+			var options = _options.CurrentValue;
+			if (!options.Enabled) return;
+
+			var b = await LoadAsync(bookingId);
+			if (b == null) return;
+			if (!await HasValidConsentAsync(bookingId)) return;
+			// Check-In must really be committed: only a CheckedIn booking (never Confirmed / Completed / Cancelled).
+			if (b.BookingStatus != GuestHouseBookingStatus.CheckedIn)
+			{
+				_logger.LogInformation("Guest House WhatsApp check-in message skipped for booking {BookingId}: status is {Status}.", bookingId, b.BookingStatus);
+				return;
+			}
+
+			var template = options.CheckInWelcome;
+			if (!IsConfigured(template, "CheckInWelcome", bookingId)) return;
+
+			// Recipient is the guest's own PhoneNumber (GuestHouseBookingGuest), never the booker / admin.
+			await SendOnceAsync(bookingId, GuestHouseWhatsAppNotificationType.CheckInWelcome, template, b.GuestPhone,
+				new List<string> { CleanParameter(b.GuestName, "Guest") }); // {{1}} guest name
+		}
+		catch (Exception ex)
+		{
+			_logger.LogError(ex, "Guest House WhatsApp check-in message for booking {BookingId} failed unexpectedly; the check-in is unaffected.", bookingId);
+		}
+	}
+
+	public async Task NotifyCheckOutReminderAsync(int bookingId)
+	{
+		try
+		{
+			var options = _options.CurrentValue;
+			if (!options.Enabled) return;
+
+			var b = await LoadAsync(bookingId);
+			if (b == null) return;
+			if (!await HasValidConsentAsync(bookingId)) return;
+			// Only while genuinely still Checked-In - never after an actual Check-Out or a Cancellation,
+			// and never for a booking that merely looks eligible from stale caller-side data.
+			if (b.BookingStatus != GuestHouseBookingStatus.CheckedIn)
+			{
+				_logger.LogInformation("Guest House WhatsApp checkout reminder skipped for booking {BookingId}: status is {Status}.", bookingId, b.BookingStatus);
+				return;
+			}
+
+			var template = options.CheckOutReminder;
+			if (!IsConfigured(template, "CheckOutReminder", bookingId)) return;
+
+			// Recipient is the guest's own PhoneNumber (GuestHouseBookingGuest), never the booker / admin.
+			await SendOnceAsync(bookingId, GuestHouseWhatsAppNotificationType.CheckOutReminder, template, b.GuestPhone,
+				new List<string> { CleanParameter(b.GuestName, "Guest") }); // {{1}} guest name
+		}
+		catch (Exception ex)
+		{
+			_logger.LogError(ex, "Guest House WhatsApp checkout reminder for booking {BookingId} failed unexpectedly; the booking is unaffected.", bookingId);
 		}
 	}
 
@@ -301,6 +378,23 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 		if (b == null)
 			_logger.LogWarning("Guest House WhatsApp notification skipped: booking {BookingId} not found.", bookingId);
 		return b;
+	}
+
+	private async Task<bool> HasValidConsentAsync(int bookingId)
+	{
+		try
+		{
+			var hasConsent = await _db.GuestHouseWhatsAppConsents.AsNoTracking()
+				.AnyAsync(c => c.GuestHouseBookingId == bookingId && c.ConsentGiven && c.OptedOutAt == null);
+			if (!hasConsent)
+				_logger.LogInformation("Guest House WhatsApp notification skipped for booking {BookingId}: valid opt-in consent is absent or withdrawn.", bookingId);
+			return hasConsent;
+		}
+		catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UndefinedTable)
+		{
+			_logger.LogWarning("Guest House WhatsApp notification skipped for booking {BookingId}: GuestHouseWhatsAppConsents table is not migrated yet.", bookingId);
+			return false;
+		}
 	}
 
 	private bool IsConfigured(GuestHouseWhatsAppTemplate template, string key, int bookingId)

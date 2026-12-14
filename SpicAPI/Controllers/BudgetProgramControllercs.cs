@@ -333,8 +333,9 @@ namespace SpicAPI.Controllers
             bool isRMDUser =
                 roleClaim == AppRole.RMD.ToString();
 
+            // HQ budget flow: MDO / RMDO create, MO validates, RM approves.
+            // MO is the HQ validator and no longer creates a budget plan.
             bool isMOUser =
-                roleClaim == AppRole.MO.ToString() ||
                 roleClaim == AppRole.MDO.ToString() ||
                 roleClaim == AppRole.JMDO.ToString();
 
@@ -3548,6 +3549,11 @@ namespace SpicAPI.Controllers
             public string Source { get; set; } = "";
         }
 
+        // HQ budget flow creators: MDO / RMDO. MO is kept only so plans it created
+        // before the flow change can still be validated and approved.
+        private static bool IsHqBudgetCreatorRole(AppRole? role) =>
+            role == AppRole.MDO || role == AppRole.JMDO || role == AppRole.RMD || role == AppRole.MO;
+
         private bool IsRmdoBudgetUser =>
             string.Equals(User.FindFirst(ClaimTypes.Role)?.Value, AppRole.RMD.ToString(),
                 StringComparison.OrdinalIgnoreCase);
@@ -3623,16 +3629,16 @@ namespace SpicAPI.Controllers
             int.TryParse(User.FindFirst("spic:state_id")?.Value, out var stateId);
             int.TryParse(User.FindFirst("spic:region_id")?.Value, out var regionId);
             int.TryParse(User.FindFirst("spic:hq_id")?.Value, out var hqId);
-            if (role is not ("SMD" or "SMDO" or "RMD" or "RMDO" or "MO")) return Forbid();
+            if (role is not ("SMD" or "SMDO" or "RMD" or "RMDO" or "MO" or "MDO")) return Forbid();
             var state = await _stateRepo.GetAll().Where(x => x.Id == stateId && x.IsActive).Select(x => x.StateName).FirstOrDefaultAsync();
             if (string.IsNullOrWhiteSpace(state)) return BadRequest("State not assigned.");
             string? region = null, hq = null;
-            if (role is "RMD" or "RMDO" or "MO")
+            if (role is "RMD" or "RMDO" or "MO" or "MDO")
             {
                 region = await _db.Set<Region>().Where(x => x.Id == regionId && x.StateId == stateId && x.IsActive).Select(x => x.RegionName).FirstOrDefaultAsync();
                 if (string.IsNullOrWhiteSpace(region)) return BadRequest("Region not assigned.");
             }
-            if (role == "MO")
+            if (role is "MO" or "MDO")
             {
                 hq = await _headquarterRepo.GetAll().Where(x => x.Id == hqId && x.RegionId == regionId && x.IsActive).Select(x => x.HeadquarterName).FirstOrDefaultAsync();
                 if (string.IsNullOrWhiteSpace(hq)) return BadRequest("HQ not assigned.");
@@ -3953,7 +3959,8 @@ namespace SpicAPI.Controllers
             // Amount
             // =========================================================
 
-            if (role == AppRole.MO.ToString())
+            if (role == AppRole.MO.ToString() ||
+                role == AppRole.MDO.ToString())
             {
                 if (regionId <= 0)
                 {
@@ -3995,7 +4002,7 @@ namespace SpicAPI.Controllers
                         allocation?.Amount ?? 0,
 
                     BudgetLabel =
-                        "MO Allotted Budget",
+                        "HQ Allotted Budget",
 
                     Source =
                         "HeadquarterBudgetAllocation.Amount"
@@ -4613,10 +4620,8 @@ namespace SpicAPI.Controllers
                 if (isSmm && creatorRole != AppRole.SMD)
                     continue;
 
-                // RM approves both RMDO and MO submissions
-                if (isRmm &&
-                    creatorRole != AppRole.RMD &&
-                    creatorRole != AppRole.MO)
+                // RM approves HQ-flow submissions: MDO / RMDO (MO kept for plans created before the flow change)
+                if (isRmm && !IsHqBudgetCreatorRole(creatorRole))
                     continue;
 
                 result.Add(new
@@ -4742,9 +4747,7 @@ namespace SpicAPI.Controllers
             if (isSmm && creatorRole != AppRole.SMD)
                 return Forbid();
 
-            if (isRmm &&
-                creatorRole != AppRole.RMD &&
-                creatorRole != AppRole.MO)
+            if (isRmm && !IsHqBudgetCreatorRole(creatorRole))
                 return Forbid();
 
             await using var transaction =
@@ -4999,17 +5002,22 @@ namespace SpicAPI.Controllers
                 ?? User.FindFirst("role")?.Value ?? "").Trim().ToUpperInvariant();
 
             bool isSmd = role == AppRole.SMD.ToString().ToUpperInvariant();
-            bool isRmd = role == AppRole.RMD.ToString().ToUpperInvariant();
-            if (!isSmd && !isRmd) return Forbid();
+            // HQ flow: MO validates MDO / RMDO submissions.
+            bool isMo = role == AppRole.MO.ToString().ToUpperInvariant();
+            if (!isSmd && !isMo) return Forbid();
 
             if (!int.TryParse(User.FindFirst("spic:state_id")?.Value, out int stateId)
                 || stateId <= 0)
                 return BadRequest(new { message = "Logged-in validator has no valid state claim." });
 
             int regionId = 0;
-            if (isRmd && (!int.TryParse(User.FindFirst("spic:region_id")?.Value, out regionId)
+            if (isMo && (!int.TryParse(User.FindFirst("spic:region_id")?.Value, out regionId)
                 || regionId <= 0))
-                return BadRequest(new { message = "Logged-in RMDO has no valid region claim." });
+                return BadRequest(new { message = "Logged-in MO has no valid region claim." });
+            int moHqId = 0;
+            if (isMo && (!int.TryParse(User.FindFirst("spic:hq_id")?.Value, out moHqId)
+                || moHqId <= 0))
+                return BadRequest(new { message = "Logged-in MO has no valid headquarter claim." });
 
             var query = _db.Set<BudgetProgramMains>()
                 .AsNoTracking()
@@ -5022,8 +5030,10 @@ namespace SpicAPI.Controllers
                     && m.Status == BudgetProgramStatus.Submitted
                     && m.StateId == stateId);
 
-            if (isRmd)
-                query = query.Where(m => m.RegionId == regionId);
+            // MO: plans of the MO's own HQ, plus RMDO own (no-HQ) plans of the MO's region.
+            if (isMo)
+                query = query.Where(m => m.RegionId == regionId &&
+                    (m.HeadQuartersId == null || m.HeadQuartersId <= 0 || m.HeadQuartersId == moHqId));
 
             var candidates = await query.OrderByDescending(m => m.CreatedAt).ToListAsync();
             var submitterNames = await GetBudgetSubmitterNamesAsync(candidates.Select(m => m.CreatedBy));
@@ -5049,13 +5059,11 @@ namespace SpicAPI.Controllers
                     creatorId, CurrentUserId?.Trim(),
                     StringComparison.OrdinalIgnoreCase);
 
-                // SMD: own submissions only. RMD: own RMD submissions
-                // or MO submissions assigned to the same region.
+                // SMD: own submissions only. MO: MDO / RMDO submissions in scope
+                // (MO-created plans from before the flow change stay validatable).
                 if (isSmd && !(creatorRole == AppRole.SMD && isOwnSubmission))
                     continue;
-                if (isRmd && !(
-                    (creatorRole == AppRole.RMD && isOwnSubmission) ||
-                    (creatorRole == AppRole.MO && !isOwnSubmission)))
+                if (isMo && !IsHqBudgetCreatorRole(creatorRole))
                     continue;
 
                 result.Add(new
@@ -5127,9 +5135,10 @@ namespace SpicAPI.Controllers
                 .Trim().ToUpperInvariant();
 
             bool isSmd = role == AppRole.SMD.ToString().ToUpperInvariant();
-            bool isRmd = role == AppRole.RMD.ToString().ToUpperInvariant();
+            // HQ flow: MO validates MDO / RMDO submissions.
+            bool isMo = role == AppRole.MO.ToString().ToUpperInvariant();
 
-            if (!isSmd && !isRmd)
+            if (!isSmd && !isMo)
                 return Forbid();
 
             if (!int.TryParse(
@@ -5139,10 +5148,17 @@ namespace SpicAPI.Controllers
 
             int regionId = 0;
 
-            if (isRmd && (!int.TryParse(
+            if (isMo && (!int.TryParse(
                     User.FindFirst("spic:region_id")?.Value,
                     out regionId) || regionId <= 0))
                 return BadRequest(new { message = "Invalid region claim." });
+
+            int moHqId = 0;
+
+            if (isMo && (!int.TryParse(
+                    User.FindFirst("spic:hq_id")?.Value,
+                    out moHqId) || moHqId <= 0))
+                return BadRequest(new { message = "Invalid headquarter claim." });
 
             if (string.IsNullOrWhiteSpace(CurrentUserId))
                 return Unauthorized();
@@ -5160,8 +5176,10 @@ namespace SpicAPI.Controllers
                             x.StateId == stateId &&
                             x.Status == BudgetProgramStatus.Submitted);
 
-            if (isRmd)
-                query = query.Where(x => x.RegionId == regionId);
+            // MO: plans of the MO's own HQ, plus RMDO own (no-HQ) plans of the MO's region.
+            if (isMo)
+                query = query.Where(x => x.RegionId == regionId &&
+                    (x.HeadQuartersId == null || x.HeadQuartersId <= 0 || x.HeadQuartersId == moHqId));
 
             var submission = await query.FirstOrDefaultAsync();
 
@@ -5175,9 +5193,7 @@ namespace SpicAPI.Controllers
 
             if (isSmd && !(creatorRole == AppRole.SMD && ownSubmission))
                 return Forbid();
-            if (isRmd && !(
-                (creatorRole == AppRole.RMD && ownSubmission) ||
-                (creatorRole == AppRole.MO && !ownSubmission)))
+            if (isMo && !IsHqBudgetCreatorRole(creatorRole))
                 return Forbid();
 
             await using var transaction =

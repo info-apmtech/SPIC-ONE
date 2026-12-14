@@ -1717,13 +1717,34 @@
 
         _model = dealer;
 
-        // Only a genuinely approved New Dealer with an allocated Dealer Code may switch
-        // to Existing Dealer maintenance UI. A manually crafted query string cannot turn
-        // a pending New Dealer into the Existing Dealer flow.
+        // Only a genuinely previously final-approved New Dealer with an allocated Dealer Code
+        // may use the Existing Dealer maintenance UI (including during RM Send Back resubmission
+        // after maintenance or standalone Credit Limit reset AVPApproved to null).
+        var hasPreviousFinalAvp = _model.AVPApproved == true;
+        if (!hasPreviousFinalAvp &&
+            IsApprovedNewDealerMaintenanceRequested &&
+            HasNewDealerRegistrationEvidence(_model) &&
+            !string.IsNullOrWhiteSpace(_model.DealerCode) &&
+            _model.Id > 0)
+        {
+            try
+            {
+                var approvalStatus = await Http.GetFromJsonAsync<System.Text.Json.JsonElement>(
+                    $"api/DealerRegistration/{_model.Id}/previous-final-approval");
+                if (approvalStatus.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                    approvalStatus.TryGetProperty("hasFinalAvpApproval", out var flag) &&
+                    flag.ValueKind == System.Text.Json.JsonValueKind.True)
+                {
+                    hasPreviousFinalAvp = true;
+                }
+            }
+            catch { }
+        }
+
         _approvedNewDealerMaintenanceMode =
             IsApprovedNewDealerMaintenanceRequested &&
             HasNewDealerRegistrationEvidence(_model) &&
-            _model.AVPApproved == true &&
+            hasPreviousFinalAvp &&
             !string.IsNullOrWhiteSpace(_model.DealerCode);
 
         // if (!_model.DateOfAppointment.HasValue || _model.DateOfAppointment.Value == DateTime.MinValue)

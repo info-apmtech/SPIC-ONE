@@ -119,6 +119,15 @@ namespace SPIC.Ifms.Automation.Options
 		/// </summary>
 		public string LoggedIn { get; set; } = "a:has-text(\"Logout\")";
 
+		/// <summary>
+		/// The forced "Update Password" page the portal shows, after a correct
+		/// username, password and CAPTCHA, once the 80-day password has expired.
+		/// Seen live on 2026-12-05: a form posting to regChangePassword.action with
+		/// #oldPassword, #newPassword and #newConfirmPassword.
+		/// </summary>
+		public string? PasswordChangePage { get; set; } =
+			"#oldPassword, form[action*='ChangePassword' i]";
+
 		/// <summary>Element that carries the portal's login error text.</summary>
 		public string? LoginError { get; set; } = ".alert-danger, #lblMessage";
 

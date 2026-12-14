@@ -49,6 +49,12 @@ ConnectionStrings__DefaultConnection=Host=localhost;Port=30001;Database=spicone;
 # Must match IfmsAutomation:AutomationKey in SpicAPI.
 Alerts__Push__ApiKey=
 
+# Downloaded reports are posted to the live API for import. The key is the
+# same automation key (Key Vault secret ifms-automation-key).
+Upload__Enabled=true
+Upload__ApiBaseUrl=https://api.spicone.in
+Upload__ApiKey=
+
 # SMTP, once you have the details.
 Alerts__Email__Password=
 EOF
