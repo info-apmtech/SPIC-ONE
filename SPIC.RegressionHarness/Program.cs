@@ -134,6 +134,8 @@ internal static class Program
 		Console.WriteLine();
 		ModuleMoveGuestHouseTests.Run();
 		Console.WriteLine();
+		ModuleMoveWelfareTests.Run();
+		Console.WriteLine();
 		MultiRegionHqTests.Run();
 		SessionClockTests.Run();
 		Console.WriteLine();

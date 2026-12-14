@@ -10,6 +10,8 @@ using Microsoft.Extensions.Options;
 using Spic.Infrastructure.Data;
 using SPIC.Core.DTOs;
 using SPIC.Core.Entities;
+using SPIC.Notifications;
+using SPIC.Notifications.Modules;
 using SPIC.WhatsApp.Interfaces;
 using SPIC.WhatsApp.Models;
 using SpicAPI.Controllers;
@@ -76,6 +78,15 @@ internal static class WelfareWhatsAppNotificationTests
 		}
 	}
 
+	/// <summary>The module switch is off in these tests (the default): the notification library is never called.</summary>
+	private sealed class NoNotifications : SPIC.Notifications.Abstractions.INotificationService
+	{
+		public Task<SPIC.Notifications.Abstractions.NotificationReceipt> EnqueueAsync(SPIC.Notifications.Abstractions.NotificationRequest request, AppDbContext? db = null, CancellationToken ct = default) =>
+			throw new InvalidOperationException("The module switch is off in these tests.");
+		public Task<SPIC.Notifications.Abstractions.NotificationSendResult> SendNowAsync(SPIC.Notifications.Abstractions.NotificationRequest request, string? secretText = null, CancellationToken ct = default) =>
+			throw new InvalidOperationException("The module switch is off in these tests.");
+	}
+
 	private sealed class Monitor<T> : IOptionsMonitor<T>
 	{
 		public Monitor(T value) { CurrentValue = value; }
@@ -121,7 +132,8 @@ internal static class WelfareWhatsAppNotificationTests
 				.Options;
 			Db = new AppDbContext(dbOptions);
 			Notifier = new WelfareWhatsAppNotifier(Db, sender ?? Meta, new Monitor<WelfareWhatsAppOptions>(options ?? FullOptions()),
-				new Monitor<WhatsAppOptions>(new WhatsAppOptions()), NullLogger<WelfareWhatsAppNotifier>.Instance);
+				new Monitor<WhatsAppOptions>(new WhatsAppOptions()), NullLogger<WelfareWhatsAppNotifier>.Instance,
+				new NoNotifications(), new NotificationModuleSwitch(new Monitor<NotificationOptions>(new NotificationOptions())));
 			SeedCommon();
 		}
 

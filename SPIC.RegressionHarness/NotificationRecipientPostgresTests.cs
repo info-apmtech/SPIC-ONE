@@ -330,7 +330,7 @@ internal static class NotificationRecipientPostgresTests
 		s.Login("admin1", s.Info("admin1", official: "12345"), AppRole.RMD);
 
 		var notifier = new WelfareWhatsAppNotifier(db, null!, new Monitor<WelfareWhatsAppOptions>(new WelfareWhatsAppOptions()),
-			new Monitor<WhatsAppOptions>(new WhatsAppOptions()), NullLogger<WelfareWhatsAppNotifier>.Instance);
+			new Monitor<WhatsAppOptions>(new WhatsAppOptions()), NullLogger<WelfareWhatsAppNotifier>.Instance, null!, null!);
 		var rule = new NotificationContactRule(NotificationEmailSource.IdentityThenEmployee, NotificationPhoneSource.OfficialOnly);
 
 		// Both sides compared on the users the module itself selected, as the number a send would use (null = skipped).
