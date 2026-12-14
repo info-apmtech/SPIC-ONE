@@ -57,6 +57,10 @@ internal static class ModuleMoveGuestHouseTests
 		Step("GuestHouse_SwitchOff_OutboxCheckThrows_StillSends", GuestHouse_SwitchOff_OutboxCheckThrows_StillSends);
 		Step("GuestHouse_SwitchOn_EnqueueThrows_NotifierDoesNotThrow", GuestHouse_SwitchOn_EnqueueThrows_NotifierDoesNotThrow);
 		Step("GuestHouse_SwitchOn_MissingLanguage_SkippedAsToday", GuestHouse_SwitchOn_MissingLanguage_SkippedAsToday);
+
+		var cs = Environment.GetEnvironmentVariable("SPIC_TEST_PG");
+		if (string.IsNullOrWhiteSpace(cs)) Console.WriteLine("  SKIP  WhatsAppMoveGuard PostgreSQL test (SPIC_TEST_PG not set)");
+		else Step("WhatsAppMoveGuard_Pg_OwnedStatuses", () => WhatsAppMoveGuard_Pg_OwnedStatuses(cs));
 	}
 
 	private static void Step(string name, Func<Task> body)
@@ -331,6 +335,44 @@ internal static class ModuleMoveGuestHouseTests
 				Check.That("WhatsAppMoveGuard_OwnedStatuses: other module does not",
 					!await WhatsAppMoveGuard.OutboxHasAsync(fx.Db, "Welfare", "booking:1:BookingConfirmation", null, NullLogger.Instance, CancellationToken.None));
 			}
+		}
+	}
+
+	/// <summary>The guard's query as PostgreSQL runs it (status list, module, key, channel, recipient). Rolled back: no rows remain.</summary>
+	private static async Task WhatsAppMoveGuard_Pg_OwnedStatuses(string cs)
+	{
+		var module = "test-" + Guid.NewGuid().ToString("N");
+		var owned = new[] { NotificationStatus.Queued, NotificationStatus.Sending, NotificationStatus.Sent, NotificationStatus.Delivered, NotificationStatus.Read, NotificationStatus.Unknown };
+		await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(cs).Options);
+		await using var tx = await db.Database.BeginTransactionAsync();
+		try
+		{
+			foreach (var status in Enum.GetValues<NotificationStatus>())
+				db.NotificationMessages.Add(new NotificationMessage
+				{
+					Id = Guid.NewGuid(), Channel = NotificationChannelKind.WhatsApp, Recipient = "919876543210", Title = "t", SourceModule = module,
+					SourceKey = "booking:1:" + status, Status = status, CreatedAt = DateTime.UtcNow, NextAttemptAt = DateTime.UtcNow,
+				});
+			db.NotificationMessages.Add(new NotificationMessage
+			{
+				Id = Guid.NewGuid(), Channel = NotificationChannelKind.Sms, Recipient = "919876543210", Title = "t", SourceModule = module,
+				SourceKey = "booking:2:Sms", Status = NotificationStatus.Sent, CreatedAt = DateTime.UtcNow, NextAttemptAt = DateTime.UtcNow,
+			});
+			await db.SaveChangesAsync();
+
+			foreach (var status in Enum.GetValues<NotificationStatus>())
+				Check.Equal($"WhatsAppMoveGuard_Pg_OwnedStatuses: {status}", owned.Contains(status),
+					await WhatsAppMoveGuard.OutboxHasAsync(db, module, "booking:1:" + status, null, NullLogger.Instance, CancellationToken.None));
+			Check.That("WhatsAppMoveGuard_Pg: same recipient matches",
+				await WhatsAppMoveGuard.OutboxHasAsync(db, module, "booking:1:Sent", "919876543210", NullLogger.Instance, CancellationToken.None));
+			Check.That("WhatsAppMoveGuard_Pg: other recipient does not",
+				!await WhatsAppMoveGuard.OutboxHasAsync(db, module, "booking:1:Sent", "919000000001", NullLogger.Instance, CancellationToken.None));
+			Check.That("WhatsAppMoveGuard_Pg: a row of another channel does not",
+				!await WhatsAppMoveGuard.OutboxHasAsync(db, module, "booking:2:Sms", null, NullLogger.Instance, CancellationToken.None));
+		}
+		finally
+		{
+			await tx.RollbackAsync();
 		}
 	}
 
