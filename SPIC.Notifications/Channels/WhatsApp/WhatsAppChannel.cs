@@ -26,7 +26,7 @@ public sealed class WhatsAppChannel : INotificationChannel
     //                      80007 rate limit on the WhatsApp Business account.
     //                      131048 (spam rate limit) is NOT retryable: Meta gives no retry advice, it is a quality restriction.
     //                      131049 (ecosystem engagement) is NOT retryable: Meta says wait at least 24 hours, our schedule is faster.
-    //   Not attempted    : the connection never opened (response.NotAttempted), or the sender could not be created:
+    //   Not attempted    : the connection never opened: DNS failure, TLS handshake failure or connection refused (response.NotAttempted), or the sender could not be created:
     //                      nothing was sent, so it is retryable with code NotAttempted.
     //   No clear answer  : no HTTP status (timeout, network) or HTTP >= 500 without one of those codes: thrown, so the
     //                      row becomes Unknown and is never resent (the same rule as SMS).

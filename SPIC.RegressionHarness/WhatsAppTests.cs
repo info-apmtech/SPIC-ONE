@@ -38,7 +38,7 @@ internal static class WhatsAppTests
 
 	private static void WhatsAppService_ConnectionError_SetsNotAttempted()
 	{
-		foreach (var e in new[] { HttpRequestError.NameResolutionError, HttpRequestError.ConnectionError, HttpRequestError.SecureConnectionError })
+		foreach (var e in new[] { HttpRequestError.NameResolutionError, HttpRequestError.SecureConnectionError })
 		{
 			var r = SendHi(new FakeMeta(throws: new HttpRequestException(e, "boom")));
 			Check.That($"{e}: failed result with NotAttempted set", !r.Success && r.NotAttempted);
@@ -56,12 +56,34 @@ internal static class WhatsAppTests
 		Check.That("the default response is not NotAttempted", !new WhatsAppMessageResponse().NotAttempted && !WhatsAppMessageResponse.Fail("x").NotAttempted);
 	}
 
+	private static Exception Refused() => new IOException("w", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused));
+
+	private static void ConnectionError_WithConnectionRefused_IsNotAttempted()
+	{
+		var r = SendHi(new FakeMeta(throws: new HttpRequestException(HttpRequestError.ConnectionError, "boom", Refused())));
+		Check.That("ConnectionError with ConnectionRefused: NotAttempted", !r.Success && r.NotAttempted);
+	}
+
+	private static void ConnectionError_WithoutSocketRefusal_StaysAmbiguous()
+	{
+		var inners = new Exception?[]
+		{
+			null, new IOException("reset"), new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset),
+			new IOException("w", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut)),
+		};
+		foreach (var inner in inners)
+		{
+			var r = SendHi(new FakeMeta(throws: new HttpRequestException(HttpRequestError.ConnectionError, "boom", inner)));
+			Check.That($"ConnectionError ({inner?.GetType().Name ?? "no inner"}) stays not-NotAttempted", !r.Success && !r.NotAttempted);
+		}
+	}
+
 	private static void WhatsAppService_Timeout_DoesNotSetNotAttempted()
 	{
 		var timeout = SendHi(new FakeMeta(throws: new TaskCanceledException()));
 		Check.That("timeout is a failure and not NotAttempted", !timeout.Success && !timeout.NotAttempted && (timeout.ErrorMessage ?? "").Contains("timed out"));
-		var inner = SendHi(new FakeMeta(throws: new HttpRequestException(HttpRequestError.ConnectionError, "x", new TaskCanceledException())));
-		Check.That("a connection error stays NotAttempted even with an inner exception", inner.NotAttempted);
+		var inner = SendHi(new FakeMeta(throws: new HttpRequestException(HttpRequestError.ConnectionError, "x", new TaskCanceledException(null, Refused()))));
+		Check.That("a refused connection stays NotAttempted when nested deeper in the chain", inner.NotAttempted);
 		using var cts = new CancellationTokenSource();
 		cts.Cancel();
 		Exception? thrown = null;

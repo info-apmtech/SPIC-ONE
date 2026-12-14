@@ -35,7 +35,7 @@ public enum SmsFailureKind
     RateLimited,
     /// <summary>The message may or may not have been sent (HTTP 5xx, connection error, timeout, unreadable 2xx body).</summary>
     Ambiguous,
-    /// <summary>The request never left: the connection to the provider could not be opened (DNS, connect or TLS handshake failure). Safe to retry.</summary>
+    /// <summary>The request never left: the connection to the provider could not be opened (DNS failure, TLS handshake failure, or connection refused). Safe to retry.</summary>
     NotAttempted
 }
 
