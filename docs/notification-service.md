@@ -363,7 +363,7 @@ enqueue itself fails, each module does something different:
 - **Farmer OTP**: no fallback; the farmer gets a 502.
 
 If the `Notifications` settings cannot be read at all (a malformed value, for example `Notifications__PollSeconds=abc`),
-every switch counts as off, so every module uses its old path; one warning naming the exception type is logged.
+every SpicAPI module switch counts as off, so every module uses its old path (the IFMS switch lives in the automation service's own settings and is not affected); one warning naming the exception type is logged.
 
 Before you switch **any** module on: the notification tables and the dispatcher must be live in that environment
 (`Notifications:DispatcherEnabled`, not a Development host), and the channel must be switched on and set up as
@@ -481,8 +481,9 @@ staff member does not get it twice:
   is not `Failed` (Sent, or still Sending) means the old path already owns that message, and nothing new is sent. A
   `Failed` old row does not block it. If that old table cannot be read, nothing is sent for that message (logged), because
   it might be a repeat.
-- **Switch back to off after it was on.** First cancel that module's rows that are still `Queued` (admin screen, Messages
-  tab, filter by module, Cancel): they block the old path for those events. Before sending, the old path looks for a WhatsApp row for the same module and key
+- **Switch back to off after it was on.** Rows that are still `Queued` are still sent by the service after the switch is off, as long as the dispatcher and the
+  WhatsApp channel are running, so normally leave them alone. Only if they will not be sent (dispatcher stopped or channel off), cancel them first (admin screen, Messages
+  tab, filter by module, Cancel): a cancelled message is not sent again by the old path unless the module's event fires again, and a row left `Queued` blocks the old path for that event. Before sending, the old path looks for a WhatsApp row for the same module and key
   (and the same recipient for Welfare) in the notification table. A row that is Queued, Sending, Sent, Delivered, Read or
   Unknown means the service owns that message, and the old path does not send. A Failed, NotSent, Skipped or Expired row
   does not own it, so the old path may send. If the notification table cannot be read (tables missing, database briefly
