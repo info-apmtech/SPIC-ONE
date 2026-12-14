@@ -18,6 +18,7 @@ public static class NotificationServiceExtensions
     {
         services.Configure<NotificationOptions>(config.GetSection(NotificationOptions.SectionName));
 
+        services.AddSingleton<SPIC.Notifications.Modules.INotificationModuleSwitch, SPIC.Notifications.Modules.NotificationModuleSwitch>();
         services.AddScoped<INotificationAudienceResolver, NotificationAudienceResolver>();
         services.AddScoped<INotificationContactResolver, NotificationContactResolver>();
         services.AddScoped<INotificationService, NotificationService>();

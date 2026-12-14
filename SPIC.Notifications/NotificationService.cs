@@ -166,6 +166,16 @@ public sealed class NotificationService : INotificationService
         channels = channels.Distinct().ToList();
         if (channels.Count == 0) throw new ArgumentException("At least one channel is required.", nameof(r));
 
+        if (r.EmailAsOneMessage)
+        {
+            if (r.UserIds.Count > 0 || r.Audience != null)
+                throw new ArgumentException("EmailAsOneMessage takes listed email addresses only, not user ids or an audience.", nameof(r));
+            if (channels.Any(c => c != NotificationChannelKind.Email))
+                throw new ArgumentException("EmailAsOneMessage is for the Email channel only.", nameof(r));
+            if (OneMessageAddresses(r).Count == 0)
+                throw new ArgumentException("EmailAsOneMessage needs at least one email address.", nameof(r));
+        }
+
         var hasRecipient = r.UserIds.Count > 0 || r.EmailAddresses.Count > 0 || r.PhoneNumbers.Count > 0 || r.Audience != null;
         if (!hasRecipient) throw new ArgumentException("At least one recipient or an audience is required.", nameof(r));
 
@@ -294,7 +304,8 @@ public sealed class NotificationService : INotificationService
             {
                 case NotificationChannelKind.Email:
                     foreach (var id in userIds) if (contacts.TryGetValue(id, out var ce)) Add(channel, ce.Email?.ToLowerInvariant(), id);
-                    foreach (var e in r.EmailAddresses) Add(channel, e?.Trim().ToLowerInvariant(), null);
+                    if (r.EmailAsOneMessage) Add(channel, OneMessageAddresses(r).FirstOrDefault(), null);
+                    else foreach (var e in r.EmailAddresses) Add(channel, e?.Trim().ToLowerInvariant(), null);
                     break;
                 case NotificationChannelKind.Sms:
                 case NotificationChannelKind.WhatsApp:
@@ -352,6 +363,10 @@ public sealed class NotificationService : INotificationService
         _ => NotificationChannelKind.Windows,
     };
 
+    /// <summary>The listed addresses of a one-message email: trimmed, lower-cased, blanks and repeats (ignoring case) dropped, in order.</summary>
+    private static List<string> OneMessageAddresses(NotificationRequest r) =>
+        r.EmailAddresses.Where(e => !string.IsNullOrWhiteSpace(e)).Select(e => e.Trim().ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList();
+
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 
     /// <summary><paramref name="shapeForStorage"/>: a sensitive request loses its Data and template parameters.</summary>
@@ -365,6 +380,8 @@ public sealed class NotificationService : INotificationService
             ReplyToEmail = r.ReplyToEmail,
             ReplyToName = r.ReplyToName,
             Cc = r.Cc.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()).ToList(),
+            // A sensitive row is sent to exactly one recipient (SendNowAsync), so it never carries more.
+            AlsoTo = hide || !r.EmailAsOneMessage ? new() : OneMessageAddresses(r).Skip(1).ToList(),
             // A sensitive template keeps its name and language only: the parameters are where the secret goes.
             WhatsAppTemplate = hide && r.WhatsAppTemplate != null ? r.WhatsAppTemplate with { BodyParameters = new() } : r.WhatsAppTemplate,
             AllowWhatsAppFreeText = r.AllowWhatsAppFreeText,
@@ -374,7 +391,7 @@ public sealed class NotificationService : INotificationService
     private static string? Serialize(NotificationPayload payload)
     {
         var empty = payload.Route == null && payload.Data == null && payload.ReplyToEmail == null && payload.ReplyToName == null
-                    && payload.Cc.Count == 0 && payload.WhatsAppTemplate == null && !payload.AllowWhatsAppFreeText;
+                    && payload.Cc.Count == 0 && payload.AlsoTo.Count == 0 && payload.WhatsAppTemplate == null && !payload.AllowWhatsAppFreeText;
         return empty ? null : JsonSerializer.Serialize(payload);
     }
 }

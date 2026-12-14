@@ -33,6 +33,11 @@ public sealed class NotificationRequest
     public NotificationContactRule ContactRule { get; set; } = NotificationContactRule.Default;
     /// <summary>How listed and looked-up phone numbers are normalised. The default is the Indian 10-digit rule.</summary>
     public NotificationPhoneFormat PhoneFormat { get; set; } = NotificationPhoneFormat.Indian;
+    /// <summary>
+    /// Email only, listed <c>EmailAddresses</c> only: one row and one message for all addresses (the first is the recipient, the
+    /// others go on the To header). <see cref="ArgumentException"/> with <c>UserIds</c>, an <c>Audience</c>, no address or a non-Email channel.
+    /// </summary>
+    public bool EmailAsOneMessage { get; set; }
 }
 
 /// <summary>Where a user's email comes from: the Identity address, then (by default) the employee record's.</summary>

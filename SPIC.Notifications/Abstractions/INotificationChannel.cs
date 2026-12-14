@@ -28,6 +28,8 @@ public sealed class NotificationPayload
     public string? ReplyToEmail { get; set; }
     public string? ReplyToName { get; set; }
     public List<string> Cc { get; set; } = new();
+    /// <summary>Further To addresses of a one-message email (<c>EmailAsOneMessage</c>); the row recipient comes first.</summary>
+    public List<string> AlsoTo { get; set; } = new();
     public WhatsAppTemplateInput? WhatsAppTemplate { get; set; }
     public bool AllowWhatsAppFreeText { get; set; }
 }

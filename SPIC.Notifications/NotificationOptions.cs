@@ -34,6 +34,9 @@ public sealed class NotificationOptions
     /// <summary>Key = NotificationChannelKind name; missing = true for Email/Sms/WhatsApp, false for the rest.</summary>
     public Dictionary<string, bool> ChannelEnabled { get; set; } = new();
 
+    /// <summary>Per-module switch, <c>Notifications:Modules:&lt;Name&gt;</c>: true sends that module through this library. Read through <c>INotificationModuleSwitch</c>.</summary>
+    public Dictionary<string, bool> Modules { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Whether <paramref name="kind"/> is switched on: the configured value (key matched ignoring case), else on for Email, SMS and WhatsApp and off for the push channels.</summary>
     public bool IsChannelEnabled(SPIC.Core.Entities.NotificationChannelKind kind)
     {

@@ -42,6 +42,8 @@ internal static class NotificationEnqueueTests
 		Enqueue_WithCallerDb_SeesUnsavedRowsForIdempotency();
 		Enqueue_DoesNotTouchAnyChannel();
 		Enqueue_RejectsInvalidRequests();
+		Enqueue_EmailAsOneMessage_OneRowWithAlsoTo();
+		Enqueue_EmailAsOneMessage_RejectsUserIds();
 		PhoneNumbers_Normalize_Table();
 		PhoneFormat_Indian_Unchanged();
 		PhoneFormat_International_MatchesWhatsAppLibrary();
@@ -392,6 +394,51 @@ internal static class NotificationEnqueueTests
 		var exact = Ok(); exact.Attachments = new() { new NotificationAttachmentInput("a.bin", "application/octet-stream", new byte[10 * 1024 * 1024]) };
 		Check.Equal("exactly 10 MB is accepted", 1, Enqueue(fx, exact).Created);
 		Check.Equal("only the two accepted requests were queued", 2, fx.Rows().Count);
+	}
+
+	private static void Enqueue_EmailAsOneMessage_OneRowWithAlsoTo()
+	{
+		using var fx = new Fx();
+		var r = Req(NotificationChannelKind.Email);
+		r.EmailAsOneMessage = true;
+		r.EmailAddresses = new() { "First@x.com", "second@x.com", " FIRST@x.com ", "Third@x.com", "SECOND@x.com" };
+		r.Cc = new() { "cc@x.com" };
+		r.SourceKey = "ONE";
+		var receipt = Enqueue(fx, r);
+		var rows = fx.Rows();
+		Check.Equal("EmailAsOneMessage: exactly one row", 1, rows.Count);
+		Check.Equal("EmailAsOneMessage: receipt Created 1", 1, receipt.Created);
+		Check.Equal("EmailAsOneMessage: Recipient is the first address", "first@x.com", rows[0].Recipient);
+		var payload = System.Text.Json.JsonSerializer.Deserialize<NotificationPayload>(rows[0].PayloadJson!)!;
+		Check.Equal("EmailAsOneMessage: AlsoTo holds the others in order, de-duplicated ignoring case", "second@x.com,third@x.com", string.Join(",", payload.AlsoTo));
+		Check.Equal("EmailAsOneMessage: Cc kept", "cc@x.com", string.Join(",", payload.Cc));
+
+		// A single address: no AlsoTo, and without the option the same list still gives one row per address.
+		using var fx2 = new Fx();
+		var single = Req(NotificationChannelKind.Email); single.EmailAsOneMessage = true; single.EmailAddresses = new() { "only@x.com" };
+		Enqueue(fx2, single);
+		Check.That("EmailAsOneMessage: one address gives an empty AlsoTo", fx2.Rows().Count == 1 && (fx2.Rows()[0].PayloadJson == null
+			|| System.Text.Json.JsonSerializer.Deserialize<NotificationPayload>(fx2.Rows()[0].PayloadJson!)!.AlsoTo.Count == 0));
+		using var fx3 = new Fx();
+		var plain = Req(NotificationChannelKind.Email); plain.EmailAddresses = new() { "a@x.com", "b@x.com" };
+		Enqueue(fx3, plain);
+		Check.Equal("without the option: one row per address, as before", 2, fx3.Rows().Count);
+		Check.That("without the option: no AlsoTo stored", fx3.Rows().All(x => x.PayloadJson == null || !x.PayloadJson.Contains("AlsoTo\":[\"")));
+	}
+
+	private static void Enqueue_EmailAsOneMessage_RejectsUserIds()
+	{
+		using var fx = new Fx();
+		NotificationRequest Ok() { var r = Req(NotificationChannelKind.Email); r.EmailAsOneMessage = true; r.EmailAddresses = new() { "a@x.com", "b@x.com" }; return r; }
+		var withUser = Ok(); withUser.UserIds = new() { "u1" };
+		Check.Throws<ArgumentException>("EmailAsOneMessage with UserIds", () => Enqueue(fx, withUser));
+		var withAudience = Ok(); withAudience.Audience = new NotificationAudience("Admin", null, null);
+		Check.Throws<ArgumentException>("EmailAsOneMessage with an Audience", () => Enqueue(fx, withAudience));
+		var noAddress = Ok(); noAddress.EmailAddresses = new() { " ", "" }; noAddress.PhoneNumbers = new() { "9876543210" };
+		Check.Throws<ArgumentException>("EmailAsOneMessage with no address", () => Enqueue(fx, noAddress));
+		var notEmail = Ok(); notEmail.Channels = new() { NotificationChannelKind.Sms };
+		Check.Throws<ArgumentException>("EmailAsOneMessage on a non-email channel", () => Enqueue(fx, notEmail));
+		Check.Equal("nothing was queued by the rejected requests", 0, fx.Rows().Count);
 	}
 
 	private static void PhoneNumbers_Normalize_Table()
