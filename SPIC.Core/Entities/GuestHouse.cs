@@ -619,3 +619,18 @@ public class GuestHouseWhatsAppNotification
 	public DateTime UpdatedAt { get; set; } = DateTime.Now;              // Last status change
 	public DateTime? SentAt { get; set; }                                // When Meta accepted the message
 }
+
+/// <summary>
+/// Explicit opt-in consent and opt-out audit record for Guest House transactional WhatsApp notifications.
+/// Stored in a separate table so unmigrated databases keep querying GuestHouseBookings without 42703 errors.
+/// </summary>
+public class GuestHouseWhatsAppConsent
+{
+	public int Id { get; set; }
+	public int GuestHouseBookingId { get; set; }
+	public GuestHouseBooking? GuestHouseBooking { get; set; }
+	public bool ConsentGiven { get; set; }
+	public DateTime? ConsentedAt { get; set; }
+	public string? ConsentSource { get; set; }
+	public DateTime? OptedOutAt { get; set; }
+}

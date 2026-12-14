@@ -269,8 +269,22 @@
                         }
                     </button>
                 }
+                <button class="btn-outline-custom" @onclick="StopWhatsAppUpdatesAsync" disabled="@(_isOptingOutOfWhatsApp)" title="Stop WhatsApp updates (confirmation, check-in, check-out and reminders) for this booking">
+                    @if (_isOptingOutOfWhatsApp)
+                    {
+                        <span>Updating...</span>
+                    }
+                    else
+                    {
+                        <text><i class="bi bi-bell-slash"></i> Stop WhatsApp Updates</text>
+                    }
+                </button>
             </Actions>
         </PageHeader>
+        @if (!string.IsNullOrWhiteSpace(_whatsAppOptOutMessage))
+        {
+            <div class="mt-2" style="font-size:0.85rem; color:#166534;" role="status">@_whatsAppOptOutMessage</div>
+        }
 
         <div class="row g-4">
         
@@ -561,6 +575,36 @@
     private void GoBack()
     {
         Navigation.NavigateTo("/MyBookings");
+    }
+
+    // Only user-facing entry point for GuestHouseBookingController.WithdrawWhatsAppConsent - the
+    // notice shown during booking (GuestDetails.razor) implies consent at submission time with no
+    // separate checkbox, so this is where that implied consent can be withdrawn afterward.
+    private bool _isOptingOutOfWhatsApp;
+    private string? _whatsAppOptOutMessage;
+
+    private async Task StopWhatsAppUpdatesAsync()
+    {
+        if (!BookingId.HasValue || _isOptingOutOfWhatsApp)
+            return;
+
+        _isOptingOutOfWhatsApp = true;
+        _whatsAppOptOutMessage = null;
+        try
+        {
+            var response = await Http.PostAsync($"api/GuestHouseBooking/bookings/{BookingId}/whatsapp-opt-out", null);
+            _whatsAppOptOutMessage = response.IsSuccessStatusCode
+                ? "You will no longer receive WhatsApp updates for this booking."
+                : "We could not update your WhatsApp preference. Please try again.";
+        }
+        catch (Exception)
+        {
+            _whatsAppOptOutMessage = "We could not update your WhatsApp preference. Please try again.";
+        }
+        finally
+        {
+            _isOptingOutOfWhatsApp = false;
+        }
     }
 
     private async Task DownloadInvoiceAsync()

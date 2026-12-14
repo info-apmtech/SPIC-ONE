@@ -923,7 +923,31 @@ namespace SpicAPI.Controllers
             try
             {
                 await _db.SaveChangesAsync();
+                if (request.WhatsAppConsentGiven)
+                {
+                    // GuestDetails.razor's "Receive booking updates & reminders on WhatsApp" checkbox
+                    // (checked by default, but the guest can uncheck it) is the actual consent action -
+                    // this only ever records true when that was genuinely the checkbox's final state at
+                    // submission, never a hardcoded value regardless of what the guest chose.
+                    _db.GuestHouseWhatsAppConsents.Add(new GuestHouseWhatsAppConsent
+                    {
+                        GuestHouseBookingId = booking.Id,
+                        ConsentGiven = true,
+                        ConsentedAt = DateTime.Now,
+                        ConsentSource = "BookingForm"
+                    });
+                    await _db.SaveChangesAsync();
+                }
                 await transaction.CommitAsync();
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UndefinedTable })
+            {
+                await GuestHouseRoomInventory.SafeRollbackAsync(transaction);
+                return StatusCode(503, new
+                {
+                    Success = false,
+                    Message = "WhatsApp consent storage is not migrated yet (missing GuestHouseWhatsAppConsents). Apply pending database migrations before opting into WhatsApp notifications."
+                });
             }
             catch (Exception ex) when (GuestHouseRoomInventory.IsSerializationFailure(ex))
             {
@@ -1059,6 +1083,51 @@ namespace SpicAPI.Controllers
         // Idempotent: if Razorpay/the client calls this more than once for an already-paid
         // booking (duplicate callback, retry, double-submit), it returns success without
         // re-verifying or re-confirming anything - the same guard shape as the existing
+        [GuestHouseBookingAccess(PagePermission.GuestHouseBooking)]
+        [HttpPost("bookings/{id:int}/whatsapp-opt-out")]
+        public async Task<IActionResult> WithdrawWhatsAppConsent(int id)
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
+
+            var booking = await _db.GuestHouseBookings.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id);
+            if (booking == null) return NotFound();
+
+            var isAdmin = User.IsInRole("Admin") || User.IsInRole("CorporateAdmin");
+            if (!isAdmin && !string.Equals(booking.CreatedBy, userId, StringComparison.Ordinal))
+                return Forbid();
+
+            try
+            {
+                var consent = await _db.GuestHouseWhatsAppConsents.FirstOrDefaultAsync(c => c.GuestHouseBookingId == id);
+                if (consent == null)
+                {
+                    consent = new GuestHouseWhatsAppConsent
+                    {
+                        GuestHouseBookingId = id,
+                        ConsentGiven = false,
+                        OptedOutAt = DateTime.Now
+                    };
+                    _db.GuestHouseWhatsAppConsents.Add(consent);
+                }
+                else if (!consent.OptedOutAt.HasValue)
+                {
+                    consent.OptedOutAt = DateTime.Now;
+                }
+
+                await _db.SaveChangesAsync();
+                return Ok(new { bookingId = id, optedOutAt = consent.OptedOutAt });
+            }
+            catch (Npgsql.PostgresException ex) when (ex.SqlState == Npgsql.PostgresErrorCodes.UndefinedTable)
+            {
+                return StatusCode(503, new { message = "WhatsApp consent storage is not migrated yet (missing GuestHouseWhatsAppConsents)." });
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UndefinedTable })
+            {
+                return StatusCode(503, new { message = "WhatsApp consent storage is not migrated yet (missing GuestHouseWhatsAppConsents)." });
+            }
+        }
+
         // Front Office POST pay endpoint.
         [GuestHouseBookingAccess(PagePermission.GuestHouseBooking)]
         [HttpPost("bookings/{id:int}/payment/verify")]
@@ -2569,6 +2638,7 @@ namespace SpicAPI.Controllers
 		// after it is created.
 		public string? IdProofTempToken { get; set; }
 		public string? IdProofFileName { get; set; }
+		public bool WhatsAppConsentGiven { get; set; }
 	}
 
 	public class BookingResultDto
