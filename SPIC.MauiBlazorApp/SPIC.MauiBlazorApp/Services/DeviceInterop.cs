@@ -164,8 +164,7 @@ namespace SPIC.MauiBlazorApp.Services
         public sealed record GeoPosition(double Latitude, double Longitude, string? Error);
 
         /// <summary>
-        /// Starts Android's native foreground service for the given session. iOS background
-        /// tracking is intentionally unsupported; the iOS app does not request background location.
+        /// Starts the platform-native background location service for the given session.
         /// </summary>
         [JSInvokable]
         public static Task<bool> StartBackgroundTracking(int sessionId)
@@ -174,6 +173,8 @@ namespace SPIC.MauiBlazorApp.Services
 
 #if ANDROID
             return StartAndroidBackgroundTrackingAsync(sessionId);
+#elif IOS
+            return Platforms.iOS.JmdoTrackingLocationManager.StartAsync(sessionId);
 #else
             return Task.FromResult(false);
 #endif
@@ -246,7 +247,7 @@ namespace SPIC.MauiBlazorApp.Services
         }
 #endif
 
-        /// <summary>Stops Android background tracking. Safe to call if it was never started.</summary>
+        /// <summary>Stops native background tracking. Safe to call if it was never started.</summary>
         [JSInvokable]
         public static Task<bool> StopBackgroundTracking()
         {
@@ -254,8 +255,12 @@ namespace SPIC.MauiBlazorApp.Services
             {
 #if ANDROID
                 SPIC.MauiBlazorApp.Platforms.Android.JmdoTrackingForegroundService.Stop(global::Android.App.Application.Context);
-#endif
                 return Task.FromResult(true);
+#elif IOS
+                return Platforms.iOS.JmdoTrackingLocationManager.StopAsync();
+#else
+                return Task.FromResult(true);
+#endif
             }
             catch (Exception ex)
             {

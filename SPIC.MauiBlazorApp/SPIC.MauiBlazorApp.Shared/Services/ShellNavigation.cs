@@ -675,7 +675,6 @@ public static class ShellNavigation
         var tabs = GetPhoneTabs(state, isIOS);
         var items = Candidates.Where(c =>
             !tabs.Contains(c)
-            && (!isIOS || !IsIOSHidden(c))
             && IsAccessible(state, c));
 
         // JMDO's and MDO's More sheet stay scoped to the field portal (requirement, 2026-10-24):
@@ -717,8 +716,6 @@ public static class ShellNavigation
         return result;
     }
 
-    private static bool IsIOSHidden(ShellTab tab) => tab.Key is "TrackPlayback" or "TeamTracking";
-
     private static IReadOnlyList<ShellTab> Pick(LoginState state, int max, bool allowFallback = true, bool isIOS = false)
     {
         var result = new List<ShellTab>(max);
@@ -728,7 +725,7 @@ public static class ShellNavigation
         {
             if (result.Count >= max) break;
             var tab = Find(key);
-            if (tab is not null && (!isIOS || !IsIOSHidden(tab)) && !result.Contains(tab) && IsAccessible(state, tab))
+            if (tab is not null && !result.Contains(tab) && IsAccessible(state, tab))
                 result.Add(tab);
         }
 
@@ -742,7 +739,7 @@ public static class ShellNavigation
         {
             if (result.Count >= max) break;
             // More-only destinations (e.g. Schemes parent pages) never take a tab-bar / rail slot.
-            if (tab.MoreOnly || (isIOS && IsIOSHidden(tab))) continue;
+            if (tab.MoreOnly) continue;
             if (!result.Contains(tab) && IsAccessible(state, tab))
                 result.Add(tab);
         }

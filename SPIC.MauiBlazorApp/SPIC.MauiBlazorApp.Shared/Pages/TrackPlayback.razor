@@ -272,12 +272,6 @@
 
     protected override async Task OnInitializedAsync()
     {
-        if (AppPlatform.IsIOS)
-        {
-            Navigation.NavigateTo(LoginState.LandingPage, replace: true);
-            return;
-        }
-
         await LoadTrackingViewAsync();
 
         if (string.Equals(TabQuery, "live", StringComparison.OrdinalIgnoreCase))
