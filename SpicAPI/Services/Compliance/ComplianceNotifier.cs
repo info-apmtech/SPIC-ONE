@@ -101,14 +101,14 @@ public sealed class ComplianceNotifier : IComplianceNotifier
     /// <summary>
     /// True when the event is handled: queued through the notification library, or deliberately not sent because
     /// <c>Compliance:EmailEnabled</c> is not true (the old path would send nothing either). False when the library cannot
-    /// reproduce the messages exactly, so the old path must send them. Never throws; a failed enqueue is logged and is not
-    /// repeated by the old path.
+    /// reproduce the messages exactly, so the old path must send them. Never throws; a failed enqueue sends by the old path
+    /// (one warning).
     /// </summary>
     private async Task<bool> TryQueueAsync(IReadOnlyList<string> recipients, List<string> emails, string subject, string body, int certificateId, ComplianceNotificationType type)
     {
         try
         {
-            if (!ComplianceSwitches.IsOn(_config, "Compliance:EmailEnabled", _log))
+            if (!EmailEnabled())
             {
                 _log.LogInformation("Compliance mail skipped (Compliance:EmailEnabled is off) ({Count} recipient(s)).", recipients.Count);
                 return true;
@@ -128,9 +128,24 @@ public sealed class ComplianceNotifier : IComplianceNotifier
         }
         catch (Exception ex)
         {
-            _log.LogWarning(ex, "Could not queue the Compliance email for certificate {Id} ({Type}).", certificateId, type);
-            return true;
+            // The enqueue saves in one transaction, so a failure means nothing was queued: the old path sends it (a repeat is harmless, a lost email is not).
+            // Only the exception type is logged: its message could carry an address.
+            _log.LogWarning("The Compliance email for certificate {Id} ({Type}) could not be queued ({Error}); it is sent directly.", certificateId, type, ex.GetType().Name);
+            return false;
         }
+    }
+
+    private static int _warnedMalformed;
+
+    /// <summary>True only when Compliance:EmailEnabled is exactly "true"; a malformed value is off plus one warning per process (as the old mail service does).</summary>
+    private bool EmailEnabled()
+    {
+        var raw = _config["Compliance:EmailEnabled"];
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        if (bool.TryParse(raw.Trim(), out var on)) return on;
+        if (Interlocked.Exchange(ref _warnedMalformed, 1) == 0)
+            _log.LogWarning("Compliance:EmailEnabled has the value \"{Value}\", which is not true or false; treating it as off.", raw);
+        return false;
     }
 
     /// <summary>The address each recipient is mailed at: the Identity email only, no employee-record fallback (extracted unchanged).</summary>

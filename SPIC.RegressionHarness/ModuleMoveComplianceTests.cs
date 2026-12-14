@@ -41,6 +41,7 @@ internal static class ModuleMoveComplianceTests
 		Compliance_SwitchOn_EmailDisabled_SendsNothing();
 		Compliance_SwitchOn_SameRecipientsSubjectBody();
 		Compliance_SwitchOn_EnqueueThrows_DoesNotThrow_InAppRowsStillWritten();
+		Compliance_SwitchOn_MalformedEmailEnabled_WarnsOncePerProcess();
 		Compliance_SwitchOn_LongSubject_UsesOldPath();
 		Compliance_SwitchOn_SenderMismatch_UsesOldPath();
 		Compliance_SwitchOn_NoAddresses_SendsNothing();
@@ -352,20 +353,40 @@ internal static class ModuleMoveComplianceTests
 
 	private static void Compliance_SwitchOn_EnqueueThrows_DoesNotThrow_InAppRowsStillWritten()
 	{
-		foreach (var error in new Exception[] { new ArgumentException("rejected"), new InvalidOperationException("database down") })
+		using var off = new Fx(Array.Empty<string>());
+		off.Event();
+		Check.That("Compliance_SwitchOn_EnqueueThrows: the switch-off reference sent", WaitUntil(() => off.Old.Count == 1));
+		var reference = off.Old.Calls.Single();
+
+		foreach (var error in new Exception[] { new ArgumentException("rejected a@x.com"), new InvalidOperationException("database down a@x.com") })
 		{
 			var label = error.GetType().Name;
 			using var fx = new Fx(new[] { NotificationModules.Compliance }, enqueueThrows: error);
 			Exception? thrown = null;
 			try { fx.Event(); } catch (Exception ex) { thrown = ex; }
+			Check.That($"Compliance_SwitchOn_EnqueueThrows ({label}): the old sender sends the event", WaitUntil(() => fx.Old.Count == 1));
 			Settle();
 			Check.That($"Compliance_SwitchOn_EnqueueThrows ({label}): nothing reaches the caller", thrown == null);
 			Check.Equal($"Compliance_SwitchOn_EnqueueThrows ({label}): the enqueue was attempted once", 1, fx.Requests.Count);
 			Check.Equal($"Compliance_SwitchOn_EnqueueThrows ({label}): in-app rows still written", 5, fx.InAppRows().Count);
-			Check.Equal($"Compliance_SwitchOn_EnqueueThrows ({label}): the old sender is not used as a second try", 0, fx.Old.Count);
+			Check.Equal($"Compliance_SwitchOn_EnqueueThrows ({label}): exactly one old send", 1, fx.Old.Count);
+			var call = fx.Old.Calls.Single();
+			Check.That($"Compliance_SwitchOn_EnqueueThrows ({label}): same addresses, subject and body as a switch-off run",
+				call.To.SequenceEqual(reference.To) && call.Subject == reference.Subject && call.Html == reference.Html);
 			Check.Equal($"Compliance_SwitchOn_EnqueueThrows ({label}): one warning", 1, fx.Log.Warnings);
-			Check.That($"Compliance_SwitchOn_EnqueueThrows ({label}): the warning names no address", !fx.Log.Entries.Any(e => e.Text.Contains('@')));
+			Check.That($"Compliance_SwitchOn_EnqueueThrows ({label}): the warning names no address and only the exception type",
+				!fx.Log.Entries.Any(e => e.Text.Contains('@')) && fx.Log.Entries.Any(e => e.Text.Contains(label)));
 		}
+	}
+
+	private static void Compliance_SwitchOn_MalformedEmailEnabled_WarnsOncePerProcess()
+	{
+		using var fx = new Fx(new[] { NotificationModules.Compliance }, emailEnabled: "maybe");
+		fx.Event();
+		fx.Event();
+		Settle();
+		Check.Equal("Compliance_SwitchOn_MalformedEmailEnabled: nothing sent either way", 0, fx.Requests.Count + fx.Old.Count);
+		Check.Equal("Compliance_SwitchOn_MalformedEmailEnabled: one warning for two events", 1, fx.Log.Warnings);
 	}
 
 	private static void Compliance_SwitchOn_LongSubject_UsesOldPath()
