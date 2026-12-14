@@ -641,8 +641,9 @@ internal static class NotificationDispatchTests
 			{
 				row.SentAt = now;
 				row.ProviderMessageId = outcome.ProviderMessageId;
-				foreach (var a in row.Attachments) a.Content = Array.Empty<byte>();
 			}
+			if (SPIC.Core.Notifications.NotificationStatusRules.IsFinal(outcome.Status))
+				foreach (var a in row.Attachments) a.Content = Array.Empty<byte>();
 			if (outcome.RetryAfter is { } delay) row.NextAttemptAt = now + delay;
 			if (outcome.DeactivateDeviceId is { } deviceId && await db.NotificationDevices.SingleOrDefaultAsync(d => d.Id == deviceId && d.IsActive, ct) is { } device)
 			{

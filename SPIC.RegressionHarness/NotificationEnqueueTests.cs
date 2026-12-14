@@ -30,6 +30,7 @@ internal static class NotificationEnqueueTests
 		Enqueue_SameSourceKeyTwice_OneRow();
 		Enqueue_RequeuesFailedRow();
 		Enqueue_RequeuesNotSentSkippedExpired();
+		Enqueue_RepeatOfFailedRowStoresAttachmentAgain();
 		Enqueue_DoesNotRequeueSentOrUnknown();
 		Enqueue_NormalisesPhoneForIdempotency();
 		Enqueue_PushFansOutToActiveDevices();
@@ -175,6 +176,53 @@ internal static class NotificationEnqueueTests
 			var row = fx.Rows().Single();
 			Check.That($"{status}: requeued", row.Status == NotificationStatus.Queued && row.AttemptCount == 0 && row.RequeueCount == 1 && receipt.Requeued == 1);
 		}
+	}
+
+	private static void Enqueue_RepeatOfFailedRowStoresAttachmentAgain()
+	{
+		foreach (var status in new[] { NotificationStatus.Failed, NotificationStatus.NotSent, NotificationStatus.Skipped, NotificationStatus.Expired })
+		{
+			using var fx = new Fx();
+			NotificationRequest WithBytes(byte[] bytes, int count = 1)
+			{
+				var r = KeyedEmail();
+				r.Attachments = Enumerable.Range(0, count).Select(i => new NotificationAttachmentInput($"f{i}.bin", "application/octet-stream", bytes)).ToList();
+				return r;
+			}
+			Enqueue(fx, WithBytes(new byte[] { 1, 2, 3 }));
+			// The dispatcher emptied the bytes when the row reached its final status.
+			fx.Seed(db =>
+			{
+				var m = db.NotificationMessages.Include(x => x.Attachments).Single();
+				m.Status = status; m.AttemptCount = 5;
+				foreach (var a in m.Attachments) a.Content = Array.Empty<byte>();
+			});
+			var id = fx.Rows().Single().Id;
+
+			var receipt = Enqueue(fx, WithBytes(new byte[] { 9, 8, 7, 6 }));
+			using var db = fx.NewDb();
+			var row = db.NotificationMessages.Include(x => x.Attachments).AsNoTracking().Single();
+			Check.That($"{status}: requeued, same row", receipt.Requeued == 1 && row.Id == id && row.Status == NotificationStatus.Queued && row.RequeueCount == 1);
+			Check.Equal($"{status}: one attachment row, not two", 1, row.Attachments.Count);
+			Check.That($"{status}: content equals the new bytes", row.Attachments.Single().Content.SequenceEqual(new byte[] { 9, 8, 7, 6 }));
+			Check.Equal($"{status}: no orphan attachment rows", 1, db.NotificationAttachments.Count());
+
+			// A repeat with a different number of attachments leaves exactly that many.
+			fx.Seed(d => d.NotificationMessages.Single().Status = status);
+			Enqueue(fx, WithBytes(new byte[] { 5 }, count: 2));
+			using var db2 = fx.NewDb();
+			Check.Equal($"{status}: second repeat has two attachment rows", 2, db2.NotificationAttachments.Count());
+			Check.That($"{status}: second repeat bytes", db2.NotificationAttachments.AsEnumerable().All(a => a.Content.SequenceEqual(new byte[] { 5 })));
+		}
+
+		// A requeue by a request without attachments leaves none (nothing stale to resend).
+		using var fx2 = new Fx();
+		var withFile = KeyedEmail(); withFile.Attachments = new() { new NotificationAttachmentInput("a.bin", "x/y", new byte[] { 1 }) };
+		Enqueue(fx2, withFile);
+		fx2.Seed(db => db.NotificationMessages.Single().Status = NotificationStatus.Failed);
+		Enqueue(fx2, KeyedEmail());
+		using var db3 = fx2.NewDb();
+		Check.Equal("repeat without attachments: none stored", 0, db3.NotificationAttachments.Count());
 	}
 
 	private static void Enqueue_DoesNotRequeueSentOrUnknown()

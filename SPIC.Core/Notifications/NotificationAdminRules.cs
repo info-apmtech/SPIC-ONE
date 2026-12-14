@@ -12,6 +12,8 @@ public static class NotificationAdminRules
     public const string CancelledMessage = "Cancelled by an administrator.";
     public const string MarkedSentCode = "MARKED_SENT";
     public const string MarkedSentMessage = "Marked as sent by an administrator.";
+    /// <summary>Why Resend is refused for a row whose attachment bytes were emptied at a final status.</summary>
+    public const string AttachmentGoneMessage = "The attachment is no longer stored. Send it again from the module.";
 
     private static readonly IReadOnlyList<NotificationAdminMessageAction> None = Array.Empty<NotificationAdminMessageAction>();
     private static readonly IReadOnlyList<NotificationAdminMessageAction> ResendOnly = new[] { NotificationAdminMessageAction.Resend };

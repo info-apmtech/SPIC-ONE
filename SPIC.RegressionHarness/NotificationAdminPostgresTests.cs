@@ -41,6 +41,54 @@ internal static class NotificationAdminPostgresTests
 		AdminPg_LateOldClaimCannotOverwriteResend(cs);
 		AdminPg_MarkSentStopsLateWrite(cs);
 		AdminPg_ClientDeleteKeepsMessagesAndDeviceDeactivate(cs);
+		Pg_AdminCancel_EmptiesAttachment(cs);
+		Pg_AdminResend_RefusedWhenAttachmentEmptied(cs);
+	}
+
+	private static void AddAttachment(string cs, Guid id, string hex) =>
+		ExecSql(cs, $"""INSERT INTO "NotificationAttachments" ("MessageId", "FileName", "ContentType", "Content") VALUES (@id, 'a.pdf', 'application/pdf', '\x{hex}'::bytea)""", ("id", id));
+
+	private static long AttachmentBytes(string cs, Guid id) =>
+		ScalarLong(cs, """SELECT coalesce(sum(length("Content")), -1) FROM "NotificationAttachments" WHERE "MessageId" = @id""", ("id", id));
+
+	private static void Pg_AdminCancel_EmptiesAttachment(string cs)
+	{
+		using var rows = new Rows(cs);
+		var id = rows.Insert(NotificationChannelKind.Email, NotificationStatus.Queued);
+		AddAttachment(cs, id, "0203");
+		Check.Equal("Pg_AdminCancel: bytes present before", 2L, AttachmentBytes(cs, id));
+		var result = Apply(cs, id, NotificationAdminMessageAction.Cancel);
+		Check.That("Pg_AdminCancel: succeeds", result.Success, result.Message);
+		Check.That("Pg_AdminCancel: row is Skipped / CANCELLED", State(cs, id) is { Status: 7, ErrorCode: "CANCELLED" });
+		Check.Equal("Pg_AdminCancel: content emptied, attachment row kept", 0L, AttachmentBytes(cs, id));
+	}
+
+	private static void Pg_AdminResend_RefusedWhenAttachmentEmptied(string cs)
+	{
+		foreach (var (status, action, confirm) in new[]
+		{
+			(NotificationStatus.Failed, NotificationAdminMessageAction.Resend, false),
+			(NotificationStatus.Unknown, NotificationAdminMessageAction.ResendUnknown, true),
+		})
+		{
+			var name = $"Pg_AdminResend_Refused {action}";
+			using var rows = new Rows(cs);
+			var id = rows.Insert(NotificationChannelKind.Email, status, attemptCount: 3);
+			AddAttachment(cs, id, "");
+			var before = State(cs, id);
+			var result = Apply(cs, id, action, confirm);
+			Check.That($"{name}: refused with 400 and the message", !result.Success && result.Outcome == NotificationAdminOutcome.BadRequest
+				&& result.Message == "The attachment is no longer stored. Send it again from the module.", result.Message);
+			Check.Equal($"{name}: row unchanged (status, RequeueCount, attempts)", before, State(cs, id));
+			Check.Equal($"{name}: no audit row", 0, AuditCount(cs, id));
+
+			// Control: with the bytes present the same resend goes through.
+			var ok = rows.Insert(NotificationChannelKind.Email, status, attemptCount: 3);
+			AddAttachment(cs, ok, "0203");
+			var done = Apply(cs, ok, action, confirm);
+			Check.That($"{name}: control with bytes present succeeds", done.Success, done.Message);
+			Check.Equal($"{name}: control bytes kept", 2L, AttachmentBytes(cs, ok));
+		}
 	}
 
 	private static long ScalarLong(string cs, string sql, params (string, object)[] ps)

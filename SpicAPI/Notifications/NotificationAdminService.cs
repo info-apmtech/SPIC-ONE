@@ -193,6 +193,9 @@ public sealed class NotificationAdminService
                 return Refuse(NotificationAdminOutcome.BadRequest, "Sensitive messages cannot be changed.");
             if (!NotificationAdminRules.IsAllowed(action, msg.Status, msg.Sensitive))
                 return Refuse(NotificationAdminOutcome.Conflict, $"This action is not available for a {msg.Status} message.");
+            if (action is NotificationAdminMessageAction.Resend or NotificationAdminMessageAction.ResendUnknown
+                && await _db.NotificationAttachments.AnyAsync(a => a.MessageId == id && a.Content.Length == 0, ct))
+                return Refuse(NotificationAdminOutcome.BadRequest, NotificationAdminRules.AttachmentGoneMessage);
             if (action == NotificationAdminMessageAction.ResendUnknown && !confirmDuplicate)
                 return Refuse(NotificationAdminOutcome.BadRequest, "Confirm that the recipient may get this message twice.");
 
@@ -222,8 +225,6 @@ public sealed class NotificationAdminService
                     msg.LockedUntil = null;
                     msg.ErrorCode = NotificationAdminRules.MarkedSentCode;
                     msg.ErrorMessage = NotificationAdminRules.MarkedSentMessage;
-                    var attachments = await _db.NotificationAttachments.Where(a => a.MessageId == id).ToListAsync(ct);
-                    foreach (var a in attachments) a.Content = Array.Empty<byte>();
                     break;
                 case NotificationAdminMessageAction.Cancel:
                     msg.Status = NotificationStatus.Skipped;
@@ -231,6 +232,13 @@ public sealed class NotificationAdminService
                     msg.ErrorCode = NotificationAdminRules.CancelledCode;
                     msg.ErrorMessage = NotificationAdminRules.CancelledMessage;
                     break;
+            }
+
+            // Every final status empties the attachment bytes (MarkSent, Cancel); the attachment rows stay.
+            if (NotificationStatusRules.IsFinal(msg.Status))
+            {
+                var attachments = await _db.NotificationAttachments.Where(a => a.MessageId == id).ToListAsync(ct);
+                foreach (var a in attachments) a.Content = Array.Empty<byte>();
             }
 
             _db.NotificationAdminActions.Add(new NotificationAdminAction

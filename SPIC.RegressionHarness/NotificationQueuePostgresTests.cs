@@ -48,6 +48,50 @@ internal static class NotificationQueuePostgresTests
 		Pg_ClaimKind_OnlyThatKindAndHonoursLimit(cs);
 		Pg_ClaimKind_TwoConnectionsNeverShareARow(cs);
 		Pg_DueKinds_OrderAndOnlyDue(cs);
+		Pg_Record_FinalStatusEmptiesAttachment(cs);
+		Pg_Record_QueuedForRetryKeepsAttachment(cs);
+	}
+
+	// ---- attachment bytes are emptied on every final status ---------------------------------------
+
+	private static int AttachmentLength(AppDbContext db, Guid id) =>
+		db.Database.SqlQueryRaw<int>("""SELECT length("Content") AS "Value" FROM "NotificationAttachments" WHERE "MessageId" = @id""", new NpgsqlParameter("id", id)).AsEnumerable().Single();
+
+	private static void AddAttachment(AppDbContext db, Guid id) =>
+		db.Database.ExecuteSqlRaw("""INSERT INTO "NotificationAttachments" ("MessageId", "FileName", "ContentType", "Content") VALUES (@id, 'a.pdf', 'application/pdf', '\x0203'::bytea)""", new NpgsqlParameter("id", id));
+
+	private static void Pg_Record_FinalStatusEmptiesAttachment(string cs)
+	{
+		foreach (var status in new[] { NotificationStatus.Failed, NotificationStatus.NotSent, NotificationStatus.Skipped, NotificationStatus.Expired, NotificationStatus.Unknown })
+		{
+			using var rows = new Rows(cs);
+			var id = rows.Insert(1, NotificationChannelKind.Email, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0)[0];
+			InRolledBackTx(cs, (db, q) =>
+			{
+				AddAttachment(db, id);
+				var claim = ClaimAll(q, 10_000, 10_000).Single(c => c.Id == id);
+				Check.Equal($"Pg_Record_Final {status}: bytes present before", 2, AttachmentLength(db, id));
+				Check.That($"Pg_Record_Final {status}: record applies", Record(q, claim, new ClaimOutcome(status, "E", "x")));
+				Check.Equal($"Pg_Record_Final {status}: content length 0", 0, AttachmentLength(db, id));
+				Check.Equal($"Pg_Record_Final {status}: attachment row kept", 1,
+					db.Database.SqlQueryRaw<int>("""SELECT count(*)::int AS "Value" FROM "NotificationAttachments" WHERE "MessageId" = @id AND "FileName" = 'a.pdf'""", new NpgsqlParameter("id", id)).AsEnumerable().Single());
+				return 0;
+			});
+		}
+	}
+
+	private static void Pg_Record_QueuedForRetryKeepsAttachment(string cs)
+	{
+		using var rows = new Rows(cs);
+		var id = rows.Insert(1, NotificationChannelKind.Email, NotificationStatus.Queued, nextAttemptOffset: -3650 * 86400.0)[0];
+		InRolledBackTx(cs, (db, q) =>
+		{
+			AddAttachment(db, id);
+			var claim = ClaimAll(q, 10_000, 10_000).Single(c => c.Id == id);
+			Check.That("Pg_Record_QueuedForRetry: record applies", Record(q, claim, new ClaimOutcome(NotificationStatus.Queued, "421", "later", RetryAfter: TimeSpan.FromMinutes(5))));
+			Check.Equal("Pg_Record_QueuedForRetry: bytes kept", 2, AttachmentLength(db, id));
+			return 0;
+		});
 	}
 
 	// ---- per-kind claim (dispatcher lanes) --------------------------------------------------------

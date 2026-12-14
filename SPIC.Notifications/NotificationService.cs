@@ -211,6 +211,8 @@ public sealed class NotificationService : INotificationService
                     row.LockedUntil = null;
                     row.ErrorCode = null;
                     row.ErrorMessage = null;
+                    // The old bytes were emptied at the final status: the new request's bytes replace them.
+                    if (c.Channel == NotificationChannelKind.Email) await ReplaceAttachmentsAsync(row, r, db, ct);
                     requeued++;
                 }
                 else alreadyPresent++;
@@ -225,6 +227,15 @@ public sealed class NotificationService : INotificationService
         }
 
         return new NotificationReceipt(ids.Distinct().ToList(), created, requeued, alreadyPresent);
+    }
+
+    /// <summary>Replaces the attachments of a requeued row with the request's (none when the request has none): never duplicated.</summary>
+    private static async Task ReplaceAttachmentsAsync(NotificationMessage row, NotificationRequest r, AppDbContext db, CancellationToken ct)
+    {
+        var old = await db.Set<NotificationAttachment>().Where(a => a.MessageId == row.Id).ToListAsync(ct);
+        db.Set<NotificationAttachment>().RemoveRange(old);
+        foreach (var a in r.Attachments)
+            db.Set<NotificationAttachment>().Add(new NotificationAttachment { MessageId = row.Id, FileName = a.FileName, ContentType = a.ContentType, Content = a.Content });
     }
 
     /// <summary>

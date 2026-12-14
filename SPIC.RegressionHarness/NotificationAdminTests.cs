@@ -254,7 +254,7 @@ internal static class NotificationAdminTests
 					case NotificationAdminMessageAction.Cancel:
 						Check.That($"{name}: cancelled", after.Status == NotificationStatus.Skipped && after.ErrorCode == NotificationAdminRules.CancelledCode
 							&& after.ErrorMessage == NotificationAdminRules.CancelledMessage);
-						Check.Equal($"{name}: attachments kept", 3, after.Attachments.Single().Content.Length);
+						Check.Equal($"{name}: attachment content emptied", 0, after.Attachments.Single().Content.Length);
 						break;
 				}
 			}

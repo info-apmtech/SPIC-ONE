@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using NpgsqlTypes;
 using SPIC.Core.Entities;
+using SPIC.Core.Notifications;
 using Spic.Infrastructure.Data;
 
 namespace SPIC.Notifications.Dispatch;
@@ -242,7 +243,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
 
             if (written == 1)
             {
-                if (outcome.Status == NotificationStatus.Sent)
+                if (NotificationStatusRules.IsFinal(outcome.Status))
                     await _db.Database.ExecuteSqlRawAsync(ClearAttachmentsSql, new object[] { new NpgsqlParameter("id", claim.Id) }, ct);
                 if (outcome.DeactivateDeviceId is { } device)
                     await _db.Database.ExecuteSqlRawAsync(DeactivateDeviceSql, new object[]
