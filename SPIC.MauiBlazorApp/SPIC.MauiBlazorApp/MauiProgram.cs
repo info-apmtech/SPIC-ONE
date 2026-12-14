@@ -119,9 +119,6 @@ namespace SPIC.MauiBlazorApp
 
 			// ADD THIS
 			var platform = new PlatformService { IsWeb = false };
-#if IOS
-			platform.IsIOS = true;
-#endif
 			builder.Services.AddSingleton(platform);
             // Leaf check "Take a photo": MediaPicker on Android, the file input elsewhere (recheck fix U2).
             builder.Services.AddSingleton<INativeCamera, SPIC.MauiBlazorApp.Services.MauiCamera>();
