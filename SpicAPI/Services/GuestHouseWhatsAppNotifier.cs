@@ -5,8 +5,12 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using Spic.Infrastructure.Data;
 using SPIC.Core.Entities;
+using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Modules;
 using SPIC.WhatsApp.Interfaces;
 using SPIC.WhatsApp.Models;
+using SPIC.WhatsApp.Services;
+using SpicAPI.Notifications.Modules;
 
 namespace SpicAPI.Services;
 
@@ -42,17 +46,26 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 	private readonly IWhatsAppService _whatsApp;
 	private readonly IOptionsMonitor<GuestHouseWhatsAppOptions> _options;
 	private readonly ILogger<GuestHouseWhatsAppNotifier> _logger;
+	private readonly INotificationService _notifications;
+	private readonly INotificationModuleSwitch _moduleSwitch;
+	private readonly IOptionsMonitor<WhatsAppOptions> _whatsAppOptions;
 
 	public GuestHouseWhatsAppNotifier(
 		AppDbContext db,
 		IWhatsAppService whatsApp,
 		IOptionsMonitor<GuestHouseWhatsAppOptions> options,
-		ILogger<GuestHouseWhatsAppNotifier> logger)
+		ILogger<GuestHouseWhatsAppNotifier> logger,
+		INotificationService notifications,
+		INotificationModuleSwitch moduleSwitch,
+		IOptionsMonitor<WhatsAppOptions> whatsAppOptions)
 	{
 		_db = db;
 		_whatsApp = whatsApp;
 		_options = options;
 		_logger = logger;
+		_notifications = notifications;
+		_moduleSwitch = moduleSwitch;
+		_whatsAppOptions = whatsAppOptions;
 	}
 
 	public async Task NotifyBookingConfirmedAsync(int bookingId)
@@ -79,7 +92,7 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 			var template = options.BookingConfirmation;
 			if (!IsConfigured(template, "BookingConfirmation", bookingId)) return;
 
-			await SendOnceAsync(bookingId, GuestHouseWhatsAppNotificationType.BookingConfirmation, template, b.GuestPhone,
+			await DeliverAsync(bookingId, GuestHouseWhatsAppNotificationType.BookingConfirmation, template, b.GuestPhone,
 				new List<string>
 				{
 					CleanParameter(b.GuestName, "Guest"),                                          // {{1}} guest name (exactly two variables: no room number)
@@ -126,7 +139,7 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 				return;
 			}
 
-			await SendOnceAsync(bookingId, GuestHouseWhatsAppNotificationType.CancellationNotice, template, b.GuestPhone,
+			await DeliverAsync(bookingId, GuestHouseWhatsAppNotificationType.CancellationNotice, template, b.GuestPhone,
 				new List<string> { CleanParameter(b.BookingReference, bookingId.ToString(CultureInfo.InvariantCulture)) }); // {{1}} booking id
 		}
 		catch (Exception ex)
@@ -155,7 +168,7 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 			if (!IsConfigured(template, "CheckOutRoom", bookingId)) return;
 
 			// Recipient is the guest's own PhoneNumber (GuestHouseBookingGuest), never the booker / admin.
-			await SendOnceAsync(bookingId, GuestHouseWhatsAppNotificationType.CheckOutThankYou, template, b.GuestPhone,
+			await DeliverAsync(bookingId, GuestHouseWhatsAppNotificationType.CheckOutThankYou, template, b.GuestPhone,
 				new List<string> { CleanParameter(b.GuestName, "Guest") }); // {{1}} guest name
 		}
 		catch (Exception ex)
@@ -164,7 +177,104 @@ public sealed class GuestHouseWhatsAppNotifier : IGuestHouseWhatsAppNotifier
 		}
 	}
 
-	// ---- claim, send, record ---------------------------------------------------------------------
+	// ---- the switch -------------------------------------------------------------------------------
+
+	/// <summary>
+	/// The last step, after the business rules: who, which template, language and parameters are decided above.
+	/// Switch off (Notifications:Modules:GuestHouse absent or false): the old path, unless the outbox already owns this
+	/// message (it was queued or sent while the switch was on). Switch on: the notification library, unless the old path
+	/// already sent it or is sending it, or the library cannot reproduce the message exactly (then the old path sends it).
+	/// </summary>
+	private async Task DeliverAsync(int bookingId, GuestHouseWhatsAppNotificationType type, GuestHouseWhatsAppTemplate template, string? recipient, List<string> parameters)
+	{
+		if (_moduleSwitch.IsOn(NotificationModules.GuestHouse) && await TryQueueAsync(bookingId, type, template, recipient, parameters))
+			return;
+		await SendOldPathAsync(bookingId, type, template, recipient, parameters);
+	}
+
+	private async Task SendOldPathAsync(int bookingId, GuestHouseWhatsAppNotificationType type, GuestHouseWhatsAppTemplate template, string? recipient, List<string> parameters)
+	{
+		var key = WhatsAppMoveGuard.GuestHouseKey(bookingId, type.ToString());
+		if (await WhatsAppMoveGuard.OutboxHasAsync(_db, NotificationModules.GuestHouse, key, null, _logger, CancellationToken.None))
+		{
+			_logger.LogInformation("Guest House WhatsApp {Type} for booking {BookingId} is already in the notification outbox; not sent again.", type, bookingId);
+			return;
+		}
+		await SendOnceAsync(bookingId, type, template, recipient, parameters);
+	}
+
+	/// <summary>
+	/// True when the event is handled by the switched-on path: queued (or requeued after a Failed / NotSent row, the
+	/// library's rule), already present, skipped because the old path owns it, or not queued because the outbox could not
+	/// be reached (logged; never sent twice). False when the old path must send this one message: the library cannot hand
+	/// Meta the same number, or it rejects the request. Never throws.
+	/// </summary>
+	private async Task<bool> TryQueueAsync(int bookingId, GuestHouseWhatsAppNotificationType type, GuestHouseWhatsAppTemplate template, string? recipient, List<string> parameters)
+	{
+		try
+		{
+			var old = await _db.GuestHouseWhatsAppNotifications.AsNoTracking()
+				.Where(n => n.GuestHouseBookingId == bookingId && n.NotificationType == type)
+				.Select(n => (GuestHouseWhatsAppNotificationStatus?)n.Status)
+				.FirstOrDefaultAsync();
+			// Sent, or Sending (in flight, or a crash mid-call: the old path never resends it either).
+			if (old != null && old != GuestHouseWhatsAppNotificationStatus.Failed)
+			{
+				_logger.LogInformation("Guest House WhatsApp {Type} for booking {BookingId} was already sent by the old path; not queued.", type, bookingId);
+				return true;
+			}
+		}
+		catch (Exception ex)
+		{
+			// Without this answer a queued message could repeat one the old path sent: nothing is sent.
+			_logger.LogWarning("Guest House WhatsApp {Type} for booking {BookingId} not queued: the old notification table could not be read ({ExceptionType}).", type, bookingId, ex.GetType().Name);
+			return true;
+		}
+
+		// The old path hands Meta WhatsAppService.NormalizePhoneNumber(raw) once. The library stores that same value and the
+		// service normalises it again, which only changes a number that still starts with "00" (typed "0000..."): such a
+		// message goes by the old path so Meta gets the same digits.
+		var countryCode = _whatsAppOptions.CurrentValue.DefaultCountryCode;
+		var normalised = WhatsAppService.NormalizePhoneNumber(recipient, countryCode);
+		if (normalised != null && WhatsAppService.NormalizePhoneNumber(normalised, countryCode) != normalised)
+		{
+			_logger.LogWarning("Guest House WhatsApp {Type} for booking {BookingId} cannot be queued with the same number; it is sent directly.", type, bookingId);
+			return false;
+		}
+
+		var request = new NotificationRequest
+		{
+			PhoneNumbers = new() { recipient ?? "" },
+			PhoneFormat = NotificationPhoneFormat.International,
+			Channels = new() { NotificationChannelKind.WhatsApp },
+			WhatsAppTemplate = new WhatsAppTemplateInput(template.TemplateName, template.LanguageCode, new List<string>(parameters)),
+			Title = "Guest House: " + type,
+			SourceModule = NotificationModules.GuestHouse,
+			SourceKey = WhatsAppMoveGuard.GuestHouseKey(bookingId, type.ToString()),
+		};
+		try
+		{
+			// No db argument: the library's own scope saves at once; the unique (module, key, channel, recipient) index
+			// makes a concurrent second enqueue a no-op. The old table is not written.
+			var receipt = await _notifications.EnqueueAsync(request, null, CancellationToken.None);
+			if (receipt.Created + receipt.Requeued + receipt.AlreadyPresent == 0)
+				_logger.LogWarning("Guest House WhatsApp {Type} for booking {BookingId} not queued: the guest phone number is not usable.", type, bookingId);
+			return true;
+		}
+		catch (ArgumentException ex)
+		{
+			_logger.LogWarning("Guest House WhatsApp {Type} for booking {BookingId} was rejected by the notification library ({ExceptionType}); it is sent directly.", type, bookingId, ex.GetType().Name);
+			return false;
+		}
+		catch (Exception ex)
+		{
+			// It may have been stored before the failure: the old path does not send it as well.
+			_logger.LogError("Guest House WhatsApp {Type} for booking {BookingId} could not be queued ({ExceptionType}); the booking is unaffected.", type, bookingId, ex.GetType().Name);
+			return true;
+		}
+	}
+
+	// ---- claim, send, record (the old path) --------------------------------------------------------
 
 	private async Task SendOnceAsync(int bookingId, GuestHouseWhatsAppNotificationType type, GuestHouseWhatsAppTemplate template, string? recipient, List<string> parameters)
 	{
