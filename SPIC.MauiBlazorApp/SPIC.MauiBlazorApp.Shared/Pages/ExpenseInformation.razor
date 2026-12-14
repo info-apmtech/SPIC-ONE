@@ -5,265 +5,280 @@
 @inject IJSRuntime JS
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
 
-<div class="container-fluid mf-page">
+@if (!CanView)
+{
+    <div class="container-fluid mf-page">
+        <PageHeader Title="Expense Information Master" />
+        <div class="alert alert-warning" role="alert">You do not have permission to view this page.</div>
+    </div>
+}
+else
+{
+    <div class="container-fluid mf-page">
 
-    <PageHeader Title="Expense Information Master" />
+        <PageHeader Title="Expense Information Master" />
 
-    @if (!string.IsNullOrEmpty(_message))
-    {
-        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show" role="alert">
-            @_message
-            <button type="button" class="btn-close" @onclick="() => _message = null"></button>
-        </div>
-    }
+        @if (!string.IsNullOrEmpty(_message))
+        {
+            <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show" role="alert">
+                @_message
+                <button type="button" class="btn-close" @onclick="() => _message = null"></button>
+            </div>
+        }
 
-    <div class="main-card mf-form-card">
-        <div class="section-header">
-            <h3 class="section-title">@(_isEditing ? "Edit Expense Information" : "Add New Expense Information")</h3>
+        @if (CanEditForm)
+        {
+            <div class="main-card mf-form-card">
+                <div class="section-header">
+                    <h3 class="section-title">@(_isEditing ? "Edit Expense Information" : "Add New Expense Information")</h3>
 
-            <div class="d-flex gap-2">
-                @if (LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Entry"))
-                {
-                   @*  <button class="btn-outline-green">
+                    <div class="d-flex gap-2">
+                        @if (CanEntry)
+                        {
+                            @*  <button class="btn-outline-green">
                         <i class="bi bi-cloud-arrow-up"></i> Bulk Upload
                     </button> *@
-                }
-            </div>
-        </div>
-
-        <div class="row g-3 mb-4 mf-form-row">
-
-            <div class="col-md-6 col-lg-5">
-                <label class="form-label-custom">Expense Name <span class="text-danger">*</span></label>
-
-                <input type="text"
-                       class="form-control-custom w-100"
-                       placeholder="Enter Expense Name"
-                       @bind="_formModel.Name"
-                       @ref="_firstInputRef" />
-            </div>
-
-            <div class="col-md-6 col-lg-2">
-                <label class="form-label-custom d-block mf-align-label">&nbsp;</label>
-
-                <div class="status-toggle-box @(_formModel.IsActive ? "" : "status-toggle-inactive")">
-                    <span>@(_formModel.IsActive ? "Active" : "Inactive")</span>
-
-                    <label class="switch">
-                        <input type="checkbox" @bind="_formModel.IsActive">
-                        <span class="slider"></span>
-                    </label>
-                </div>
-            </div>
-
-        </div>
-
-        <div class="d-flex justify-content-end pt-2 mt-4 mf-form-actions">
-
-            <button class="btn-cancel mt-3"
-                    @onclick="ResetForm">
-                <i class="bi bi-x"></i> Cancel
-            </button>
-
-            @if ((!_isEditing &&
-                  LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Entry"))
-                  ||
-                  (_isEditing &&
-                  LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Update")))
-            {
-                <button class="btn-save mt-3"
-                        @onclick="HandleSave"
-                        disabled="@_isSaving">
-
-                    <i class="bi bi-save"></i>
-                    @(_isSaving ? "Saving..." : "Save")
-
-                </button>
-            }
-
-        </div>
-
-    </div>
-
-
-    @* ================= SUMMARY CARDS ================= *@
-
-    <div class="row g-3 mb-4">
-
-        <div class="col-md-4">
-            <div class="metric-card bg-blue-light">
-
-                <div class="metric-header">
-                    <h4 class="metric-title">Total Count</h4>
-                </div>
-
-                <div class="metric-val">@_allItems.Count</div>
-
-            </div>
-        </div>
-
-
-        <div class="col-md-4">
-            <div class="metric-card bg-mint-light">
-
-                <div class="metric-header">
-                    <h4 class="metric-title">Active</h4>
-                </div>
-
-                <div class="metric-val">@_allItems.Count(x => x.IsActive)</div>
-
-            </div>
-        </div>
-
-
-        <div class="col-md-4">
-            <div class="metric-card bg-gray-light">
-
-                <div class="metric-header">
-                    <h4 class="metric-title">Inactive</h4>
-                </div>
-
-                <div class="metric-val">@_allItems.Count(x => !x.IsActive)</div>
-
-            </div>
-        </div>
-
-    </div>
-
-
-    @* ================= DATA TABLE ================= *@
-
-    <SpicDataTable Items="_filteredItems"
-                   IsLoading="_isLoading"
-                   Title="Existing Expense Informations"
-                   FileName="ExpenseInformations"
-                   ExportColumns="GetExportColumns()"
-                   SearchText="@_searchText">
-
-        <FilterControls>
-
-            <div class="search-box">
-
-                <i class="bi bi-search"></i>
-
-                <input type="text"
-                       placeholder="Search expenses..."
-                       @bind="_searchText"
-                       @bind:event="oninput"
-                       @bind:after="ApplyFilter" />
-
-            </div>
-
-            <select class="filter-select"
-                    @bind="_statusFilter"
-                    @bind:after="ApplyFilter">
-
-                <option value="All">All Status</option>
-                <option value="Active">Active</option>
-                <option value="Inactive">Inactive</option>
-
-            </select>
-
-        </FilterControls>
-
-
-        <TableHeader>
-
-            <th>Expense Name</th>
-            <th>Status</th>
-            <th>Created At</th>
-
-            @if (LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Update")
-              || LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Delete"))
-            {
-                <th>Action</th>
-            }
-
-        </TableHeader>
-
-
-        <TableRow Context="item">
-
-            <td>@item.Name</td>
-
-            <td>
-
-                <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
-                      style="cursor:pointer"
-                      @onclick="() => ToggleStatus(item)">
-
-                    @(item.IsActive ? "Active" : "Inactive")
-
-                </span>
-
-            </td>
-
-            <td>@item.CreatedAt.ToString("yyyy-MM-dd")</td>
-
-
-            @if (LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Update")
-              || LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Delete"))
-            {
-                <td>
-
-                    <div class="action-icons">
-
-                        @if (LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Delete"))
-                        {
-                            <i class="bi bi-trash icon-del"
-                               @onclick="() => DeleteItem(item)">
-                            </i>
                         }
+                    </div>
+                </div>
 
-                        @if (LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Update"))
-                        {
-                            <i class="bi bi-pencil-square icon-edit"
-                               @onclick="() => EditItem(item)">
-                            </i>
-                        }
+                <div class="row g-3 mb-4 mf-form-row">
 
+                    <div class="col-md-6 col-lg-5">
+                        <label class="form-label-custom">Expense Name <span class="text-danger">*</span></label>
+
+                        <input type="text"
+                               class="form-control-custom w-100"
+                               placeholder="Enter Expense Name"
+                               @bind="_formModel.Name"
+                               @ref="_firstInputRef" />
                     </div>
 
+                    <div class="col-md-6 col-lg-2">
+                        <label class="form-label-custom d-block mf-align-label">&nbsp;</label>
+
+                        <div class="status-toggle-box @(_formModel.IsActive ? "" : "status-toggle-inactive")">
+                            <span>@(_formModel.IsActive ? "Active" : "Inactive")</span>
+
+                            <label class="switch">
+                                <input type="checkbox" @bind="_formModel.IsActive">
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                    </div>
+
+                </div>
+
+                <div class="d-flex justify-content-end pt-2 mt-4 mf-form-actions">
+
+                    <button class="btn-cancel mt-3"
+                            @onclick="ResetForm">
+                        <i class="bi bi-x"></i> Cancel
+                    </button>
+
+                    @if (CanEditForm)
+                    {
+                        <button class="btn-save mt-3"
+                                @onclick="HandleSave"
+                                disabled="@_isSaving">
+
+                            <i class="bi bi-save"></i>
+                            @(_isSaving ? "Saving..." : "Save")
+
+                        </button>
+                    }
+
+                </div>
+
+            </div>
+
+
+        }
+
+        @* ================= SUMMARY CARDS ================= *@
+
+        <div class="row g-3 mb-4">
+
+            <div class="col-md-4">
+                <div class="metric-card bg-blue-light">
+
+                    <div class="metric-header">
+                        <h4 class="metric-title">Total Count</h4>
+                    </div>
+
+                    <div class="metric-val">@_allItems.Count</div>
+
+                </div>
+            </div>
+
+
+            <div class="col-md-4">
+                <div class="metric-card bg-mint-light">
+
+                    <div class="metric-header">
+                        <h4 class="metric-title">Active</h4>
+                    </div>
+
+                    <div class="metric-val">@_allItems.Count(x => x.IsActive)</div>
+
+                </div>
+            </div>
+
+
+            <div class="col-md-4">
+                <div class="metric-card bg-gray-light">
+
+                    <div class="metric-header">
+                        <h4 class="metric-title">Inactive</h4>
+                    </div>
+
+                    <div class="metric-val">@_allItems.Count(x => !x.IsActive)</div>
+
+                </div>
+            </div>
+
+        </div>
+
+
+        @* ================= DATA TABLE ================= *@
+
+        <SpicDataTable Items="_filteredItems"
+                       IsLoading="_isLoading"
+                       Title="Existing Expense Informations"
+                       FileName="ExpenseInformations"
+                       ExportColumns="GetExportColumns()"
+                       SearchText="@_searchText">
+
+            <FilterControls>
+
+                <div class="search-box">
+
+                    <i class="bi bi-search"></i>
+
+                    <input type="text"
+                           placeholder="Search expenses..."
+                           @bind="_searchText"
+                           @bind:event="oninput"
+                           @bind:after="ApplyFilter" />
+
+                </div>
+
+                <select class="filter-select"
+                        @bind="_statusFilter"
+                        @bind:after="ApplyFilter">
+
+                    <option value="All">All Status</option>
+                    <option value="Active">Active</option>
+                    <option value="Inactive">Inactive</option>
+
+                </select>
+
+            </FilterControls>
+
+
+            <TableHeader>
+
+                <th>Expense Name</th>
+                <th>Status</th>
+                <th>Created At</th>
+
+                @if (CanUpdate || CanDelete)
+                {
+                    <th>Action</th>
+                }
+
+            </TableHeader>
+
+
+            <TableRow Context="item">
+
+                <td>@item.Name</td>
+
+                <td>
+
+                    @if (CanUpdate)
+                    {
+                        <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")"
+                              style="cursor:pointer"
+                              @onclick="() => ToggleStatus(item)">
+                            @(item.IsActive ? "Active" : "Inactive")
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="status-pill @(item.IsActive ? "status-active" : "status-inactive")">
+                            @(item.IsActive ? "Active" : "Inactive")
+                        </span>
+                    }
+
                 </td>
-            }
 
-        </TableRow>
+                <td>@item.CreatedAt.ToString("yyyy-MM-dd")</td>
 
 
-        <CardActions Context="item">
+                @if (CanUpdate || CanDelete)
+                {
+                    <td>
 
-            @if (LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Update"))
-            {
-                <button type="button"
-                        class="btn btn-outline-primary btn-sm"
-                        @onclick="() => EditItem(item)">
+                        <div class="action-icons">
 
-                    <i class="bi bi-pencil-square"></i> Edit
+                            @if (CanDelete)
+                            {
+                                <i class="bi bi-trash icon-del"
+                                   @onclick="() => DeleteItem(item)">
+                                </i>
+                            }
 
-                </button>
-            }
+                            @if (CanUpdate)
+                            {
+                                <i class="bi bi-pencil-square icon-edit"
+                                   @onclick="() => EditItem(item)">
+                                </i>
+                            }
 
-            @if (LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Delete"))
-            {
-                <button type="button"
-                        class="btn btn-outline-danger btn-sm"
-                        @onclick="() => DeleteItem(item)">
+                        </div>
 
-                    <i class="bi bi-trash"></i> Delete
+                    </td>
+                }
 
-                </button>
-            }
+            </TableRow>
 
-        </CardActions>
 
-    </SpicDataTable>
+            <CardActions Context="item">
 
-</div>
+                @if (CanUpdate)
+                {
+                    <button type="button"
+                            class="btn btn-outline-primary btn-sm"
+                            @onclick="() => EditItem(item)">
+
+                        <i class="bi bi-pencil-square"></i> Edit
+
+                    </button>
+                }
+
+                @if (CanDelete)
+                {
+                    <button type="button"
+                            class="btn btn-outline-danger btn-sm"
+                            @onclick="() => DeleteItem(item)">
+
+                        <i class="bi bi-trash"></i> Delete
+
+                    </button>
+                }
+
+            </CardActions>
+
+        </SpicDataTable>
+
+    </div>
+}
 
 
 @* ================= DELETE CONFIRMATION ================= *@
 
-@if (_showDeleteConfirm)
+@if (CanDelete && _showDeleteConfirm && _deleteTarget is not null)
 {
     <div class="modal-backdrop fade show"></div>
 
@@ -329,8 +344,15 @@
 
     private const string ApiBase = "api/ExpenseInformation";
 
+    private bool CanView => LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "View");
+    private bool CanEntry => CanView && LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Entry");
+    private bool CanUpdate => CanView && LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Update");
+    private bool CanDelete => CanView && LoginState.Can(SPIC.Core.Entities.PagePermission.ExpenseInformation, "Delete");
+    private bool CanEditForm => _isEditing ? CanUpdate : CanEntry;
+
     // Element reference for focusing
     private ElementReference _firstInputRef;
+    private bool _focusEditForm;
 
 
     // ================= DATA =================
@@ -384,6 +406,12 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (!CanView)
+        {
+            _isLoading = false;
+            return;
+        }
+
         try
         {
             var token = await SessionStore.GetAsync(SessionKeys.Token);
@@ -407,6 +435,12 @@
 
     private async Task LoadData()
     {
+        if (!CanView)
+        {
+            _isLoading = false;
+            return;
+        }
+
         try
         {
             _isLoading = true;
@@ -513,6 +547,18 @@
 
     private async Task HandleSave()
     {
+        if (_isSaving) return;
+        if (!CanEditForm)
+        {
+            ShowMessage("You do not have permission to save this record.", true);
+            return;
+        }
+        if (_isEditing && (!_editingId.HasValue || _editingId.Value <= 0))
+        {
+            ShowMessage("Invalid record selected for update.", true);
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(_formModel.Name))
         {
             ShowMessage("Expense name is required.", true);
@@ -628,9 +674,11 @@
     // EDIT
     // ============================================================
 
-    private async Task EditItem(
+    private void EditItem(
         ExpenseInformationDto item)
     {
+        if (!CanUpdate) return;
+
         _isEditing = true;
 
         _editingId = item.Id;
@@ -645,13 +693,20 @@
             };
 
 
+        // Update-only users render the edit form after selecting a record.
+        _focusEditForm = true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_focusEditForm) return;
+        _focusEditForm = false;
+        if (!CanEditForm) return;
         try
         {
             await _firstInputRef.FocusAsync();
         }
-        catch
-        {
-        }
+        catch { }
     }
 
 
@@ -662,6 +717,8 @@
     private void DeleteItem(
         ExpenseInformationDto item)
     {
+        if (!CanDelete) return;
+
         _deleteTarget = item;
 
         _showDeleteConfirm = true;
@@ -670,6 +727,14 @@
 
     private async Task ConfirmDelete()
     {
+        if (_isDeleting) return;
+        if (!CanDelete)
+        {
+            CancelDelete();
+            ShowMessage("You do not have permission to delete this record.", true);
+            return;
+        }
+
         if (_deleteTarget is null)
             return;
 
@@ -736,6 +801,12 @@
     private async Task ToggleStatus(
         ExpenseInformationDto item)
     {
+        if (!CanUpdate)
+        {
+            ShowMessage("You do not have permission to change status.", true);
+            return;
+        }
+
         try
         {
             var newStatus = !item.IsActive;
@@ -781,6 +852,8 @@
 
     private void ResetForm()
     {
+        _focusEditForm = false;
+
         _formModel =
             new ExpenseInformationFormModel
             {

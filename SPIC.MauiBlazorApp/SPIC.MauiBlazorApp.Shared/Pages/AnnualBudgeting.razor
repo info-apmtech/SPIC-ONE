@@ -71,6 +71,12 @@
 
     protected override async Task OnInitializedAsync()
     {
+        if (!CanViewBudget)
+        {
+            _isLoading = false;
+            return;
+        }
+
         Loading.Show();
         try
         {
@@ -91,12 +97,14 @@
         if (_focusFinancialYear)
         {
             _focusFinancialYear = false;
-            await _firstInputRef.FocusAsync();
+            if (CanSaveBudget && _financialYearsLoaded)
+                await _firstInputRef.FocusAsync();
         }
     }
 
     private async Task LoadFinancialYears()
     {
+        if (!CanViewBudget) return;
         _financialYearsLoaded = false;
         try
         {
@@ -118,6 +126,7 @@
 
     private async Task LoadBudgets()
     {
+        if (!CanViewBudget) return;
         try
         {
             _budgets = await Http.GetFromJsonAsync<List<DR.AnnualBudgeting>>("api/AnnualBudgeting/all-with-names") ?? new();
@@ -144,7 +153,7 @@
 
     private void EditBudget(DR.AnnualBudgeting b)
     {
-        if (_isLoading || _isSaving || !CanEditBudget) return;
+        if (_isLoading || _isSaving || !CanEditBudget || b.Id <= 0) return;
         _model = CopyBudget(b);
 
         _isEditMode = true;
@@ -162,14 +171,23 @@
 
     private void ToggleFormStatus()
     {
-        if (_isLoading || _isSaving || (_isEditMode ? !CanEditBudget : !CanAddBudget)) return;
+        if (_isLoading || _isSaving || !CanToggleBudgetStatus) return;
         _model.IsActive = !_model.IsActive;
     }
 
     private async Task SaveBudget()
     {
-        if (_isLoading || _isSaving) return;
-        if (_isEditMode ? !CanEditBudget : !CanAddBudget) return;
+        if (_isLoading || _isSaving || !CanSaveBudget) return;
+        if (_isEditMode && _model.Id <= 0)
+        {
+            ShowMessage("Invalid annual budget selected for update.", true);
+            return;
+        }
+        if (EditingActiveBudget && !_model.IsActive && !CanDeleteBudget)
+        {
+            ShowMessage("Delete permission is required to deactivate an existing annual budget.", true);
+            return;
+        }
 
         if (!_financialYearsLoaded)
         {
@@ -257,7 +275,7 @@
 
     private void OpenDeleteModal(DR.AnnualBudgeting b)
     {
-        if (_isLoading || _isSaving || !CanDeleteBudget) return;
+        if (_isLoading || _isSaving || !CanDeleteBudget || b.Id <= 0 || !b.IsActive) return;
         _deleteId = b.Id;
         _deleteFY = GetFinancialYearName(b);
         _showDeleteModal = true;
@@ -273,9 +291,9 @@
     // Soft delete: deactivate instead of hard DELETE, matching Designation's convention.
     private async Task ConfirmDelete()
     {
-        if (_isLoading || _isSaving || !CanDeleteBudget) return;
+        if (_isLoading || _isSaving || !CanDeleteBudget || !_showDeleteModal || _deleteId <= 0) return;
         var target = _budgets.FirstOrDefault(x => x.Id == _deleteId);
-        if (target == null) { CancelDelete(); return; }
+        if (target == null || !target.IsActive) { CancelDelete(); return; }
 
         var yearName = GetFinancialYearName(target);
         _isSaving = true;
@@ -313,7 +331,7 @@
 
     private async Task ReactivateBudget(DR.AnnualBudgeting b)
     {
-        if (_isLoading || _isSaving || !CanEditBudget) return;
+        if (_isLoading || _isSaving || !CanEditBudget || b.Id <= 0 || b.IsActive) return;
         var yearName = GetFinancialYearName(b);
         _isSaving = true;
         try
@@ -326,6 +344,8 @@
             using var response = await Http.PutAsJsonAsync($"api/AnnualBudgeting/{b.Id}", request);
             if (response.IsSuccessStatusCode)
             {
+                // Keep the local persisted-status snapshot accurate if the refresh fails.
+                b.IsActive = true;
                 ShowMessage($"Annual Budgeting for '{yearName}' activated successfully", false);
                 await LoadBudgets();
             }
@@ -363,7 +383,7 @@
     private decimal ImportTotal => _importStates.Sum(x => x.Amount);
     private void OpenImport()
     {
-        if (!CanAddBudget || _isSaving || _isEditMode) return;
+        if (!CanImportBudget || _isLoading || _isSaving || _checkingImport || !_financialYearsLoaded) return;
         _importFY = _model.FinancialYearId;
         _importFile = null;
         _importStates.Clear();
@@ -376,12 +396,14 @@
     }
     private void ImportFileChanged(InputFileChangeEventArgs e)
     {
+        if (!CanImportBudget || !_showImport || _checkingImport || _isSaving || _isLoading) return;
         _importFile = e.File;
         _importStates.Clear();
         _importError = null;
     }
     private void ImportYearChanged()
     {
+        if (!CanImportBudget || !_showImport || _checkingImport || _isSaving || _isLoading) return;
         _importStates.Clear();
         _importError = null;
     }
@@ -391,7 +413,7 @@
 
     private async Task CheckImport()
     {
-        if (_checkingImport || _isSaving || !CanAddBudget) return;
+        if (_checkingImport || _isSaving || _isLoading || !CanImportBudget || !_showImport) return;
         _importStates.Clear();
         _importError = null;
         if (!ImportYearValid) { _importError = "Select an active Financial Year without an existing budget."; return; }
@@ -427,6 +449,7 @@
             }
             using var stream = new MemoryStream();
             using (var source = _importFile.OpenReadStream(ImportMaxBytes)) await source.CopyToAsync(stream);
+            if (!CanImportBudget || !_showImport) return;
             stream.Position = 0;
             var extension = Path.GetExtension(_importFile.Name).ToLowerInvariant();
             if (extension == ".csv")
@@ -454,15 +477,25 @@
     }
     private async Task ConfirmImport()
     {
-        if (_checkingImport || _isSaving || !CanAddBudget || _isEditMode || !ImportYearValid || _importStates.Count == 0 || ImportTotal <= 0) return;
+        if (_checkingImport || _isSaving || _isLoading || !CanImportBudget || !_showImport || !ImportYearValid || _importStates.Count == 0 || ImportTotal <= 0) return;
         _model = new DR.AnnualBudgeting { FinancialYearId = _importFY, Amount = ImportTotal, IsActive = true };
         _showImport = false;
         await SaveBudget();
     }
 
-    private bool CanAddBudget => LoginState.Can("AnnualBudgeting", "Entry");
-    private bool CanEditBudget => LoginState.Can("AnnualBudgeting", "Update");
-    private bool CanDeleteBudget => LoginState.Can("AnnualBudgeting", "Delete");
+    private bool CanViewBudget => LoginState.Can("AnnualBudgeting", "View");
+    private bool CanAddBudget => CanViewBudget && LoginState.Can("AnnualBudgeting", "Entry");
+    private bool CanEditBudget => CanViewBudget && LoginState.Can("AnnualBudgeting", "Update");
+    private bool CanDeleteBudget => CanViewBudget && LoginState.Can("AnnualBudgeting", "Delete");
+    private bool CanSaveBudget => _isEditMode ? CanEditBudget : CanAddBudget;
+    private bool CanImportBudget => CanAddBudget && !_isEditMode;
+
+    // An existing active budget becoming inactive is a soft-delete operation.
+    // Treat an unknown stored status conservatively; the server must check the actual row.
+    private bool EditingActiveBudget => _isEditMode &&
+        (_budgets.FirstOrDefault(b => b.Id == _model.Id)?.IsActive ?? true);
+    private bool CanToggleBudgetStatus => CanSaveBudget &&
+        (!EditingActiveBudget || !_model.IsActive || CanDeleteBudget);
 }
 
 <style>
@@ -961,178 +994,198 @@
     }
 </style>
 
-<div class="container-fluid py-2 px-0 ab-page">
+@if (!CanViewBudget)
+{
+    <div class="container-fluid py-2 px-0 ab-page">
+        <PageHeader Title="Annual Budgeting" Subtitle="Yearly budget amount by financial year" CssClass="ab-page-title" />
+        <div class="alert alert-warning" role="alert">You do not have permission to view this page.</div>
+    </div>
+}
+else
+{
+    <div class="container-fluid py-2 px-0 ab-page">
 
-    <PageHeader Title="Annual Budgeting" Subtitle="Yearly budget amount by financial year" CssClass="ab-page-title" />
+        <PageHeader Title="Annual Budgeting" Subtitle="Yearly budget amount by financial year" CssClass="ab-page-title" />
 
-    @if (!string.IsNullOrEmpty(_message))
-    {
-        <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show mb-3" role="alert">
-            @_message
-            <button type="button" class="btn-close" @onclick='() => _message = null'></button>
-        </div>
-    }
-
-    <!-- ============ Add / Edit Annual Budgeting ============ -->
-    @if ((_isEditMode && CanEditBudget) || (!_isEditMode && CanAddBudget))
-    {
-        <div class="ab-form-card">
-            <div class="ab-form-header">
-                <h3 class="ab-form-title">@(_isEditMode ? $"Edit Annual Budgeting — {GetFinancialYearName(_model)}" : "Add Annual Budgeting")</h3>
-                @if (CanAddBudget && !_isEditMode)
-                {
-                    <button type="button" class="ab-btn ab-import-btn" @onclick="OpenImport" disabled="@(_isLoading || _isSaving || !_financialYearsLoaded)"><i class="bi bi-file-earmark-excel"></i> Import Annual Budget</button>
-                }
+        @if (!string.IsNullOrEmpty(_message))
+        {
+            <div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show mb-3" role="alert">
+                @_message
+                <button type="button" class="btn-close" @onclick='() => _message = null'></button>
             </div>
+        }
 
-            <div class="ab-form-row">
-                <div class="ab-field">
-                    <label for="ab-financial-year">Financial Year (FY)</label>
-                    <select id="ab-financial-year" @bind="_model.FinancialYearId"
-                            @ref="_firstInputRef"
-                            disabled="@(_isLoading || _isSaving || !_financialYearsLoaded)">
-                        <option value="0">Select Financial Year</option>
-                        @if (_model.FinancialYearId > 0 && !_financialYears.Any(x => x.Id == _model.FinancialYearId))
-                        {
-                            <option value="@_model.FinancialYearId" disabled>@GetFinancialYearName(_model) (Unavailable)</option>
-                        }
-                        @foreach (var year in _financialYears)
-                        {
-                            <option value="@year.Id">@year.Name@(year.IsActive ? "" : " (Inactive)")</option>
-                        }
+        <!-- ============ Add / Edit Annual Budgeting ============ -->
+        @if (CanSaveBudget)
+        {
+            <div class="ab-form-card">
+                <div class="ab-form-header">
+                    <h3 class="ab-form-title">@(_isEditMode ? $"Edit Annual Budgeting — {GetFinancialYearName(_model)}" : "Add Annual Budgeting")</h3>
+                    @if (CanImportBudget)
+                    {
+                        <button type="button" class="ab-btn ab-import-btn" @onclick="OpenImport" disabled="@(_isLoading || _isSaving || !_financialYearsLoaded)"><i class="bi bi-file-earmark-excel"></i> Import Annual Budget</button>
+                    }
+                </div>
+
+                <div class="ab-form-row">
+                    <div class="ab-field">
+                        <label for="ab-financial-year">Financial Year (FY)</label>
+                        <select id="ab-financial-year" @bind="_model.FinancialYearId"
+                                @ref="_firstInputRef"
+                                disabled="@(_isLoading || _isSaving || !_financialYearsLoaded)">
+                            <option value="0">Select Financial Year</option>
+                            @if (_model.FinancialYearId > 0 && !_financialYears.Any(x => x.Id == _model.FinancialYearId))
+                            {
+                                <option value="@_model.FinancialYearId" disabled>@GetFinancialYearName(_model) (Unavailable)</option>
+                            }
+                            @foreach (var year in _financialYears)
+                            {
+                                <option value="@year.Id">@year.Name@(year.IsActive ? "" : " (Inactive)")</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="ab-field">
+                        <label>Amount</label>
+                        <input type="number" @bind="_model.Amount" min="0" step="0.01" placeholder="Enter Amount" disabled="@(_isLoading || _isSaving)" />
+                    </div>
+
+                    @if (CanToggleBudgetStatus)
+                    {
+                        <div class="ab-toggle-pill @(_model.IsActive ? "" : "inactive")" @onclick="ToggleFormStatus">
+                            <span class="ab-toggle-label">@(_model.IsActive ? "Active" : "Inactive")</span>
+                            <span class="ab-switch"></span>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="ab-toggle-pill @(_model.IsActive ? "" : "inactive")" style="cursor: default;" aria-disabled="true" title="Delete permission is required to deactivate an existing budget">
+                            <span class="ab-toggle-label">@(_model.IsActive ? "Active" : "Inactive")</span>
+                            <span class="ab-switch"></span>
+                        </div>
+                    }
+                </div>
+
+                <ActionBar Sticky="false" CssClass="ab-form-actions">
+                    <Secondary>
+                        <button type="button" class="ab-btn ab-btn-cancel" @onclick="ResetForm" disabled="@(_isLoading || _isSaving)">
+                            <i class="bi bi-x-lg"></i> Cancel
+                        </button>
+                    </Secondary>
+                    <ChildContent>
+                        <button type="button" class="ab-btn ab-btn-save" @onclick="SaveBudget" disabled="@(_isLoading || _isSaving || !CanSaveBudget || !_financialYearsLoaded || _financialYears.Count == 0 || (EditingActiveBudget && !_model.IsActive && !CanDeleteBudget))">
+                            <i class="bi bi-save"></i> @(_isSaving ? "Saving..." : (_isEditMode ? "Update" : "Save"))
+                        </button>
+                    </ChildContent>
+                </ActionBar>
+            </div>
+        }
+
+        <!-- ============ Stat Cards ============ -->
+        <div class="ab-stats-row">
+            <div class="ab-stat-card total">
+                <div class="ab-stat-label">Total Count</div>
+                <div class="ab-stat-value">@TotalCount</div>
+            </div>
+            <div class="ab-stat-card active">
+                <div class="ab-stat-label">Active</div>
+                <div class="ab-stat-value">@ActiveCount</div>
+            </div>
+            <div class="ab-stat-card inactive">
+                <div class="ab-stat-label">Inactive</div>
+                <div class="ab-stat-value">@InactiveCount</div>
+            </div>
+        </div>
+
+        <!-- ============ Annual Budgeting List ============ -->
+        <div class="ab-list-card">
+            <div class="ab-list-header">
+                <h3 class="ab-list-title">Existing Annual Budgeting Records</h3>
+                <div class="ab-list-tools">
+                    <input type="text" class="ab-search" placeholder="Search by FY..."
+                           @bind="_searchText" @bind:event="oninput" @bind:after="ApplyFilter" />
+                    <select class="ab-status-select" @bind="_statusFilter" @bind:after="ApplyFilter">
+                        <option value="All">All Status</option>
+                        <option value="Active">Active</option>
+                        <option value="Inactive">Inactive</option>
                     </select>
                 </div>
-
-                <div class="ab-field">
-                    <label>Amount</label>
-                    <input type="number" @bind="_model.Amount" min="0" step="0.01" placeholder="Enter Amount" disabled="@(_isLoading || _isSaving)" />
-                </div>
-
-                <div class="ab-toggle-pill @(_model.IsActive ? "" : "inactive")" @onclick="ToggleFormStatus">
-                    <span class="ab-toggle-label">@(_model.IsActive ? "Active" : "Inactive")</span>
-                    <span class="ab-switch"></span>
-                </div>
             </div>
 
-            <ActionBar Sticky="false" CssClass="ab-form-actions">
-                <Secondary>
-                    <button type="button" class="ab-btn ab-btn-cancel" @onclick="ResetForm" disabled="@(_isLoading || _isSaving)">
-                        <i class="bi bi-x-lg"></i> Cancel
-                    </button>
-                </Secondary>
-                <ChildContent>
-                    <button type="button" class="ab-btn ab-btn-save" @onclick="SaveBudget" disabled="@(_isLoading || _isSaving || !_financialYearsLoaded || _financialYears.Count == 0)">
-                        <i class="bi bi-save"></i> @(_isSaving ? "Saving..." : (_isEditMode ? "Update" : "Save"))
-                    </button>
-                </ChildContent>
-            </ActionBar>
-        </div>
-    }
-
-    <!-- ============ Stat Cards ============ -->
-    <div class="ab-stats-row">
-        <div class="ab-stat-card total">
-            <div class="ab-stat-label">Total Count</div>
-            <div class="ab-stat-value">@TotalCount</div>
-        </div>
-        <div class="ab-stat-card active">
-            <div class="ab-stat-label">Active</div>
-            <div class="ab-stat-value">@ActiveCount</div>
-        </div>
-        <div class="ab-stat-card inactive">
-            <div class="ab-stat-label">Inactive</div>
-            <div class="ab-stat-value">@InactiveCount</div>
-        </div>
-    </div>
-
-    <!-- ============ Annual Budgeting List ============ -->
-    <div class="ab-list-card">
-        <div class="ab-list-header">
-            <h3 class="ab-list-title">Existing Annual Budgeting Records</h3>
-            <div class="ab-list-tools">
-                <input type="text" class="ab-search" placeholder="Search by FY..."
-                       @bind="_searchText" @bind:event="oninput" @bind:after="ApplyFilter" />
-                <select class="ab-status-select" @bind="_statusFilter" @bind:after="ApplyFilter">
-                    <option value="All">All Status</option>
-                    <option value="Active">Active</option>
-                    <option value="Inactive">Inactive</option>
-                </select>
-            </div>
-        </div>
-
-        @if (_filtered.Any())
-        {
-            <div class="table-responsive ab-table-wrap">
-                <table class="ab-table">
-                    <thead>
-                        <tr>
-                            <th>Id</th>
-                            <th>FY</th>
-                            <th>Amount</th>
-                            <th>Created At</th>
-                            <th>Created By</th>
-                            <th>Updated At</th>
-                            <th>Updated By</th>
-                            <th>Is Active</th>
-                            @if (CanEditBudget || CanDeleteBudget)
-                            {
-                                <th>Actions</th>
-                            }
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var b in _filtered)
-                        {
+            @if (_filtered.Any())
+            {
+                <div class="table-responsive ab-table-wrap">
+                    <table class="ab-table">
+                        <thead>
                             <tr>
-                                <td>@b.Id</td>
-                                <td>@GetFinancialYearName(b)</td>
-                                <td>@FormatAmount(b.Amount)</td>
-                                <td>@b.CreatedAt.ToString("yyyy-MM-dd")</td>
-                                <td>@(b.CreatedByName ?? b.CreatedBy ?? "—")</td>
-                                <td>@b.UpdatedAt.ToString("yyyy-MM-dd")</td>
-                                <td>@(b.UpdatedByName ?? b.UpdatedBy ?? "—")</td>
-                                <td>
-                                    <span class="ab-badge @(b.IsActive ? "ab-badge-active" : "ab-badge-inactive")">
-                                        @(b.IsActive ? "Active" : "Inactive")
-                                    </span>
-                                </td>
+                                <th>Id</th>
+                                <th>FY</th>
+                                <th>Amount</th>
+                                <th>Created At</th>
+                                <th>Created By</th>
+                                <th>Updated At</th>
+                                <th>Updated By</th>
+                                <th>Is Active</th>
                                 @if (CanEditBudget || CanDeleteBudget)
                                 {
-                                    <td>
-                                        <div class="ab-action-icons">
-                                            @if (b.IsActive)
-                                            {
-                                                @if (CanDeleteBudget)
-                                                {
-                                                    <i class="bi bi-slash-circle ab-icon-delete" title="Deactivate" @onclick="() => OpenDeleteModal(b)"></i>
-                                                }
-                                            }
-                                            else
-                                            {
-                                                @if (CanEditBudget)
-                                                {
-                                                    <i class="bi bi-arrow-counterclockwise ab-icon-restore" title="Activate" @onclick="() => ReactivateBudget(b)"></i>
-                                                }
-                                            }
-                                            @if (CanEditBudget)
-                                            {
-                                                <i class="bi bi-pencil-square ab-icon-edit" title="Edit" @onclick="() => EditBudget(b)"></i>
-                                            }
-                                        </div>
-                                    </td>
+                                    <th>Actions</th>
                                 }
                             </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        }
-        else
-        {
-            <EmptyState Icon="bi-wallet2" Title="No Annual Budgeting records found" Message="Add a record using the form above or change the filter." />
-        }
+                        </thead>
+                        <tbody>
+                            @foreach (var b in _filtered)
+                            {
+                                <tr>
+                                    <td>@b.Id</td>
+                                    <td>@GetFinancialYearName(b)</td>
+                                    <td>@FormatAmount(b.Amount)</td>
+                                    <td>@b.CreatedAt.ToString("yyyy-MM-dd")</td>
+                                    <td>@(b.CreatedByName ?? b.CreatedBy ?? "—")</td>
+                                    <td>@b.UpdatedAt.ToString("yyyy-MM-dd")</td>
+                                    <td>@(b.UpdatedByName ?? b.UpdatedBy ?? "—")</td>
+                                    <td>
+                                        <span class="ab-badge @(b.IsActive ? "ab-badge-active" : "ab-badge-inactive")">
+                                            @(b.IsActive ? "Active" : "Inactive")
+                                        </span>
+                                    </td>
+                                    @if (CanEditBudget || CanDeleteBudget)
+                                    {
+                                        <td>
+                                            <div class="ab-action-icons">
+                                                @if (b.IsActive)
+                                                {
+                                                    @if (CanDeleteBudget)
+                                                    {
+                                                        <i class="bi bi-slash-circle ab-icon-delete" title="Deactivate" @onclick="() => OpenDeleteModal(b)"></i>
+                                                    }
+                                                }
+                                                else
+                                                {
+                                                    @if (CanEditBudget)
+                                                    {
+                                                        <i class="bi bi-arrow-counterclockwise ab-icon-restore" title="Activate" @onclick="() => ReactivateBudget(b)"></i>
+                                                    }
+                                                }
+                                                @if (CanEditBudget)
+                                                {
+                                                    <i class="bi bi-pencil-square ab-icon-edit" title="Edit" @onclick="() => EditBudget(b)"></i>
+                                                }
+                                            </div>
+                                        </td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else
+            {
+                <EmptyState Icon="bi-wallet2" Title="No Annual Budgeting records found" Message="@(CanAddBudget ? "Add a record using the form above or change the filter." : "No records match the current filter.")" />
+            }
+        </div>
     </div>
-</div>
+}
 
 <!-- ============ Deactivate Confirmation Modal ============ -->
 @if (_showDeleteModal && CanDeleteBudget)
@@ -1155,7 +1208,7 @@
     </div>
 }
 
-@if (_showImport && CanAddBudget)
+@if (_showImport && CanImportBudget)
 {
     <div class="ab-modal-backdrop" @onclick="CloseImport">
         <div class="ab-modal ab-import-modal" role="dialog" aria-modal="true" aria-label="Import Annual Budget" @onclick:stopPropagation="true">
