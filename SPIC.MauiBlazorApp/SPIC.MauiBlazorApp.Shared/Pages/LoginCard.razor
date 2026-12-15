@@ -72,21 +72,20 @@
 		}
 	</EditForm>
 
-	<div class="auth-icons">
-		<a href="#" class="auth-icon-btn" title="Fingerprint Login">
-			<img src="_content/SPIC.MauiBlazorApp.Shared/Images/LoginImages/Passkey.svg" alt="Passkey" class="login-secure-img" />
+	<div class="store-icons" role="group" aria-label="Get the SPIC ONE app">
+		<a href="@GooglePlayUrl" target="_blank" rel="noopener noreferrer"
+		   class="store-icon-btn" title="Get it on Google Play" aria-label="Get it on Google Play">
+			<i class="bi bi-google-play" aria-hidden="true"></i>
 		</a>
-		<a href="#" class="auth-icon-btn" title="Face Scan Login">
-			<img src="_content/SPIC.MauiBlazorApp.Shared/Images/LoginImages/FaceLock.svg" alt="FaceLock" class="login-secure-img" />
+		<a href="@AppleStoreUrl" target="_blank" rel="noopener noreferrer"
+		   class="store-icon-btn" title="Download on the App Store" aria-label="Download on the App Store">
+			<i class="bi bi-apple" aria-hidden="true"></i>
 		</a>
-		<a href="#" class="auth-icon-btn" title="Fingerprint Login">
-			<img src="_content/SPIC.MauiBlazorApp.Shared/Images/LoginImages/FingerPrint.svg" alt="FingerPrint" class="login-secure-img" />
+		<a href="@MicrosoftStoreUrl" target="_blank" rel="noopener noreferrer"
+		   class="store-icon-btn" title="Microsoft Store" aria-label="Microsoft Store"
+		   @onclick:preventDefault="@(!MicrosoftStoreReady)">
+			<i class="bi bi-microsoft" aria-hidden="true"></i>
 		</a>
-	</div>
-
-	<div class="register-text">
-		New to the platform?
-		<a href="/AccountSelector">Submit an Access Request</a>
 	</div>
 	}
 </div>
@@ -103,6 +102,14 @@
 
 	public const string MobileMode = LoginModes.Mobile;
 	public const string SignUpMode = LoginModes.SignUp;
+
+	// App store links shown below the Login button. Microsoft Store is not published yet - its URL
+	// stays "#" (never navigates, see @onclick:preventDefault above) until a real link is set here;
+	// nothing else in the markup needs to change when it is.
+	private const string GooglePlayUrl = "https://play.google.com/store/apps/details?id=com.apmiot.spicone";
+	private const string AppleStoreUrl = "https://apps.apple.com/in/app/spic-one/id6830158802";
+	private const string MicrosoftStoreUrl = "#";
+	private static bool MicrosoftStoreReady => MicrosoftStoreUrl != "#";
 
 	private Task SetModeAsync(string? mode) => ModeChanged.InvokeAsync(mode);
 
