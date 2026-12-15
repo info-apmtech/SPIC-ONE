@@ -20,6 +20,7 @@ internal static partial class GuestHouseLateCheckOutTests
 		Step("12. advance comes only from verified payments", VerifiedAdvanceRule);
 		Step("13. generate bill: automatic round off + verified advance", GenerateRoundedBill);
 		Step("18. food bill uses booking GST", FoodBillGst);
+		Step("19. multiple small lines: GST rounds once on the aggregate, not per line", AggregateGstRounding);
 		Step("14. tampered advance / round off cannot change records", TamperedRequests);
 		Step("15. discount interaction and negative balance", DiscountRules);
 		Step("16. saved values, page and PDF agree; history unchanged", PdfAndHistory);
@@ -183,6 +184,37 @@ internal static partial class GuestHouseLateCheckOutTests
 		Check.Equal("balance includes food GST", 160m, bill.BalanceAmount);
 	}
 
+	// Reproduces the reported bug: two Rs.1.00 lines at 2.5% CGST + 2.5% SGST each. Exact tax on the
+	// combined Rs.2.00 taxable amount is Rs.0.05 CGST + Rs.0.05 SGST (Rs.0.10 total). Rounding each
+	// line's own 2.5% (=Rs.0.025) up to Rs.0.03 before summing would wrongly give Rs.0.06 + Rs.0.06.
+	private static async Task AggregateGstRounding()
+	{
+		using var fx = new Fx();
+		var b = await CompletedWithAdvance(fx, 0m);
+		var request = new GenerateBillRequest
+		{
+			BookingId = b.Id,
+			LineItems = new()
+			{
+				new() { Description = "Misc Charge A", Quantity = 1, Rate = 1m, CgstPercent = 2.5m, SgstPercent = 2.5m },
+				new() { Description = "Misc Charge B", Quantity = 1, Rate = 1m, CgstPercent = 2.5m, SgstPercent = 2.5m }
+			},
+			AdvancePayment = 0m,
+			PaymentReceived = true,
+			PaymentMethod = (int)GuestHousePaymentMethod.UPI
+		};
+
+		var r = await fx.FrontOffice(DateTime.Now).GenerateBill(request);
+		Check.Equal("bill generated", 200, Status(r));
+		var bill = await fx.Db.GuestHouseBills.SingleAsync();
+		Check.Equal("subtotal", 2.00m, bill.Subtotal);
+		Check.Equal("CGST rounds once on the exact aggregate (not 0.06)", 0.05m, bill.CgstAmount);
+		Check.Equal("SGST rounds once on the exact aggregate (not 0.06)", 0.05m, bill.SgstAmount);
+		Check.Equal("gross amount", 2.10m, bill.TotalAmount);
+		Check.Equal("round off to the nearest rupee", -0.10m, bill.RoundOff);
+		Check.Equal("grand total", 2.00m, bill.TotalAmount - bill.Discount + bill.RoundOff);
+	}
+
 	private static async Task TamperedRequests()
 	{
 		using var fx = new Fx();
@@ -291,7 +323,7 @@ internal static partial class GuestHouseLateCheckOutTests
 		Check.That("Food Bill CGST follows amount and percentage", page.Contains("public decimal CgstAmount => Math.Round(Amount * (CgstPercent / 100m), 2, MidpointRounding.AwayFromZero);"));
 		Check.That("Food Bill SGST follows amount and percentage", page.Contains("public decimal SgstAmount => Math.Round(Amount * (SgstPercent / 100m), 2, MidpointRounding.AwayFromZero);"));
 		Check.That("Food Bill line total includes computed tax", page.Contains("public decimal LineTotal => Amount + CgstAmount + SgstAmount;"));
-		Check.That("bill totals sum computed per-line GST once", page.Contains("private decimal CgstTotal => _billItems.Sum(l => l.CgstAmount);") && page.Contains("private decimal SgstTotal => _billItems.Sum(l => l.SgstAmount);"));
+		Check.That("bill CGST/SGST totals round once on the exact sum across all lines, not per-line", page.Contains("private decimal CgstTotal => Math.Round(_billItems.Sum(l => l.Amount * (l.CgstPercent / 100m)), 2, MidpointRounding.AwayFromZero);") && page.Contains("private decimal SgstTotal => Math.Round(_billItems.Sum(l => l.Amount * (l.SgstPercent / 100m)), 2, MidpointRounding.AwayFromZero);"));
 		var frontOffice = File.ReadAllText(RepoFile("SPIC.MauiBlazorApp", "SPIC.MauiBlazorApp.Shared", "Pages", "FrontOffice.razor"));
 		Check.That("check-in shows the ₹250 per night extra bed rate", frontOffice.Contains("Number of Extra Beds (₹250 per night)"));
 		return Task.CompletedTask;

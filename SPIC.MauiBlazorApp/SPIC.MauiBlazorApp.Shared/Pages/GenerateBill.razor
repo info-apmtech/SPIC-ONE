@@ -1017,8 +1017,13 @@
     private bool _allLinesLocked => _draft != null && _draft.ExistingBillId.HasValue;
 
     private decimal Subtotal => _billItems.Sum(l => l.Amount);
-    private decimal CgstTotal => _billItems.Sum(l => l.CgstAmount);
-    private decimal SgstTotal => _billItems.Sum(l => l.SgstAmount);
+    // Rounded ONCE on the exact (unrounded) sum across every line - matches the server's GenerateBill
+    // calculation (SpicAPI GuestHouseFrontOfficeController) and avoids overstating the total when several
+    // small lines each round their own tax up (e.g. two Rs.1.00 lines at 2.5% round to 0.03 each = 0.06,
+    // instead of the exact 0.05 for the combined Rs.2.00). Each row's own CgstAmount/SgstAmount above is
+    // still independently rounded for display - only this bill-level total uses the exact sum.
+    private decimal CgstTotal => Math.Round(_billItems.Sum(l => l.Amount * (l.CgstPercent / 100m)), 2, MidpointRounding.AwayFromZero);
+    private decimal SgstTotal => Math.Round(_billItems.Sum(l => l.Amount * (l.SgstPercent / 100m)), 2, MidpointRounding.AwayFromZero);
     private decimal GrandTotal => Subtotal + CgstTotal + SgstTotal;
     // One calculation (SPIC.Core GuestHouseBillMath, shared with the API, which is authoritative):
     // payable = nearest rupee of (gross - discount); round off = payable - (gross - discount); balance = payable - verified advance.
