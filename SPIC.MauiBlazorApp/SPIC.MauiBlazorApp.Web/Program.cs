@@ -75,6 +75,7 @@ builder.Services.AddScoped<PublicityNotificationState>();
 builder.Services.AddScoped<SasPaymentApi>();
 builder.Services.AddScoped<LabApi>();
 builder.Services.AddScoped<MetricsApi>();
+builder.Services.AddScoped<NotificationAdminApi>();
 builder.Services.AddScoped<JMDOAttendanceApi>();
 builder.Services.AddScoped<JMDOTrackingApi>();
 // Help Desk: guides embedded in SPIC.Core, filtered per user, language remembered per device.
@@ -107,6 +108,8 @@ builder.Services.AddSingleton(new ClientInfo(TelemetryApp.Web,
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion));
 builder.Services.AddSingleton<TelemetryCircuitRegistry>();
 builder.Services.AddScoped<ClientTelemetry>();
+// Routes.razor's AppUpdatePrompt needs it; it does nothing on the Web host (docs/app-updates.md).
+builder.Services.AddScoped<AppUpdateService>();
 builder.Services.AddScoped<CircuitHandler, TelemetryCircuitHandler>();
 // Farmer portal OTP: pass each browser's IP to the API (Services/FarmerClientIp.cs) so its per-IP
 // limit is per farmer rather than one bucket for the whole web portal.

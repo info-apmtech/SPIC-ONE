@@ -131,6 +131,9 @@ builder.Services.AddWhatsAppIntegration(builder.Configuration);
 builder.Services.AddSpicNotifications(builder.Configuration);
 builder.Services.AddHostedService<SPIC.Notifications.Dispatch.NotificationDispatcher>();
 builder.Services.AddHostedService<SPIC.Notifications.Retention.NotificationRetentionService>();
+// Administrator's screen over the outbox (api/NotificationAdmin): who may use it, and the queries / actions.
+builder.Services.AddScoped<SpicAPI.Notifications.NotificationAdminAccess>();
+builder.Services.AddScoped<SpicAPI.Notifications.NotificationAdminService>();
 // SDWA Guest House WhatsApp notifications (booking confirmation + Admin cancellation alerts) over the
 // registered Meta templates; "GuestHouseWhatsApp" section (template languages).
 builder.Services.Configure<SpicAPI.Services.GuestHouseWhatsAppOptions>(
@@ -182,6 +185,8 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNEC
     !string.IsNullOrWhiteSpace(builder.Configuration["ApplicationInsights:ConnectionString"]))
 {
     builder.Services.AddApplicationInsightsTelemetry();
+    // Push provider calls carry device tokens in their URLs: never record them as dependencies.
+    SpicAPI.Notifications.PushTelemetryFilter.ExcludePushFromHttpClientTelemetry(builder.Services);
 }
 builder.Services.AddScoped<IAckCycleService, AckCycleService>();
 builder.Services.AddScoped<ILiquidationCycleService, LiquidationCycleService>();
@@ -211,6 +216,10 @@ builder.Services.AddScoped<IAssistantProvider>(sp =>
 // from Key Vault in Azure) and saved under Uploads/Help/audio, which is Azure Files in production.
 // With no key the Listen button is hidden.
 builder.Services.Configure<HelpSpeechOptions>(builder.Configuration.GetSection(HelpSpeechOptions.SectionName));
+// App update check (docs/app-updates.md): GET api/AppUpdate answers the installed apps from the
+// AppUpdates section (AppUpdates__Android__LatestVersion etc. in Azure). Empty = nothing announced.
+builder.Services.Configure<SpicAPI.Services.AppUpdateOptions>(
+    builder.Configuration.GetSection(SpicAPI.Services.AppUpdateOptions.SectionName));
 builder.Services.AddSingleton(SPIC.Core.Help.HelpLibrary.FromEmbedded());
 builder.Services.AddSingleton<ISpeechSynthesizer, AzureSpeechSynthesizer>();
 builder.Services.AddSingleton(sp =>

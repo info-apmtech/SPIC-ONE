@@ -34,7 +34,9 @@ public enum SmsFailureKind
     /// <summary>HTTP 429.</summary>
     RateLimited,
     /// <summary>The message may or may not have been sent (HTTP 5xx, connection error, timeout, unreadable 2xx body).</summary>
-    Ambiguous
+    Ambiguous,
+    /// <summary>The request never left: the connection to the provider could not be opened (DNS failure, TLS handshake failure, or connection refused). Safe to retry.</summary>
+    NotAttempted
 }
 
 public sealed record SmsSendResult(bool Success, string? Error = null, string? ProviderGeneratedCode = null)

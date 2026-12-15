@@ -5,6 +5,11 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SPIC.Core.DTOs;
 using SPIC.Core.Interfaces;
+using SPIC.Notifications;
+using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Channels.Email;
+using SPIC.Notifications.Modules;
+using SpicAPI.Notifications.Modules;
 using SpicAPI.Services;
 using System;
 using System.Collections.Generic;
@@ -45,17 +50,29 @@ namespace SpicAPI.Controllers
 		private readonly IContactUsMailService _mail;
 		private readonly ContactUsMailOptions _mailOptions;
 		private readonly ILogger<StockReconciliationController> _logger;
+		private readonly INotificationService _notifications;
+		private readonly INotificationModuleSwitch _moduleSwitch;
+		private readonly IOptionsMonitor<EmailOptions> _emailOptions;
+		private readonly IOptionsMonitor<NotificationOptions> _notificationOptions;
 
 		public StockReconciliationController(
 			IStockReconciliationService service,
 			IContactUsMailService mail,
 			IOptions<ContactUsMailOptions> mailOptions,
-			ILogger<StockReconciliationController> logger)
+			ILogger<StockReconciliationController> logger,
+			INotificationService notifications,
+			INotificationModuleSwitch moduleSwitch,
+			IOptionsMonitor<EmailOptions> emailOptions,
+			IOptionsMonitor<NotificationOptions> notificationOptions)
 		{
 			_service = service;
 			_mail = mail;
 			_mailOptions = mailOptions.Value;
 			_logger = logger;
+			_notifications = notifications;
+			_moduleSwitch = moduleSwitch;
+			_emailOptions = emailOptions;
+			_notificationOptions = notificationOptions;
 		}
 
 		/// <summary>
@@ -361,14 +378,13 @@ namespace SpicAPI.Controllers
 					? mailPackage.Subject
 					: request.Subject!;
 
-				await _mail.SendWithAttachmentAsync(
+				await SendMailAsync(
 					request.To!,
 					request.Cc,
 					subject,
 					mailPackage.HtmlBody,
 					mailPackage.AttachmentFileName,
 					mailPackage.ExcelAttachment ?? Array.Empty<byte>(),
-					ExcelContentType,
 					cancellationToken);
 
 				return Ok(new StockReconciliationEmailOutcome
@@ -466,6 +482,39 @@ namespace SpicAPI.Controllers
 
 		// ------------------------------------------------------------------ helpers
 
+		/// <summary>
+		/// The one place a stock email leaves this controller. Switch off: the old service, as always. Switch on: the
+		/// message is queued through the notification library ("sent" then means "queued"), unless the library cannot
+		/// reproduce this exact message, then the old service sends it. Failures throw, as the old service does.
+		/// </summary>
+		private async Task SendMailAsync(
+			string to,
+			string? cc,
+			string subject,
+			string htmlBody,
+			string fileName,
+			byte[] content,
+			CancellationToken cancellationToken)
+		{
+			if (_moduleSwitch.IsOn(NotificationModules.StockReconciliation))
+			{
+				var request = ModuleEmail.SenderMatches(_mailOptions, _emailOptions.CurrentValue)
+					? ModuleEmail.StockReport(to, cc, subject, htmlBody, fileName, content, ExcelContentType,
+						_notificationOptions.CurrentValue.MaxAttachmentBytes)
+					: null;
+
+				if (request is not null)
+				{
+					await _notifications.EnqueueAsync(request, null, cancellationToken);
+					return;
+				}
+
+				_logger.LogWarning("A stock reconciliation email cannot be queued exactly as it is sent today; it is sent directly.");
+			}
+
+			await _mail.SendWithAttachmentAsync(to, cc, subject, htmlBody, fileName, content, ExcelContentType, cancellationToken);
+		}
+
 		private async Task<StockReconciliationEmailOutcome> SendReportAsync(
 			StockReconciliationResult result,
 			string to,
@@ -480,14 +529,13 @@ namespace SpicAPI.Controllers
 					? _service.BuildFileName(result.AsOnDate)
 					: result.FileName;
 
-				await _mail.SendWithAttachmentAsync(
+				await SendMailAsync(
 					to,
 					cc,
 					subject,
 					BuildEmailBody(result),
 					fileName,
 					bytes,
-					ExcelContentType,
 					cancellationToken);
 
 				return new StockReconciliationEmailOutcome

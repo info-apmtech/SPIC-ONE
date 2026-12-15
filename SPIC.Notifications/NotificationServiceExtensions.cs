@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SPIC.Notifications.Abstractions;
 using SPIC.Notifications.Channels.Email;
+using SPIC.Notifications.Channels.Push;
 using SPIC.Notifications.Dispatch;
 using SPIC.Notifications.Recipients;
 
@@ -17,7 +18,9 @@ public static class NotificationServiceExtensions
     {
         services.Configure<NotificationOptions>(config.GetSection(NotificationOptions.SectionName));
 
+        services.AddSingleton<SPIC.Notifications.Modules.INotificationModuleSwitch, SPIC.Notifications.Modules.NotificationModuleSwitch>();
         services.AddScoped<INotificationAudienceResolver, NotificationAudienceResolver>();
+        services.AddScoped<INotificationContactResolver, NotificationContactResolver>();
         services.AddScoped<INotificationService, NotificationService>();
 
         // Dispatch. The hosted NotificationDispatcher is registered by the API (Program.cs), not here.
@@ -26,6 +29,7 @@ public static class NotificationServiceExtensions
         services.AddScoped<NotificationProcessor>();
 
         services.AddEmailChannelServices(config);
+        services.AddPushChannelServices(config);
 
         var channelType = typeof(INotificationChannel);
         foreach (var type in typeof(NotificationServiceExtensions).Assembly.GetTypes()

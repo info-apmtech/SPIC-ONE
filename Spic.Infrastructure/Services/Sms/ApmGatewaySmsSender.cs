@@ -80,6 +80,11 @@ public sealed class ApmGatewaySmsSender : ISmsSender
 
             return SmsSendResult.WithProviderCode(returnedCode);
         }
+        catch (HttpRequestException ex) when (SmsConnectFailure.NothingWasSent(ex))
+        {
+            _logger.LogWarning("ApmGateway OTP send to {Phone} failed: {Error}, {Kind}", FarmerPhone.Mask(phone), ex.GetType().Name, SmsFailureKind.NotAttempted);
+            return SmsSendResult.Fail(SmsFailureKind.NotAttempted, "SMS could not be sent.");
+        }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
             _logger.LogWarning("ApmGateway OTP send to {Phone} failed: {Error}", FarmerPhone.Mask(phone), ex.GetType().Name);

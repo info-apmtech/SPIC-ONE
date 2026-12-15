@@ -61,6 +61,9 @@ public sealed class SmsChannel(ISmsSender sender, IHostEnvironment environment) 
                 return new ChannelSendResult(ChannelOutcome.NotConfigured, ErrorCode: "SmsNotConfigured", ErrorMessage: result.Error ?? "SMS is not set up yet.");
             case SmsFailureKind.RateLimited:
                 return new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: "SmsRateLimited", ErrorMessage: result.Error ?? "SMS provider is rate limiting.");
+            case SmsFailureKind.NotAttempted:
+                // The connection never opened, so the provider has nothing: the one unclear failure that is safe to retry.
+                return new ChannelSendResult(ChannelOutcome.RetryableFailure, ErrorCode: "SmsNotAttempted", ErrorMessage: result.Error ?? "SMS provider could not be reached.");
             default:
                 throw new IOException(AmbiguousMessage);
         }

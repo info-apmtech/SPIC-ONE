@@ -23,7 +23,7 @@ public static class ComplianceSwitches
 /// settings ContactUsMailService uses. Unlike that service it never throws: with no host configured it logs
 /// "Compliance mail skipped" and returns false, and any send failure is logged and returns false.
 /// </summary>
-public sealed class ComplianceMailService
+public class ComplianceMailService
 {
     private static readonly TimeSpan SmtpTimeout = TimeSpan.FromSeconds(30);
 
@@ -40,7 +40,7 @@ public sealed class ComplianceMailService
     }
 
     /// <summary>One message per address, over one SMTP connection. True only when every message was sent.</summary>
-    public async Task<bool> TrySendAsync(IEnumerable<string> to, string subject, string htmlBody)
+    public virtual async Task<bool> TrySendAsync(IEnumerable<string> to, string subject, string htmlBody)
     {
         try
         {
@@ -78,13 +78,7 @@ public sealed class ComplianceMailService
             {
                 try
                 {
-                    var message = new MimeMessage();
-                    message.From.Add(new MailboxAddress(
-                        string.IsNullOrWhiteSpace(_options.FromName) ? "SPIC" : _options.FromName, _options.FromAddress));
-                    message.To.Add(MailboxAddress.Parse(address));
-                    message.Subject = subject;
-                    message.Body = new BodyBuilder { HtmlBody = htmlBody }.ToMessageBody();
-                    await client.SendAsync(message);
+                    await client.SendAsync(BuildMessage(_options, address, subject, htmlBody));
                 }
                 catch (Exception ex)
                 {
@@ -100,5 +94,17 @@ public sealed class ComplianceMailService
             _log.LogWarning(ex, "Compliance mail failed (subject \"{Subject}\").", subject);
             return false;
         }
+    }
+
+    /// <summary>The one message sent to one address (extracted unchanged, so a test can compare it with the notification library's).</summary>
+    internal static MimeMessage BuildMessage(ContactUsMailOptions options, string address, string subject, string htmlBody)
+    {
+        var message = new MimeMessage();
+        message.From.Add(new MailboxAddress(
+            string.IsNullOrWhiteSpace(options.FromName) ? "SPIC" : options.FromName, options.FromAddress));
+        message.To.Add(MailboxAddress.Parse(address));
+        message.Subject = subject;
+        message.Body = new BodyBuilder { HtmlBody = htmlBody }.ToMessageBody();
+        return message;
     }
 }

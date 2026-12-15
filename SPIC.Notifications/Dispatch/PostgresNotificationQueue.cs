@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using NpgsqlTypes;
 using SPIC.Core.Entities;
+using SPIC.Core.Notifications;
 using Spic.Infrastructure.Data;
 
 namespace SPIC.Notifications.Dispatch;
@@ -37,7 +38,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
             ORDER BY "Priority" DESC, "NextAttemptAt"
             LIMIT @limit
             FOR UPDATE SKIP LOCKED)
-        RETURNING m."Id", m."Channel", m."AttemptCount";
+        RETURNING m."Id", m."Channel", m."AttemptCount", m."RequeueCount";
         """;
 
     // One statement, so a row's lock cannot expire between a "requeue" pass and an "Unknown" pass. A sensitive row
@@ -51,7 +52,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
         WHERE "Status" = 1 AND "LockedUntil" < (now() AT TIME ZONE 'utc');
         """;
 
-    // The fence: only the claim that still owns the row (same AttemptCount, Sending, or Unknown after a sweep) writes.
+    // The fence: only the claim that still owns the row (same AttemptCount and RequeueCount, Sending, or Unknown after a sweep) writes.
     private const string RecordSql = """
         UPDATE "NotificationMessages"
         SET "Status" = @status,
@@ -61,7 +62,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
             "SentAt" = CASE WHEN @status = 2 THEN (now() AT TIME ZONE 'utc') ELSE "SentAt" END,
             "ProviderMessageId" = CASE WHEN @status = 2 THEN @providerId ELSE "ProviderMessageId" END,
             "NextAttemptAt" = CASE WHEN @retryAfter IS NULL THEN "NextAttemptAt" ELSE (now() AT TIME ZONE 'utc') + @retryAfter END
-        WHERE "Id" = @id AND "AttemptCount" = @claimed AND "Status" IN (1, 9);
+        WHERE "Id" = @id AND "AttemptCount" = @claimed AND "RequeueCount" = @requeued AND "Status" IN (1, 9);
         """;
 
     private const string ClearAttachmentsSql = """
@@ -77,7 +78,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
     private const string ReleaseSql = """
         UPDATE "NotificationMessages"
         SET "Status" = 0, "AttemptCount" = "AttemptCount" - 1, "LockedUntil" = NULL
-        WHERE "Id" = @id AND "AttemptCount" = @claimed AND "Status" = 1;
+        WHERE "Id" = @id AND "AttemptCount" = @claimed AND "RequeueCount" = @requeued AND "Status" = 1;
         """;
 
     private readonly AppDbContext _db;
@@ -139,10 +140,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
 
     private async Task<List<NotificationClaim>> ClaimInTransactionAsync(int batchSize, int perChannelLimit, TimeSpan lockFor, CancellationToken ct)
     {
-        var kinds = new List<int>();
-        await using (var cmd = NewCommand(DueKindsSql))
-        await using (var reader = await cmd.ExecuteReaderAsync(ct))
-            while (await reader.ReadAsync(ct)) kinds.Add(reader.GetInt32(0));
+        var kinds = await ReadDueKindsAsync(ct);
 
         var claims = new List<NotificationClaim>();
         foreach (var kind in kinds)
@@ -150,17 +148,66 @@ public sealed class PostgresNotificationQueue : INotificationQueue
             var limit = Math.Min(perChannelLimit, batchSize - claims.Count);
             if (limit <= 0) break;
 
-            await using (var cmd = NewCommand(ClaimSql))
-            {
-                cmd.Parameters.Add(new NpgsqlParameter("lock", lockFor));
-                cmd.Parameters.Add(new NpgsqlParameter("channel", kind));
-                cmd.Parameters.Add(new NpgsqlParameter("limit", limit));
-                await using var reader = await cmd.ExecuteReaderAsync(ct);
-                while (await reader.ReadAsync(ct))
-                    claims.Add(new NotificationClaim(reader.GetGuid(0), (NotificationChannelKind)reader.GetInt32(1), reader.GetInt32(2)));
-            }
-            AfterKindClaimed?.Invoke((NotificationChannelKind)kind);
+            claims.AddRange(await ClaimStatementAsync(kind, limit, lockFor, ct));
+            AfterKindClaimed?.Invoke(kind);
         }
+        return claims;
+    }
+
+    public async Task<IReadOnlyList<NotificationChannelKind>> DueKindsAsync(CancellationToken ct)
+    {
+        await _db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            return await ReadDueKindsAsync(ct);
+        }
+        finally
+        {
+            await _db.Database.CloseConnectionAsync();
+        }
+    }
+
+    /// <summary>
+    /// One <c>ClaimSql</c> statement: atomic on its own (inside the caller's transaction, if one is open). It runs and its
+    /// rows are read with <see cref="CancellationToken.None"/>: cancelling it midway could leave rows the database already
+    /// claimed with no claim in hand, Sending until the stale-lock sweep, which makes an unsent SMS or WhatsApp Unknown.
+    /// A shutdown is honoured before the statement, and the caller releases claims it cannot start.
+    /// </summary>
+    public async Task<IReadOnlyList<NotificationClaim>> ClaimKindAsync(NotificationChannelKind kind, int limit, TimeSpan lockFor, CancellationToken ct)
+    {
+        if (limit <= 0) return Array.Empty<NotificationClaim>();
+
+        await _db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            return await ClaimStatementAsync(kind, limit, lockFor, CancellationToken.None);
+        }
+        finally
+        {
+            await _db.Database.CloseConnectionAsync();
+        }
+    }
+
+    private async Task<List<NotificationChannelKind>> ReadDueKindsAsync(CancellationToken ct)
+    {
+        var kinds = new List<NotificationChannelKind>();
+        await using var cmd = NewCommand(DueKindsSql);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) kinds.Add((NotificationChannelKind)reader.GetInt32(0));
+        return kinds;
+    }
+
+    private async Task<List<NotificationClaim>> ClaimStatementAsync(NotificationChannelKind kind, int limit, TimeSpan lockFor, CancellationToken ct)
+    {
+        var claims = new List<NotificationClaim>();
+        await using var cmd = NewCommand(ClaimSql);
+        cmd.Parameters.Add(new NpgsqlParameter("lock", lockFor));
+        cmd.Parameters.Add(new NpgsqlParameter("channel", (int)kind));
+        cmd.Parameters.Add(new NpgsqlParameter("limit", limit));
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            claims.Add(new NotificationClaim(reader.GetGuid(0), (NotificationChannelKind)reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3)));
         return claims;
     }
 
@@ -186,6 +233,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
             {
                 new NpgsqlParameter("id", claim.Id),
                 new NpgsqlParameter("claimed", claim.AttemptCount),
+                new NpgsqlParameter("requeued", claim.RequeueCount),
                 new NpgsqlParameter("status", (int)outcome.Status),
                 Text("errorCode", outcome.ErrorCode),
                 Text("errorMessage", outcome.ErrorMessage),
@@ -195,7 +243,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
 
             if (written == 1)
             {
-                if (outcome.Status == NotificationStatus.Sent)
+                if (NotificationStatusRules.IsFinal(outcome.Status))
                     await _db.Database.ExecuteSqlRawAsync(ClearAttachmentsSql, new object[] { new NpgsqlParameter("id", claim.Id) }, ct);
                 if (outcome.DeactivateDeviceId is { } device)
                     await _db.Database.ExecuteSqlRawAsync(DeactivateDeviceSql, new object[]
@@ -219,6 +267,7 @@ public sealed class PostgresNotificationQueue : INotificationQueue
         var released = await _db.Database.ExecuteSqlRawAsync(ReleaseSql, new object[]
         {
             new NpgsqlParameter("id", claim.Id), new NpgsqlParameter("claimed", claim.AttemptCount),
+            new NpgsqlParameter("requeued", claim.RequeueCount),
         }, ct);
         return released == 1;
     }

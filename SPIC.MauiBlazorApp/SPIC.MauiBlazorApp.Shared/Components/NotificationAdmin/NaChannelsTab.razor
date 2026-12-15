@@ -1,0 +1,72 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.NotificationAdmin
+@using System.Net
+@using SPIC.Core.DTOs
+@implements IDisposable
+@inject NotificationAdminApi Api
+
+@*
+    Channels tab: whether sending is on and what state each channel is in (api/NotificationAdmin/health).
+    State comes from the API as text: Ready, Switched off, Not configured or Not installed.
+*@
+<section class="na-card" aria-labelledby="na-channels-title">
+    <div class="na-card-head">
+        <h2 class="na-card-title" id="na-channels-title">Channels</h2>
+        <button type="button" class="na-btn na-btn-outline na-btn-sm" @onclick="LoadAsync" disabled="@_loading">
+            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Refresh
+        </button>
+    </div>
+
+    @if (_loading && _health is null)
+    {
+        <Skeleton Variant="table" Rows="4" />
+    }
+    else if (_health is null)
+    {
+        <EmptyState Icon="bi-cloud-slash" Title="The channel health could not be loaded" Message="Check the connection and try again." Compact="true">
+            <button type="button" class="na-btn na-btn-outline" @onclick="LoadAsync">Try again</button>
+        </EmptyState>
+    }
+    else
+    {
+        <p class="na-note @(_health.DispatcherEnabled ? "" : "na-note--warn")" role="status">
+            <i class="bi @(_health.DispatcherEnabled ? "bi-check-circle" : "bi-pause-circle")" aria-hidden="true"></i>
+            @(_health.DispatcherEnabled ? "Sending is on." : "Sending is switched off in this environment")
+        </p>
+
+        <ul class="na-channels @(_loading ? "is-busy" : "")">
+            @foreach (var c in _health.Channels)
+            {
+                <li class="na-channel">
+                    <span class="na-channel-icon"><i class="bi @NaText.ChannelIcon(c.Channel)" aria-hidden="true"></i></span>
+                    <span class="na-channel-name">@NaText.Channel(c.Channel)</span>
+                    <LabPill Text="@c.State" Tone="@NaText.HealthTone(c.State)" />
+                </li>
+            }
+        </ul>
+    }
+</section>
+
+@code {
+    [Parameter] public EventCallback OnForbidden { get; set; }
+
+    private NotificationAdminHealthDto? _health;
+    private bool _loading = true;
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        var health = await Api.GetHealthAsync(_cts.Token);
+        _health = health;
+        _loading = false;
+        StateHasChanged();
+
+        if (health is null && Api.LastStatus == HttpStatusCode.Forbidden) await OnForbidden.InvokeAsync();
+    }
+
+    public void Dispose() => _cts.Cancel();
+}

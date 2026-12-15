@@ -31,6 +31,16 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The IFMS automation push sink, compiled in as linked source rather than as a project reference:
+         the automation project is a worker Exe that pulls in Playwright and Tesseract, and its top-level
+         Program would collide with this one. These four files need only SPIC.Core and the shared framework. -->
+    <Compile Include="..\SPIC.Ifms.Automation\Alerts\PushAlertSink.cs" Link="IfmsLinked\PushAlertSink.cs" />
+    <Compile Include="..\SPIC.Ifms.Automation\Alerts\IAlertSink.cs" Link="IfmsLinked\IAlertSink.cs" />
+    <Compile Include="..\SPIC.Ifms.Automation\Alerts\RunSummary.cs" Link="IfmsLinked\RunSummary.cs" />
+    <Compile Include="..\SPIC.Ifms.Automation\Options\AlertOptions.cs" Link="IfmsLinked\AlertOptions.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.12" />
   </ItemGroup>
 

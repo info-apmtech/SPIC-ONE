@@ -86,6 +86,9 @@ public sealed class EmailChannel(IOptionsMonitor<EmailOptions> options, IEmailTr
         message.From.Add(new MailboxAddress(string.IsNullOrWhiteSpace(opts.FromName) ? "SPIC" : opts.FromName, opts.FromAddress));
         message.To.Add(to);
 
+        foreach (var also in d.Payload.AlsoTo.Where(a => !string.IsNullOrWhiteSpace(a)))
+            if (also.Contains('@') && MailboxAddress.TryParse(also.Trim(), out var alsoAddr)) message.To.Add(alsoAddr);
+
         foreach (var cc in d.Payload.Cc.Where(c => !string.IsNullOrWhiteSpace(c)))
             if (cc.Contains('@') && MailboxAddress.TryParse(cc.Trim(), out var ccAddr)) message.Cc.Add(ccAddr);
 

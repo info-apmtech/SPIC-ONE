@@ -20,6 +20,8 @@ internal static class NotificationEmailChannelTests
 		Email_NotConfigured_WhenHostEmpty();
 		Email_BuildsMessage_SubjectHtmlReplyToCcAttachment();
 		Email_PlainBodyWhenNoHtml();
+		EmailChannel_AlsoTo_AllOnToHeader_CcKept();
+		EmailChannel_NoAlsoTo_Unchanged();
 		Email_BadAddress_IsInvalidRecipient();
 		Email_Smtp550_IsPermanent();
 		Email_Smtp451_IsRetryable();
@@ -101,6 +103,29 @@ internal static class NotificationEmailChannelTests
 		Send(Configured(), t, Delivery(html: null, body: "just text"));
 		Check.That("Email_PlainBody text", t.Last!.TextBody == "just text");
 		Check.That("Email_PlainBody no html", t.Last.HtmlBody == null);
+	}
+
+	private static void EmailChannel_AlsoTo_AllOnToHeader_CcKept()
+	{
+		var t = new Transport();
+		var payload = new NotificationPayload { Cc = { "cc1@x.com" }, AlsoTo = { "second@x.com", " Third Person <third@x.com> ", "not-an-address", "" } };
+		var r = Send(Configured(), t, Delivery("first@x.com", payload: payload));
+		Check.Equal("AlsoTo outcome", ChannelOutcome.Sent, r.Outcome);
+		var m = t.Last!;
+		Check.Equal("AlsoTo To header: recipient first, then AlsoTo in order (bad entries skipped)", "first@x.com,second@x.com,third@x.com",
+			string.Join(",", m.To.Mailboxes.Select(a => a.Address)));
+		Check.Equal("AlsoTo Cc unchanged", "cc1@x.com", string.Join(",", m.Cc.Mailboxes.Select(a => a.Address)));
+		Check.That("AlsoTo: one message handed to the transport", t.Last != null);
+	}
+
+	private static void EmailChannel_NoAlsoTo_Unchanged()
+	{
+		var t = new Transport();
+		Send(Configured(), t, Delivery("only@x.com", payload: new NotificationPayload { Cc = { "cc1@x.com" } }));
+		Check.Equal("NoAlsoTo To has just the recipient", "only@x.com", string.Join(",", t.Last!.To.Mailboxes.Select(a => a.Address)));
+		Check.Equal("NoAlsoTo Cc", "cc1@x.com", string.Join(",", t.Last.Cc.Mailboxes.Select(a => a.Address)));
+		var legacy = System.Text.Json.JsonSerializer.Deserialize<NotificationPayload>("{\"Cc\":[\"cc1@x.com\"]}")!;
+		Check.Equal("NoAlsoTo: a stored payload without AlsoTo reads as empty", 0, legacy.AlsoTo.Count);
 	}
 
 	private static void Email_BadAddress_IsInvalidRecipient()

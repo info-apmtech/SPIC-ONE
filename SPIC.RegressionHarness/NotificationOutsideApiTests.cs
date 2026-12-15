@@ -17,6 +17,8 @@ using SPIC.Core.DTOs;
 using SPIC.Core.Entities;
 using SPIC.Notifications;
 using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Channels.WebPush;
+using SPIC.Notifications.Channels.Windows;
 using Spic.Infrastructure.Data;
 using SpicAPI.Controllers;
 using SpicAPI.Notifications;
@@ -48,6 +50,7 @@ internal static class NotificationOutsideApiTests
 		Send_ToMyAudience_UsesClientFixedAudience();
 		Send_ToMyAudienceWithoutFixedAudience_400();
 		Send_ForcesSourceModuleAndClientId();
+		OutsideApi_RouteReachesTheRequest();
 		Send_RejectsOversizedAndUnknown();
 		Send_WhatsAppWithoutTemplate_400();
 		Send_RateLimited_429_AfterLimit();
@@ -136,7 +139,7 @@ internal static class NotificationOutsideApiTests
 		{
 			var http = new DefaultHttpContext();
 			http.User = client == null ? new ClaimsPrincipal(new ClaimsIdentity()) : Principal(client.Id);
-			return new NotificationsController(Service, db ?? NewDb(), Limiter, new Monitor<NotificationOptions>(Options))
+			return new NotificationsController(Service, db ?? NewDb(), Limiter, new Monitor<NotificationOptions>(Options), new Monitor<WebPushOptions>(new WebPushOptions()), new Monitor<WindowsPushOptions>(new WindowsPushOptions()))
 			{
 				ControllerContext = new ControllerContext { HttpContext = http },
 			};
@@ -324,6 +327,17 @@ internal static class NotificationOutsideApiTests
 		Check.Equal("SourceKey trimmed and kept", "K1", req.SourceKey);
 		var body = (NotificationSendResponseDto)((OkObjectResult)r).Value!;
 		Check.That("response carries the receipt", body.Created == 1 && body.MessageIds.Count == 1);
+	}
+
+	/// <summary>The IFMS push hook sends the app route it wants opened; the door must hand it on to the service (which stores it in the row's payload).</summary>
+	private static void OutsideApi_RouteReachesTheRequest()
+	{
+		using var fx = new Fx();
+		var (client, _) = fx.AddClient();
+		var dto = Dto("Email"); dto.Route = "/IfmsAutoImport";
+		Check.Equal("200", 200, Code(Send(fx.Controller(client), dto)));
+		Check.Equal("route is passed to the request", "/IfmsAutoImport", fx.Service.Requests.Single().Route);
+		Check.That("a request without a route has none", Code(Send(fx.Controller(client), Dto("Email"))) == 200 && fx.Service.Requests.Last().Route == null);
 	}
 
 	private static void Send_RejectsOversizedAndUnknown()

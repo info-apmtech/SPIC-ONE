@@ -1084,6 +1084,7 @@
                                         || LoginState.CanSeeMenu(PagePermission.Relationship)
                                         || LoginState.CanSeeMenu(PagePermission.Designation)
                                         || LoginState.CanSeeMenu(PagePermission.Metrics)
+                                        || LoginState.CanSeeMenu(PagePermission.NotificationAdmin)
                                         || LoginState.CanSeeMenu(PagePermission.PlantDealerNatureMaster)
                                         || LoginState.CanSeeMenu(PagePermission.ExpenseInformation)
                                         || LoginState.CanSeeMenu(PagePermission.CSRExceedingDaySetting)
@@ -1230,6 +1231,23 @@
 
                                         <i class="bi bi-activity SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
                                         Metrics
+
+                                    </NavLink>
+
+                                </li>
+                            }
+
+                            @* Notification service admin screen *@
+                            @if (LoginState.CanSeeMenu(PagePermission.NotificationAdmin))
+                            {
+                                <li class="submenu-item">
+
+                                    <NavLink href="/NotificationAdmin"
+                                             class="submenu-link"
+                                             Match="NavLinkMatch.All">
+
+                                        <i class="bi bi-bell SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                                        Notifications
 
                                     </NavLink>
 

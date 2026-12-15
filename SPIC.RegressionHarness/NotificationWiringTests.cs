@@ -12,6 +12,7 @@ using SPIC.Notifications;
 using SPIC.Notifications.Abstractions;
 using SPIC.Notifications.Channels.WhatsApp;
 using SPIC.Notifications.Dispatch;
+using SPIC.Notifications.Modules;
 using SPIC.Notifications.Retention;
 using SPIC.WhatsApp.Extensions;
 using SPIC.WhatsApp.Interfaces;
@@ -42,6 +43,11 @@ internal static class NotificationWiringTests
 		Retention_KeepsNonSensitiveSendingRow();
 		Wiring_ProgramRegistersReceiptHandlerBeforeWhatsAppIntegration();
 		Wiring_AppsettingsHasMaxRetries5();
+		Wiring_AppSettingsModulesAllFalse();
+		ModuleSwitch_DefaultOff();
+		ModuleSwitch_OnWhenTrue_CaseInsensitiveName();
+		ModuleSwitch_ReadsLiveValue();
+		ModuleSwitch_MalformedOptions_OffWarnsOnce();
 		Wiring_DevelopmentDispatcherIsOff();
 		Wiring_DiResolves_ServiceQueueProcessorAndThreeChannels();
 		WhatsAppWebhook_CallsBothExistingAndNotificationReceiptHandlers();
@@ -283,6 +289,106 @@ internal static class NotificationWiringTests
 		return o;
 	}
 
+	/// <summary>Reads only the Notifications:Modules block of appsettings.json (the file also holds live secrets: nothing else is touched or printed).</summary>
+	private static void Wiring_AppSettingsModulesAllFalse()
+	{
+		var modules = new ConfigurationBuilder().SetBasePath(Path.Combine(FindRepoRoot(), "SpicAPI")).AddJsonFile("appsettings.json", optional: false).Build()
+			.GetSection("Notifications:Modules");
+		var names = new[] { "GuestHouse", "Welfare", "Compliance", "ContactUs", "StockReconciliation", "FarmerOtp" };
+		Check.Equal("appsettings Modules: exactly the six names", string.Join(",", names.OrderBy(n => n)),
+			string.Join(",", modules.GetChildren().Select(c => c.Key).OrderBy(n => n)));
+		foreach (var n in names) Check.Equal($"appsettings Modules:{n} is false", "False", modules[n] ?? "(missing)");
+	}
+
+	private sealed class MutableMonitor(NotificationOptions value) : IOptionsMonitor<NotificationOptions>
+	{
+		public NotificationOptions CurrentValue { get; set; } = value;
+		public NotificationOptions Get(string? name) => CurrentValue;
+		public IDisposable? OnChange(Action<NotificationOptions, string?> listener) => null;
+	}
+
+	private static void ModuleSwitch_DefaultOff()
+	{
+		var sw = new NotificationModuleSwitch(new MutableMonitor(new NotificationOptions()));
+		Check.That("ModuleSwitch default: every named module off", new[] { NotificationModules.GuestHouse, NotificationModules.Welfare, NotificationModules.Compliance,
+			NotificationModules.ContactUs, NotificationModules.StockReconciliation, NotificationModules.FarmerOtp, NotificationModules.Ifms }.All(m => !sw.IsOn(m)));
+		Check.That("ModuleSwitch default: unknown name and empty name are off", !sw.IsOn("NoSuchModule") && !sw.IsOn("") && !sw.IsOn(null!));
+		var o = new NotificationOptions(); o.Modules["Welfare"] = false;
+		Check.That("ModuleSwitch: an explicit false is off", !new NotificationModuleSwitch(new MutableMonitor(o)).IsOn("Welfare"));
+	}
+
+	private static void ModuleSwitch_OnWhenTrue_CaseInsensitiveName()
+	{
+		var o = new NotificationOptions();
+		o.Modules["Welfare"] = true;
+		var sw = new NotificationModuleSwitch(new MutableMonitor(o));
+		Check.That("ModuleSwitch: true is on", sw.IsOn(NotificationModules.Welfare));
+		Check.That("ModuleSwitch: name matched ignoring case", sw.IsOn("welfare") && sw.IsOn("WELFARE"));
+		Check.That("ModuleSwitch: other modules stay off", !sw.IsOn(NotificationModules.GuestHouse));
+		// A config binder may replace the dictionary with a case-sensitive one.
+		var replaced = new NotificationOptions { Modules = new Dictionary<string, bool>(StringComparer.Ordinal) { ["GuestHouse"] = true } };
+		Check.That("ModuleSwitch: tolerates a case-sensitive dictionary", new NotificationModuleSwitch(new MutableMonitor(replaced)).IsOn("guesthouse"));
+		// Bound from real configuration.
+		var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+		{
+			["Notifications:Modules:ContactUs"] = "true", ["Notifications:Modules:Welfare"] = "yes-please",
+		}).Build();
+		var bound = new NotificationOptions();
+		cfg.GetSection("Notifications").Bind(bound);
+		var sw2 = new NotificationModuleSwitch(new MutableMonitor(bound));
+		Check.That("ModuleSwitch: bound true is on", sw2.IsOn("ContactUs"));
+		Check.That("ModuleSwitch: a value that is not true is off", !sw2.IsOn("Welfare"));
+	}
+
+	private static void ModuleSwitch_ReadsLiveValue()
+	{
+		var monitor = new MutableMonitor(new NotificationOptions());
+		var sw = new NotificationModuleSwitch(monitor);
+		Check.That("ModuleSwitch live: off at first", !sw.IsOn("Compliance"));
+		var on = new NotificationOptions(); on.Modules["Compliance"] = true;
+		monitor.CurrentValue = on;
+		Check.That("ModuleSwitch live: on after the value changes", sw.IsOn("Compliance"));
+		monitor.CurrentValue = new NotificationOptions();
+		Check.That("ModuleSwitch live: off again", !sw.IsOn("Compliance"));
+	}
+
+	private sealed class ThrowingMonitor : IOptionsMonitor<NotificationOptions>
+	{
+		// What a malformed Notifications scalar (Notifications__PollSeconds=abc) makes the configuration binder throw.
+		public NotificationOptions CurrentValue => throw new InvalidOperationException("Failed to convert configuration value 'secret-looking-value' at 'Notifications:PollSeconds'.");
+		public NotificationOptions Get(string? name) => CurrentValue;
+		public IDisposable? OnChange(Action<NotificationOptions, string?> listener) => null;
+	}
+
+	private sealed class ListLogger<T> : ILogger<T>
+	{
+		public readonly List<(LogLevel Level, string Text, Exception? Ex)> Lines = new();
+		public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+		public bool IsEnabled(LogLevel logLevel) => true;
+		public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+			Lines.Add((logLevel, formatter(state, exception), exception));
+	}
+
+	/// <summary>Every old sender asks the switch first: a malformed Notifications value must mean "off", never an exception.</summary>
+	private static void ModuleSwitch_MalformedOptions_OffWarnsOnce()
+	{
+		var log = new ListLogger<NotificationModuleSwitch>();
+		var sw = new NotificationModuleSwitch(new ThrowingMonitor(), log);
+		var modules = new[] { NotificationModules.GuestHouse, NotificationModules.Welfare, NotificationModules.Compliance,
+			NotificationModules.ContactUs, NotificationModules.StockReconciliation, NotificationModules.FarmerOtp, NotificationModules.Ifms };
+		var results = new List<bool>();
+		Exception? thrown = null;
+		try { foreach (var m in modules) { results.Add(sw.IsOn(m)); results.Add(sw.IsOn(m)); } }
+		catch (Exception ex) { thrown = ex; }
+		Check.That("ModuleSwitch malformed options: IsOn does not throw", thrown == null, thrown?.GetType().Name);
+		Check.That("ModuleSwitch malformed options: every module is off", thrown == null && results.Count == modules.Length * 2 && results.All(r => !r));
+		var warnings = log.Lines.Where(l => l.Level == LogLevel.Warning).ToList();
+		Check.Equal("ModuleSwitch malformed options: one warning for the process", 1, warnings.Count);
+		Check.That("ModuleSwitch malformed options: the warning names the exception type only",
+			warnings.Count == 1 && warnings[0].Text.Contains(nameof(InvalidOperationException)) && !warnings[0].Text.Contains("secret-looking-value") && warnings[0].Ex == null,
+			warnings.FirstOrDefault().Text);
+	}
+
 	private static void Wiring_AppsettingsHasMaxRetries5()
 	{
 		var o = BindFrom("appsettings.json");
@@ -347,7 +453,7 @@ internal static class NotificationWiringTests
 		Check.That("DI: INotificationQueue resolves to the Postgres queue", sp.GetService<INotificationQueue>() is PostgresNotificationQueue);
 		Check.That("DI: NotificationProcessor resolves", sp.GetService<NotificationProcessor>() != null);
 		var kinds = sp.GetServices<INotificationChannel>().Select(c => c.Kind).OrderBy(k => k).ToList();
-		Check.Equal("DI: exactly the Email, Sms and WhatsApp channels", "Email,Sms,WhatsApp", string.Join(",", kinds));
+		Check.Equal("DI: exactly the seven channels (Email, Sms, WhatsApp, Fcm, Apns, WebPush, Windows)", "Email,Sms,WhatsApp,Fcm,Apns,WebPush,Windows", string.Join(",", kinds));
 		var hosted = provider.GetServices<IHostedService>().Select(h => h.GetType()).ToList();
 		Check.That("DI: dispatcher and retention service are hosted",
 			hosted.Contains(typeof(NotificationDispatcher)) && hosted.Contains(typeof(NotificationRetentionService)));

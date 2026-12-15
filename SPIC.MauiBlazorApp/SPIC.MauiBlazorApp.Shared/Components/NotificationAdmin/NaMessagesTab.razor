@@ -1,0 +1,379 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.NotificationAdmin
+@using System.Net
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@implements IDisposable
+@inject NotificationAdminApi Api
+
+@*
+    Messages tab: every notification, newest first (api/NotificationAdmin/messages). A strip of per-status totals
+    (api/NotificationAdmin/messages/counts, the other filters applied; Unknown highlighted; a click sets the status
+    filter), filters, a table on desktop / cards on phones, a pager. A row opens NaMessageSheet.
+*@
+@if (_counts is not null)
+{
+    <section class="na-strip" aria-label="Messages by status">
+        <button type="button" class="na-chip @(_status is null ? "is-active" : "")" aria-pressed="@(_status is null ? "true" : "false")"
+                @onclick="() => SetStatusAsync(null)">
+            <span class="na-chip-num">@NaText.Num(CountTotal)</span>
+            <span class="na-chip-name">All</span>
+        </button>
+        @foreach (var s in NaText.StatusOrder)
+        {
+            var n = CountOf(s);
+            <button type="button" class="na-chip na-chip--@NaText.StatusTone(s) @(s == NotificationStatus.Unknown && n > 0 ? "is-alert" : "") @(_status == s ? "is-active" : "")"
+                    aria-pressed="@(_status == s ? "true" : "false")" @onclick="() => SetStatusAsync(s)">
+                <span class="na-chip-num">@NaText.Num(n)</span>
+                <span class="na-chip-name">@NaText.Status(s)</span>
+            </button>
+        }
+    </section>
+}
+
+<section class="na-filters @(_filtersOpen ? "is-open" : "")">
+    <button type="button" class="na-filters-head" aria-controls="na-msg-filters" aria-expanded="@(_filtersOpen ? "true" : "false")"
+            @onclick="() => _filtersOpen = !_filtersOpen">
+        <span class="na-filters-title"><i class="bi bi-funnel" aria-hidden="true"></i> Filters
+            @if (FilterCount > 0)
+            {
+                <span class="na-filters-badge">@FilterCount</span>
+            }
+        </span>
+        <i class="bi bi-chevron-down na-filters-chevron" aria-hidden="true"></i>
+    </button>
+    <div class="na-filter-body" id="na-msg-filters">
+        <div class="na-field na-field--grow">
+            <label class="na-label" for="na-msg-q">Recipient</label>
+            <div class="na-search">
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <input id="na-msg-q" type="search" class="na-search-input" placeholder="Email, phone or user id"
+                       value="@_recipient" @oninput="OnSearchInput" />
+            </div>
+        </div>
+        <div class="na-field">
+            <label class="na-label" for="na-msg-status">Status</label>
+            <select id="na-msg-status" class="na-input" value="@(_status is { } st ? ((int)st).ToString() : "")" @onchange="OnStatusChanged">
+                <option value="">All statuses</option>
+                @foreach (var s in NaText.StatusOrder)
+                {
+                    <option value="@((int)s)">@NaText.Status(s)</option>
+                }
+            </select>
+        </div>
+        <div class="na-field">
+            <label class="na-label" for="na-msg-channel">Channel</label>
+            <select id="na-msg-channel" class="na-input" value="@(_channel is { } ch ? ((int)ch).ToString() : "")" @onchange="OnChannelChanged">
+                <option value="">All channels</option>
+                @foreach (var c in NaText.Channels)
+                {
+                    <option value="@((int)c)">@NaText.Channel(c)</option>
+                }
+            </select>
+        </div>
+        <div class="na-field">
+            <label class="na-label" for="na-msg-module">Module</label>
+            <select id="na-msg-module" class="na-input" value="@_module" @onchange="OnModuleChanged">
+                <option value="">All modules</option>
+                @foreach (var m in _modules)
+                {
+                    <option value="@m">@m</option>
+                }
+            </select>
+        </div>
+        <div class="na-field">
+            <label class="na-label" for="na-msg-from">From</label>
+            <input id="na-msg-from" type="date" class="na-input" value="@_from" max="@_to" @onchange="OnFromChanged" />
+        </div>
+        <div class="na-field">
+            <label class="na-label" for="na-msg-to">To</label>
+            <input id="na-msg-to" type="date" class="na-input" value="@_to" min="@_from" @onchange="OnToChanged" />
+        </div>
+        @if (FilterCount > 0)
+        {
+            <div class="na-field na-field--btn">
+                <button type="button" class="na-btn na-btn-outline" @onclick="ClearFiltersAsync">Clear filters</button>
+            </div>
+        }
+    </div>
+</section>
+
+<section class="na-card" aria-labelledby="na-messages-title">
+    <div class="na-card-head">
+        <h2 class="na-card-title" id="na-messages-title">Messages</h2>
+        @if (_result is not null)
+        {
+            <span class="na-muted">@NaText.Num(_result.Total) @(_result.Total == 1 ? "message" : "messages")</span>
+        }
+    </div>
+
+    @if (_loading && _result is null)
+    {
+        <Skeleton Variant="table" Rows="6" />
+    }
+    else if (_result is null)
+    {
+        <EmptyState Icon="bi-cloud-slash" Title="The messages could not be loaded" Message="Check the connection and try again." Compact="true">
+            <button type="button" class="na-btn na-btn-outline" @onclick="LoadAsync">Try again</button>
+        </EmptyState>
+    }
+    else if (_result.Items.Count == 0)
+    {
+        <EmptyState Icon="bi-envelope-open" Title="No messages found"
+                    Message="@(FilterCount > 0 ? "Nothing matches these filters." : "Nothing has been sent yet.")" Compact="true" />
+    }
+    else
+    {
+        <div class="na-table-wrap tablet-up @(_loading ? "is-busy" : "")">
+            <table class="na-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Created</th>
+                        <th scope="col">Channel</th>
+                        <th scope="col">Recipient</th>
+                        <th scope="col">Title</th>
+                        <th scope="col">Module</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" class="num">Tries</th>
+                        <th scope="col">Error</th>
+                        <th scope="col"><span class="visually-hidden">Open</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var m in _result.Items)
+                    {
+                        <tr class="na-row @(m.Status == NotificationStatus.Unknown ? "is-alert" : "")">
+                            <td title="@NaText.Stamp(m.CreatedAt)">@NaText.Ago(m.CreatedAt)</td>
+                            <td><i class="bi @NaText.ChannelIcon(m.Channel)" aria-hidden="true"></i> @NaText.ChannelShort(m.Channel)</td>
+                            <td class="wrap na-mono">@NaText.Dash(m.Recipient)</td>
+                            <td class="wrap">
+                                <span class="na-strong">@NaText.Dash(m.Title)</span>
+                                @if (m.Sensitive)
+                                {
+                                    <LabPill Text="Sensitive" Tone="violet" />
+                                }
+                            </td>
+                            <td class="wrap">
+                                @NaText.Dash(m.SourceModule)
+                                @if (!string.IsNullOrWhiteSpace(m.SourceLabel))
+                                {
+                                    <span class="na-sub">@m.SourceLabel</span>
+                                }
+                            </td>
+                            <td><LabPill Text="@NaText.Status(m.Status)" Tone="@NaText.StatusTone(m.Status)" /></td>
+                            <td class="num">@m.AttemptCount@(m.RequeueCount > 0 ? $" (+{m.RequeueCount})" : "")</td>
+                            <td class="na-mono">@NaText.Dash(m.ErrorCode)</td>
+                            <td>
+                                <button type="button" class="na-btn na-btn-outline na-btn-sm" @onclick="() => Open(m)"
+                                        aria-label="@($"Open the details of {m.Title}")">
+                                    @(m.Actions.Count > 0 ? "Details and actions" : "Details")
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="na-mcards phone-only @(_loading ? "is-busy" : "")">
+            @foreach (var m in _result.Items)
+            {
+                <article class="na-mcard @(m.Status == NotificationStatus.Unknown ? "is-alert" : "")">
+                    <header class="na-mcard-head">
+                        <span class="na-strong">@NaText.Dash(m.Title)</span>
+                        <LabPill Text="@NaText.Status(m.Status)" Tone="@NaText.StatusTone(m.Status)" />
+                    </header>
+                    <p class="na-mcard-sub">
+                        <span><i class="bi @NaText.ChannelIcon(m.Channel)" aria-hidden="true"></i> @NaText.ChannelShort(m.Channel)</span>
+                        <span aria-hidden="true">&middot;</span>
+                        <span class="na-mono">@NaText.Dash(m.Recipient)</span>
+                    </p>
+                    <footer class="na-mcard-foot">
+                        <span>@NaText.Dash(m.SourceModule)@(string.IsNullOrWhiteSpace(m.SourceLabel) ? "" : $" · {m.SourceLabel}")</span>
+                        <span>Created @NaText.Ago(m.CreatedAt) · @m.AttemptCount @(m.AttemptCount == 1 ? "try" : "tries")@(string.IsNullOrWhiteSpace(m.ErrorCode) ? "" : $" · {m.ErrorCode}")</span>
+                    </footer>
+                    <button type="button" class="na-btn na-btn-outline" @onclick="() => Open(m)">
+                        @(m.Actions.Count > 0 ? "Details and actions" : "Details")
+                    </button>
+                </article>
+            }
+        </div>
+
+        <LabPager Page="_page" PageSize="_pageSize" Total="_result.Total" Sizes="PageSizes"
+                  PageChanged="GoToPageAsync" PageSizeChanged="ChangePageSizeAsync" />
+    }
+</section>
+
+<NaMessageSheet MessageId="_selectedId" @bind-IsOpen="_sheetOpen" Changed="OnMessageChangedAsync" OnForbidden="OnForbidden" />
+
+@code {
+    private static readonly int[] PageSizes = { 25, 50, 100 };
+
+    [Parameter] public EventCallback OnForbidden { get; set; }
+
+    private PageResult<NotificationAdminMessageRowDto>? _result;
+    private List<NotificationAdminCountDto>? _counts;
+    private List<string> _modules = new();
+
+    private NotificationStatus? _status;
+    private NotificationChannelKind? _channel;
+    private string _module = "";
+    private string _from = "";
+    private string _to = "";
+    private string _recipient = "";
+    private int _page = 1;
+    private int _pageSize = 25;
+    private bool _loading = true;
+    private bool _filtersOpen;
+    private int _version;
+    private System.Threading.Timer? _debounce;
+    private readonly CancellationTokenSource _cts = new();
+
+    private Guid? _selectedId;
+    private bool _sheetOpen;
+
+    private int CountTotal => _counts?.Sum(c => c.Count) ?? 0;
+    private int CountOf(NotificationStatus s) => _counts?.Where(c => c.Status == s).Sum(c => c.Count) ?? 0;
+
+    private int FilterCount =>
+        (_status is null ? 0 : 1) + (_channel is null ? 0 : 1) + (string.IsNullOrEmpty(_module) ? 0 : 1)
+        + (string.IsNullOrEmpty(_from) ? 0 : 1) + (string.IsNullOrEmpty(_to) ? 0 : 1) + (string.IsNullOrWhiteSpace(_recipient) ? 0 : 1);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _ = LoadModulesAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadModulesAsync()
+    {
+        var modules = await Api.GetModulesAsync(_cts.Token);
+        if (modules is null) return;
+        _modules = modules;
+        StateHasChanged();
+    }
+
+    private NotificationAdminQuery BuildQuery(bool forCounts) => new()
+    {
+        Status = forCounts ? null : _status,
+        Channel = _channel,
+        SourceModule = string.IsNullOrEmpty(_module) ? null : _module,
+        FromUtc = NaText.DayStartUtc(NaText.ParseDay(_from)),
+        ToUtc = NaText.NextDayStartUtc(NaText.ParseDay(_to)),
+        Recipient = string.IsNullOrWhiteSpace(_recipient) ? null : _recipient.Trim(),
+        Page = _page,
+        PageSize = _pageSize
+    };
+
+    private async Task LoadAsync()
+    {
+        var version = ++_version;
+        _loading = true;
+        StateHasChanged();
+
+        var list = Api.GetMessagesAsync(BuildQuery(forCounts: false), _cts.Token);
+        var counts = Api.GetCountsAsync(BuildQuery(forCounts: true), _cts.Token);
+        var result = await list;
+        var totals = await counts;
+        if (version != _version) return;
+
+        _result = result;
+        _counts = totals;
+        _loading = false;
+        StateHasChanged();
+
+        if (result is null && Api.LastStatus == HttpStatusCode.Forbidden) await OnForbidden.InvokeAsync();
+    }
+
+    private void Open(NotificationAdminMessageRowDto row)
+    {
+        _selectedId = row.Id;
+        _sheetOpen = true;
+    }
+
+    /// <summary>An action ran in the sheet: the list and the totals show the new state.</summary>
+    private Task OnMessageChangedAsync() => LoadAsync();
+
+    private async Task SetStatusAsync(NotificationStatus? status)
+    {
+        _status = _status == status ? null : status;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private void OnSearchInput(ChangeEventArgs e)
+    {
+        _recipient = e.Value?.ToString() ?? "";
+        _debounce?.Dispose();
+        _debounce = new System.Threading.Timer(_ => InvokeAsync(async () =>
+        {
+            _page = 1;
+            await LoadAsync();
+        }), null, 350, Timeout.Infinite);
+    }
+
+    private async Task OnStatusChanged(ChangeEventArgs e)
+    {
+        _status = Enum.TryParse<NotificationStatus>(e.Value?.ToString(), out var s) && Enum.IsDefined(s) ? s : null;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task OnChannelChanged(ChangeEventArgs e)
+    {
+        _channel = Enum.TryParse<NotificationChannelKind>(e.Value?.ToString(), out var c) && Enum.IsDefined(c) ? c : null;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task OnModuleChanged(ChangeEventArgs e)
+    {
+        _module = e.Value?.ToString() ?? "";
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task OnFromChanged(ChangeEventArgs e)
+    {
+        _from = e.Value?.ToString() ?? "";
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task OnToChanged(ChangeEventArgs e)
+    {
+        _to = e.Value?.ToString() ?? "";
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        _status = null;
+        _channel = null;
+        _module = "";
+        _from = "";
+        _to = "";
+        _recipient = "";
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task GoToPageAsync(int page)
+    {
+        _page = page;
+        await LoadAsync();
+    }
+
+    private async Task ChangePageSizeAsync(int size)
+    {
+        _pageSize = size;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    public void Dispose()
+    {
+        _debounce?.Dispose();
+        _cts.Cancel();
+    }
+}

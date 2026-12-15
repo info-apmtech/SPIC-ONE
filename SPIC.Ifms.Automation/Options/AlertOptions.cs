@@ -64,6 +64,13 @@ namespace SPIC.Ifms.Automation.Options
 		public string ApiKey { get; set; } = string.Empty;
 
 		public string NotifyPath { get; set; } = "/api/IfmsAutomation/notify";
+
+		/// <summary>
+		/// The notification service's API-client key, sent as X-Notify-Key. Used only while
+		/// Notifications:Modules:Ifms is true. Keep it out of this file: set it as the environment
+		/// variable Alerts__Push__NotificationKey in /opt/spic-ifms/secrets.env.
+		/// </summary>
+		public string NotificationKey { get; set; } = string.Empty;
 	}
 
 	public sealed class WhatsAppAlertOptions

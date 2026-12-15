@@ -8,6 +8,8 @@ using SPIC.Notifications;
 using SPIC.Notifications.Abstractions;
 using SPIC.Notifications.Dispatch;
 using SPIC.Notifications.Recipients;
+using SPIC.WhatsApp.Models;
+using SPIC.WhatsApp.Services;
 using Spic.Infrastructure.Data;
 
 namespace SPIC.RegressionHarness;
@@ -28,6 +30,7 @@ internal static class NotificationEnqueueTests
 		Enqueue_SameSourceKeyTwice_OneRow();
 		Enqueue_RequeuesFailedRow();
 		Enqueue_RequeuesNotSentSkippedExpired();
+		Enqueue_RepeatOfFailedRowStoresAttachmentAgain();
 		Enqueue_DoesNotRequeueSentOrUnknown();
 		Enqueue_NormalisesPhoneForIdempotency();
 		Enqueue_PushFansOutToActiveDevices();
@@ -39,7 +42,11 @@ internal static class NotificationEnqueueTests
 		Enqueue_WithCallerDb_SeesUnsavedRowsForIdempotency();
 		Enqueue_DoesNotTouchAnyChannel();
 		Enqueue_RejectsInvalidRequests();
+		Enqueue_EmailAsOneMessage_OneRowWithAlsoTo();
+		Enqueue_EmailAsOneMessage_RejectsUserIds();
 		PhoneNumbers_Normalize_Table();
+		PhoneFormat_Indian_Unchanged();
+		PhoneFormat_International_MatchesWhatsAppLibrary();
 		Audience_RoleHqAndPermission();
 	}
 
@@ -79,6 +86,7 @@ internal static class NotificationEnqueueTests
 			if (withThrowingChannel) services.AddSingleton<INotificationChannel, ThrowingChannel>();
 			_provider = services.BuildServiceProvider();
 			Service = new NotificationService(_provider.GetRequiredService<IServiceScopeFactory>(), resolver ?? new FakeResolver(),
+				new NotificationContactResolver(new Monitor<WhatsAppOptions>(new WhatsAppOptions())), new Monitor<WhatsAppOptions>(new WhatsAppOptions()),
 				new Monitor<NotificationOptions>(options ?? new NotificationOptions()), new NotificationSignal(), NullLogger<NotificationService>.Instance);
 		}
 
@@ -170,6 +178,53 @@ internal static class NotificationEnqueueTests
 			var row = fx.Rows().Single();
 			Check.That($"{status}: requeued", row.Status == NotificationStatus.Queued && row.AttemptCount == 0 && row.RequeueCount == 1 && receipt.Requeued == 1);
 		}
+	}
+
+	private static void Enqueue_RepeatOfFailedRowStoresAttachmentAgain()
+	{
+		foreach (var status in new[] { NotificationStatus.Failed, NotificationStatus.NotSent, NotificationStatus.Skipped, NotificationStatus.Expired })
+		{
+			using var fx = new Fx();
+			NotificationRequest WithBytes(byte[] bytes, int count = 1)
+			{
+				var r = KeyedEmail();
+				r.Attachments = Enumerable.Range(0, count).Select(i => new NotificationAttachmentInput($"f{i}.bin", "application/octet-stream", bytes)).ToList();
+				return r;
+			}
+			Enqueue(fx, WithBytes(new byte[] { 1, 2, 3 }));
+			// The dispatcher emptied the bytes when the row reached its final status.
+			fx.Seed(db =>
+			{
+				var m = db.NotificationMessages.Include(x => x.Attachments).Single();
+				m.Status = status; m.AttemptCount = 5;
+				foreach (var a in m.Attachments) a.Content = Array.Empty<byte>();
+			});
+			var id = fx.Rows().Single().Id;
+
+			var receipt = Enqueue(fx, WithBytes(new byte[] { 9, 8, 7, 6 }));
+			using var db = fx.NewDb();
+			var row = db.NotificationMessages.Include(x => x.Attachments).AsNoTracking().Single();
+			Check.That($"{status}: requeued, same row", receipt.Requeued == 1 && row.Id == id && row.Status == NotificationStatus.Queued && row.RequeueCount == 1);
+			Check.Equal($"{status}: one attachment row, not two", 1, row.Attachments.Count);
+			Check.That($"{status}: content equals the new bytes", row.Attachments.Single().Content.SequenceEqual(new byte[] { 9, 8, 7, 6 }));
+			Check.Equal($"{status}: no orphan attachment rows", 1, db.NotificationAttachments.Count());
+
+			// A repeat with a different number of attachments leaves exactly that many.
+			fx.Seed(d => d.NotificationMessages.Single().Status = status);
+			Enqueue(fx, WithBytes(new byte[] { 5 }, count: 2));
+			using var db2 = fx.NewDb();
+			Check.Equal($"{status}: second repeat has two attachment rows", 2, db2.NotificationAttachments.Count());
+			Check.That($"{status}: second repeat bytes", db2.NotificationAttachments.AsEnumerable().All(a => a.Content.SequenceEqual(new byte[] { 5 })));
+		}
+
+		// A requeue by a request without attachments leaves none (nothing stale to resend).
+		using var fx2 = new Fx();
+		var withFile = KeyedEmail(); withFile.Attachments = new() { new NotificationAttachmentInput("a.bin", "x/y", new byte[] { 1 }) };
+		Enqueue(fx2, withFile);
+		fx2.Seed(db => db.NotificationMessages.Single().Status = NotificationStatus.Failed);
+		Enqueue(fx2, KeyedEmail());
+		using var db3 = fx2.NewDb();
+		Check.Equal("repeat without attachments: none stored", 0, db3.NotificationAttachments.Count());
 	}
 
 	private static void Enqueue_DoesNotRequeueSentOrUnknown()
@@ -341,6 +396,51 @@ internal static class NotificationEnqueueTests
 		Check.Equal("only the two accepted requests were queued", 2, fx.Rows().Count);
 	}
 
+	private static void Enqueue_EmailAsOneMessage_OneRowWithAlsoTo()
+	{
+		using var fx = new Fx();
+		var r = Req(NotificationChannelKind.Email);
+		r.EmailAsOneMessage = true;
+		r.EmailAddresses = new() { "First@x.com", "second@x.com", " FIRST@x.com ", "Third@x.com", "SECOND@x.com" };
+		r.Cc = new() { "cc@x.com" };
+		r.SourceKey = "ONE";
+		var receipt = Enqueue(fx, r);
+		var rows = fx.Rows();
+		Check.Equal("EmailAsOneMessage: exactly one row", 1, rows.Count);
+		Check.Equal("EmailAsOneMessage: receipt Created 1", 1, receipt.Created);
+		Check.Equal("EmailAsOneMessage: Recipient is the first address", "first@x.com", rows[0].Recipient);
+		var payload = System.Text.Json.JsonSerializer.Deserialize<NotificationPayload>(rows[0].PayloadJson!)!;
+		Check.Equal("EmailAsOneMessage: AlsoTo holds the others in order, de-duplicated ignoring case", "second@x.com,third@x.com", string.Join(",", payload.AlsoTo));
+		Check.Equal("EmailAsOneMessage: Cc kept", "cc@x.com", string.Join(",", payload.Cc));
+
+		// A single address: no AlsoTo, and without the option the same list still gives one row per address.
+		using var fx2 = new Fx();
+		var single = Req(NotificationChannelKind.Email); single.EmailAsOneMessage = true; single.EmailAddresses = new() { "only@x.com" };
+		Enqueue(fx2, single);
+		Check.That("EmailAsOneMessage: one address gives an empty AlsoTo", fx2.Rows().Count == 1 && (fx2.Rows()[0].PayloadJson == null
+			|| System.Text.Json.JsonSerializer.Deserialize<NotificationPayload>(fx2.Rows()[0].PayloadJson!)!.AlsoTo.Count == 0));
+		using var fx3 = new Fx();
+		var plain = Req(NotificationChannelKind.Email); plain.EmailAddresses = new() { "a@x.com", "b@x.com" };
+		Enqueue(fx3, plain);
+		Check.Equal("without the option: one row per address, as before", 2, fx3.Rows().Count);
+		Check.That("without the option: no AlsoTo stored", fx3.Rows().All(x => x.PayloadJson == null || !x.PayloadJson.Contains("AlsoTo\":[\"")));
+	}
+
+	private static void Enqueue_EmailAsOneMessage_RejectsUserIds()
+	{
+		using var fx = new Fx();
+		NotificationRequest Ok() { var r = Req(NotificationChannelKind.Email); r.EmailAsOneMessage = true; r.EmailAddresses = new() { "a@x.com", "b@x.com" }; return r; }
+		var withUser = Ok(); withUser.UserIds = new() { "u1" };
+		Check.Throws<ArgumentException>("EmailAsOneMessage with UserIds", () => Enqueue(fx, withUser));
+		var withAudience = Ok(); withAudience.Audience = new NotificationAudience("Admin", null, null);
+		Check.Throws<ArgumentException>("EmailAsOneMessage with an Audience", () => Enqueue(fx, withAudience));
+		var noAddress = Ok(); noAddress.EmailAddresses = new() { " ", "" }; noAddress.PhoneNumbers = new() { "9876543210" };
+		Check.Throws<ArgumentException>("EmailAsOneMessage with no address", () => Enqueue(fx, noAddress));
+		var notEmail = Ok(); notEmail.Channels = new() { NotificationChannelKind.Sms };
+		Check.Throws<ArgumentException>("EmailAsOneMessage on a non-email channel", () => Enqueue(fx, notEmail));
+		Check.Equal("nothing was queued by the rejected requests", 0, fx.Rows().Count);
+	}
+
 	private static void PhoneNumbers_Normalize_Table()
 	{
 		foreach (var raw in new[] { "9876543210", "+91 98765 43210", "09876543210", "91 98765-43210", "(98765) 43210" })
@@ -350,6 +450,60 @@ internal static class NotificationEnqueueTests
 		Check.That("Normalize(null) is null", PhoneNumbers.Normalize(null) == null);
 		Check.Equal("other country code", "449876543210", PhoneNumbers.Normalize("9876543210", "44"));
 		Check.Equal("Mask", "********3210", PhoneNumbers.Mask("919876543210"));
+	}
+
+	private static void PhoneFormat_Indian_Unchanged()
+	{
+		// The default format is the library's own Indian-only rule, whatever the request does not say.
+		Check.That("default PhoneFormat is Indian", new NotificationRequest().PhoneFormat == NotificationPhoneFormat.Indian);
+		Check.That("default ContactRule is the library default", new NotificationRequest().ContactRule == NotificationContactRule.Default);
+		foreach (var raw in new[] { "9876543210", "+91 98765 43210", "09876543210", "91 98765-43210", "(98765) 43210" })
+		{
+			using var fx = new Fx();
+			var r = Req(NotificationChannelKind.Sms); r.PhoneNumbers = new() { raw };
+			Enqueue(fx, r);
+			Check.Equal($"Indian format: row recipient for \"{raw}\"", "919876543210", fx.Rows().Single().Recipient);
+		}
+		foreach (var raw in new[] { "12345678", "1234567", "00447911123456", "+1 415 555 2671", "" })
+		{
+			using var fx = new Fx();
+			var r = Req(NotificationChannelKind.Sms); r.PhoneNumbers = new() { raw, "9876543210" };
+			Enqueue(fx, r);
+			Check.Equal($"Indian format: \"{raw}\" gives no row (only the valid number is queued)", 1, fx.Rows().Count);
+		}
+	}
+
+	private static void PhoneFormat_International_MatchesWhatsAppLibrary()
+	{
+		foreach (var raw in new[] { "9876543210", "+91 98765 43210", "09876543210", "00447911123456", "+1 415 555 2671", "12345678", "1234567", "" })
+		{
+			var expected = WhatsAppService.NormalizePhoneNumber(raw, "91");
+			using var fx = new Fx();
+			var r = Req(NotificationChannelKind.WhatsApp); r.PhoneNumbers = new() { raw };
+			r.PhoneFormat = NotificationPhoneFormat.International;
+			r.WhatsAppTemplate = new WhatsAppTemplateInput("t", "en", new());
+			// A valid recipient next to it keeps the request valid when the listed number is dropped.
+			r.PhoneNumbers.Add("919000000000");
+			Enqueue(fx, r);
+			var rows = fx.Rows().Where(x => x.Recipient != "919000000000").ToList();
+			if (expected == null) Check.Equal($"International: \"{raw}\" gives no row (library returns null)", 0, rows.Count);
+			else Check.Equal($"International: \"{raw}\" gives the library's digits", expected, rows.Single().Recipient);
+		}
+
+		// Looked-up numbers follow the same format (and a request's own format, not a global one).
+		using var fx2 = new Fx(new FakeResolver("u1"));
+		fx2.Seed(db =>
+		{
+			db.Users.Add(User("u1", phone: "00447911123456"));
+		});
+		var q = Req(NotificationChannelKind.Sms); q.UserIds = new() { "u1" }; q.PhoneFormat = NotificationPhoneFormat.International;
+		Enqueue(fx2, q);
+		Check.Equal("International: a user's Identity phone is normalised by the library rule", "447911123456", fx2.Rows().Single().Recipient);
+		using var fx3 = new Fx();
+		fx3.Seed(db => db.Users.Add(User("u1", phone: "00447911123456")));
+		var q3 = Req(NotificationChannelKind.Sms); q3.UserIds = new() { "u1" };
+		Enqueue(fx3, q3);
+		Check.Equal("Indian (default): the same Identity phone gives no row", 0, fx3.Rows().Count);
 	}
 
 	private static void Audience_RoleHqAndPermission()

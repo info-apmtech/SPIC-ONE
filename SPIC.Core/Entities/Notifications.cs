@@ -91,3 +91,21 @@ public class NotificationApiClient
     public DateTime? LastUsedAt { get; set; }
     public DateTime? RevokedAt { get; set; }
 }
+
+/// <summary>One row per administrator action on the notification service (message resend / cancel, client and device changes). Kept indefinitely.</summary>
+public class NotificationAdminAction
+{
+    public long Id { get; set; }
+    /// <summary>UTC.</summary>
+    public DateTime At { get; set; }
+    public string UserId { get; set; } = "";
+    public string UserName { get; set; } = "";
+    /// <summary>One of NotificationAdminActionNames.</summary>
+    public string Action { get; set; } = "";
+    /// <summary>"Message" | "Client" | "Device".</summary>
+    public string TargetType { get; set; } = "";
+    /// <summary>Guid "D" or an int as text. No foreign key: the row survives retention and deletes.</summary>
+    public string TargetId { get; set; } = "";
+    /// <summary>For example "Failed -> Queued; expiry cleared".</summary>
+    public string? Detail { get; set; }
+}

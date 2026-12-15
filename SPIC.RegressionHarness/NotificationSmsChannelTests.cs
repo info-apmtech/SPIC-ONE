@@ -44,6 +44,14 @@ internal static class NotificationSmsChannelTests
 		Msg91_SendText_MissingKey_IsNotConfigured();
 		Msg91_SendText_PostsFlowWithTemplateAndVariables();
 		Msg91_SendText_NeverLogsOrReturnsAuthKey();
+		Msg91_DnsFailure_IsNotAttempted();
+		Msg91_OtherConnectFailures_AreNotAttempted();
+		ApmGateway_ConnectionRefused_IsNotAttempted();
+		ConnectionError_WithConnectionRefused_IsNotAttempted();
+		ConnectionError_WithoutSocketRefusal_StaysAmbiguous();
+		Msg91_Timeout_StaysAmbiguous();
+		Msg91_ResponseEndedEarly_StaysAmbiguous();
+		SmsChannel_NotAttempted_IsRetryable();
 	}
 
 	// ---- fixtures ----------------------------------------------------------------------------------
@@ -376,6 +384,113 @@ internal static class NotificationSmsChannelTests
 		var all2 = string.Join("\n", logger2.Lines) + (r2.Error ?? "");
 		Check.That("exception path: no key", !all2.Contains(key));
 		Check.That("exception path: no full number", !all2.Contains("9876543210"));
+	}
+
+	// ---- "nothing was sent" classification ---------------------------------------------------------
+
+	private sealed class ErrorHandler(System.Net.Http.HttpRequestError error, Exception? inner = null) : HttpMessageHandler
+	{
+		public int Calls;
+		protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+		{
+			Calls++;
+			throw new HttpRequestException(error, "failed for 9876543210 AUTHKEY-SECRET-123", inner);
+		}
+	}
+
+	private static Msg91SmsSender Msg91Over(HttpMessageHandler h, CapturingLogger<Msg91SmsSender>? log = null) =>
+		new(new StubFactory(h), Options.Create(Msg91Options()), log ?? new CapturingLogger<Msg91SmsSender>());
+
+	private static void Msg91_DnsFailure_IsNotAttempted()
+	{
+		var log = new CapturingLogger<Msg91SmsSender>();
+		var text = Msg91Over(new ErrorHandler(System.Net.Http.HttpRequestError.NameResolutionError), log).SendTextAsync("9876543210", "x", "tpl", null).GetAwaiter().GetResult();
+		Check.That("DNS failure is a failure", !text.Success);
+		Check.Equal("text: DNS failure is NotAttempted", SmsFailureKind.NotAttempted, text.FailureKind);
+		var otp = Msg91Over(new ErrorHandler(System.Net.Http.HttpRequestError.NameResolutionError), log).SendOtpAsync("9876543210", "123456").GetAwaiter().GetResult();
+		Check.Equal("OTP: DNS failure is NotAttempted", SmsFailureKind.NotAttempted, otp.FailureKind);
+		var all = string.Join("\n", log.Lines) + (text.Error ?? "") + (otp.Error ?? "");
+		Check.That("no full number, key or exception text in logs or error",
+			!all.Contains("9876543210") && !all.Contains("AUTHKEY-SECRET-123") && !all.Contains("failed for"));
+	}
+
+	private static Exception Refused() => new IOException("wrapped", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused));
+
+	private static ApmGatewaySmsSender ApmOver(HttpMessageHandler h) => new(new StubFactory(h),
+		Options.Create(new SmsOptions { Provider = SmsOptions.ApmGatewayProvider, ApmGateway = new ApmGatewayOptions { BaseUrl = "https://gw.example", ApiKey = "k" } }),
+		new CapturingLogger<ApmGatewaySmsSender>());
+
+	private static void ConnectionError_WithConnectionRefused_IsNotAttempted()
+	{
+		var h = new ErrorHandler(System.Net.Http.HttpRequestError.ConnectionError, Refused());
+		Check.Equal("Msg91 text: refused is NotAttempted", SmsFailureKind.NotAttempted, Msg91Over(h).SendTextAsync("9876543210", "x", "tpl", null).GetAwaiter().GetResult().FailureKind);
+		Check.Equal("Msg91 OTP: refused is NotAttempted", SmsFailureKind.NotAttempted, Msg91Over(h).SendOtpAsync("9876543210", "123456").GetAwaiter().GetResult().FailureKind);
+		Check.Equal("APM: refused is NotAttempted", SmsFailureKind.NotAttempted, ApmOver(h).SendOtpAsync("9876543210", "123456").GetAwaiter().GetResult().FailureKind);
+	}
+
+	private static void ConnectionError_WithoutSocketRefusal_StaysAmbiguous()
+	{
+		var inners = new Exception?[]
+		{
+			null, new IOException("reset"), new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset),
+			new IOException("w", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut)),
+		};
+		foreach (var inner in inners)
+		{
+			var h = new ErrorHandler(System.Net.Http.HttpRequestError.ConnectionError, inner);
+			var tag = inner?.GetType().Name ?? "no inner";
+			Check.Equal($"Msg91 text ({tag}) stays Ambiguous", SmsFailureKind.Ambiguous, Msg91Over(h).SendTextAsync("9876543210", "x", "tpl", null).GetAwaiter().GetResult().FailureKind);
+			Check.Equal($"Msg91 OTP ({tag}) stays Ambiguous", SmsFailureKind.Ambiguous, Msg91Over(h).SendOtpAsync("9876543210", "123456").GetAwaiter().GetResult().FailureKind);
+			Check.Equal($"APM ({tag}) stays Ambiguous", SmsFailureKind.Ambiguous, ApmOver(h).SendOtpAsync("9876543210", "123456").GetAwaiter().GetResult().FailureKind);
+		}
+	}
+
+	private static void Msg91_OtherConnectFailures_AreNotAttempted()
+	{
+		foreach (var e in new[] { System.Net.Http.HttpRequestError.SecureConnectionError })
+			Check.Equal($"{e} is NotAttempted", SmsFailureKind.NotAttempted,
+				Msg91Over(new ErrorHandler(e)).SendTextAsync("9876543210", "x", "tpl", null).GetAwaiter().GetResult().FailureKind);
+	}
+
+	private static void ApmGateway_ConnectionRefused_IsNotAttempted()
+	{
+		var apm = new ApmGatewaySmsSender(new StubFactory(new ErrorHandler(System.Net.Http.HttpRequestError.NameResolutionError)),
+			Options.Create(new SmsOptions { Provider = SmsOptions.ApmGatewayProvider, ApmGateway = new ApmGatewayOptions { BaseUrl = "https://gw.example", ApiKey = "k" } }),
+			new CapturingLogger<ApmGatewaySmsSender>());
+		var r = apm.SendOtpAsync("9876543210", "123456").GetAwaiter().GetResult();
+		Check.Equal("APM gateway DNS failure is NotAttempted", SmsFailureKind.NotAttempted, r.FailureKind);
+
+		var ambiguous = new ApmGatewaySmsSender(new StubFactory(new ErrorHandler(System.Net.Http.HttpRequestError.ResponseEnded)),
+			Options.Create(new SmsOptions { Provider = SmsOptions.ApmGatewayProvider, ApmGateway = new ApmGatewayOptions { BaseUrl = "https://gw.example", ApiKey = "k" } }),
+			new CapturingLogger<ApmGatewaySmsSender>());
+		Check.Equal("APM gateway response ended early stays Ambiguous", SmsFailureKind.Ambiguous,
+			ambiguous.SendOtpAsync("9876543210", "123456").GetAwaiter().GetResult().FailureKind);
+	}
+
+	private static void Msg91_Timeout_StaysAmbiguous()
+	{
+		Check.Equal("text timeout", SmsFailureKind.Ambiguous,
+			Msg91Over(new TimeoutHandler()).SendTextAsync("9876543210", "x", "tpl", null).GetAwaiter().GetResult().FailureKind);
+		Check.Equal("OTP timeout", SmsFailureKind.Ambiguous,
+			Msg91Over(new TimeoutHandler()).SendOtpAsync("9876543210", "123456").GetAwaiter().GetResult().FailureKind);
+	}
+
+	private static void Msg91_ResponseEndedEarly_StaysAmbiguous()
+	{
+		foreach (var e in new[] { System.Net.Http.HttpRequestError.ResponseEnded, System.Net.Http.HttpRequestError.Unknown, System.Net.Http.HttpRequestError.InvalidResponse })
+			Check.Equal($"{e} stays Ambiguous", SmsFailureKind.Ambiguous,
+				Msg91Over(new ErrorHandler(e)).SendTextAsync("9876543210", "x", "tpl", null).GetAwaiter().GetResult().FailureKind);
+	}
+
+	private static void SmsChannel_NotAttempted_IsRetryable()
+	{
+		var text = Send(Channel(new FakeSender { TextResult = Fail(SmsFailureKind.NotAttempted) }), Delivery());
+		Check.Equal("text NotAttempted is retryable", ChannelOutcome.RetryableFailure, text.Outcome);
+		Check.Equal("text NotAttempted code", "SmsNotAttempted", text.ErrorCode);
+		var otp = Send(Channel(new FakeSender { OtpResult = Fail(SmsFailureKind.NotAttempted) }), Delivery(secret: "111222"));
+		Check.Equal("OTP NotAttempted is retryable", ChannelOutcome.RetryableFailure, otp.Outcome);
+		Check.That("no number or code in the error", !((otp.ErrorCode ?? "") + (otp.ErrorMessage ?? "")).Contains("111222") && !((text.ErrorMessage ?? "").Contains("9876543210")));
+		Check.That("Ambiguous still throws", ThrownIo(Channel(new FakeSender { TextResult = Fail(SmsFailureKind.Ambiguous) }), Delivery()) is not null);
 	}
 
 	private sealed class ThrowingHandler : HttpMessageHandler

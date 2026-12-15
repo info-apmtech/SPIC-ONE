@@ -5,8 +5,10 @@ namespace SPIC.Notifications.Dispatch;
 /// <summary>
 /// One claimed row. <paramref name="AttemptCount"/> is the row's count after the claim's increment: the fence. A later
 /// claim of the same row (by any replica) has a higher count, so a write made with this claim no longer applies.
+/// <paramref name="RequeueCount"/> is the row's requeue generation at claim time: a resend (administrator or repeat
+/// enqueue) resets AttemptCount, so the pair is the fence and an old send can never write over a resent row.
 /// </summary>
-public sealed record NotificationClaim(Guid Id, NotificationChannelKind Channel, int AttemptCount);
+public sealed record NotificationClaim(Guid Id, NotificationChannelKind Channel, int AttemptCount, int RequeueCount = 0);
 
 /// <summary>
 /// What a finished send writes onto its row. Times are relative (<paramref name="RetryAfter"/>) so the queue stamps
@@ -29,6 +31,20 @@ public interface INotificationQueue
     /// one more attempt counted. Two claimers never get the same row.
     /// </summary>
     Task<IReadOnlyList<NotificationClaim>> ClaimBatchAsync(int batchSize, int perChannelLimit, TimeSpan lockFor, CancellationToken ct);
+
+    /// <summary>
+    /// The channel kinds that have due Queued rows, each once: the kind holding the highest priority row first, then the
+    /// kind with the oldest due row. Reads only.
+    /// </summary>
+    Task<IReadOnlyList<NotificationChannelKind>> DueKindsAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Atomically claims at most <paramref name="limit"/> due Queued rows of <paramref name="kind"/> only, High priority
+    /// first, as <see cref="ClaimBatchAsync"/> does (Sending, locked for <paramref name="lockFor"/>, one more attempt).
+    /// Two claimers never get the same row. Once the statement has started it is not cancelled, so a claim that the
+    /// database made is always returned (never left Sending for the stale-lock sweep).
+    /// </summary>
+    Task<IReadOnlyList<NotificationClaim>> ClaimKindAsync(NotificationChannelKind kind, int limit, TimeSpan lockFor, CancellationToken ct);
 
     /// <summary>
     /// Rows left Sending past their lock: back to Queued when the channel is in <paramref name="resendableKinds"/>

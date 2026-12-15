@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Razor">
+﻿<Project Sdk="Microsoft.NET.Sdk.Razor">
 
   <PropertyGroup>
     <TargetFrameworks>net10.0-android</TargetFrameworks>
@@ -25,13 +25,15 @@
     <ApplicationId>com.apmiot.spicone</ApplicationId>
   </PropertyGroup>
 
-  <!-- ===== App Versions ===== -->
-  <!-- DEFAULT: Used for macOS/Windows/other platforms -->
+  <!-- ===== App Version: ONE number for every platform (docs/app-updates.md) =====
+       ApplicationDisplayVersion: MAJOR.MINOR.PATCH, what users see and what the update check
+       compares (api/AppUpdate). ApplicationVersion: whole number, +1 on EVERY store upload (Play
+       versionCode, iOS/Mac CFBundleVersion, Windows MSIX 4th part). Bump both for each release. -->
   <PropertyGroup>
-    <ApplicationDisplayVersion>1.4.0</ApplicationDisplayVersion>
-    <ApplicationVersion>7</ApplicationVersion>
+    <ApplicationDisplayVersion>1.6.0</ApplicationDisplayVersion>
+    <ApplicationVersion>9</ApplicationVersion>
 
-    <PackageVersion>1.4.0</PackageVersion>
+    <PackageVersion>$(ApplicationDisplayVersion)</PackageVersion>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
@@ -43,19 +45,11 @@
     <CodesignEntitlements>Platforms/MacCatalyst/DevFlow.Debug.entitlements.plist</CodesignEntitlements>
   </PropertyGroup>
 
-  <!-- ANDROID: Version 1.4 (Build 6) - Google Play Store -->
+  <!-- ANDROID packaging (version comes from the shared group above) -->
   <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
-    <ApplicationDisplayVersion>1.6</ApplicationDisplayVersion>
-    <ApplicationVersion>8</ApplicationVersion>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <AndroidUseAapt2>true</AndroidUseAapt2>
-  </PropertyGroup>
-
-  <!-- iOS: Version 1.4.0 (Build 8) - Apple App Store -->
-  <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
-    <ApplicationDisplayVersion>1.4.0</ApplicationDisplayVersion>
-    <ApplicationVersion>8</ApplicationVersion>
   </PropertyGroup>
 
   <!-- iOS Release: Ad Hoc Distribution for Device Testing (default) -->

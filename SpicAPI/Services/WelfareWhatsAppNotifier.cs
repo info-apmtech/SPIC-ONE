@@ -4,10 +4,13 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using Spic.Infrastructure.Data;
 using SPIC.Core.Entities;
+using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Modules;
 using SPIC.WhatsApp.Interfaces;
 using SPIC.WhatsApp.Models;
 using SPIC.WhatsApp.Services;
 using SpicAPI.Controllers;
+using SpicAPI.Notifications.Modules;
 
 namespace SpicAPI.Services;
 
@@ -59,22 +62,28 @@ public sealed class WelfareWhatsAppNotifier : IWelfareWhatsAppNotifier
 	private readonly IOptionsMonitor<WelfareWhatsAppOptions> _options;
 	private readonly IOptionsMonitor<WhatsAppOptions> _whatsAppOptions;
 	private readonly ILogger<WelfareWhatsAppNotifier> _logger;
+	private readonly INotificationService _notifications;
+	private readonly INotificationModuleSwitch _moduleSwitch;
 
 	public WelfareWhatsAppNotifier(
 		AppDbContext db,
 		IWhatsAppService whatsApp,
 		IOptionsMonitor<WelfareWhatsAppOptions> options,
 		IOptionsMonitor<WhatsAppOptions> whatsAppOptions,
-		ILogger<WelfareWhatsAppNotifier> logger)
+		ILogger<WelfareWhatsAppNotifier> logger,
+		INotificationService notifications,
+		INotificationModuleSwitch moduleSwitch)
 	{
 		_db = db;
 		_whatsApp = whatsApp;
 		_options = options;
 		_whatsAppOptions = whatsAppOptions;
 		_logger = logger;
+		_notifications = notifications;
+		_moduleSwitch = moduleSwitch;
 	}
 
-	private sealed record Recipient(string? UserId, string? RawPhone, string? Name, string Label);
+	internal sealed record Recipient(string? UserId, string? RawPhone, string? Name, string Label);
 
 	private sealed record CommittedApplication(WelfareApplicationStatus Status, WelfareSchemeType Scheme, int DealerId, string? ApplicationNumber);
 
@@ -278,7 +287,7 @@ public sealed class WelfareWhatsAppNotifier : IWelfareWhatsAppNotifier
 
 	// The login a user acts with is the current row of EmployeeloginSelection (active first, then highest Id) -
 	// that row's location is what ends up in their token, so only a user whose CURRENT row matches can act on the dealer.
-	private async Task<IReadOnlyList<Recipient>> LoginRecipientsAsync(AppRole role, Func<EmployeeRegistration.Employeelogin, bool> inScope, string label)
+	internal async Task<IReadOnlyList<Recipient>> LoginRecipientsAsync(AppRole role, Func<EmployeeRegistration.Employeelogin, bool> inScope, string label)
 	{
 		var rows = await (
 			from login in _db.Employeelogins.AsNoTracking()
@@ -295,7 +304,7 @@ public sealed class WelfareWhatsAppNotifier : IWelfareWhatsAppNotifier
 	}
 
 	// DGM-MD&CS / SDWA Admin: active designation granting the permission, on an active user (same check as the approval API).
-	private async Task<IReadOnlyList<Recipient>> PermissionRecipientsAsync(PagePermission permission, string label)
+	internal async Task<IReadOnlyList<Recipient>> PermissionRecipientsAsync(PagePermission permission, string label)
 	{
 		var designations = await _db.Designations.AsNoTracking().Where(d => d.IsActive).Select(d => new { d.Id, d.RoleAccess }).ToListAsync();
 		var designationIds = designations.Where(d => RoleAccessPermissions.HasPage(d.RoleAccess, permission)).Select(d => d.Id).ToList();
@@ -343,7 +352,7 @@ public sealed class WelfareWhatsAppNotifier : IWelfareWhatsAppNotifier
 		return result;
 	}
 
-	// ---- claim, send, record ---------------------------------------------------------------------
+	// ---- each recipient, isolated --------------------------------------------------------------
 
 	private async Task SendToAsync(int applicationId, GuestHouseWhatsAppNotificationType type, int cycle, WelfareWhatsAppTemplate template,
 		IEnumerable<Recipient> recipients, Func<Recipient, List<string>> parameters)
@@ -369,7 +378,7 @@ public sealed class WelfareWhatsAppNotifier : IWelfareWhatsAppNotifier
 					_logger.LogInformation("Welfare WhatsApp {Type} for application {ApplicationId}: {Recipient} shares a number already messaged; skipped.", type, applicationId, r.Label);
 					continue;
 				}
-				await SendOnceAsync(applicationId, type, cycle, template, r.UserId, phone, parameters(r));
+				await DeliverAsync(applicationId, type, cycle, template, r, phone, parameters(r));
 			}
 			catch (Exception ex)
 			{
@@ -381,6 +390,114 @@ public sealed class WelfareWhatsAppNotifier : IWelfareWhatsAppNotifier
 		if (!any)
 			_logger.LogWarning("Welfare WhatsApp {Type} for application {ApplicationId}: no eligible recipient was found.", type, applicationId);
 	}
+
+	// ---- the switch, per recipient -----------------------------------------------------------------
+
+	/// <summary>
+	/// The last step for one recipient, after the business rules: who (already normalised and de-duplicated), which template,
+	/// language and parameters are decided above. Switch off (Notifications:Modules:Welfare absent or false): the old path,
+	/// unless the outbox already owns this recipient's message (it was queued or sent while the switch was on). Switch on: the
+	/// notification library, unless the old path already sent it or is sending it to this recipient, or the library cannot
+	/// reproduce the message exactly (then the old path sends it).
+	/// </summary>
+	private async Task DeliverAsync(int applicationId, GuestHouseWhatsAppNotificationType type, int cycle, WelfareWhatsAppTemplate template,
+		Recipient recipient, string phone, List<string> parameters)
+	{
+		if (_moduleSwitch.IsOn(NotificationModules.Welfare) && await TryQueueAsync(applicationId, type, cycle, template, recipient, phone, parameters))
+			return;
+		await SendOldPathAsync(applicationId, type, cycle, template, recipient, phone, parameters);
+	}
+
+	private async Task SendOldPathAsync(int applicationId, GuestHouseWhatsAppNotificationType type, int cycle, WelfareWhatsAppTemplate template,
+		Recipient recipient, string phone, List<string> parameters)
+	{
+		var key = WhatsAppMoveGuard.WelfareKey(applicationId, type.ToString(), cycle);
+		if (await WhatsAppMoveGuard.OutboxHasAsync(_db, NotificationModules.Welfare, key, phone, _logger, CancellationToken.None))
+		{
+			_logger.LogInformation("Welfare WhatsApp {Type} for application {ApplicationId}, {Recipient} is already in the notification outbox; not sent again.",
+				type, applicationId, recipient.Label);
+			return;
+		}
+		await SendOnceAsync(applicationId, type, cycle, template, recipient.UserId, phone, parameters);
+	}
+
+	/// <summary>
+	/// True when this recipient's message is handled by the switched-on path: queued (or requeued after a Failed / NotSent
+	/// row, the library's rule), already present, skipped because the old path owns it, or not queued because the old table
+	/// or the outbox could not be reached (logged; never sent twice). False when the old path must send this one message:
+	/// the library cannot hand Meta the same number, or it rejects the request. Never throws.
+	/// </summary>
+	private async Task<bool> TryQueueAsync(int applicationId, GuestHouseWhatsAppNotificationType type, int cycle, WelfareWhatsAppTemplate template,
+		Recipient recipient, string phone, List<string> parameters)
+	{
+		try
+		{
+			var old = await _db.GuestHouseWhatsAppNotifications.AsNoTracking()
+				.Where(n => n.WelfareApplicationId == applicationId && n.NotificationType == type && n.CycleNo == cycle && n.Recipient == phone)
+				.Select(n => (GuestHouseWhatsAppNotificationStatus?)n.Status)
+				.FirstOrDefaultAsync();
+			// Sent, or Sending (in flight, or a crash mid-call: the old path never resends it either).
+			if (old != null && old != GuestHouseWhatsAppNotificationStatus.Failed)
+			{
+				_logger.LogInformation("Welfare WhatsApp {Type} for application {ApplicationId}, {Recipient} was already sent by the old path; not queued.",
+					type, applicationId, recipient.Label);
+				return true;
+			}
+		}
+		catch (Exception ex)
+		{
+			// Without this answer a queued message could repeat one the old path sent: nothing is sent to this recipient.
+			_logger.LogWarning("Welfare WhatsApp {Type} for application {ApplicationId}, {Recipient} not queued: the old notification table could not be read ({ExceptionType}).",
+				type, applicationId, recipient.Label, ex.GetType().Name);
+			return true;
+		}
+
+		// The old path's key and the number it hands the service are the notifier's normalised value. The library normalises it
+		// once more before storing it, which only changes a number that still starts with "00" (typed "0000..."): such a
+		// message goes by the old path so the stored recipient, the cross-check and Meta's digits stay the same.
+		if (WhatsAppService.NormalizePhoneNumber(phone, _whatsAppOptions.CurrentValue.DefaultCountryCode) != phone)
+		{
+			_logger.LogWarning("Welfare WhatsApp {Type} for application {ApplicationId}, {Recipient} cannot be queued with the same number; it is sent directly.",
+				type, applicationId, recipient.Label);
+			return false;
+		}
+
+		var request = new NotificationRequest
+		{
+			PhoneNumbers = new() { phone },
+			PhoneFormat = NotificationPhoneFormat.International,
+			Channels = new() { NotificationChannelKind.WhatsApp },
+			WhatsAppTemplate = new WhatsAppTemplateInput(template.TemplateName, template.LanguageCode, new List<string>(parameters)),
+			Title = "Welfare: " + type,
+			SourceModule = NotificationModules.Welfare,
+			SourceKey = WhatsAppMoveGuard.WelfareKey(applicationId, type.ToString(), cycle),
+		};
+		try
+		{
+			// One request per recipient. No db argument: the library's own scope saves at once; the unique (module, key, channel,
+			// recipient) index makes a concurrent second enqueue a no-op. The old table is not written.
+			var receipt = await _notifications.EnqueueAsync(request, null, CancellationToken.None);
+			if (receipt.Created + receipt.Requeued + receipt.AlreadyPresent == 0)
+				_logger.LogWarning("Welfare WhatsApp {Type} for application {ApplicationId}, {Recipient} not queued: the phone number is not usable.",
+					type, applicationId, recipient.Label);
+			return true;
+		}
+		catch (ArgumentException ex)
+		{
+			_logger.LogWarning("Welfare WhatsApp {Type} for application {ApplicationId}, {Recipient} was rejected by the notification library ({ExceptionType}); it is sent directly.",
+				type, applicationId, recipient.Label, ex.GetType().Name);
+			return false;
+		}
+		catch (Exception ex)
+		{
+			// It may have been stored before the failure: the old path does not send it as well.
+			_logger.LogError("Welfare WhatsApp {Type} for application {ApplicationId}, {Recipient} could not be queued ({ExceptionType}); the application is unaffected.",
+				type, applicationId, recipient.Label, ex.GetType().Name);
+			return true;
+		}
+	}
+
+	// ---- claim, send, record (the old path) --------------------------------------------------------
 
 	private async Task SendOnceAsync(int applicationId, GuestHouseWhatsAppNotificationType type, int cycle, WelfareWhatsAppTemplate template,
 		string? userId, string phone, List<string> parameters)

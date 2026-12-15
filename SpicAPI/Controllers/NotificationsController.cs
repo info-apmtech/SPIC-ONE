@@ -10,6 +10,9 @@ using SPIC.Core.DTOs;
 using SPIC.Core.Entities;
 using SPIC.Notifications;
 using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Channels.Push;
+using SPIC.Notifications.Channels.WebPush;
+using SPIC.Notifications.Channels.Windows;
 using Spic.Infrastructure.Data;
 using SpicAPI.Notifications;
 
@@ -44,13 +47,18 @@ namespace SpicAPI.Controllers
 		private readonly AppDbContext _db;
 		private readonly NotifyRateLimiter _limiter;
 		private readonly IOptionsMonitor<NotificationOptions> _options;
+		private readonly IOptionsMonitor<WebPushOptions> _webPush;
+		private readonly IOptionsMonitor<WindowsPushOptions> _windows;
 
-		public NotificationsController(INotificationService notifications, AppDbContext db, NotifyRateLimiter limiter, IOptionsMonitor<NotificationOptions> options)
+		public NotificationsController(INotificationService notifications, AppDbContext db, NotifyRateLimiter limiter, IOptionsMonitor<NotificationOptions> options,
+			IOptionsMonitor<WebPushOptions> webPush, IOptionsMonitor<WindowsPushOptions> windows)
 		{
 			_notifications = notifications;
 			_db = db;
 			_limiter = limiter;
 			_options = options;
+			_webPush = webPush;
+			_windows = windows;
 		}
 
 		/// <summary>
@@ -232,6 +240,20 @@ namespace SpicAPI.Controllers
 		private const int MaxDeviceName = 200;  // NotificationDevices.DeviceName column
 
 		/// <summary>
+		/// The VAPID public key a browser needs to subscribe. Anonymous because the key is public by design (and a signed-out page
+		/// may subscribe after sign-in); 404 while the web push channel is off or lacks a valid key pair. Never returns the private key.
+		/// The route is a literal, and the status route above constrains its id to a Guid, so the two never collide.
+		/// </summary>
+		[HttpGet("webpush/public-key")]
+		[AllowAnonymous]
+		public IActionResult GetWebPushPublicKey()
+		{
+			if (!_options.CurrentValue.IsChannelEnabled(NotificationChannelKind.WebPush)) return NotFound();
+			if (!_webPush.CurrentValue.TryReadCredential(out var credential)) return NotFound();
+			return Ok(new { publicKey = credential.PublicKey });
+		}
+
+		/// <summary>
 		/// Registers or refreshes the caller's push token. The owner is always the token's user. A token already known is updated
 		/// in place: the same user gets a fresh LastSeenAt, a different user takes the device over (one token never delivers to two users).
 		/// </summary>
@@ -251,6 +273,10 @@ namespace SpicAPI.Controllers
 				return Bad("Platform must be one of: Android, iOS, MacCatalyst, Web, Windows.");
 			if (string.IsNullOrWhiteSpace(dto.Token)) return Bad("Token is required.");
 			if (dto.Token.Length > MaxDeviceToken) return Bad($"Token is longer than {MaxDeviceToken} characters.");
+			// Shape and (web push, WNS) host allow-list per platform: a foreign endpoint must never be stored and later called by the server.
+			// The message is fixed: the token is never echoed.
+			if (PushTokenRules.Validate(platform, dto.Token, _webPush.CurrentValue.EffectiveAllowedEndpointHosts, _windows.CurrentValue.EffectiveAllowedHostSuffixes) != null)
+				return Bad("Token is not a valid push token for this platform.");
 			if (dto.AppVersion is { Length: > MaxAppVersion }) return Bad($"AppVersion is longer than {MaxAppVersion} characters.");
 			if (dto.DeviceName is { Length: > MaxDeviceName }) return Bad($"DeviceName is longer than {MaxDeviceName} characters.");
 

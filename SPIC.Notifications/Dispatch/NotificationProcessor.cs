@@ -13,7 +13,7 @@ namespace SPIC.Notifications.Dispatch;
 /// Sends one claimed row through its channel plug-in and records the outcome. Never throws: every failure is logged
 /// and, where it concerns the row, written onto it.
 /// <list type="bullet">
-/// <item>Fenced: it sends only while the row is still the claim's (Sending, same AttemptCount), and records through
+/// <item>Fenced: it sends only while the row is still the claim's (Sending, same AttemptCount and RequeueCount), and records through
 /// <see cref="INotificationQueue.RecordAsync"/>, which writes nothing once another claim owns the row.</item>
 /// <item>Bounded: every send is cut off after <c>EffectiveLockSeconds - 20</c> seconds (at least 10), so it cannot
 /// outlive its lock. Shutdown cuts off only a send on a channel that may resend (and is not sensitive); any other send
@@ -33,8 +33,8 @@ public sealed class NotificationProcessor
     private const int MaxProviderIdLength = 200;
     private const int MaxDeactivatedReasonLength = 200;
 
-    private static readonly NotificationChannelKind[] OnByDefault =
-        { NotificationChannelKind.Email, NotificationChannelKind.Sms, NotificationChannelKind.WhatsApp };
+    /// <summary>A provider's Retry-After is honoured up to this long.</summary>
+    private static readonly TimeSpan MaxProviderRetryAfter = TimeSpan.FromHours(24);
 
     private enum Forced { None, Expired, Unknown }
 
@@ -72,7 +72,7 @@ public sealed class NotificationProcessor
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 m = await db.NotificationMessages.AsNoTracking().Include(x => x.Attachments).SingleOrDefaultAsync(x => x.Id == claim.Id, ct);
             }
-            if (m == null || m.Status != NotificationStatus.Sending || m.AttemptCount != claim.AttemptCount)
+            if (m == null || m.Status != NotificationStatus.Sending || m.AttemptCount != claim.AttemptCount || m.RequeueCount != claim.RequeueCount)
             {
                 _log.LogWarning("Notification {Id}: claim lost (attempt {Claimed}; row is {State}); nothing sent.",
                     claim.Id, claim.AttemptCount, m == null ? "gone" : $"{m.Status}, attempt {m.AttemptCount}");
@@ -103,12 +103,12 @@ public sealed class NotificationProcessor
     public Task<ChannelSendResult> SendAndRecordAsync(NotificationMessage m, NotificationDelivery delivery, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(m);
-        return SendAndRecordAsync(new NotificationClaim(m.Id, m.Channel, m.AttemptCount), m, delivery, allowRetry: true, ct);
+        return SendAndRecordAsync(new NotificationClaim(m.Id, m.Channel, m.AttemptCount, m.RequeueCount), m, delivery, allowRetry: true, ct);
     }
 
     /// <summary>For <c>SendNowAsync</c>: a failure is final (Failed), never handed back to the dispatcher.</summary>
     internal Task<ChannelSendResult> SendNowAndRecordAsync(NotificationMessage m, NotificationDelivery delivery, CancellationToken ct) =>
-        SendAndRecordAsync(new NotificationClaim(m.Id, m.Channel, m.AttemptCount), m, delivery, allowRetry: false, ct);
+        SendAndRecordAsync(new NotificationClaim(m.Id, m.Channel, m.AttemptCount, m.RequeueCount), m, delivery, allowRetry: false, ct);
 
     private async Task<ChannelSendResult> SendAndRecordAsync(NotificationClaim claim, NotificationMessage m, NotificationDelivery delivery, bool allowRetry, CancellationToken ct)
     {
@@ -126,7 +126,7 @@ public sealed class NotificationProcessor
         if (m.ExpiresAt is { } expires && expires <= DateTime.UtcNow)
             return (new ChannelSendResult(ChannelOutcome.PermanentFailure, ErrorCode: "expired", ErrorMessage: "Expired before it could be sent."), Forced.Expired);
 
-        if (!IsEnabled(o, m.Channel))
+        if (!o.IsChannelEnabled(m.Channel))
             return (Skip($"Channel {m.Channel} is switched off (Notifications:ChannelEnabled)."), Forced.None);
 
         var plugin = _channels.FirstOrDefault(c => c.Kind == m.Channel);
@@ -189,7 +189,7 @@ public sealed class NotificationProcessor
                 _ => result.Outcome switch
                 {
                     ChannelOutcome.Sent => new ClaimOutcome(NotificationStatus.Sent, ProviderMessageId: Clean(result.ProviderMessageId, MaxProviderIdLength, delivery)),
-                    ChannelOutcome.RetryableFailure => Retry(claim, code, message, o, allowRetry),
+                    ChannelOutcome.RetryableFailure => Retry(claim, code, message, result.RetryAfter, o, allowRetry),
                     ChannelOutcome.PermanentFailure => new ClaimOutcome(NotificationStatus.Failed, code, message),
                     ChannelOutcome.InvalidRecipient => new ClaimOutcome(NotificationStatus.Failed, code, message,
                         DeactivateDeviceId: m.DeviceId, DeactivatedReason: m.DeviceId == null ? null : Truncate(code ?? "InvalidRecipient", MaxDeactivatedReasonLength)),
@@ -210,10 +210,16 @@ public sealed class NotificationProcessor
         }
     }
 
-    private static ClaimOutcome Retry(NotificationClaim claim, string? code, string? message, NotificationOptions o, bool allowRetry)
+    private static ClaimOutcome Retry(NotificationClaim claim, string? code, string? message, TimeSpan? providerRetryAfter, NotificationOptions o, bool allowRetry)
     {
         var now = DateTime.UtcNow;
         var next = allowRetry ? RetryPolicy.NextAttempt(claim.AttemptCount, o, now) : null;
+        // The provider asked for a longer wait than the policy: honour it (capped), never shorten the policy's.
+        if (next != null && providerRetryAfter is { } asked && asked > TimeSpan.Zero)
+        {
+            var wanted = now + (asked < MaxProviderRetryAfter ? asked : MaxProviderRetryAfter);
+            if (wanted > next) next = wanted;
+        }
         if (next != null) return new ClaimOutcome(NotificationStatus.Queued, code, message, RetryAfter: next.Value - now);
         return new ClaimOutcome(allowRetry ? NotificationStatus.NotSent : NotificationStatus.Failed, code, message);
     }
@@ -230,14 +236,6 @@ public sealed class NotificationProcessor
         {
             _log.LogWarning(ex, "Notification {Id}: release failed; the stale-lock sweep will recover the row.", claim.Id);
         }
-    }
-
-    /// <summary>Missing key: on for Email, SMS and WhatsApp, off for the push channels.</summary>
-    private static bool IsEnabled(NotificationOptions o, NotificationChannelKind kind)
-    {
-        foreach (var (key, value) in o.ChannelEnabled)
-            if (string.Equals(key, kind.ToString(), StringComparison.OrdinalIgnoreCase)) return value;
-        return OnByDefault.Contains(kind);
     }
 
     private NotificationPayload ReadPayload(NotificationMessage m)

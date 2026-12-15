@@ -8,6 +8,7 @@ using SPIC.Core.Entities;
 using SPIC.Notifications.Abstractions;
 using SPIC.Notifications.Dispatch;
 using SPIC.Notifications.Recipients;
+using SPIC.WhatsApp.Models;
 using Spic.Infrastructure.Data;
 
 namespace SPIC.Notifications;
@@ -32,15 +33,19 @@ public sealed class NotificationService : INotificationService
 
     private readonly IServiceScopeFactory _scopes;
     private readonly INotificationAudienceResolver _audiences;
+    private readonly INotificationContactResolver _contacts;
+    private readonly IOptionsMonitor<WhatsAppOptions> _whatsApp;
     private readonly IOptionsMonitor<NotificationOptions> _options;
     private readonly NotificationSignal _signal;
     private readonly ILogger<NotificationService> _log;
 
-    public NotificationService(IServiceScopeFactory scopes, INotificationAudienceResolver audiences,
-        IOptionsMonitor<NotificationOptions> options, NotificationSignal signal, ILogger<NotificationService> log)
+    public NotificationService(IServiceScopeFactory scopes, INotificationAudienceResolver audiences, INotificationContactResolver contacts,
+        IOptionsMonitor<WhatsAppOptions> whatsApp, IOptionsMonitor<NotificationOptions> options, NotificationSignal signal, ILogger<NotificationService> log)
     {
         _scopes = scopes;
         _audiences = audiences;
+        _contacts = contacts;
+        _whatsApp = whatsApp;
         _options = options;
         _signal = signal;
         _log = log;
@@ -56,11 +61,17 @@ public sealed class NotificationService : INotificationService
         if (request.Sensitive) throw new ArgumentException("Sensitive content is sent with SendNowAsync, not queued.", nameof(request));
         var channels = Validate(request);
 
-        // The caller's own context: add only, the caller commits (or rolls back) together with its own change.
-        if (db != null) return await BuildAsync(request, channels, db, ct);
+        // The caller's own context: add only, the caller commits (or rolls back) together with its own change. The existing
+        // rows of the key are locked (FOR UPDATE) only when the caller has a transaction open on PostgreSQL: the lock then
+        // lasts until the caller commits. Without one a lock would end with its own statement, so none is taken.
+        if (db != null)
+            return await BuildAsync(request, channels, db, lockExisting: db.Database.IsNpgsql() && db.Database.CurrentTransaction != null, ct);
 
         // Own scope. Two callers racing on the same SourceKey: the loser's save hits the unique index; its second
         // pass finds the winner's rows and counts them AlreadyPresent. Every row of a failed save is discarded with that scope.
+        // On PostgreSQL the read and the save run in one transaction that locks the key's existing rows (as the admin
+        // Resend does), so a second repeat waits for the first and then sees the row it requeued (Queued, or already
+        // claimed) instead of the Failed row it would otherwise have read: only one caller requeues a row.
         var attempts = request.SourceKey != null && !request.Sensitive ? 2 : 1;
         for (var attempt = 1; ; attempt++)
         {
@@ -68,15 +79,34 @@ public sealed class NotificationService : INotificationService
             var own = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             try
             {
-                var receipt = await BuildAsync(request, channels, own, ct);
-                await own.SaveChangesAsync(ct);
+                NotificationReceipt receipt;
+                if (own.Database.IsNpgsql())
+                {
+                    // The API's pool retries on failure, and a user-started transaction must run inside the execution strategy.
+                    receipt = await own.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+                    {
+                        own.ChangeTracker.Clear();
+                        await using var tx = await own.Database.BeginTransactionAsync(ct);
+                        var built = await BuildAsync(request, channels, own, lockExisting: true, ct);
+                        await own.SaveChangesAsync(ct);
+                        await tx.CommitAsync(ct);
+                        return built;
+                    });
+                }
+                else
+                {
+                    receipt = await BuildAsync(request, channels, own, lockExisting: false, ct);
+                    await own.SaveChangesAsync(ct);
+                }
                 // Committed: wake the dispatcher now rather than at its next poll. (A caller's own db is not committed yet.)
                 _signal.Notify();
                 return receipt;
             }
             catch (DbUpdateException ex) when (attempt < attempts && IsUniqueViolation(ex))
             {
-                _log.LogInformation(ex, "Notification enqueue for {Module} hit a duplicate (concurrent caller); re-reading.", request.SourceModule);
+                // The type only: with "Include Error Detail" the exception carries the duplicate key, which holds the recipient.
+                _log.LogInformation("Notification enqueue for {Module} hit a duplicate ({ExceptionType}, concurrent caller); re-reading.",
+                    request.SourceModule, ex.GetType().Name);
             }
         }
     }
@@ -161,6 +191,16 @@ public sealed class NotificationService : INotificationService
         channels = channels.Distinct().ToList();
         if (channels.Count == 0) throw new ArgumentException("At least one channel is required.", nameof(r));
 
+        if (r.EmailAsOneMessage)
+        {
+            if (r.UserIds.Count > 0 || r.Audience != null)
+                throw new ArgumentException("EmailAsOneMessage takes listed email addresses only, not user ids or an audience.", nameof(r));
+            if (channels.Any(c => c != NotificationChannelKind.Email))
+                throw new ArgumentException("EmailAsOneMessage is for the Email channel only.", nameof(r));
+            if (OneMessageAddresses(r).Count == 0)
+                throw new ArgumentException("EmailAsOneMessage needs at least one email address.", nameof(r));
+        }
+
         var hasRecipient = r.UserIds.Count > 0 || r.EmailAddresses.Count > 0 || r.PhoneNumbers.Count > 0 || r.Audience != null;
         if (!hasRecipient) throw new ArgumentException("At least one recipient or an audience is required.", nameof(r));
 
@@ -176,11 +216,9 @@ public sealed class NotificationService : INotificationService
 
     // ---- building the rows -----------------------------------------------------------------------
 
-    private sealed record Contact(string? Email, string? Phone);
-
     private sealed record Candidate(NotificationChannelKind Channel, string Recipient, string? UserId, int? DeviceId);
 
-    private async Task<NotificationReceipt> BuildAsync(NotificationRequest r, List<NotificationChannelKind> channels, AppDbContext db, CancellationToken ct)
+    private async Task<NotificationReceipt> BuildAsync(NotificationRequest r, List<NotificationChannelKind> channels, AppDbContext db, bool lockExisting, CancellationToken ct)
     {
         var userIds = r.UserIds.Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim()).ToList();
         if (r.Audience != null) userIds.AddRange(await _audiences.ResolveUserIdsAsync(r.Audience, db, ct));
@@ -188,7 +226,7 @@ public sealed class NotificationService : INotificationService
 
         var candidates = await ExpandAsync(r, channels, userIds, db, ct);
         var now = DateTime.UtcNow;
-        var existing = await LoadExistingAsync(r, db, ct);
+        var existing = await LoadExistingAsync(r, db, lockExisting, ct);
         var payloadJson = Serialize(BuildPayload(r, shapeForStorage: true));
 
         var ids = new List<Guid>();
@@ -208,6 +246,8 @@ public sealed class NotificationService : INotificationService
                     row.LockedUntil = null;
                     row.ErrorCode = null;
                     row.ErrorMessage = null;
+                    // The old bytes were emptied at the final status: the new request's bytes replace them.
+                    if (c.Channel == NotificationChannelKind.Email) await ReplaceAttachmentsAsync(row, r, db, ct);
                     requeued++;
                 }
                 else alreadyPresent++;
@@ -222,6 +262,15 @@ public sealed class NotificationService : INotificationService
         }
 
         return new NotificationReceipt(ids.Distinct().ToList(), created, requeued, alreadyPresent);
+    }
+
+    /// <summary>Replaces the attachments of a requeued row with the request's (none when the request has none): never duplicated.</summary>
+    private static async Task ReplaceAttachmentsAsync(NotificationMessage row, NotificationRequest r, AppDbContext db, CancellationToken ct)
+    {
+        var old = await db.Set<NotificationAttachment>().Where(a => a.MessageId == row.Id).ToListAsync(ct);
+        db.Set<NotificationAttachment>().RemoveRange(old);
+        foreach (var a in r.Attachments)
+            db.Set<NotificationAttachment>().Add(new NotificationAttachment { MessageId = row.Id, FileName = a.FileName, ContentType = a.ContentType, Content = a.Content });
     }
 
     /// <summary>
@@ -261,8 +310,8 @@ public sealed class NotificationService : INotificationService
     private async Task<List<Candidate>> ExpandAsync(NotificationRequest r, List<NotificationChannelKind> channels, List<string> userIds, AppDbContext db, CancellationToken ct)
     {
         var contacts = userIds.Count > 0 && channels.Any(c => c is NotificationChannelKind.Email or NotificationChannelKind.Sms or NotificationChannelKind.WhatsApp)
-            ? await LoadContactsAsync(userIds, db, ct)
-            : new Dictionary<string, Contact>();
+            ? await _contacts.ResolveAsync(userIds, r.ContactRule ?? NotificationContactRule.Default, r.PhoneFormat, db, ct)
+            : new Dictionary<string, NotificationContact>();
 
         var list = new List<Candidate>();
         var seen = new HashSet<(NotificationChannelKind, string)>();
@@ -280,15 +329,16 @@ public sealed class NotificationService : INotificationService
             {
                 case NotificationChannelKind.Email:
                     foreach (var id in userIds) if (contacts.TryGetValue(id, out var ce)) Add(channel, ce.Email?.ToLowerInvariant(), id);
-                    foreach (var e in r.EmailAddresses) Add(channel, e?.Trim().ToLowerInvariant(), null);
+                    if (r.EmailAsOneMessage) Add(channel, OneMessageAddresses(r).FirstOrDefault(), null);
+                    else foreach (var e in r.EmailAddresses) Add(channel, e?.Trim().ToLowerInvariant(), null);
                     break;
                 case NotificationChannelKind.Sms:
                 case NotificationChannelKind.WhatsApp:
                     foreach (var id in userIds) if (contacts.TryGetValue(id, out var cp)) Add(channel, cp.Phone, id);
                     foreach (var p in r.PhoneNumbers)
                     {
-                        var phone = PhoneNumbers.Normalize(p);
-                        if (phone == null) _log.LogWarning("Notification for {Module}: a listed phone number is not a valid 10-digit number; skipped.", r.SourceModule);
+                        var phone = NotificationContactResolver.NormalizePhone(p, r.PhoneFormat, _whatsApp.CurrentValue.DefaultCountryCode);
+                        if (phone == null) _log.LogWarning("Notification for {Module}: a listed phone number is not valid for the {Format} format; skipped.", r.SourceModule, r.PhoneFormat);
                         Add(channel, phone, null);
                     }
                     break;
@@ -312,44 +362,24 @@ public sealed class NotificationService : INotificationService
     }
 
     /// <summary>
-    /// Email: the user's own address (Identity), else the employee record's. Phone: the employee's official number
-    /// (the one WelfareWhatsAppNotifier uses, via the user's current active <c>Employeelogin</c>), else the Identity phone.
+    /// The rows already stored for the request's key. <paramref name="lockRows"/> (PostgreSQL, inside a transaction) reads
+    /// them with <c>FOR UPDATE</c>, in Id order: a concurrent repeat waits here until this one commits and then reads the
+    /// committed row, so a requeue is never made from a stale Failed row.
     /// </summary>
-    private async Task<Dictionary<string, Contact>> LoadContactsAsync(List<string> userIds, AppDbContext db, CancellationToken ct)
-    {
-        var users = await db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
-            .Select(u => new { u.Id, u.Email, u.PhoneNumber }).ToListAsync(ct);
-        var logins = await db.Employeelogins.AsNoTracking().Where(l => l.IsActive && userIds.Contains(l.UserId))
-            .Select(l => new { l.Id, l.UserId, l.EmployeeInformationID }).ToListAsync(ct);
-        var currentInfoId = logins.GroupBy(l => l.UserId).ToDictionary(g => g.Key, g => g.OrderByDescending(l => l.Id).First().EmployeeInformationID);
-        var infoIds = currentInfoId.Values.Distinct().ToList();
-        var infos = infoIds.Count == 0
-            ? new Dictionary<int, (string? Email, string? Phone)>()
-            : (await db.EmployeeInformation.AsNoTracking().Where(e => infoIds.Contains(e.Id))
-                .Select(e => new { e.Id, e.Email, e.OfficialPhoneNumber }).ToListAsync(ct))
-                .ToDictionary(e => e.Id, e => ((string?)e.Email, (string?)e.OfficialPhoneNumber));
-
-        var result = new Dictionary<string, Contact>(StringComparer.Ordinal);
-        foreach (var u in users)
-        {
-            (string? Email, string? Phone) info = default;
-            if (currentInfoId.TryGetValue(u.Id, out var infoId)) infos.TryGetValue(infoId, out info);
-
-            var email = !string.IsNullOrWhiteSpace(u.Email) ? u.Email.Trim() : (string.IsNullOrWhiteSpace(info.Email) ? null : info.Email.Trim());
-            var phone = PhoneNumbers.Normalize(info.Phone) ?? PhoneNumbers.Normalize(u.PhoneNumber);
-            result[u.Id] = new Contact(email, phone);
-        }
-        return result;
-    }
-
-    private static async Task<Dictionary<(NotificationChannelKind, string), NotificationMessage>> LoadExistingAsync(NotificationRequest r, AppDbContext db, CancellationToken ct)
+    private static async Task<Dictionary<(NotificationChannelKind, string), NotificationMessage>> LoadExistingAsync(NotificationRequest r, AppDbContext db,
+        bool lockRows, CancellationToken ct)
     {
         var map = new Dictionary<(NotificationChannelKind, string), NotificationMessage>();
         if (r.SourceKey == null || r.Sensitive) return map;
 
         var module = r.SourceModule.Trim();
         var key = r.SourceKey;
-        foreach (var m in await db.Set<NotificationMessage>().Where(m => m.SourceModule == module && m.SourceKey == key).ToListAsync(ct))
+        var stored = lockRows
+            ? await db.Set<NotificationMessage>()
+                .FromSqlRaw("SELECT * FROM \"NotificationMessages\" WHERE \"SourceModule\" = {0} AND \"SourceKey\" = {1} ORDER BY \"Id\" FOR UPDATE", module, key)
+                .ToListAsync(ct)
+            : await db.Set<NotificationMessage>().Where(m => m.SourceModule == module && m.SourceKey == key).ToListAsync(ct);
+        foreach (var m in stored)
             map[(m.Channel, m.Recipient)] = m;
         // Rows the caller added to its own context and has not saved yet.
         foreach (var m in db.Set<NotificationMessage>().Local.Where(m => m.SourceModule == module && m.SourceKey == key))
@@ -369,6 +399,10 @@ public sealed class NotificationService : INotificationService
         _ => NotificationChannelKind.Windows,
     };
 
+    /// <summary>The listed addresses of a one-message email: trimmed, lower-cased, blanks and repeats (ignoring case) dropped, in order.</summary>
+    private static List<string> OneMessageAddresses(NotificationRequest r) =>
+        r.EmailAddresses.Where(e => !string.IsNullOrWhiteSpace(e)).Select(e => e.Trim().ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList();
+
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 
     /// <summary><paramref name="shapeForStorage"/>: a sensitive request loses its Data and template parameters.</summary>
@@ -382,6 +416,8 @@ public sealed class NotificationService : INotificationService
             ReplyToEmail = r.ReplyToEmail,
             ReplyToName = r.ReplyToName,
             Cc = r.Cc.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()).ToList(),
+            // A sensitive row is sent to exactly one recipient (SendNowAsync), so it never carries more.
+            AlsoTo = hide || !r.EmailAsOneMessage ? new() : OneMessageAddresses(r).Skip(1).ToList(),
             // A sensitive template keeps its name and language only: the parameters are where the secret goes.
             WhatsAppTemplate = hide && r.WhatsAppTemplate != null ? r.WhatsAppTemplate with { BodyParameters = new() } : r.WhatsAppTemplate,
             AllowWhatsAppFreeText = r.AllowWhatsAppFreeText,
@@ -391,7 +427,7 @@ public sealed class NotificationService : INotificationService
     private static string? Serialize(NotificationPayload payload)
     {
         var empty = payload.Route == null && payload.Data == null && payload.ReplyToEmail == null && payload.ReplyToName == null
-                    && payload.Cc.Count == 0 && payload.WhatsAppTemplate == null && !payload.AllowWhatsAppFreeText;
+                    && payload.Cc.Count == 0 && payload.AlsoTo.Count == 0 && payload.WhatsAppTemplate == null && !payload.AllowWhatsAppFreeText;
         return empty ? null : JsonSerializer.Serialize(payload);
     }
 }

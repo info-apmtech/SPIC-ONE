@@ -29,7 +29,33 @@ public sealed class NotificationRequest
     public DateTime? ExpiresAt { get; set; }
     public bool Sensitive { get; set; }
     public int? ClientId { get; set; }
+    /// <summary>Which address and number to read for <c>UserIds</c> and audience members. The default is the library's own rule.</summary>
+    public NotificationContactRule ContactRule { get; set; } = NotificationContactRule.Default;
+    /// <summary>How listed and looked-up phone numbers are normalised. The default is the Indian 10-digit rule.</summary>
+    public NotificationPhoneFormat PhoneFormat { get; set; } = NotificationPhoneFormat.Indian;
+    /// <summary>
+    /// Email only, listed <c>EmailAddresses</c> only: one row and one message for all addresses (the first is the recipient, the
+    /// others go on the To header). <see cref="ArgumentException"/> with <c>UserIds</c>, an <c>Audience</c>, no address or a non-Email channel.
+    /// </summary>
+    public bool EmailAsOneMessage { get; set; }
 }
+
+/// <summary>Where a user's email comes from: the Identity address, then (by default) the employee record's.</summary>
+public enum NotificationEmailSource { IdentityThenEmployee = 0, IdentityOnly = 1 }
+
+/// <summary>Where a user's phone comes from: the employee's official number, then (by default) the Identity phone.</summary>
+public enum NotificationPhoneSource { OfficialThenIdentity = 0, OfficialOnly = 1 }
+
+public sealed record NotificationContactRule(NotificationEmailSource Email, NotificationPhoneSource Phone)
+{
+    public static readonly NotificationContactRule Default = new(NotificationEmailSource.IdentityThenEmployee, NotificationPhoneSource.OfficialThenIdentity);
+}
+
+/// <summary>
+/// Indian: 10 local digits (a leading 0 or the country code is removed), anything else is dropped.
+/// International: the WhatsApp library's rule (8 to 15 digits, a 00 prefix removed, the default country code added to 10 digits).
+/// </summary>
+public enum NotificationPhoneFormat { Indian = 0, International = 1 }
 
 public sealed record NotificationAudience(string? Role, int? HqId, string? Permission);
 

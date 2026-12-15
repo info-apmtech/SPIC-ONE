@@ -150,8 +150,19 @@ public sealed class WhatsAppService : IWhatsAppService
         catch (HttpRequestException ex)
         {
             _logger.LogError(ex, "WhatsApp {Kind} request failed to reach the WhatsApp API.", kind);
-            return WhatsAppMessageResponse.Fail("Could not reach the WhatsApp API.");
+            // Same rule as Spic.Infrastructure/Services/Sms/SmsConnectFailure.cs: keep the two in step.
+            // Only a refused connection proves nothing was sent; any other ConnectionError may have failed after bytes were written.
+            return new WhatsAppMessageResponse { Success = false, ErrorMessage = "Could not reach the WhatsApp API.", NotAttempted = NothingWasSent(ex) };
         }
+    }
+
+    private static bool NothingWasSent(HttpRequestException ex)
+    {
+        if (ex.HttpRequestError is HttpRequestError.NameResolutionError or HttpRequestError.SecureConnectionError) return true;
+        if (ex.HttpRequestError != HttpRequestError.ConnectionError) return false;
+        for (Exception? e = ex.InnerException; e is not null; e = e.InnerException)
+            if (e is System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused }) return true;
+        return false;
     }
 
     private static string? TryReadMessageId(string body)

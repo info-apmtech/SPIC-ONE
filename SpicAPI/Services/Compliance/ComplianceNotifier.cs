@@ -1,8 +1,13 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Spic.Infrastructure.Data;
 using SPIC.Core.Compliance;
 using SPIC.Core.Entities;
+using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Channels.Email;
+using SPIC.Notifications.Modules;
+using SpicAPI.Notifications.Modules;
 
 namespace SpicAPI.Services.Compliance;
 
@@ -20,10 +25,20 @@ public sealed class ComplianceNotifier : IComplianceNotifier
     private readonly ComplianceMailService _mail;
     private readonly ILogger<ComplianceNotifier> _log;
     private readonly IServiceScopeFactory _scopes;
+    private readonly INotificationModuleSwitch _moduleSwitch;
+    private readonly IOptions<ContactUsMailOptions> _mailOptions;
+    private readonly IOptionsMonitor<EmailOptions> _emailOptions;
+    private readonly IConfiguration _config;
 
-    public ComplianceNotifier(AppDbContext db, ComplianceAccess access, ComplianceMailService mail, IServiceScopeFactory scopes, ILogger<ComplianceNotifier> log)
+    public ComplianceNotifier(AppDbContext db, ComplianceAccess access, ComplianceMailService mail, IServiceScopeFactory scopes,
+        INotificationModuleSwitch moduleSwitch, IOptions<ContactUsMailOptions> mailOptions, IOptionsMonitor<EmailOptions> emailOptions,
+        IConfiguration config, ILogger<ComplianceNotifier> log)
     {
         _scopes = scopes;
+        _moduleSwitch = moduleSwitch;
+        _mailOptions = mailOptions;
+        _emailOptions = emailOptions;
+        _config = config;
         _db = db;
         _access = access;
         _mail = mail;
@@ -63,12 +78,12 @@ public sealed class ComplianceNotifier : IComplianceNotifier
 
         try
         {
-            var emails = await _db.Users.AsNoTracking()
-                .Where(u => recipients.Contains(u.Id) && u.Email != null && u.Email != "")
-                .Select(u => u.Email!).ToListAsync();
+            var emails = await EmailAddressesAsync(_db, recipients);
             if (emails.Count == 0) return;
             var subject = $"SPIC ONE Compliance: {title} — {docType}";
             var body = $"<p>{WebUtility.HtmlEncode(message)}</p><p>Open SPIC ONE and go to Compliance to view the certificate.</p>";
+            // Switch on: the notification library sends it unless it cannot reproduce these exact messages; then the old path below.
+            if (_moduleSwitch.IsOn(NotificationModules.Compliance) && await TryQueueAsync(recipients, emails, subject, body, cert.Id, type)) return;
             var mail = _mail;
             var log = _log;
             _ = Task.Run(async () =>
@@ -82,6 +97,62 @@ public sealed class ComplianceNotifier : IComplianceNotifier
             _log.LogWarning(ex, "Could not prepare Compliance email for certificate {Id} ({Type}).", cert.Id, type);
         }
     }
+
+    /// <summary>
+    /// True when the event is handled: queued through the notification library, or deliberately not sent because
+    /// <c>Compliance:EmailEnabled</c> is not true (the old path would send nothing either). False when the library cannot
+    /// reproduce the messages exactly, so the old path must send them. Never throws; a failed enqueue sends by the old path
+    /// (one warning).
+    /// </summary>
+    private async Task<bool> TryQueueAsync(IReadOnlyList<string> recipients, List<string> emails, string subject, string body, int certificateId, ComplianceNotificationType type)
+    {
+        try
+        {
+            if (!EmailEnabled())
+            {
+                _log.LogInformation("Compliance mail skipped (Compliance:EmailEnabled is off) ({Count} recipient(s)).", recipients.Count);
+                return true;
+            }
+
+            var request = ComplianceEmail.Build(_mailOptions.Value, _emailOptions.CurrentValue, recipients, emails, subject, body);
+            if (request is null)
+            {
+                _log.LogWarning("A Compliance email for certificate {Id} ({Type}) cannot be queued exactly as it is sent today; it is sent directly.", certificateId, type);
+                return false;
+            }
+
+            // A scope of its own: the mail is sent after the event is saved and never rolls back with it, and the caller's context is not shared.
+            using var scope = _scopes.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<INotificationService>().EnqueueAsync(request);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // The enqueue saves in one transaction, so a failure means nothing was queued: the old path sends it (a repeat is harmless, a lost email is not).
+            // Only the exception type is logged: its message could carry an address.
+            _log.LogWarning("The Compliance email for certificate {Id} ({Type}) could not be queued ({Error}); it is sent directly.", certificateId, type, ex.GetType().Name);
+            return false;
+        }
+    }
+
+    private static int _warnedMalformed;
+
+    /// <summary>True only when Compliance:EmailEnabled is exactly "true"; a malformed value is off plus one warning per process (as the old mail service does).</summary>
+    private bool EmailEnabled()
+    {
+        var raw = _config["Compliance:EmailEnabled"];
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        if (bool.TryParse(raw.Trim(), out var on)) return on;
+        if (Interlocked.Exchange(ref _warnedMalformed, 1) == 0)
+            _log.LogWarning("Compliance:EmailEnabled has the value \"{Value}\", which is not true or false; treating it as off.", raw);
+        return false;
+    }
+
+    /// <summary>The address each recipient is mailed at: the Identity email only, no employee-record fallback (extracted unchanged).</summary>
+    internal static Task<List<string>> EmailAddressesAsync(AppDbContext db, IReadOnlyList<string> recipients) =>
+        db.Users.AsNoTracking()
+            .Where(u => recipients.Contains(u.Id) && u.Email != null && u.Email != "")
+            .Select(u => u.Email!).ToListAsync();
 
     /// <summary>Title (short) and message (names the document, state, stage and actor) for one event.</summary>
     internal static (string Title, string Message) Compose(ComplianceCertificate cert, ComplianceNotificationType type,

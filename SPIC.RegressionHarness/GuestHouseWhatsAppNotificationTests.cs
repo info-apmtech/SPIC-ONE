@@ -11,6 +11,8 @@ using Microsoft.Extensions.Options;
 using Spic.Infrastructure.Data;
 using Spic.Infrastructure.Services.Payments;
 using SPIC.Core.Entities;
+using SPIC.Notifications;
+using SPIC.Notifications.Modules;
 using SPIC.WhatsApp.Interfaces;
 using SPIC.WhatsApp.Models;
 using SPIC.WhatsApp.Services;
@@ -84,6 +86,14 @@ internal static class GuestHouseWhatsAppNotificationTests
 		}
 	}
 
+	private sealed class NoNotifications : SPIC.Notifications.Abstractions.INotificationService
+	{
+		public Task<SPIC.Notifications.Abstractions.NotificationReceipt> EnqueueAsync(SPIC.Notifications.Abstractions.NotificationRequest request, AppDbContext? db = null, CancellationToken ct = default) =>
+			throw new InvalidOperationException("The module switch is off in these tests.");
+		public Task<SPIC.Notifications.Abstractions.NotificationSendResult> SendNowAsync(SPIC.Notifications.Abstractions.NotificationRequest request, string? secretText = null, CancellationToken ct = default) =>
+			throw new InvalidOperationException("The module switch is off in these tests.");
+	}
+
 	private sealed class Monitor<T> : IOptionsMonitor<T>
 	{
 		public Monitor(T value) { CurrentValue = value; }
@@ -133,7 +143,9 @@ internal static class GuestHouseWhatsAppNotificationTests
 				.ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
 				.Options;
 			Db = new AppDbContext(dbOptions);
-			Notifier = new GuestHouseWhatsAppNotifier(Db, sender ?? Meta, new Monitor<GuestHouseWhatsAppOptions>(options ?? FullOptions()), NullLogger<GuestHouseWhatsAppNotifier>.Instance);
+			// Notifications:Modules:GuestHouse off (the default): the old path; the library is never called.
+			Notifier = new GuestHouseWhatsAppNotifier(Db, sender ?? Meta, new Monitor<GuestHouseWhatsAppOptions>(options ?? FullOptions()), NullLogger<GuestHouseWhatsAppNotifier>.Instance,
+				new NoNotifications(), new NotificationModuleSwitch(new Monitor<NotificationOptions>(new NotificationOptions())), new Monitor<WhatsAppOptions>(new WhatsAppOptions()));
 			Seed();
 		}
 

@@ -40,6 +40,7 @@ internal static class NotificationDispatchTests
 		Process_NonResendableChannelReturnsRetryable_IsRequeued();
 		Process_RowChangedOrDeleted_DoesNotThrow();
 		Process_LostClaim_DoesNotSend();
+		Processor_ClaimLostWhenRequeueCountDiffers();
 		Process_Unstarted_IsReleased();
 		Process_SendTimeout_Email_IsRetryable();
 		Process_SendTimeout_WhatsApp_IsUnknown();
@@ -56,6 +57,287 @@ internal static class NotificationDispatchTests
 		Dispatcher_BackoffDelay_DoublesAndCapsAt300s();
 		Dispatcher_BackoffDelay_ResetsAfterSuccess();
 		Dispatcher_QueueFailure_DoesNotStopTheLoop();
+		Lanes_SlowWhatsAppDoesNotDelayEmail();
+		Lanes_SlowRowDoesNotBlockItsOwnChannelBeyondConcurrency();
+		Lanes_NeverExceedPerChannelConcurrency();
+		Lanes_QueueFailureBacksOffAndRecovers();
+		Lanes_ShutdownAwaitsSmsButCutsEmail();
+		Process_SmsNotAttempted_IsRequeued_AmbiguousIsUnknown_SensitiveSendNowIsFailed();
+	}
+
+	// ---- "nothing was sent" SMS failures through the real SmsChannel ------------------------------
+
+	private sealed class SmsStub(SPIC.Core.Interfaces.SmsFailureKind kind) : SPIC.Core.Interfaces.ISmsSender
+	{
+		public string ProviderName => "Stub";
+		public bool DeliversRealSms => true;
+		public int Calls;
+		public Task<SPIC.Core.Interfaces.SmsSendResult> SendOtpAsync(string phone, string code, CancellationToken ct = default) { Calls++; return Task.FromResult(SPIC.Core.Interfaces.SmsSendResult.Fail(kind, "SMS could not be sent.")); }
+		public Task<SPIC.Core.Interfaces.SmsSendResult> SendTextAsync(string phone, string text, string? templateId, IReadOnlyDictionary<string, string>? variables, CancellationToken ct = default) { Calls++; return Task.FromResult(SPIC.Core.Interfaces.SmsSendResult.Fail(kind, "SMS could not be sent.")); }
+	}
+
+	private sealed class DevEnv : Microsoft.Extensions.Hosting.IHostEnvironment
+	{
+		public string EnvironmentName { get; set; } = "Development";
+		public string ApplicationName { get; set; } = "Test";
+		public string ContentRootPath { get; set; } = ".";
+		public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.NullFileProvider();
+	}
+
+	private static void Process_SmsNotAttempted_IsRequeued_AmbiguousIsUnknown_SensitiveSendNowIsFailed()
+	{
+		var notAttempted = new SPIC.Notifications.Channels.Sms.SmsChannel(new SmsStub(SPIC.Core.Interfaces.SmsFailureKind.NotAttempted), new DevEnv());
+		using var fx = new Fx(null, notAttempted);
+		var id = fx.AddRow(NotificationChannelKind.Sms, m => m.Body = "text");
+		var before = DateTime.UtcNow;
+		fx.ClaimAndProcess(id);
+		var row = fx.Row(id);
+		Check.Equal("NotAttempted SMS goes back to Queued", NotificationStatus.Queued, row.Status);
+		Check.That("NextAttemptAt is set in the future", row.NextAttemptAt > before);
+		Check.Equal("error code is SmsNotAttempted", "SmsNotAttempted", row.ErrorCode);
+		Check.That("lock released", row.LockedUntil == null);
+
+		var ambiguous = new SPIC.Notifications.Channels.Sms.SmsChannel(new SmsStub(SPIC.Core.Interfaces.SmsFailureKind.Ambiguous), new DevEnv());
+		using var fx2 = new Fx(null, ambiguous);
+		var id2 = fx2.AddRow(NotificationChannelKind.Sms, m => m.Body = "text");
+		fx2.ClaimAndProcess(id2);
+		Check.Equal("Ambiguous SMS still ends Unknown", NotificationStatus.Unknown, fx2.Row(id2).Status);
+
+		var sensitiveSms = new SmsStub(SPIC.Core.Interfaces.SmsFailureKind.NotAttempted);
+		using var fx3 = new Fx(null, new SPIC.Notifications.Channels.Sms.SmsChannel(sensitiveSms, new DevEnv()));
+		var r = new NotificationRequest
+		{
+			Title = "OTP", SourceModule = "FarmerOtp", Channels = new() { NotificationChannelKind.Sms }, PhoneNumbers = new() { "9876543210" }, Sensitive = true,
+		};
+		var result = fx3.Service.SendNowAsync(r, "123456").GetAwaiter().GetResult();
+		var srow = fx3.Rows().Single();
+		Check.That("sensitive SendNow with NotAttempted is reported as failed", !result.Success);
+		Check.Equal("sensitive SendNow with NotAttempted ends Failed, not requeued", NotificationStatus.Failed, srow.Status);
+		Check.Equal("the sender was called once", 1, sensitiveSms.Calls);
+	}
+
+	// ---- dispatcher lanes -------------------------------------------------------------------------
+
+	/// <summary>
+	/// A provider the test holds: every send is announced on <see cref="Started"/>, then (when <c>holds</c> says so) waits
+	/// on <see cref="Gate"/> until the test releases it or the send's token is cancelled. Counts the sends in progress.
+	/// </summary>
+	private sealed class GateChannel(NotificationChannelKind kind, Func<NotificationDelivery, bool>? holds = null) : INotificationChannel
+	{
+		public NotificationChannelKind Kind => kind;
+		public bool IsConfigured => true;
+		public bool ResendAfterCrash => kind is not (NotificationChannelKind.Sms or NotificationChannelKind.WhatsApp);
+		public readonly SemaphoreSlim Started = new(0);
+		public readonly SemaphoreSlim Gate = new(0);
+		public readonly System.Collections.Concurrent.ConcurrentQueue<CancellationToken> Tokens = new();
+		private int _current, _max, _calls;
+		public int Calls => Volatile.Read(ref _calls);
+		public int MaxAtOnce => Volatile.Read(ref _max);
+
+		public async Task<ChannelSendResult> SendAsync(NotificationDelivery delivery, CancellationToken ct)
+		{
+			Interlocked.Increment(ref _calls);
+			Tokens.Enqueue(ct);
+			var now = Interlocked.Increment(ref _current);
+			int seen;
+			while ((seen = Volatile.Read(ref _max)) < now && Interlocked.CompareExchange(ref _max, now, seen) != seen) { }
+			try
+			{
+				Started.Release();
+				if (holds?.Invoke(delivery) ?? true) await Gate.WaitAsync(ct);
+				return Sent($"{kind}-sent");
+			}
+			finally
+			{
+				Interlocked.Decrement(ref _current);
+			}
+		}
+	}
+
+	/// <summary>A dispatcher over the fixture's scopes and channels, started at once; disposing stops it.</summary>
+	private sealed class Running : IDisposable
+	{
+		public readonly NotificationDispatcher Dispatcher;
+		public readonly ListLogger<NotificationDispatcher> Log = new();
+
+		public Running(Fx fx)
+		{
+			Dispatcher = new NotificationDispatcher(fx.Scopes, fx.Signal, new Monitor<NotificationOptions>(fx.Options), fx.Channels, Log);
+			Dispatcher.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
+		}
+
+		public void Dispose()
+		{
+			Dispatcher.StopAsync(CancellationToken.None).Wait(TimeSpan.FromSeconds(30));
+			Dispatcher.Dispose();
+		}
+	}
+
+	/// <summary>Waits for a condition the dispatcher brings about on its own threads; the timeout is only a failure bound.</summary>
+	private static bool WaitUntil(Func<bool> condition, int seconds = 10)
+	{
+		var sw = Stopwatch.StartNew();
+		while (!condition())
+		{
+			if (sw.Elapsed > TimeSpan.FromSeconds(seconds)) return false;
+			Thread.Sleep(10);
+		}
+		return true;
+	}
+
+	private static readonly TimeSpan Bound = TimeSpan.FromSeconds(10);
+
+	/// <summary>Review focus 5: a WhatsApp send stuck on the provider while an Email is due; the Email goes out at once.</summary>
+	private static void Lanes_SlowWhatsAppDoesNotDelayEmail()
+	{
+		var wa = new GateChannel(NotificationChannelKind.WhatsApp);
+		var email = new GateChannel(NotificationChannelKind.Email, holds: _ => false);
+		// A poll far longer than the test: only the enqueue signal can wake the dispatcher for the Email row.
+		using var fx = new Fx(new NotificationOptions { PollSeconds = 600 }, wa, email);
+		var waId = fx.AddRow(NotificationChannelKind.WhatsApp);
+		var run = new Running(fx);
+		try
+		{
+			Check.That("lanes: the WhatsApp send started and is held by the provider", wa.Started.Wait(Bound));
+			var emailId = fx.AddRow(NotificationChannelKind.Email);
+			fx.Signal.Notify(); // what an enqueue in this process does
+			var emailSent = WaitUntil(() => fx.Row(emailId).Status == NotificationStatus.Sent);
+			Check.That("lanes: the Email row is Sent while the WhatsApp send is still held",
+				emailSent && fx.Row(waId).Status == NotificationStatus.Sending && wa.Calls == 1, $"email {fx.Row(emailId).Status}, whatsapp {fx.Row(waId).Status}");
+			wa.Gate.Release();
+			Check.That("lanes: once the provider answers, the WhatsApp row is Sent too", WaitUntil(() => fx.Row(waId).Status == NotificationStatus.Sent), fx.Row(waId).Status.ToString());
+		}
+		finally
+		{
+			wa.Gate.Release(100);
+			run.Dispose();
+		}
+	}
+
+	private static void Lanes_SlowRowDoesNotBlockItsOwnChannelBeyondConcurrency()
+	{
+		var email = new GateChannel(NotificationChannelKind.Email, holds: d => d.Message.Title == "held");
+		using var fx = new Fx(new NotificationOptions { PollSeconds = 600, PerChannelConcurrency = 2 }, email);
+		// The held row is the oldest, so it is in the first claim.
+		var held = fx.AddRow(NotificationChannelKind.Email, m => { m.Title = "held"; m.NextAttemptAt = DateTime.UtcNow.AddMinutes(-5); });
+		var quick = Enumerable.Range(0, 3).Select(_ => fx.AddRow(NotificationChannelKind.Email)).ToList();
+		var run = new Running(fx);
+		try
+		{
+			var allQuickSent = WaitUntil(() => quick.All(id => fx.Row(id).Status == NotificationStatus.Sent));
+			Check.That("lanes: the three quick Email rows are Sent while the held one still holds a slot",
+				allQuickSent && fx.Row(held).Status == NotificationStatus.Sending, string.Join(",", quick.Select(id => fx.Row(id).Status)) + $" held {fx.Row(held).Status}");
+			Check.That("lanes: never more than 2 Email sends at once", email.MaxAtOnce <= 2, email.MaxAtOnce.ToString());
+			email.Gate.Release();
+			// Waited for before the stop: a shutdown would (rightly) cut off an Email send still in progress.
+			Check.That("lanes: the held row is Sent once released", WaitUntil(() => fx.Row(held).Status == NotificationStatus.Sent), fx.Row(held).Status.ToString());
+		}
+		finally
+		{
+			email.Gate.Release(100);
+			run.Dispose();
+		}
+	}
+
+	private static void Lanes_NeverExceedPerChannelConcurrency()
+	{
+		var sms = new GateChannel(NotificationChannelKind.Sms);
+		using var fx = new Fx(new NotificationOptions { PollSeconds = 600, PerChannelConcurrency = 3 }, sms);
+		var ids = Enumerable.Range(0, 10).Select(_ => fx.AddRow(NotificationChannelKind.Sms)).ToList();
+		var run = new Running(fx);
+		var started = 0;
+		try
+		{
+			// Let one send finish at a time, each only once as many sends as the limit allows are in progress.
+			for (var released = 0; released < ids.Count; released++)
+			{
+				while (started < Math.Min(ids.Count, released + 3) && sms.Started.Wait(Bound)) started++;
+				sms.Gate.Release();
+			}
+			var allSent = WaitUntil(() => ids.All(id => fx.Row(id).Status == NotificationStatus.Sent));
+			Check.That("lanes: all ten rows are sent, each once", allSent && started == 10 && sms.Calls == 10, $"started {started}, calls {sms.Calls}");
+			Check.Equal("lanes: the highest number of sends at once is PerChannelConcurrency (3)", 3, sms.MaxAtOnce);
+			Check.That("lanes: no claim asked for more rows than PerChannelConcurrency", fx.Hooks.LargestClaim is > 0 and <= 3, fx.Hooks.LargestClaim.ToString());
+		}
+		finally
+		{
+			sms.Gate.Release(100);
+			run.Dispose();
+		}
+	}
+
+	private static void Lanes_QueueFailureBacksOffAndRecovers()
+	{
+		// The loop's back-off, now with the due-kinds query failing instead of the stale sweep.
+		QueueFailureScenario("due kinds", failInDueKinds: true);
+
+		// One lane's claims fail: the other lane goes on, and the failure is logged once for the whole streak.
+		var email = new GateChannel(NotificationChannelKind.Email, holds: _ => false);
+		var sms = new GateChannel(NotificationChannelKind.Sms, holds: _ => false);
+		using var fx = new Fx(new NotificationOptions { PollSeconds = 600 }, email, sms);
+		var smsDown = true;
+		fx.Hooks.ClaimFault = k => k == NotificationChannelKind.Sms && Volatile.Read(ref smsDown) ? new InvalidOperationException("sms claim down") : null;
+		var smsId = fx.AddRow(NotificationChannelKind.Sms);
+		var emailId = fx.AddRow(NotificationChannelKind.Email);
+		var run = new Running(fx);
+		try
+		{
+			Check.That("lanes: the Email lane sends although the Sms lane's claims fail", WaitUntil(() => fx.Row(emailId).Status == NotificationStatus.Sent), fx.Row(emailId).Status.ToString());
+			for (var pass = 0; pass < 3; pass++)
+			{
+				var before = fx.Hooks.ClaimCalls(NotificationChannelKind.Sms);
+				fx.Signal.Notify(); // each pass starts the Sms lane again
+				WaitUntil(() => fx.Hooks.ClaimCalls(NotificationChannelKind.Sms) > before);
+			}
+			Check.That("lanes: the Sms claim was tried on at least four passes", fx.Hooks.ClaimCalls(NotificationChannelKind.Sms) >= 4, fx.Hooks.ClaimCalls(NotificationChannelKind.Sms).ToString());
+			Check.Equal("lanes: the Sms row was never claimed", NotificationStatus.Queued, fx.Row(smsId).Status);
+			var failureLines = run.Log.Snapshot().Where(e => e.Level >= Microsoft.Extensions.Logging.LogLevel.Warning).ToList();
+			Check.That("lanes: the failing streak is logged once, as an Error with the exception, naming the channel",
+				failureLines.Count == 1 && failureLines[0].Level == Microsoft.Extensions.Logging.LogLevel.Error
+				&& failureLines[0].Exception?.Message == "sms claim down" && failureLines[0].Message.Contains("Sms"),
+				string.Join(" | ", failureLines.Select(e => $"{e.Level}: {e.Message}")));
+			Check.That("lanes: the loop itself never failed (no back-off wait)", run.Log.Snapshot().All(e => !e.Message.Contains("pass failed")));
+
+			Volatile.Write(ref smsDown, false);
+			fx.Signal.Notify();
+			Check.That("lanes: once claims work again the Sms row is sent", WaitUntil(() => fx.Row(smsId).Status == NotificationStatus.Sent), fx.Row(smsId).Status.ToString());
+			Check.That("lanes: the recovery is logged once",
+				run.Log.Snapshot().Count(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Information && e.Message.Contains("Sms") && e.Message.Contains("again")) == 1);
+		}
+		finally
+		{
+			run.Dispose();
+		}
+	}
+
+	private static void Lanes_ShutdownAwaitsSmsButCutsEmail()
+	{
+		var sms = new GateChannel(NotificationChannelKind.Sms);
+		var email = new GateChannel(NotificationChannelKind.Email);
+		using var fx = new Fx(new NotificationOptions { PollSeconds = 600 }, sms, email);
+		var smsId = fx.AddRow(NotificationChannelKind.Sms);
+		var emailId = fx.AddRow(NotificationChannelKind.Email);
+		var run = new Running(fx);
+		try
+		{
+			Check.That("shutdown with lanes: both sends are in progress", sms.Started.Wait(Bound) && email.Started.Wait(Bound));
+			var stop = run.Dispatcher.StopAsync(CancellationToken.None);
+			var emailCut = WaitUntil(() => fx.Row(emailId) is { Status: NotificationStatus.Queued, ErrorMessage: { } e } && e.Contains("shutdown"));
+			Check.That("shutdown with lanes: the Email send is cut off at once, Queued, says shutdown", emailCut, $"{fx.Row(emailId).Status} {fx.Row(emailId).ErrorMessage}");
+			Check.That("shutdown with lanes: the stop waits for the Sms send still on the wire", !stop.IsCompleted);
+			sms.Gate.Release();
+			Check.That("shutdown with lanes: the stop completes once the Sms send finishes", stop.Wait(Bound));
+			var row = fx.Row(smsId);
+			Check.That("shutdown with lanes: the Sms send finished and is recorded Sent", row.Status == NotificationStatus.Sent && row.ProviderMessageId == "Sms-sent", $"{row.Status} {row.ErrorMessage}");
+			Check.That("shutdown with lanes: the Sms send's token was not cancelled by the shutdown", sms.Tokens.Count == 1 && sms.Tokens.All(t => !t.IsCancellationRequested), $"{sms.Tokens.Count} send(s)");
+			Check.That("shutdown with lanes: each row was sent once, nothing claimed after the stop", sms.Calls == 1 && email.Calls == 1, $"sms {sms.Calls}, email {email.Calls}");
+		}
+		finally
+		{
+			sms.Gate.Release(100);
+			email.Gate.Release(100);
+			run.Dispose();
+		}
 	}
 
 	// ---- shutdown during a send -------------------------------------------------------------------
@@ -178,17 +460,27 @@ internal static class NotificationDispatchTests
 		public IDisposable? OnChange(Action<NotificationOptions, string?> listener) => null;
 	}
 
-	private sealed class FailingQueue(int failures, CancellationTokenSource stop) : INotificationQueue
+	/// <summary>A queue whose first <paramref name="failures"/> passes fail (in the stale sweep, or in the due-kinds query); the first good pass stops the test.</summary>
+	private sealed class FailingQueue(int failures, CancellationTokenSource stop, bool failInDueKinds) : INotificationQueue
 	{
-		public int RecoverCalls;
+		public int Passes;
 		public Task<int> RecoverStaleAsync(IReadOnlySet<NotificationChannelKind> resendableKinds, CancellationToken ct)
 		{
-			if (++RecoverCalls <= failures) throw new InvalidOperationException("relation \"NotificationMessages\" does not exist");
-			stop.Cancel(); // the first good pass ends the test
+			if (!failInDueKinds) Pass();
 			return Task.FromResult(0);
 		}
-		public Task<IReadOnlyList<NotificationClaim>> ClaimBatchAsync(int batchSize, int perChannelLimit, TimeSpan lockFor, CancellationToken ct) =>
-			Task.FromResult<IReadOnlyList<NotificationClaim>>(Array.Empty<NotificationClaim>());
+		public Task<IReadOnlyList<NotificationChannelKind>> DueKindsAsync(CancellationToken ct)
+		{
+			if (failInDueKinds) Pass();
+			return Task.FromResult<IReadOnlyList<NotificationChannelKind>>(Array.Empty<NotificationChannelKind>());
+		}
+		private void Pass()
+		{
+			if (++Passes <= failures) throw new InvalidOperationException("relation \"NotificationMessages\" does not exist");
+			stop.Cancel(); // the first good pass ends the test
+		}
+		public Task<IReadOnlyList<NotificationClaim>> ClaimBatchAsync(int batchSize, int perChannelLimit, TimeSpan lockFor, CancellationToken ct) => throw new NotSupportedException();
+		public Task<IReadOnlyList<NotificationClaim>> ClaimKindAsync(NotificationChannelKind kind, int limit, TimeSpan lockFor, CancellationToken ct) => throw new NotSupportedException();
 		public Task<bool> RecordAsync(NotificationClaim claim, ClaimOutcome outcome, CancellationToken ct) => throw new NotSupportedException();
 		public Task<bool> ReleaseAsync(NotificationClaim claim, CancellationToken ct) => throw new NotSupportedException();
 	}
@@ -202,12 +494,19 @@ internal static class NotificationDispatchTests
 		{
 			lock (Entries) Entries.Add((logLevel, exception, formatter(state, exception)));
 		}
+
+		public List<(Microsoft.Extensions.Logging.LogLevel Level, Exception? Exception, string Message)> Snapshot()
+		{
+			lock (Entries) return Entries.ToList();
+		}
 	}
 
-	private static void Dispatcher_QueueFailure_DoesNotStopTheLoop()
+	private static void Dispatcher_QueueFailure_DoesNotStopTheLoop() => QueueFailureScenario("stale sweep", failInDueKinds: false);
+
+	private static void QueueFailureScenario(string where, bool failInDueKinds)
 	{
 		using var stop = new CancellationTokenSource();
-		var queue = new FailingQueue(failures: 2, stop);
+		var queue = new FailingQueue(failures: 2, stop, failInDueKinds);
 		var services = new ServiceCollection();
 		services.AddSingleton<INotificationQueue>(queue);
 		using var provider = services.BuildServiceProvider();
@@ -224,17 +523,16 @@ internal static class NotificationDispatchTests
 		try { finished = task.Wait(TimeSpan.FromSeconds(15)); }
 		catch (AggregateException) { finished = true; } // faulted: reported below
 		if (!finished) stop.Cancel();
-		Check.That("loop: a throwing options read and failing passes never fault the loop", finished && !task.IsFaulted,
+		Check.That($"loop ({where} fails): a throwing options read and failing passes never fault the loop", finished && !task.IsFaulted,
 			task.Exception?.InnerException?.Message ?? (finished ? null : "still running"));
-		Check.Equal("loop: it went on to the good pass after two queue failures", 3, queue.RecoverCalls);
-		Check.That("loop: the waits between failed passes back off (10 s from the default poll, then 4 s, 8 s at poll 1)",
+		Check.Equal($"loop ({where} fails): it went on to the good pass after two queue failures", 3, queue.Passes);
+		Check.That($"loop ({where} fails): the waits between failed passes back off (10 s from the default poll, then 4 s, 8 s at poll 1)",
 			waits.SequenceEqual(new[] { TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8) }), string.Join(", ", waits));
-		List<(Microsoft.Extensions.Logging.LogLevel Level, Exception? Exception, string Message)> entries;
-		lock (log.Entries) entries = log.Entries.ToList();
+		var entries = log.Snapshot();
 		var errors = entries.Where(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Error).ToList();
 		var warnings = entries.Where(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning).ToList();
-		Check.That("loop: the first failure of the streak is one Error with the exception", errors.Count == 1 && errors[0].Exception != null, $"{errors.Count} error(s)");
-		Check.That("loop: later failures are Warnings with the exception type only, one per pass",
+		Check.That($"loop ({where} fails): the first failure of the streak is one Error with the exception", errors.Count == 1 && errors[0].Exception != null, $"{errors.Count} error(s)");
+		Check.That($"loop ({where} fails): later failures are Warnings with the exception type only, one per pass",
 			warnings.Count == 2 && warnings.All(w => w.Exception == null && w.Message.Contains(nameof(InvalidOperationException)) && !w.Message.Contains("does not exist")),
 			string.Join(" | ", warnings.Select(w => w.Message)));
 	}
@@ -270,19 +568,70 @@ internal static class NotificationDispatchTests
 		}
 	}
 
-	/// <summary>The fenced record and release of <see cref="PostgresNotificationQueue"/>, with the same conditions, over EF.</summary>
-	private sealed class InMemoryQueue(AppDbContext db) : INotificationQueue
+	/// <summary>Shared by every <see cref="InMemoryQueue"/> of one fixture: an injected claim failure, and what was claimed.</summary>
+	private sealed class QueueHooks
+	{
+		public readonly object ClaimLock = new();
+		public Func<NotificationChannelKind, Exception?>? ClaimFault;
+		private readonly System.Collections.Concurrent.ConcurrentDictionary<NotificationChannelKind, int> _claimCalls = new();
+		private int _largestClaim;
+		public int LargestClaim => Volatile.Read(ref _largestClaim);
+		public int ClaimCalls(NotificationChannelKind kind) => _claimCalls.GetValueOrDefault(kind);
+
+		public void Claiming(NotificationChannelKind kind, int limit)
+		{
+			_claimCalls.AddOrUpdate(kind, 1, (_, n) => n + 1);
+			int seen;
+			while ((seen = Volatile.Read(ref _largestClaim)) < limit && Interlocked.CompareExchange(ref _largestClaim, limit, seen) != seen) { }
+			if (ClaimFault?.Invoke(kind) is { } ex) throw ex;
+		}
+	}
+
+	/// <summary>
+	/// The fenced record and release of <see cref="PostgresNotificationQueue"/>, with the same conditions, over EF; the
+	/// per-kind claim and the due-kinds query with the SQL's order (High first, then oldest). Claims are serialised by a
+	/// lock, standing in for <c>FOR UPDATE SKIP LOCKED</c>.
+	/// </summary>
+	private sealed class InMemoryQueue(AppDbContext db, QueueHooks hooks) : INotificationQueue
 	{
 		public Task<IReadOnlyList<NotificationClaim>> ClaimBatchAsync(int batchSize, int perChannelLimit, TimeSpan lockFor, CancellationToken ct) =>
-			throw new NotSupportedException("Claims are simulated in these tests.");
+			throw new NotSupportedException("The dispatcher claims per kind; the batch claim is covered by the PostgreSQL tests.");
 
 		public Task<int> RecoverStaleAsync(IReadOnlySet<NotificationChannelKind> resendableKinds, CancellationToken ct) =>
-			throw new NotSupportedException("Covered by the PostgreSQL tests.");
+			Task.FromResult(0); // covered by the PostgreSQL tests
+
+		public Task<IReadOnlyList<NotificationChannelKind>> DueKindsAsync(CancellationToken ct)
+		{
+			var now = DateTime.UtcNow;
+			var kinds = db.NotificationMessages.AsNoTracking().Where(m => m.Status == NotificationStatus.Queued && m.NextAttemptAt <= now).ToList()
+				.GroupBy(m => m.Channel).OrderByDescending(g => g.Max(m => m.Priority)).ThenBy(g => g.Min(m => m.NextAttemptAt)).Select(g => g.Key).ToList();
+			return Task.FromResult<IReadOnlyList<NotificationChannelKind>>(kinds);
+		}
+
+		public Task<IReadOnlyList<NotificationClaim>> ClaimKindAsync(NotificationChannelKind kind, int limit, TimeSpan lockFor, CancellationToken ct)
+		{
+			lock (hooks.ClaimLock)
+			{
+				hooks.Claiming(kind, limit);
+				if (limit <= 0) return Task.FromResult<IReadOnlyList<NotificationClaim>>(Array.Empty<NotificationClaim>());
+				var now = DateTime.UtcNow;
+				var rows = db.NotificationMessages.Where(m => m.Status == NotificationStatus.Queued && m.NextAttemptAt <= now && m.Channel == kind)
+					.OrderByDescending(m => m.Priority).ThenBy(m => m.NextAttemptAt).Take(limit).ToList();
+				foreach (var m in rows)
+				{
+					m.Status = NotificationStatus.Sending;
+					m.AttemptCount++;
+					m.LockedUntil = now + lockFor;
+				}
+				db.SaveChanges();
+				return Task.FromResult<IReadOnlyList<NotificationClaim>>(rows.Select(m => new NotificationClaim(m.Id, m.Channel, m.AttemptCount, m.RequeueCount)).ToList());
+			}
+		}
 
 		public async Task<bool> RecordAsync(NotificationClaim claim, ClaimOutcome outcome, CancellationToken ct)
 		{
 			var row = await db.NotificationMessages.Include(m => m.Attachments).SingleOrDefaultAsync(m => m.Id == claim.Id, ct);
-			if (row == null || row.AttemptCount != claim.AttemptCount || row.Status is not (NotificationStatus.Sending or NotificationStatus.Unknown)) return false;
+			if (row == null || row.AttemptCount != claim.AttemptCount || row.RequeueCount != claim.RequeueCount || row.Status is not (NotificationStatus.Sending or NotificationStatus.Unknown)) return false;
 			var now = DateTime.UtcNow;
 			row.Status = outcome.Status;
 			row.LockedUntil = null;
@@ -292,8 +641,9 @@ internal static class NotificationDispatchTests
 			{
 				row.SentAt = now;
 				row.ProviderMessageId = outcome.ProviderMessageId;
-				foreach (var a in row.Attachments) a.Content = Array.Empty<byte>();
 			}
+			if (SPIC.Core.Notifications.NotificationStatusRules.IsFinal(outcome.Status))
+				foreach (var a in row.Attachments) a.Content = Array.Empty<byte>();
 			if (outcome.RetryAfter is { } delay) row.NextAttemptAt = now + delay;
 			if (outcome.DeactivateDeviceId is { } deviceId && await db.NotificationDevices.SingleOrDefaultAsync(d => d.Id == deviceId && d.IsActive, ct) is { } device)
 			{
@@ -308,7 +658,7 @@ internal static class NotificationDispatchTests
 		public async Task<bool> ReleaseAsync(NotificationClaim claim, CancellationToken ct)
 		{
 			var row = await db.NotificationMessages.SingleOrDefaultAsync(m => m.Id == claim.Id, ct);
-			if (row == null || row.AttemptCount != claim.AttemptCount || row.Status != NotificationStatus.Sending) return false;
+			if (row == null || row.AttemptCount != claim.AttemptCount || row.RequeueCount != claim.RequeueCount || row.Status != NotificationStatus.Sending) return false;
 			row.Status = NotificationStatus.Queued;
 			row.AttemptCount--;
 			row.LockedUntil = null;
@@ -327,21 +677,27 @@ internal static class NotificationDispatchTests
 		public readonly NotificationSignal Signal = new();
 		public readonly NotificationService Service;
 		public readonly NotificationProcessor Processor;
+		public readonly QueueHooks Hooks = new();
+		public readonly INotificationChannel[] Channels;
+		public IServiceScopeFactory Scopes => _provider.GetRequiredService<IServiceScopeFactory>();
 
 		public Fx(NotificationOptions? options = null, params INotificationChannel[] channels)
 		{
 			Options = options ?? new NotificationOptions();
+			Channels = channels;
 			var services = new ServiceCollection();
 			services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(_dbName).ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning)));
 			foreach (var c in channels) services.AddSingleton(c);
 			services.AddSingleton<IOptionsMonitor<NotificationOptions>>(new Monitor<NotificationOptions>(Options));
 			services.AddLogging();
+			services.AddSingleton(Hooks);
 			services.AddScoped<INotificationQueue, InMemoryQueue>();
 			services.AddScoped<NotificationProcessor>();
 			_provider = services.BuildServiceProvider();
 			var scopes = _provider.GetRequiredService<IServiceScopeFactory>();
 			Processor = new NotificationProcessor(scopes, channels, new Monitor<NotificationOptions>(Options), NullLogger<NotificationProcessor>.Instance);
-			Service = new NotificationService(scopes, new NoAudience(), new Monitor<NotificationOptions>(Options), Signal, NullLogger<NotificationService>.Instance);
+			Service = new NotificationService(scopes, new NoAudience(), new NotificationContactResolver(new Monitor<SPIC.WhatsApp.Models.WhatsAppOptions>(new SPIC.WhatsApp.Models.WhatsAppOptions())),
+				new Monitor<SPIC.WhatsApp.Models.WhatsAppOptions>(new SPIC.WhatsApp.Models.WhatsAppOptions()), new Monitor<NotificationOptions>(Options), Signal, NullLogger<NotificationService>.Instance);
 		}
 
 		public AppDbContext NewDb() => new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(_dbName)
@@ -376,7 +732,7 @@ internal static class NotificationDispatchTests
 				m.Status = NotificationStatus.Sending;
 				m.AttemptCount++;
 				m.LockedUntil = DateTime.UtcNow.AddMinutes(2);
-				claim = new NotificationClaim(m.Id, m.Channel, m.AttemptCount);
+				claim = new NotificationClaim(m.Id, m.Channel, m.AttemptCount, m.RequeueCount);
 			});
 			return claim;
 		}
@@ -626,6 +982,19 @@ internal static class NotificationDispatchTests
 		fx2.ClaimAndProcess(id);
 		var row2 = fx2.Row(id);
 		Check.That("late outcome dropped: the newer claim still holds the row", row2.Status == NotificationStatus.Sending && row2.AttemptCount == 2 && row2.ErrorMessage == null);
+	}
+
+	private static void Processor_ClaimLostWhenRequeueCountDiffers()
+	{
+		var email = new FakeChannel(NotificationChannelKind.Email, _ => Sent());
+		using var fx = new Fx(null, email);
+		var id = fx.AddRow(NotificationChannelKind.Email, m => m.RequeueCount = 1);
+		var claim = fx.Claim(id);
+		Check.Equal("the claim carries the row's RequeueCount", 1, claim.RequeueCount);
+		fx.Process(claim with { RequeueCount = 0 }); // an older generation's claim: same AttemptCount, different RequeueCount
+		var row = fx.Row(id);
+		Check.Equal("older generation's claim: channel not called", 0, email.Calls);
+		Check.That("older generation's claim: row unchanged", row.Status == NotificationStatus.Sending && row.AttemptCount == 1 && row.RequeueCount == 1 && row.LockedUntil != null);
 	}
 
 	private static void Process_Unstarted_IsReleased()

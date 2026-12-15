@@ -1,0 +1,408 @@
+@namespace SPIC.MauiBlazorApp.Shared.Components.NotificationAdmin
+@using System.Net
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@implements IDisposable
+@inject NotificationAdminApi Api
+@inject ToastService Toasts
+@inject IJSRuntime JS
+
+@*
+    API clients tab: the outside systems that may send notifications (api/NotificationAdmin/clients). Create / edit
+    form, enable / disable, rotate key, delete (each confirmed). The plain key of a new or rotated client comes
+    back ONCE: it is shown in the key panel and lives only in this component's memory. The panel's Close button,
+    leaving the tab and disposing the component all drop it; it is never logged, stored or put in a URL.
+*@
+@if (_key is not null)
+{
+    <section class="na-card na-keypanel" aria-labelledby="na-key-title">
+        <div class="na-card-head">
+            <h2 class="na-card-title" id="na-key-title"><i class="bi bi-key-fill" aria-hidden="true"></i> Key for @_key.Client.Name</h2>
+        </div>
+        <p class="na-note na-note--warn" role="status"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> @_key.Notice</p>
+        <div class="na-keybox">
+            <input id="na-key-value" class="na-input na-keybox-input" type="text" readonly spellcheck="false" autocomplete="off"
+                   value="@_key.Key" aria-label="API key" onfocus="this.select()" />
+            <button type="button" class="na-btn na-btn-primary" @onclick="CopyKeyAsync">
+                <i class="bi @(_copied ? "bi-check2" : "bi-clipboard")" aria-hidden="true"></i> @(_copied ? "Copied" : "Copy key")
+            </button>
+        </div>
+        <div class="na-actions">
+            <button type="button" class="na-btn na-btn-outline" @onclick="CloseKey">Close and hide the key</button>
+        </div>
+    </section>
+}
+
+@if (_form is not null)
+{
+    <section class="na-card" aria-labelledby="na-client-form-title">
+        <div class="na-card-head">
+            <h2 class="na-card-title" id="na-client-form-title">@(_editingId is null ? "New API client" : "Edit API client")</h2>
+        </div>
+        <EditForm Model="_form" OnValidSubmit="SaveAsync" class="na-form">
+            <div class="na-form-grid">
+                <div class="na-field na-field--wide">
+                    <label class="na-label" for="na-client-name">Name</label>
+                    <input id="na-client-name" class="na-input" maxlength="100" @bind="_form.Name" @bind:event="oninput" autocomplete="off" />
+                </div>
+                <fieldset class="na-field na-field--wide na-fieldset">
+                    <legend class="na-label">Channels it may use</legend>
+                    <div class="na-checks">
+                        @foreach (var c in NaText.Channels)
+                        {
+                            var kind = c;
+                            <label class="na-check">
+                                <input type="checkbox" checked="@IsChannelOn(kind)" @onchange="e => SetChannel(kind, e.Value is true)" />
+                                <span>@NaText.Channel(kind)</span>
+                            </label>
+                        }
+                    </div>
+                </fieldset>
+                <div class="na-field na-field--wide">
+                    <label class="na-check">
+                        <input type="checkbox" @bind="_form.AllowUserTargeting" />
+                        <span>May send to a chosen user (by user id)</span>
+                    </label>
+                </div>
+                <div class="na-field">
+                    <label class="na-label" for="na-client-role">Fixed audience role</label>
+                    <select id="na-client-role" class="na-input" value="@(_form.FixedAudienceRole ?? "")" @onchange="e => _form.FixedAudienceRole = Blank(e.Value?.ToString())">
+                        <option value="">None</option>
+                        @foreach (var r in AudienceRoles)
+                        {
+                            <option value="@r">@r</option>
+                        }
+                    </select>
+                </div>
+                <div class="na-field">
+                    <label class="na-label" for="na-client-perm">Fixed audience permission</label>
+                    <input id="na-client-perm" class="na-input" list="na-perm-list" placeholder="None" autocomplete="off"
+                           value="@(_form.FixedAudiencePermission ?? "")" @onchange="e => _form.FixedAudiencePermission = Blank(e.Value?.ToString())" />
+                    <datalist id="na-perm-list">
+                        @foreach (var p in PermissionNames)
+                        {
+                            <option value="@p"></option>
+                        }
+                    </datalist>
+                </div>
+                <div class="na-field">
+                    <label class="na-label" for="na-client-rate">Rate limit (messages per minute)</label>
+                    <input id="na-client-rate" class="na-input" type="number" min="1" max="10000" @bind="_form.RateLimitPerMinute" />
+                </div>
+            </div>
+            <div class="na-actions">
+                <button type="button" class="na-btn na-btn-outline" @onclick="CancelForm">Cancel</button>
+                <button type="submit" class="na-btn na-btn-primary" disabled="@_saving">
+                    @if (_saving)
+                    {
+                        <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                    }
+                    @(_editingId is null ? "Create client" : "Save changes")
+                </button>
+            </div>
+        </EditForm>
+    </section>
+}
+
+<section class="na-card" aria-labelledby="na-clients-title">
+    <div class="na-card-head">
+        <h2 class="na-card-title" id="na-clients-title">API clients</h2>
+        <button type="button" class="na-btn na-btn-primary" @onclick="NewClient" disabled="@(_form is not null)">
+            <i class="bi bi-plus-lg" aria-hidden="true"></i> New API client
+        </button>
+    </div>
+
+    @if (_loading && _clients is null)
+    {
+        <Skeleton Variant="table" Rows="4" />
+    }
+    else if (_clients is null)
+    {
+        <EmptyState Icon="bi-cloud-slash" Title="The API clients could not be loaded" Message="Check the connection and try again." Compact="true">
+            <button type="button" class="na-btn na-btn-outline" @onclick="LoadAsync">Try again</button>
+        </EmptyState>
+    }
+    else if (_clients.Count == 0)
+    {
+        <EmptyState Icon="bi-key" Title="No API clients yet" Message="Create one to let an outside system send notifications." Compact="true" />
+    }
+    else
+    {
+        <div class="na-table-wrap tablet-up @(_loading ? "is-busy" : "")">
+            <table class="na-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Name</th>
+                        <th scope="col">Key starts with</th>
+                        <th scope="col">Channels</th>
+                        <th scope="col">Audience</th>
+                        <th scope="col" class="num">Per minute</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Last used</th>
+                        <th scope="col" class="num">Messages</th>
+                        <th scope="col">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var c in _clients)
+                    {
+                        <tr>
+                            <td class="wrap"><span class="na-strong">@c.Name</span></td>
+                            <td class="na-mono">@c.KeyPrefix</td>
+                            <td class="wrap">@ChannelList(c)</td>
+                            <td class="wrap">@Audience(c)</td>
+                            <td class="num">@NaText.Num(c.RateLimitPerMinute)</td>
+                            <td><LabPill Text="@(c.IsActive ? "Active" : "Disabled")" Tone="@(c.IsActive ? "green" : "grey")" /></td>
+                            <td title="@NaText.Stamp(c.LastUsedAt)">@NaText.Ago(c.LastUsedAt)</td>
+                            <td class="num">@NaText.Num(c.MessageCount)</td>
+                            <td class="na-row-actions">
+                                <button type="button" class="na-btn na-btn-outline na-btn-sm" @onclick="() => Edit(c)">Edit</button>
+                                <button type="button" class="na-btn na-btn-outline na-btn-sm" @onclick="() => ToggleAsync(c)" disabled="@_busy">@(c.IsActive ? "Disable" : "Enable")</button>
+                                <button type="button" class="na-btn na-btn-outline na-btn-sm" @onclick="() => RotateAsync(c)" disabled="@_busy">Rotate key</button>
+                                <button type="button" class="na-btn na-btn-danger-outline na-btn-sm" @onclick="() => DeleteAsync(c)" disabled="@_busy">Delete</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="na-mcards phone-only @(_loading ? "is-busy" : "")">
+            @foreach (var c in _clients)
+            {
+                <article class="na-mcard">
+                    <header class="na-mcard-head">
+                        <span class="na-strong">@c.Name</span>
+                        <LabPill Text="@(c.IsActive ? "Active" : "Disabled")" Tone="@(c.IsActive ? "green" : "grey")" />
+                    </header>
+                    <p class="na-mcard-sub">
+                        <span class="na-mono">@c.KeyPrefix…</span>
+                        <span aria-hidden="true">&middot;</span>
+                        <span>@NaText.Num(c.RateLimitPerMinute) per minute</span>
+                    </p>
+                    <footer class="na-mcard-foot">
+                        <span>@ChannelList(c)</span>
+                        <span>@Audience(c)</span>
+                        <span>@NaText.Num(c.MessageCount) messages · last used @NaText.Ago(c.LastUsedAt)</span>
+                    </footer>
+                    <div class="na-mcard-actions">
+                        <button type="button" class="na-btn na-btn-outline" @onclick="() => Edit(c)">Edit</button>
+                        <button type="button" class="na-btn na-btn-outline" @onclick="() => ToggleAsync(c)" disabled="@_busy">@(c.IsActive ? "Disable" : "Enable")</button>
+                        <button type="button" class="na-btn na-btn-outline" @onclick="() => RotateAsync(c)" disabled="@_busy">Rotate key</button>
+                        <button type="button" class="na-btn na-btn-danger-outline" @onclick="() => DeleteAsync(c)" disabled="@_busy">Delete</button>
+                    </div>
+                </article>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    private static readonly string[] AudienceRoles =
+        Enum.GetNames<AppRole>().Where(n => n != nameof(AppRole.Farmer)).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray();
+
+    private static readonly string[] PermissionNames =
+        Enum.GetNames<PagePermission>().OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray();
+
+    [Parameter] public EventCallback OnForbidden { get; set; }
+
+    private List<NotificationAdminClientDto>? _clients;
+    private bool _loading = true;
+    private bool _busy;
+    private bool _saving;
+    private NotificationAdminClientEditDto? _form;
+    private int? _editingId;
+    private readonly HashSet<NotificationChannelKind> _formChannels = new();
+
+    // The one place a plain key lives: this component's memory, until the panel is closed or the tab changes.
+    private NotificationAdminClientKeyDto? _key;
+    private bool _copied;
+
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        var clients = await Api.GetClientsAsync(_cts.Token);
+        _clients = clients;
+        _loading = false;
+        StateHasChanged();
+
+        if (clients is null && Api.LastStatus == HttpStatusCode.Forbidden) await OnForbidden.InvokeAsync();
+    }
+
+    private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    private static string ChannelList(NotificationAdminClientDto c) =>
+        c.AllowedChannels.Length == 0 ? "None" : string.Join(", ", c.AllowedChannels.Select(NaText.ChannelShort));
+
+    private static string Audience(NotificationAdminClientDto c)
+    {
+        var parts = new List<string>();
+        if (c.AllowUserTargeting) parts.Add("Chosen users");
+        if (!string.IsNullOrWhiteSpace(c.FixedAudienceRole)) parts.Add($"Role {c.FixedAudienceRole}");
+        if (!string.IsNullOrWhiteSpace(c.FixedAudiencePermission)) parts.Add($"Page {c.FixedAudiencePermission}");
+        return parts.Count == 0 ? "–" : string.Join(" · ", parts);
+    }
+
+    // ---- form ------------------------------------------------------------------------------------------------------
+
+    private bool IsChannelOn(NotificationChannelKind kind) => _formChannels.Contains(kind);
+
+    private void SetChannel(NotificationChannelKind kind, bool on)
+    {
+        if (on) _formChannels.Add(kind);
+        else _formChannels.Remove(kind);
+    }
+
+    private void NewClient()
+    {
+        _editingId = null;
+        _formChannels.Clear();
+        _form = new NotificationAdminClientEditDto { RateLimitPerMinute = 60 };
+    }
+
+    private void Edit(NotificationAdminClientDto c)
+    {
+        _editingId = c.Id;
+        _formChannels.Clear();
+        foreach (var k in c.AllowedChannels) _formChannels.Add(k);
+        _form = new NotificationAdminClientEditDto
+        {
+            Name = c.Name,
+            AllowUserTargeting = c.AllowUserTargeting,
+            FixedAudienceRole = c.FixedAudienceRole,
+            FixedAudiencePermission = c.FixedAudiencePermission,
+            RateLimitPerMinute = c.RateLimitPerMinute
+        };
+    }
+
+    private void CancelForm()
+    {
+        _form = null;
+        _editingId = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_form is null || _saving) return;
+
+        var name = _form.Name?.Trim() ?? "";
+        if (name.Length == 0) { Toasts.Warning("Give the client a name."); return; }
+        if (_formChannels.Count == 0) { Toasts.Warning("Choose at least one channel."); return; }
+        if (_form.RateLimitPerMinute < 1 || _form.RateLimitPerMinute > 10000) { Toasts.Warning("The rate limit must be between 1 and 10000 per minute."); return; }
+
+        _form.Name = name;
+        _form.AllowedChannels = NaText.Channels.Where(_formChannels.Contains).ToArray();
+
+        _saving = true;
+        if (_editingId is { } id)
+        {
+            var updated = await Api.UpdateClientAsync(id, _form, _cts.Token);
+            _saving = false;
+            if (updated is null) return;
+            Toasts.Success("API client saved.");
+        }
+        else
+        {
+            var created = await Api.CreateClientAsync(_form, _cts.Token);
+            _saving = false;
+            if (created is null) return;
+            ShowKey(created);
+            Toasts.Success("API client created. Copy its key now.");
+        }
+
+        CancelForm();
+        await LoadAsync();
+    }
+
+    // ---- row actions -----------------------------------------------------------------------------------------------
+
+    private async Task ToggleAsync(NotificationAdminClientDto c)
+    {
+        var enable = !c.IsActive;
+        var ok = enable
+            ? await Toasts.ConfirmAsync("Enable this API client?", $"{c.Name} will be able to send notifications again.", "Enable")
+            : await Toasts.ConfirmAsync("Disable this API client?", $"{c.Name} will stop being able to send notifications until you enable it again.", "Disable", danger: true);
+        if (!ok) return;
+
+        _busy = true;
+        var updated = await Api.SetClientActiveAsync(c.Id, enable, _cts.Token);
+        _busy = false;
+        if (updated is null) return;
+
+        Toasts.Success(enable ? "API client enabled." : "API client disabled.");
+        await LoadAsync();
+    }
+
+    private async Task RotateAsync(NotificationAdminClientDto c)
+    {
+        var ok = await Toasts.ConfirmAsync("Rotate the key?",
+            $"The current key of {c.Name} stops working at once. You will see the new key once, and the outside system must be given it.",
+            "Rotate key", danger: true);
+        if (!ok) return;
+
+        _busy = true;
+        var rotated = await Api.RotateClientKeyAsync(c.Id, _cts.Token);
+        _busy = false;
+        if (rotated is null) return;
+
+        ShowKey(rotated);
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync(NotificationAdminClientDto c)
+    {
+        var ok = await Toasts.ConfirmAsync("Delete this API client?",
+            $"{c.Name} and its key are removed and it can no longer send. Its {NaText.Num(c.MessageCount)} messages stay in the list.",
+            "Delete", danger: true);
+        if (!ok) return;
+
+        _busy = true;
+        var deleted = await Api.DeleteClientAsync(c.Id, _cts.Token);
+        _busy = false;
+        if (!deleted) return;
+
+        if (_key?.Client.Id == c.Id) CloseKey();
+        Toasts.Success("API client deleted.");
+        await LoadAsync();
+    }
+
+    // ---- the one-time key ------------------------------------------------------------------------------------------
+
+    private void ShowKey(NotificationAdminClientKeyDto key)
+    {
+        _key = key;
+        _copied = false;
+    }
+
+    private void CloseKey()
+    {
+        _key = null;
+        _copied = false;
+    }
+
+    private async Task CopyKeyAsync()
+    {
+        if (_key is null) return;
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _key.Key);
+            _copied = true;
+        }
+        catch (Exception)
+        {
+            Toasts.Info("The key could not be copied automatically. Select it and copy it by hand.");
+        }
+    }
+
+    public void Dispose()
+    {
+        _key = null;
+        _cts.Cancel();
+    }
+}

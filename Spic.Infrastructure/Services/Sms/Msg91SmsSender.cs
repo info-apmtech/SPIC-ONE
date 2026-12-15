@@ -70,6 +70,11 @@ public sealed class Msg91SmsSender : ISmsSender
                 FarmerPhone.Mask(phone), (int)response.StatusCode, MessageOf(body));
             return SmsSendResult.Fail(Classify((int)response.StatusCode, body), "SMS could not be sent.");
         }
+        catch (HttpRequestException ex) when (SmsConnectFailure.NothingWasSent(ex))
+        {
+            _logger.LogWarning("MSG91 OTP send to {Phone} failed: {Error}, {Kind}", FarmerPhone.Mask(phone), ex.GetType().Name, SmsFailureKind.NotAttempted);
+            return SmsSendResult.Fail(SmsFailureKind.NotAttempted, "SMS could not be sent.");
+        }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
             // TaskCanceledException (the 10 s timeout) derives from OperationCanceledException.
@@ -134,6 +139,12 @@ public sealed class Msg91SmsSender : ISmsSender
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw; // the caller cancelled: not a provider answer
+        }
+        catch (HttpRequestException ex) when (SmsConnectFailure.NothingWasSent(ex))
+        {
+            // DNS, connect or TLS handshake failure: the request never reached MSG91, so it is safe to try again.
+            _logger.LogWarning("MSG91 text send to {Phone} failed: {Error}, {Kind}", shown, ex.GetType().Name, SmsFailureKind.NotAttempted);
+            return SmsSendResult.Fail(SmsFailureKind.NotAttempted, "SMS could not be sent.");
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {

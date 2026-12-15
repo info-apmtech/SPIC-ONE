@@ -939,19 +939,11 @@ namespace SPIC.Ifms.Automation.Portal
 		{
 			try
 			{
-				_activeFrame = null;
-				await Page.GotoAsync(Absolute(_options.SessionProbePath), new PageGotoOptions
-				{
-					Referer = Absolute("/mFMS/"),
-					Timeout = _options.Browser.NavigationTimeoutMs,
-					WaitUntil = WaitUntilState.DOMContentLoaded
-				});
-				await WaitForSettleAsync(cancellationToken);
+				// Carry the page's struts token, like a menu click and like every
+				// report does.
+				var probeUrl = await WithPortalTokenAsync(Absolute(_options.SessionProbePath));
 
-				if (Page.Url.Contains("login", StringComparison.OrdinalIgnoreCase))
-					return false;
-
-				return await IsLoggedInAsync(cancellationToken);
+				return await CheckSessionAsync(probeUrl, cancellationToken) == PortalPageState.SignedIn;
 			}
 			catch (Exception ex) when (ex is PlaywrightException or TimeoutException)
 			{
@@ -959,6 +951,93 @@ namespace SPIC.Ifms.Automation.Portal
 					_options.SessionProbePath, ex.Message);
 				return false;
 			}
+		}
+
+		/// <summary>What a page the portal served says about the session.</summary>
+		private enum PortalPageState
+		{
+			SignedIn,
+			/// <summary>"Either you are not logged in or your session is expired", or the login page.</summary>
+			Expired,
+			/// <summary>
+			/// "Sorry!! You are not authorised to visit this url": the portal refusing
+			/// one link, usually for a spent one-time struts token, on a live session.
+			/// </summary>
+			NotAuthorised,
+			Unknown
+		}
+
+		/// <summary>
+		/// Opens <paramref name="url"/> and reads the session state from the answer.
+		/// Only the portal's own "session is expired" page (or the login page) counts
+		/// as a lapsed session. "Not authorised" is the portal refusing a stale token:
+		/// a report request that fails with the portal's "Internal Server Error" spends
+		/// the token, and every link after it is refused while the login is still
+		/// alive. Runs 337 and 341 read that as a logout and spent an OTP SMS on each
+		/// needless re-login. So for anything but a clear answer, open the portal's
+		/// own start page (the "Click Here" link on both pages) before deciding: a
+		/// live session shows the menu there, with a fresh token. If it does not, the
+		/// caller signs in again, which is what it did before this check.
+		/// </summary>
+		private async Task<PortalPageState> CheckSessionAsync(string probeUrl, CancellationToken cancellationToken)
+		{
+			var state = await OpenAndReadStateAsync(probeUrl, cancellationToken);
+
+			if (state is PortalPageState.SignedIn or PortalPageState.Expired)
+				return state;
+
+			await CaptureDiagnosticAsync("session-probe", cancellationToken);
+			_logger.LogInformation(
+				"The session check was answered with {State}, not with an expired-session page; " +
+				"opening the portal start page before deciding.", state);
+
+			var restored = await OpenAndReadStateAsync(Absolute("/mFMS/"), cancellationToken);
+
+			if (restored == PortalPageState.SignedIn)
+			{
+				_logger.LogInformation(
+					"The portal start page shows the signed-in menu: the session is alive, no new login needed.");
+				return PortalPageState.SignedIn;
+			}
+
+			await CaptureDiagnosticAsync("session-start-page", cancellationToken);
+			_logger.LogInformation("The portal start page shows {State}; a new login is needed.", restored);
+			return restored == PortalPageState.Expired ? PortalPageState.Expired : state;
+		}
+
+		private async Task<PortalPageState> OpenAndReadStateAsync(string url, CancellationToken cancellationToken)
+		{
+			_activeFrame = null;
+			await Page.GotoAsync(url, new PageGotoOptions
+			{
+				Referer = Absolute("/mFMS/"),
+				Timeout = _options.Browser.NavigationTimeoutMs,
+				WaitUntil = WaitUntilState.DOMContentLoaded
+			});
+			await WaitForSettleAsync(cancellationToken);
+
+			if (Page.Url.Contains("login", StringComparison.OrdinalIgnoreCase))
+				return PortalPageState.Expired;
+
+			string text;
+			try
+			{
+				text = await Page.Locator("body").InnerTextAsync(new LocatorInnerTextOptions { Timeout = 3_000 });
+			}
+			catch (TimeoutException)
+			{
+				text = string.Empty;
+			}
+
+			if (text.Contains("session is expired", StringComparison.OrdinalIgnoreCase) ||
+				text.Contains("not logged in", StringComparison.OrdinalIgnoreCase))
+				return PortalPageState.Expired;
+
+			if (text.Contains("not authorised to visit", StringComparison.OrdinalIgnoreCase) ||
+				text.Contains("not authorized to visit", StringComparison.OrdinalIgnoreCase))
+				return PortalPageState.NotAuthorised;
+
+			return await IsLoggedInAsync(cancellationToken) ? PortalPageState.SignedIn : PortalPageState.Unknown;
 		}
 
 		/// <summary>
@@ -1556,26 +1635,20 @@ namespace SPIC.Ifms.Automation.Portal
 				ConfigurePage(_page);
 
 				// Probe a page behind the login. The login page itself would
-				// start a new portal session and silently discard this one.
-				_activeFrame = null;
-				await Page.GotoAsync(Absolute(_options.SessionProbePath), new PageGotoOptions
-				{
-					Referer = Absolute("/mFMS/"),
-					Timeout = _options.Browser.NavigationTimeoutMs,
-					WaitUntil = WaitUntilState.DOMContentLoaded
-				});
-				await WaitForSettleAsync(cancellationToken);
+				// start a new portal session and silently discard this one. A
+				// fresh browser has no struts token, so a live session answers
+				// this bare link with "not authorised"; CheckSessionAsync then
+				// tries the portal start page before giving the session up.
+				var state = await CheckSessionAsync(Absolute(_options.SessionProbePath), cancellationToken);
 
-				var bouncedToLogin = Page.Url.Contains("login", StringComparison.OrdinalIgnoreCase);
-
-				if (!bouncedToLogin && await IsLoggedInAsync(cancellationToken))
+				if (state == PortalPageState.SignedIn)
 				{
 					await TouchSessionAsync(cancellationToken);
 					return true;
 				}
 
 				await CaptureDiagnosticAsync("session-probe", cancellationToken);
-				_logger.LogInformation("The stored session has expired; falling back to a full login.");
+				_logger.LogInformation("The stored session is not usable ({State}); falling back to a full login.", state);
 				await InvalidateSessionAsync("Portal no longer accepts the stored cookies.", cancellationToken);
 				return false;
 			}

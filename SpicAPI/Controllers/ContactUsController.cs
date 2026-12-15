@@ -4,7 +4,12 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using SPIC.Core.Entities;
+using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Channels.Email;
+using SPIC.Notifications.Modules;
+using SpicAPI.Notifications.Modules;
 using SpicAPI.Services;
 
 namespace SpicAPI.Controllers
@@ -15,13 +20,25 @@ namespace SpicAPI.Controllers
 	{
 		private readonly IContactUsMailService _mail;
 		private readonly ILogger<ContactUsController> _logger;
+		private readonly INotificationService _notifications;
+		private readonly INotificationModuleSwitch _moduleSwitch;
+		private readonly IOptions<ContactUsMailOptions> _mailOptions;
+		private readonly IOptionsMonitor<EmailOptions> _emailOptions;
 
 		public ContactUsController(
 			IContactUsMailService mail,
-			ILogger<ContactUsController> logger)
+			ILogger<ContactUsController> logger,
+			INotificationService notifications,
+			INotificationModuleSwitch moduleSwitch,
+			IOptions<ContactUsMailOptions> mailOptions,
+			IOptionsMonitor<EmailOptions> emailOptions)
 		{
 			_mail = mail;
 			_logger = logger;
+			_notifications = notifications;
+			_moduleSwitch = moduleSwitch;
+			_mailOptions = mailOptions;
+			_emailOptions = emailOptions;
 		}
 
 		/// <summary>
@@ -63,12 +80,17 @@ namespace SpicAPI.Controllers
 
 			try
 			{
-				await _mail.SendAsync(
-					message.EmailAddress,
-					message.FullName,
-					subject,
-					body,
-					cancellationToken);
+				// Switch on: the enquiry is queued through the notification library (the old service is not used) unless the
+				// library cannot reproduce this exact message, then it goes by the old service as before.
+				if (!await TryQueueAsync(message, subject, body, cancellationToken))
+				{
+					await _mail.SendAsync(
+						message.EmailAddress,
+						message.FullName,
+						subject,
+						body,
+						cancellationToken);
+				}
 
 				return Ok(new { sent = true });
 			}
@@ -77,6 +99,31 @@ namespace SpicAPI.Controllers
 				_logger.LogError(ex, "Failed to send Contact Us enquiry email.");
 				return StatusCode(500, "The enquiry could not be sent right now. Please try again later.");
 			}
+		}
+
+		private async Task<bool> TryQueueAsync(
+			ContactUsMessage message,
+			string subject,
+			string body,
+			CancellationToken cancellationToken)
+		{
+			if (!_moduleSwitch.IsOn(NotificationModules.ContactUs))
+				return false;
+
+			var mail = _mailOptions.Value;
+			var request = ModuleEmail.SenderMatches(mail, _emailOptions.CurrentValue)
+				? ModuleEmail.ContactUs(mail, message.EmailAddress, message.FullName, subject, body)
+				: null;
+
+			if (request is null)
+			{
+				_logger.LogWarning("A Contact Us enquiry cannot be queued exactly as it is sent today; it is sent directly.");
+				return false;
+			}
+
+			// An enqueue failure (including ArgumentException) reaches the caller's catch: the same 500 as a failed send.
+			await _notifications.EnqueueAsync(request, null, cancellationToken);
+			return true;
 		}
 
 		private static string Escape(string? value) =>

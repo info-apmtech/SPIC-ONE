@@ -9,7 +9,8 @@ public sealed record ChannelSendResult(
     string? ProviderMessageId = null,
     string? ErrorCode = null,
     string? ErrorMessage = null,
-    string? ProviderGeneratedCode = null);
+    string? ProviderGeneratedCode = null,
+    TimeSpan? RetryAfter = null);
 
 /// <param name="Recipient">The real address to send to. Normally equals <c>Message.Recipient</c>; differs for OTP rows whose stored recipient is masked.</param>
 public sealed record NotificationDelivery(
@@ -27,6 +28,8 @@ public sealed class NotificationPayload
     public string? ReplyToEmail { get; set; }
     public string? ReplyToName { get; set; }
     public List<string> Cc { get; set; } = new();
+    /// <summary>Further To addresses of a one-message email (<c>EmailAsOneMessage</c>); the row recipient comes first.</summary>
+    public List<string> AlsoTo { get; set; } = new();
     public WhatsAppTemplateInput? WhatsAppTemplate { get; set; }
     public bool AllowWhatsAppFreeText { get; set; }
 }

@@ -375,8 +375,15 @@
 
     private async Task RefreshChallengeAsync()
     {
-        challenge = await Http.GetFromJsonAsync<IfmsPendingChallengeDto?>(
-            "api/IfmsAutomation/challenge/pending");
+        // With no CAPTCHA waiting the API answers 204 with an empty body, which
+        // GetFromJsonAsync cannot parse ("does not contain any JSON tokens").
+        using var response = await Http.GetAsync("api/IfmsAutomation/challenge/pending");
+        response.EnsureSuccessStatusCode();
+        var json = await response.Content.ReadAsStringAsync();
+        challenge = string.IsNullOrWhiteSpace(json) || json.Trim() == "null"
+            ? null
+            : System.Text.Json.JsonSerializer.Deserialize<IfmsPendingChallengeDto>(
+                json, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
 
         secondsRemaining = challenge?.SecondsRemaining ?? 0;
 
