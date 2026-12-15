@@ -253,15 +253,18 @@ namespace SpicAPI.Services
             GuestHousePaymentMethod.Card => "Card",
             GuestHousePaymentMethod.NetBanking => "Net Banking",
             GuestHousePaymentMethod.Complimentary => "Employee Stay",
+            GuestHousePaymentMethod.Cash => "Cash",
+            GuestHousePaymentMethod.Credit => "Credit",
             _ => method.ToString()
         };
 
         // ---- GST breakup ----
         // Grouped by SAC code + rate combination (not one row per line item), matching the
-        // reference invoice's SAC-wise summary. Must reconcile exactly with bill.CgstAmount
-        // / bill.SgstAmount - these are the same persisted per-line GST amounts from
-        // Generate Bill, only re-grouped for display, never recalculated.
-
+        // reference invoice's SAC-wise summary. Each group's CGST/SGST is rounded ONCE on the
+        // exact (unrounded) taxable value of that group - the same rule Generate Bill now
+        // applies at the bill level - rather than summing each line's own already-rounded tax,
+        // so the printed group rows always reconcile exactly with the printed Total row
+        // (bill.CgstAmount/bill.SgstAmount), even when several small lines share a group.
         private static void GstBreakupTable(IContainer c, BillViewDto bill)
         {
             var groups = bill.LineItems
@@ -270,9 +273,7 @@ namespace SpicAPI.Services
                     Sac = ResolveSacCode(li.Description),
                     li.Amount,
                     li.CgstPercent,
-                    li.CgstAmount,
-                    li.SgstPercent,
-                    li.SgstAmount
+                    li.SgstPercent
                 })
                 .GroupBy(x => new { x.Sac, x.CgstPercent, x.SgstPercent })
                 .Select(g => new
@@ -281,8 +282,8 @@ namespace SpicAPI.Services
                     g.Key.CgstPercent,
                     g.Key.SgstPercent,
                     TaxableValue = g.Sum(x => x.Amount),
-                    CgstAmount = g.Sum(x => x.CgstAmount),
-                    SgstAmount = g.Sum(x => x.SgstAmount)
+                    CgstAmount = Math.Round(g.Sum(x => x.Amount * (x.CgstPercent / 100m)), 2, MidpointRounding.AwayFromZero),
+                    SgstAmount = Math.Round(g.Sum(x => x.Amount * (x.SgstPercent / 100m)), 2, MidpointRounding.AwayFromZero)
                 })
                 .OrderBy(x => x.Sac)
                 .ThenBy(x => x.CgstPercent)

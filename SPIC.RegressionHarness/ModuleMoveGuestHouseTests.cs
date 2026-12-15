@@ -204,6 +204,9 @@ internal static class ModuleMoveGuestHouseTests
 			using var db = NewDb();
 			db.GuestHouseBookings.Add(b);
 			await db.SaveChangesAsync();
+			// The notifier sends only with a valid opt-in consent row for the booking.
+			db.GuestHouseWhatsAppConsents.Add(new GuestHouseWhatsAppConsent { GuestHouseBookingId = b.Id, ConsentGiven = true, ConsentedAt = DateTime.Now, ConsentSource = "TestSeed" });
+			await db.SaveChangesAsync();
 			if (approvedCancellation)
 			{
 				db.Set<GuestHouseBookingCancellation>().Add(new GuestHouseBookingCancellation

@@ -28,6 +28,7 @@ internal static class WhatsAppTests
 		Incoming();
 		Signature();
 		Sending();
+		DevelopmentSendingGuard();
 		Wiring();
 		WhatsAppService_ConnectionError_SetsNotAttempted();
 		WhatsAppService_Timeout_DoesNotSetNotAttempted();
@@ -235,6 +236,47 @@ internal static class WhatsAppTests
 
 		var badNumber = sender.SendTextAsync(new WhatsAppTextMessageRequest { To = "abc", Body = "Hi" }).GetAwaiter().GetResult();
 		Check.That("Invalid recipient number is rejected before sending", !badNumber.Success);
+	}
+
+	// Development/non-Production outbound safeguard (WhatsAppService.ValidateOutboundEnvironmentAndRecipient) -
+	// confirmed root cause of "WhatsApp messages not sending" for real bookings tested on localhost: this
+	// gate runs BEFORE any HTTP call to Meta, so FakeMeta.Calls stays 0 whenever it blocks.
+	private static void DevelopmentSendingGuard()
+	{
+		var baseOptions = Configured();
+
+		var devBlocked = new FakeMeta(HttpStatusCode.OK, "{}");
+		var blockedResult = Sender(new WhatsAppOptions
+		{
+			AccessToken = baseOptions.AccessToken, PhoneNumberId = baseOptions.PhoneNumberId, ApiVersion = baseOptions.ApiVersion,
+			EnvironmentName = "Development", AllowSendingInNonProduction = false
+		}, devBlocked).SendTextAsync(new WhatsAppTextMessageRequest { To = "917530015558", Body = "Hi" }).GetAwaiter().GetResult();
+		Check.That("Development with AllowSendingInNonProduction=false: blocked before any Meta call",
+			!blockedResult.Success && devBlocked.Calls == 0 && (blockedResult.ErrorMessage ?? "").Contains("disabled in Development"));
+
+		var allowlisted = new WhatsAppOptions
+		{
+			AccessToken = baseOptions.AccessToken, PhoneNumberId = baseOptions.PhoneNumberId, ApiVersion = baseOptions.ApiVersion,
+			EnvironmentName = "Development", AllowSendingInNonProduction = true, AllowedTestRecipients = { "917530015558" }
+		};
+
+		var devAllowed = new FakeMeta(HttpStatusCode.OK, """{"messages":[{"id":"wamid.DEV"}]}""");
+		var allowedResult = Sender(allowlisted, devAllowed).SendTextAsync(new WhatsAppTextMessageRequest { To = "917530015558", Body = "Hi" }).GetAwaiter().GetResult();
+		Check.That("Development with the recipient in AllowedTestRecipients: the Meta call actually happens",
+			allowedResult.Success && devAllowed.Calls == 1);
+
+		var devRejected = new FakeMeta(HttpStatusCode.OK, "{}");
+		var rejectedResult = Sender(allowlisted, devRejected).SendTextAsync(new WhatsAppTextMessageRequest { To = "9876543210", Body = "Hi" }).GetAwaiter().GetResult();
+		Check.That("Development with a recipient NOT in AllowedTestRecipients: still blocked, never reaches Meta",
+			!rejectedResult.Success && devRejected.Calls == 0 && (rejectedResult.ErrorMessage ?? "").Contains("not in AllowedTestRecipients"));
+
+		var prodMeta = new FakeMeta(HttpStatusCode.OK, """{"messages":[{"id":"wamid.PROD"}]}""");
+		var prodResult = Sender(new WhatsAppOptions
+		{
+			AccessToken = baseOptions.AccessToken, PhoneNumberId = baseOptions.PhoneNumberId, ApiVersion = baseOptions.ApiVersion,
+			EnvironmentName = "Production", AllowSendingInNonProduction = false
+		}, prodMeta).SendTextAsync(new WhatsAppTextMessageRequest { To = "9876543210", Body = "Hi" }).GetAwaiter().GetResult();
+		Check.That("Production always sends regardless of AllowSendingInNonProduction", prodResult.Success && prodMeta.Calls == 1);
 	}
 
 	private static void Wiring()

@@ -33,6 +33,15 @@ public sealed class WhatsAppOptions
     /// <summary>Outgoing request timeout in seconds.</summary>
     public int TimeoutSeconds { get; set; } = 15;
 
+    /// <summary>Host environment name (e.g. "Development", "Staging", "Production").</summary>
+    public string EnvironmentName { get; set; } = "";
+
+    /// <summary>Must be explicitly set to true to allow outbound sends in non-Production environments (default: false).</summary>
+    public bool AllowSendingInNonProduction { get; set; } = false;
+
+    /// <summary>When AllowSendingInNonProduction is true in non-Production, only normalized numbers in this allowlist may receive messages.</summary>
+    public List<string> AllowedTestRecipients { get; set; } = new();
+
     public bool CanSend =>
         !string.IsNullOrWhiteSpace(AccessToken) &&
         !string.IsNullOrWhiteSpace(PhoneNumberId) &&

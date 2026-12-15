@@ -40,6 +40,10 @@ public sealed class WhatsAppService : IWhatsAppService
         if (to == null)
             return Task.FromResult(WhatsAppMessageResponse.Fail("Recipient phone number is invalid."));
 
+        var guardError = ValidateOutboundEnvironmentAndRecipient(options, to);
+        if (guardError != null)
+            return Task.FromResult(WhatsAppMessageResponse.Fail(guardError));
+
         var payload = new Dictionary<string, object?>
         {
             ["messaging_product"] = "whatsapp",
@@ -61,6 +65,10 @@ public sealed class WhatsAppService : IWhatsAppService
         var to = NormalizePhoneNumber(request.To, options.DefaultCountryCode);
         if (to == null)
             return Task.FromResult(WhatsAppMessageResponse.Fail("Recipient phone number is invalid."));
+
+        var guardError = ValidateOutboundEnvironmentAndRecipient(options, to);
+        if (guardError != null)
+            return Task.FromResult(WhatsAppMessageResponse.Fail(guardError));
 
         var template = new Dictionary<string, object?>
         {
@@ -103,6 +111,38 @@ public sealed class WhatsAppService : IWhatsAppService
         var cc = new string((defaultCountryCode ?? "").Where(char.IsDigit).ToArray());
         if (digits.Length == 10 && cc.Length > 0) digits = cc + digits;
         return digits.Length is >= 8 and <= 15 ? digits : null;
+    }
+
+    private string? ValidateOutboundEnvironmentAndRecipient(WhatsAppOptions options, string normalizedTo)
+    {
+        if (string.IsNullOrWhiteSpace(options.EnvironmentName))
+            return null;
+
+        if (string.Equals(options.EnvironmentName, "Production", StringComparison.OrdinalIgnoreCase))
+        {
+            if (options.AllowSendingInNonProduction)
+                _logger.LogWarning("WhatsApp:AllowSendingInNonProduction is ignored in Production.");
+            return null;
+        }
+
+        if (!options.AllowSendingInNonProduction)
+        {
+            _logger.LogWarning("WhatsApp outbound send blocked in {Environment}: AllowSendingInNonProduction is false.", options.EnvironmentName);
+            return $"Outbound WhatsApp sending is disabled in {options.EnvironmentName}.";
+        }
+
+        var allowed = options.AllowedTestRecipients
+            .Select(r => NormalizePhoneNumber(r, options.DefaultCountryCode))
+            .Where(r => r != null)
+            .ToHashSet(StringComparer.Ordinal);
+
+        if (allowed.Count == 0 || !allowed.Contains(normalizedTo))
+        {
+            _logger.LogWarning("WhatsApp outbound send blocked in {Environment}: recipient is not in AllowedTestRecipients.", options.EnvironmentName);
+            return $"Recipient is not in AllowedTestRecipients for {options.EnvironmentName}.";
+        }
+
+        return null;
     }
 
     private async Task<WhatsAppMessageResponse> PostAsync(object payload, string kind, CancellationToken cancellationToken)

@@ -35,7 +35,9 @@ public enum GuestHousePaymentMethod
 	Card = 2,         // Credit / Debit Card
 	NetBanking = 3,   // Net Banking
 	PayAfterStay = 4, // Pay at the guest house after the stay
-	Complimentary = 5 // Historical free ₹0 employee booking - no payment taken (see GuestHouseBookingPolicy)
+	Complimentary = 5, // Historical free ₹0 employee booking - no payment taken (see GuestHouseBookingPolicy)
+	Cash = 6,         // Cash payment collected at Front Office
+	Credit = 7        // Credit billing (unpaid outstanding balance until settled)
 }
 
 /// <summary>
@@ -139,6 +141,11 @@ public class GuestHouseRoomType
 	public int Id { get; set; }                                          // Primary key
 	public string Name { get; set; } = string.Empty;                     // Name of the room type (e.g. "AC Deluxe Room")
 	public bool IsActive { get; set; } = true;                           // Whether the room type is active
+	// Maximum persons a single room of this type accommodates (nullable: existing room types
+	// created before this field existed have no configured value - this is a deliberate backward
+	// compatibility gap, never auto-assigned, never defaulted to a guessed number. Required by
+	// GuestHouseMasterController validation for every new create/update going forward).
+	public int? MaxPersons { get; set; }
 	public string? CreatedBy { get; set; }                               // User who created the record
 	public DateTime CreatedAt { get; set; } = DateTime.Now;              // When the record was created
 	public string? UpdatedBy { get; set; }                               // User who last updated the record
@@ -569,6 +576,8 @@ public enum GuestHouseWhatsAppNotificationType
 	BookingConfirmation = 0,   // Guest: "room_booking_confirmation", once per booking
 	CancellationNotice = 1,     // Guest: "room_cancellation_tirupathi" / "room_cancellation_tnagar", once per booking (stored value unchanged)
 	CheckOutThankYou = 2,       // Guest: "checkout_room" after Front Office Check-Out, once per booking
+	CheckInWelcome = 3,         // Guest: "checkin_welcome" after Front Office Check-In, once per booking
+	CheckOutReminder = 4,       // Guest: "checkout_reminder" ~2h before scheduled Check-Out, once per booking, only while still CheckedIn
 
 	// ---- SDWA Welfare Scheme notifications (rows with WelfareApplicationId set; same table, separate unique index) ----
 	WelfareSubmitted = 10,        // Dealer: "welfare_scheme_submitted" (new submission or resubmission)
@@ -614,4 +623,19 @@ public class GuestHouseWhatsAppNotification
 	public DateTime CreatedAt { get; set; } = DateTime.Now;              // When the claim was made
 	public DateTime UpdatedAt { get; set; } = DateTime.Now;              // Last status change
 	public DateTime? SentAt { get; set; }                                // When Meta accepted the message
+}
+
+/// <summary>
+/// Explicit opt-in consent and opt-out audit record for Guest House transactional WhatsApp notifications.
+/// Stored in a separate table so unmigrated databases keep querying GuestHouseBookings without 42703 errors.
+/// </summary>
+public class GuestHouseWhatsAppConsent
+{
+	public int Id { get; set; }
+	public int GuestHouseBookingId { get; set; }
+	public GuestHouseBooking? GuestHouseBooking { get; set; }
+	public bool ConsentGiven { get; set; }
+	public DateTime? ConsentedAt { get; set; }
+	public string? ConsentSource { get; set; }
+	public DateTime? OptedOutAt { get; set; }
 }

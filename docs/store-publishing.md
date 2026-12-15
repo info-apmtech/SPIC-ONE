@@ -11,13 +11,14 @@ Identity used everywhere (set in the csproj):
 |---|---|
 | Display name | SPIC ONE |
 | Package / bundle id | `com.apmiot.spicone` |
-| Version shown to users | `ApplicationDisplayVersion` (`1.6.0`, one value for all platforms) |
-| Build number | `ApplicationVersion` (`9`, must increase on every store upload) |
+| Version shown to users | `ApplicationDisplayVersion` (platform-specific; currently iOS `1.4.3`) |
+| Build number | `ApplicationVersion` (platform-specific; currently iOS `11`, must increase on every upload for that platform) |
 | Brand colour (icon, splash) | `#0b6b3a` |
 
-Bump both version properties in the csproj for every release, on every platform at
-once, and tag the commit. The same number then appears in Play, App Store Connect and
-the Windows package.
+The shared default versions serve MacCatalyst and Windows; Android and iOS override
+them separately. For a platform-only release, bump that platform's
+`ApplicationDisplayVersion` and `ApplicationVersion`; only bump other platforms when
+they are included in the release.
 
 ---
 
@@ -153,7 +154,7 @@ In [developer.apple.com](https://developer.apple.com/account) under *Certificate
 Bump the versions in the csproj, then on the Mac:
 
 ```bash
-dotnet publish SPIC.MauiBlazorApp/SPIC.MauiBlazorApp/SPIC.MauiBlazorApp.csproj -f net10.0-ios -c Release -p:ArchiveOnBuild=true -p:RuntimeIdentifier=ios-arm64 -p:CodesignKey="Apple Distribution: <Team Name> (<TEAMID>)" -p:CodesignProvision="SPIC ONE App Store"
+dotnet publish SPIC.MauiBlazorApp/SPIC.MauiBlazorApp/SPIC.MauiBlazorApp.csproj -f net10.0-ios -c Release -p:ForAppStore=true -p:ArchiveOnBuild=true -p:RuntimeIdentifier=ios-arm64
 ```
 
 Output: `bin/Release/net10.0-ios/ios-arm64/publish/SPIC.MauiBlazorApp.ipa`.

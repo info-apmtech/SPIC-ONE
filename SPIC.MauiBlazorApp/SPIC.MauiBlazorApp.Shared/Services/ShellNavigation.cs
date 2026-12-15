@@ -716,7 +716,9 @@ public static class ShellNavigation
     public static IReadOnlyList<ShellTab> MoreItems(LoginState state)
     {
         var tabs = GetPhoneTabs(state);
-        var items = Candidates.Where(c => !tabs.Contains(c) && IsAccessible(state, c));
+        var items = Candidates.Where(c =>
+            !tabs.Contains(c)
+            && IsAccessible(state, c));
 
         // JMDO's and MDO's More sheet stay scoped to the field portal (requirement, 2026-10-24):
         // other groups (SAS Portal, MD Portal, etc.) only show up today because a test account

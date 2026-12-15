@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -134,11 +134,17 @@ builder.Services.AddHostedService<SPIC.Notifications.Retention.NotificationReten
 // Administrator's screen over the outbox (api/NotificationAdmin): who may use it, and the queries / actions.
 builder.Services.AddScoped<SpicAPI.Notifications.NotificationAdminAccess>();
 builder.Services.AddScoped<SpicAPI.Notifications.NotificationAdminService>();
+builder.Services.PostConfigure<SPIC.WhatsApp.Models.WhatsAppOptions>(o =>
+    o.EnvironmentName = builder.Environment.EnvironmentName);
 // SDWA Guest House WhatsApp notifications (booking confirmation + Admin cancellation alerts) over the
 // registered Meta templates; "GuestHouseWhatsApp" section (template languages).
 builder.Services.Configure<SpicAPI.Services.GuestHouseWhatsAppOptions>(
     builder.Configuration.GetSection(SpicAPI.Services.GuestHouseWhatsAppOptions.SectionName));
 builder.Services.AddScoped<SpicAPI.Services.IGuestHouseWhatsAppNotifier, SpicAPI.Services.GuestHouseWhatsAppNotifier>();
+if (builder.Configuration.GetValue<bool>("GuestHouseWhatsApp:CheckOutReminderSweepEnabled"))
+{
+    builder.Services.AddHostedService<SpicAPI.Services.GuestHouseCheckOutReminderSweepService>();
+}
 // SDWA Welfare Scheme WhatsApp notifications (submitted / pending approver / final approval) over the registered
 // Meta templates; "WelfareWhatsApp" section (template languages). Separate from the Guest House notifier.
 builder.Services.Configure<SpicAPI.Services.WelfareWhatsAppOptions>(

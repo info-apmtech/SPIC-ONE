@@ -21,6 +21,13 @@ internal static class FarmerPortalRouteTests
 		var farmer = TestLogin.As(AppRole.Farmer, "");
 		Check.Equal("landing: a farmer lands on /farmer", FarmerHome, farmer.LandingPage);
 		Check.Equal("landing: staff landing is unchanged", StaffLanding, TestLogin.As(AppRole.MDO, "Dashboard.View").LandingPage);
+		var jmdo = TestLogin.As(AppRole.JMDO, "MarkAttendance");
+		Check.That("menu: JMDO sees Track Playback", ShellNavigation.MoreItems(jmdo).Any(t => t.Key == "TrackPlayback"));
+
+		var regionalManager = TestLogin.As(AppRole.RM, "MarkAttendance");
+		Check.That("tabs: RM sees Track Playback", ShellNavigation.GetPhoneTabs(regionalManager).Any(t => t.Key == "TrackPlayback"));
+		Check.That("rail: MDO sees Team Tracking", ShellNavigation.GetRailItems(TestLogin.As(AppRole.MDO, "TeamTracking")).Any(t => t.Key == "TeamTracking"));
+		Check.That("menu: MDO sees Team Tracking", ShellNavigation.MoreItems(TestLogin.As(AppRole.MDO, "TeamTracking")).Any(t => t.Key == "TeamTracking"));
 
 		Expect("farmer opens /farmer", farmer, "/farmer", true, null);
 		Expect("farmer opens onboarding", farmer, "/farmer/onboarding", true, null);

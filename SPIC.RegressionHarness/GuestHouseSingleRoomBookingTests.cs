@@ -612,12 +612,14 @@ internal static class GuestHouseSingleRoomBookingTests
 		var admin = await fx.Booking("u-admin", AppRole.Admin).GetBookerIdentity();
 		Check.That("Admin keeps the manual field (not bound)", !Prop<bool>(admin, "Bound") && Prop<string>(admin, "Code") == null);
 
-		// The pre-filled code can be edited for this booking's guest (scenario 15 covers what it can NOT affect).
+		// The pre-filled code can be edited for this booking's guest - except for a Dealer, whose Dealer
+		// Code is never editable (no edit icon on the page; CreateBooking also ignores any submitted
+		// value for this role). Scenario 15 covers what an Employee's edit can NOT affect.
 		var asEmployee = await Book(fx.Booking("u-emp", AppRole.RM), Req(1, guest: "Emp Guest", code: "EMP-9999"));
 		Check.Equal("employee booking saves the guest code edited on the form", "EMP-9999", await SavedCode(fx, asEmployee.BookingId) ?? "");
 
 		var asDealer = await Book(fx.Booking("u-dealer", AppRole.Dealer), Req(1, guest: "Dealer Guest", code: "D-5678"));
-		Check.Equal("dealer booking saves the guest code edited on the form", "D-5678", await SavedCode(fx, asDealer.BookingId) ?? "");
+		Check.Equal("dealer booking ignores a submitted code and saves the dealer's own code instead", "D-1234", await SavedCode(fx, asDealer.BookingId) ?? "");
 
 		var noCode = await Book(fx.Booking("u-dealer", AppRole.Dealer), Req(2, guest: "Dealer Guest 2", code: null));
 		Check.Equal("dealer booking with no code typed still gets the dealer's code", "D-1234", await SavedCode(fx, noCode.BookingId) ?? "");
@@ -672,13 +674,14 @@ internal static class GuestHouseSingleRoomBookingTests
 		var own = await Book(fx.Booking("u-dealer", AppRole.Dealer), Req(1, guest: "Own", code: "D-1234"));
 		Check.Equal("dealer with own code: GSTIN from own dealer record (unchanged)", "33OWNGST0000Z1", await Gst(own.BookingId) ?? "");
 
-		// Dealer edits the code to another dealer's code.
+		// Dealer attempts to submit another dealer's code: ignored entirely (no edit icon on the page;
+		// CreateBooking never trusts a submitted code for this role) - their own code and GSTIN are used.
 		var edited = await Book(fx.Booking("u-dealer", AppRole.Dealer), Req(2, guest: "Edited", code: "  D-5678 "));
-		Check.Equal("edited code is saved (trimmed) on the guest row", "D-5678", await SavedCode(fx, edited.BookingId) ?? "");
+		Check.Equal("a dealer's submitted code is ignored - their own code is saved instead", "D-1234", await SavedCode(fx, edited.BookingId) ?? "");
 		var editedRow = await fx.Db.GuestHouseBookings.AsNoTracking().SingleAsync(b => b.Id == edited.BookingId);
 		Check.Equal("booking owner is still the signed-in dealer", "u-dealer", editedRow.CreatedBy ?? "");
 		Check.That("edited dealer booking is still a paying booking", !edited.IsFreeBooking);
-		Check.That("another dealer's GSTIN is NOT put on the invoice", await Gst(edited.BookingId) == null);
+		Check.Equal("the dealer's own GSTIN is used, never another dealer's", "33OWNGST0000Z1", await Gst(edited.BookingId) ?? "");
 
 		// Employee edits the code to a dealer's code: still Employee Stay (role-based), no dealer GSTIN.
 		var empEdited = await Book(fx.Booking("u-emp", AppRole.RM), Req(1, guest: "Emp Edited", code: "D-5678"));
@@ -913,7 +916,7 @@ internal static class GuestHouseSingleRoomBookingTests
 		Check.That("Continue is disabled while the guest-count rule fails", page.Contains("@onclick=\"ContinueToPreview\" disabled=\"@(_guestCountError != null)\""));
 		Check.That("the shared rule is used (page and API apply the same check)", page.Contains("SPIC.Core.Entities.GuestHouseGuestCounts.Validate("));
 		Check.That("the rule is re-run in ValidateForm before navigating to the preview", page.Contains("_guestCountError = SPIC.Core.Entities.GuestHouseGuestCounts.Validate("));
-		Check.That("the bound code is shown read-only until Edit", page.Contains("@if (_codeLocked)") && System.Text.RegularExpressions.Regex.IsMatch(page, "@bind=\"_form\\.EmployeeOrDealerCode\"\\s+readonly"));
+		Check.That("the bound code is shown read-only until Edit", page.Contains("if (_codeLocked)") && System.Text.RegularExpressions.Regex.IsMatch(page, "@bind=\"_form\\.EmployeeOrDealerCode\"\\s+readonly"));
 		Check.That("Edit / Save / Cancel are wired", page.Contains("@onclick=\"StartCodeEdit\"") && page.Contains("@onclick=\"SaveCodeEdit\"") && page.Contains("@onclick=\"CancelCodeEdit\""));
 		Check.That("Edit works on a draft; Save copies it into the form", page.Contains("@bind=\"_codeDraft\"") && page.Contains("_form.EmployeeOrDealerCode = value;"));
 		Check.That("Cancel discards the draft without touching the form value", System.Text.RegularExpressions.Regex.IsMatch(page, @"void CancelCodeEdit\(\)\s*\{(?:(?!_form\.EmployeeOrDealerCode)[^}])*\}"));

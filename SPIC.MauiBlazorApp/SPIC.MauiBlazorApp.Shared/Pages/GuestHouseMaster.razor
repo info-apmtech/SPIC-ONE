@@ -226,6 +226,11 @@
 						<input type="text" class="form-control-custom w-100" placeholder="e.g. AC Deluxe Room"
 							   @bind="_roomTypeForm.Name" @ref="_firstInputRef" />
 					</div>
+					<div class="col-md-6 col-lg-3">
+						<label class="form-label-custom">Maximum Persons Per Room <span class="required-asterisk">*</span></label>
+						<input type="number" min="1" max="20" class="form-control-custom w-100" placeholder="e.g. 3"
+							   @bind="_roomTypeForm.MaxPersons" />
+					</div>
 				}
 				else
 				{
@@ -240,9 +245,9 @@
 						</select>
 					</div>
 					<div class="col-md-6 col-lg-3">
-						<label class="form-label-custom">Room Type (Master)</label>
+						<label class="form-label-custom">Room Type (Master) <span class="required-asterisk">*</span></label>
 						<select class="form-control-custom w-100" value="@_roomForm.RoomTypeId" @onchange="OnMasterRoomTypeSelected">
-							<option value="0">-- Select from Master (Optional) --</option>
+							<option value="0">-- Select Room Type Master --</option>
 							@foreach (var rt in _roomTypesAll.Where(x => x.IsActive || x.Id == _roomForm.RoomTypeId))
 							{
 								<option value="@rt.Id">@rt.Name</option>
@@ -250,21 +255,11 @@
 						</select>
 					</div>
 					<div class="col-md-6 col-lg-2">
-						<label class="form-label-custom">Room Type <span class="required-asterisk">*</span></label>
-						<input type="text" class="form-control-custom w-100" placeholder="e.g. Non AC"
-							   @bind="_roomForm.RoomType" @ref="_firstInputRef" />
-					</div>
-					<div class="col-md-6 col-lg-2">
 						<label class="form-label-custom">Room Number</label>
 						<input type="text" class="form-control-custom w-100" placeholder="e.g. 101"
-							   @bind="_roomForm.RoomNumber" />
+							   @bind="_roomForm.RoomNumber" @ref="_firstInputRef" />
 					</div>
-					<div class="col-md-4 col-lg-1">
-						<label class="form-label-custom">No. of Rooms <span class="required-asterisk">*</span></label>
-						<input type="number" min="1" class="form-control-custom w-100" placeholder="1"
-							   @bind="_roomForm.NoOfRooms" />
-					</div>
-					<div class="col-md-4 col-lg-1">
+					<div class="col-md-6 col-lg-2">
 						<label class="form-label-custom">Rate (₹) <span class="required-asterisk">*</span></label>
 						<input type="number" min="0" step="0.01" class="form-control-custom w-100" placeholder="0"
 							   @bind="_roomForm.Rate" />
@@ -463,6 +458,7 @@
 
 				<TableHeader>
 					<th>Room Type Name</th>
+					<th>Max Persons</th>
 					<th>Rooms Mapped</th>
 					<th>Status</th>
 					<th>Updated</th>
@@ -471,6 +467,7 @@
 
 				<TableRow Context="item">
 					<td>@item.Name</td>
+					<td>@(item.MaxPersons?.ToString() ?? "-")</td>
 					<td>@item.RoomCount</td>
 					<td>
 						@if (CanUpdate)
@@ -553,7 +550,6 @@
 					<th>Room Type</th>
 					<th>Room Number</th>
 					<th>Rate (₹)</th>
-					<th>No. of Rooms</th>
 					<th>Status</th>
 					<th>Updated</th>
 					<th>Action</th>
@@ -561,10 +557,15 @@
 
 				<TableRow Context="item">
 					<td>@item.GuestHouseName</td>
-					<td>@item.RoomType</td>
+					<td>
+						@item.RoomType
+						@if (!item.RoomTypeId.HasValue)
+						{
+							<span class="status-pill status-inactive" title="Not linked to a Room Type Master - capacity cannot be resolved for this room until it is mapped and saved.">Not Mapped</span>
+						}
+					</td>
 					<td>@(item.RoomNumber ?? "-")</td>
 					<td>@item.PricePerNight.ToString("N0")</td>
-					<td>@item.AvailableQuantity</td>
 					<td>
 						@if (CanUpdate)
 						{
@@ -968,19 +969,11 @@
 
 	private void OnMasterRoomTypeSelected(ChangeEventArgs e)
 	{
-		if (int.TryParse(e.Value?.ToString(), out var selectedId) && selectedId > 0)
-		{
-			_roomForm.RoomTypeId = selectedId;
-			var matched = _roomTypesAll.FirstOrDefault(rt => rt.Id == selectedId);
-			if (matched != null)
-			{
-				_roomForm.RoomType = matched.Name;
-			}
-		}
-		else
-		{
-			_roomForm.RoomTypeId = 0;
-		}
+		// The Room Type Master is the single source of truth for the name - the server derives
+		// and persists it from RoomTypeId, so nothing else needs to be tracked here on selection.
+		_roomForm.RoomTypeId = int.TryParse(e.Value?.ToString(), out var selectedId) && selectedId > 0
+			? selectedId
+			: 0;
 	}
 
 	private List<ExportColumn<GuestHouseRoomTypeGridDto>> GetRoomTypeExportColumns()
@@ -988,6 +981,7 @@
 		return
 		[
 			new ExportColumn<GuestHouseRoomTypeGridDto> { Header = "Room Type Name", ValueSelector = item => item.Name },
+			new ExportColumn<GuestHouseRoomTypeGridDto> { Header = "Max Persons", ValueSelector = item => item.MaxPersons?.ToString() ?? "-" },
 			new ExportColumn<GuestHouseRoomTypeGridDto> { Header = "Rooms Mapped", ValueSelector = item => item.RoomCount.ToString() },
 			new ExportColumn<GuestHouseRoomTypeGridDto> { Header = "Status", ValueSelector = item => item.IsActive ? "Active" : "Inactive" }
 		];
@@ -1062,21 +1056,19 @@
 		{
 			emptyFieldError =
 				string.IsNullOrWhiteSpace(_roomTypeForm.Name) ? "Room Type Name is required." :
+				!_roomTypeForm.MaxPersons.HasValue ? "Maximum Persons Per Room is required." :
+				_roomTypeForm.MaxPersons < 1 || _roomTypeForm.MaxPersons > 20 ? "Maximum Persons Per Room must be between 1 and 20." :
 				string.Empty;
 
 			payload = new
 			{
 				_roomTypeForm.Name,
-				_roomTypeForm.IsActive
+				_roomTypeForm.IsActive,
+				_roomTypeForm.MaxPersons
 			};
 		}
 		else
 		{
-			if (!int.TryParse(_roomForm.NoOfRooms, out var noOfRooms) || noOfRooms < 1)
-			{
-				ShowMessage("No. of Rooms must be a positive whole number.", true);
-				return;
-			}
 			if (!decimal.TryParse(_roomForm.Rate, out var rate) || rate < 0)
 			{
 				ShowMessage("Rate must be a valid amount.", true);
@@ -1085,17 +1077,15 @@
 
 			emptyFieldError =
 				_roomForm.GuestHouseId <= 0 ? "Please select a Guest House." :
-				string.IsNullOrWhiteSpace(_roomForm.RoomType) ? "Room Type is required." :
+				_roomForm.RoomTypeId <= 0 ? "Please select a Room Type (Master) so this room's capacity can be managed." :
 				string.Empty;
 
 			payload = new
 			{
 				GuestHouseId = _roomForm.GuestHouseId,
-				RoomTypeId = _roomForm.RoomTypeId > 0 ? _roomForm.RoomTypeId : (int?)null,
-				_roomForm.RoomType,
+				RoomTypeId = _roomForm.RoomTypeId,
 				_roomForm.RoomNumber,
 				PricePerNight = rate,
-				AvailableQuantity = noOfRooms,
 				_roomForm.IsActive
 			};
 		}
@@ -1189,7 +1179,8 @@
 			_roomTypeForm = new GuestHouseRoomTypeFormModel
 			{
 				Name = roomType.Name,
-				IsActive = roomType.IsActive
+				IsActive = roomType.IsActive,
+				MaxPersons = roomType.MaxPersons
 			};
 		}
 		else if (ActiveTab == TabRooms && item is GuestHouseRoomGridDto room)
@@ -1199,9 +1190,7 @@
 			{
 				GuestHouseId = room.GuestHouseId,
 				RoomTypeId = room.RoomTypeId ?? 0,
-				RoomType = room.RoomType ?? "",
 				RoomNumber = room.RoomNumber,
-				NoOfRooms = room.AvailableQuantity.ToString(),
 				Rate = room.PricePerNight.ToString("0.##"),
 				IsActive = room.IsActive
 			};
@@ -1626,6 +1615,7 @@
 		public int Id { get; set; }
 		public string Name { get; set; } = "";
 		public bool IsActive { get; set; }
+		public int? MaxPersons { get; set; }
 		public int RoomCount { get; set; }
 		public DateTime CreatedAt { get; set; }
 		public DateTime UpdatedAt { get; set; }
@@ -1673,15 +1663,14 @@
 	{
 		public string Name { get; set; } = "";
 		public bool IsActive { get; set; } = true;
+		public int? MaxPersons { get; set; }
 	}
 
 	public class GuestHouseRoomFormModel
 	{
 		public int GuestHouseId { get; set; }
 		public int RoomTypeId { get; set; }
-		public string RoomType { get; set; } = "";
 		public string? RoomNumber { get; set; }
-		public string NoOfRooms { get; set; } = "1";
 		public string Rate { get; set; } = "";
 		public bool IsActive { get; set; } = true;
 	}
