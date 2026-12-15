@@ -678,6 +678,21 @@ namespace SpicAPI.Controllers
 			if (selected.Distinct(StringComparer.OrdinalIgnoreCase).Count() != selected.Count)
 				return BadRequest(new { Success = false, Message = "Duplicate room numbers cannot be assigned." });
 
+			// Guests must still fit the room's authoritative capacity when Check-In increases Number of
+			// Persons (or adds beds) beyond what was booked - same rule CreateBooking already enforces,
+			// mirrored here so it cannot be bypassed by editing persons only at Check-In.
+			if (request.NumberOfPersons.HasValue && request.NumberOfPersons.Value >= 1 && booking.GuestHouseRoom != null)
+			{
+				var effectiveCapacity = GuestHouseRoomInventory.ResolveEffectiveCapacity(booking.GuestHouseRoom);
+				if (effectiveCapacity is > 0)
+				{
+					var effectiveExtraBeds = request.ExtraBeds.HasValue ? Math.Max(0, request.ExtraBeds.Value) : (booking.ExtraCotQuantity ?? 0);
+					var allowedGuests = effectiveCapacity.Value + effectiveExtraBeds;
+					if (request.NumberOfPersons.Value > allowedGuests)
+						return BadRequest(new { Success = false, Message = $"This room allows up to {allowedGuests} guest(s). Please reduce the number of guests, or select an additional bed." });
+				}
+			}
+
 			// The free-room re-check and the allocation insert must happen atomically. An
 			// EXCLUDE constraint on the allocation table (added with the required schema
 			// migration) makes PostgreSQL reject the same physical room number being assigned
@@ -2001,8 +2016,13 @@ namespace SpicAPI.Controllers
 			// Build line items and compute taxes dynamically per line.
 			var lineItems = new List<GuestHouseBillLineItem>();
 			decimal subtotal = 0m;
-			decimal cgstTotal = 0m;
-			decimal sgstTotal = 0m;
+			// Bill-level CGST/SGST are rounded ONCE on the exact (unrounded) sum across every line,
+			// not by summing each line's own already-rounded tax - summing per-line roundings can
+			// overstate the total (e.g. two Rs.1.00 lines at 2.5% each round 0.025 up to 0.03,
+			// giving 0.06 instead of the exact 0.05 for the combined Rs.2.00 taxable amount). Each
+			// line's own CgstAmount/SgstAmount below is still independently rounded for row display.
+			decimal cgstTotalExact = 0m;
+			decimal sgstTotalExact = 0m;
 
 			// Late Check-Out and Extra Beds are always server-owned. User-entered food rows submitted
 			// from Generate Bill are accepted cleanly and taxed at the booking's persisted GST rate.
@@ -2057,8 +2077,8 @@ namespace SpicAPI.Controllers
 				var sgst = Math.Round(amount * (sgstPercent / 100m), 2, MidpointRounding.AwayFromZero);
 
 				subtotal += amount;
-				cgstTotal += cgst;
-				sgstTotal += sgst;
+				cgstTotalExact += amount * (cgstPercent / 100m);
+				sgstTotalExact += amount * (sgstPercent / 100m);
 
 				lineItems.Add(new GuestHouseBillLineItem
 				{
@@ -2076,8 +2096,8 @@ namespace SpicAPI.Controllers
 			}
 
 			subtotal = Math.Round(subtotal, 2, MidpointRounding.AwayFromZero);
-			cgstTotal = Math.Round(cgstTotal, 2, MidpointRounding.AwayFromZero);
-			sgstTotal = Math.Round(sgstTotal, 2, MidpointRounding.AwayFromZero);
+			var cgstTotal = Math.Round(cgstTotalExact, 2, MidpointRounding.AwayFromZero);
+			var sgstTotal = Math.Round(sgstTotalExact, 2, MidpointRounding.AwayFromZero);
 
 			// Advance Payment and Round Off are never taken from the client:
 			//  * advance = the verified, recorded payments of this booking (GuestHouseVerifiedAdvance);
@@ -2424,7 +2444,7 @@ namespace SpicAPI.Controllers
 		private async Task<GuestHouseBooking?> LoadBookingAsync(int bookingId)		{
 			var query = _db.GuestHouseBookings
 				.Include(b => b.GuestHouse)
-				.Include(b => b.GuestHouseRoom)
+				.Include(b => b.GuestHouseRoom).ThenInclude(r => r!.RoomTypeMaster)
 				.Include(b => b.Guests)
 				.Include(b => b.Payments)
 				.Include(b => b.RoomAllocations)

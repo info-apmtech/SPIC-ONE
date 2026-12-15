@@ -47,6 +47,7 @@ internal static class GuestHouseSdwaCorrectionsTests
 		Step("12. BookingDetails image fallback, original FrontOffice Check-Out popup, and GenerateBill Add Food flow", BookingDetailsImageFrontOfficeRestoreAndGenerateBillAddFood);
 		Step("13. Dealer vs other-role booking date restrictions (today default, no past dates, 2-day cap Dealer-only)", DealerVsOtherRoleDateRestrictions);
 		Step("14. Check-In popup Payment ID reflects only a verified payment, never a Pending amount", CheckInPopupPaymentIdReflectsVerifiedPayment);
+		Step("15. Room Master omits NoOfRooms, defaults new rooms to 1, and preserves existing quantity on edit", RoomMasterOmitsNoOfRoomsSafely);
 	}
 
 	private static void Step(string name, Func<Task> body)
@@ -864,6 +865,7 @@ internal static class GuestHouseSdwaCorrectionsTests
 	private static async Task DuplicateRoomNumberMasterValidation()
 	{
 		using var fx = new Fx();
+		fx.Db.GuestHouseRoomTypes.Add(new GuestHouseRoomType { Id = 1, Name = "AC Deluxe", IsActive = true });
 		fx.Db.GuestHouses.Add(new GuestHouse { Id = 2, Name = "Madurai Guest House", StateId = 1, IsActive = true });
 		await fx.Db.SaveChangesAsync();
 
@@ -886,20 +888,20 @@ internal static class GuestHouseSdwaCorrectionsTests
 		// Fx seeded Room 1 in GuestHouse 1 with RoomNumber = "101", AvailableQuantity = 3 (101, 102, 103).
 		var dupeExact = await master.CreateRoom(new GuestHouseRoomPayload
 		{
-			GuestHouseId = 1, RoomType = "Domentry", RoomNumber = "101", PricePerNight = 500m, AvailableQuantity = 1, IsActive = true
+			GuestHouseId = 1, RoomTypeId = 1, RoomType = "Domentry", RoomNumber = "101", PricePerNight = 500m, AvailableQuantity = 1, IsActive = true
 		});
 		Check.Equal("exact duplicate physical room number in same Guest House rejected (409)", 409, Status(dupeExact));
 
 		var dupeRange = await master.CreateRoom(new GuestHouseRoomPayload
 		{
-			GuestHouseId = 1, RoomType = "Standard", RoomNumber = "103", PricePerNight = 700m, AvailableQuantity = 2, IsActive = true
+			GuestHouseId = 1, RoomTypeId = 1, RoomType = "Standard", RoomNumber = "103", PricePerNight = 700m, AvailableQuantity = 2, IsActive = true
 		});
 		Check.Equal("range-overlapping room number (103) in same Guest House rejected (409)", 409, Status(dupeRange));
 
 		// Distinct number in GuestHouse 1 succeeds.
 		var distinctSameHouse = await master.CreateRoom(new GuestHouseRoomPayload
 		{
-			GuestHouseId = 1, RoomType = "Domentry", RoomNumber = "105", PricePerNight = 500m, AvailableQuantity = 1, IsActive = true
+			GuestHouseId = 1, RoomTypeId = 1, RoomType = "Domentry", RoomNumber = "105", PricePerNight = 500m, AvailableQuantity = 1, IsActive = true
 		});
 		Check.Equal("unique room number in same Guest House succeeds", 200, Status(distinctSameHouse));
 		var room105Id = (await fx.Db.GuestHouseRooms.SingleAsync(r => r.GuestHouseId == 1 && r.RoomNumber == "105")).Id;
@@ -907,14 +909,14 @@ internal static class GuestHouseSdwaCorrectionsTests
 		// Updating 105 to overlap 102 is rejected; deactivating 105 then trying to reactivate a duplicate is also caught.
 		var updateOverlap = await master.UpdateRoom(room105Id, new GuestHouseRoomPayload
 		{
-			GuestHouseId = 1, RoomType = "Domentry", RoomNumber = "102", PricePerNight = 500m, AvailableQuantity = 1, IsActive = true
+			GuestHouseId = 1, RoomTypeId = 1, RoomNumber = "102", PricePerNight = 500m, AvailableQuantity = 1, IsActive = true
 		});
 		Check.Equal("updating room number to overlap 102 rejected (409)", 409, Status(updateOverlap));
 
 		// Same room number "101" in a DIFFERENT Guest House (GuestHouse 2) must be allowed.
 		var sameNumOtherHouse = await master.CreateRoom(new GuestHouseRoomPayload
 		{
-			GuestHouseId = 2, RoomType = "AC Deluxe", RoomNumber = "101", PricePerNight = 1000m, AvailableQuantity = 1, IsActive = true
+			GuestHouseId = 2, RoomTypeId = 1, RoomType = "AC Deluxe", RoomNumber = "101", PricePerNight = 1000m, AvailableQuantity = 1, IsActive = true
 		});
 		Check.Equal("identical room number in different Guest House preserved (200)", 200, Status(sameNumOtherHouse));
 	}
@@ -1177,6 +1179,66 @@ internal static class GuestHouseSdwaCorrectionsTests
 		var foRazor = await File.ReadAllTextAsync(RepoFile("SPIC.MauiBlazorApp", "SPIC.MauiBlazorApp.Shared", "Pages", "FrontOffice.razor"));
 		Check.That("FrontOffice check-in popup always renders a Payment ID row with a \"Not Available\" fallback",
 			foRazor.Contains("string.IsNullOrWhiteSpace(_checkInBooking.PaymentReference) ? \"Not Available\" : _checkInBooking.PaymentReference", StringComparison.Ordinal));
+	}
+
+	private static async Task RoomMasterOmitsNoOfRoomsSafely()
+	{
+		using var fx = new Fx();
+		fx.Db.GuestHouseRoomTypes.Add(new GuestHouseRoomType { Id = 1, Name = "AC Deluxe", IsActive = true });
+		await fx.Db.SaveChangesAsync();
+
+		var master = new GuestHouseMasterController(fx.Db, NullLogger<GuestHouseMasterController>.Instance, new TempEnv("."))
+		{
+			ControllerContext = new ControllerContext
+			{
+				HttpContext = new DefaultHttpContext
+				{
+					User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+					{
+						new Claim(ClaimTypes.NameIdentifier, "admin-1"),
+						new Claim(ClaimTypes.Role, "Admin")
+					}, "Test"))
+				}
+			}
+		};
+
+		// 1. Create room without AvailableQuantity -> defaults to 1 and derives RoomType from master.
+		var createRes = await master.CreateRoom(new GuestHouseRoomPayload
+		{
+			GuestHouseId = 1,
+			RoomTypeId = 1,
+			RoomNumber = "105",
+			PricePerNight = 1200m,
+			IsActive = true
+		});
+		Check.Equal("CreateRoom without AvailableQuantity succeeds", 200, Status(createRes));
+		var created = await fx.Db.GuestHouseRooms.AsNoTracking().SingleAsync(r => r.RoomNumber == "105");
+		Check.Equal("new room defaults AvailableQuantity to 1", 1, created.AvailableQuantity);
+		Check.Equal("new room derives RoomType from RoomTypeMaster", "AC Deluxe", created.RoomType);
+
+		// 2. Edit legacy pooled room (AvailableQuantity = 3) without sending AvailableQuantity -> preserves 3.
+		var updatePooled = await master.UpdateRoom(1, new GuestHouseRoomPayload
+		{
+			GuestHouseId = 1,
+			RoomTypeId = 1,
+			RoomNumber = "101",
+			PricePerNight = 1150m,
+			IsActive = true
+		});
+		Check.Equal("UpdateRoom on pooled room without AvailableQuantity succeeds", 200, Status(updatePooled));
+		var pooledAfter = await fx.Db.GuestHouseRooms.AsNoTracking().SingleAsync(r => r.Id == 1);
+		Check.Equal("UpdateRoom preserves existing AvailableQuantity = 3", 3, pooledAfter.AvailableQuantity);
+		Check.Equal("UpdateRoom updates PricePerNight", 1150m, pooledAfter.PricePerNight);
+
+		// 3. Razor form & Existing Rooms table no longer expose No. of Rooms, while exports keep it.
+		var ghmRazor = await File.ReadAllTextAsync(RepoFile("SPIC.MauiBlazorApp", "SPIC.MauiBlazorApp.Shared", "Pages", "GuestHouseMaster.razor"));
+		Check.That("GuestHouseMaster.razor omits _roomForm.NoOfRooms from the Room Master form",
+			!ghmRazor.Contains("_roomForm.NoOfRooms", StringComparison.Ordinal));
+		Check.That("GuestHouseMaster.razor omits No. of Rooms column from Existing Rooms table",
+			!ghmRazor.Contains("<th>No. of Rooms</th>", StringComparison.Ordinal)
+			&& !ghmRazor.Contains("<td>@item.AvailableQuantity</td>", StringComparison.Ordinal));
+		Check.That("GuestHouseMaster.razor retains No. of Rooms in GetRoomExportColumns",
+			ghmRazor.Contains("Header = \"No. of Rooms\"", StringComparison.Ordinal));
 	}
 
 	private sealed class TempEnv(string root) : IWebHostEnvironment

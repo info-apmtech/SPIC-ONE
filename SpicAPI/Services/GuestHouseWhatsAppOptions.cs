@@ -1,4 +1,4 @@
-﻿namespace SpicAPI.Services;
+namespace SpicAPI.Services;
 
 /// <summary>
 /// Bound from the "GuestHouseWhatsApp" configuration section. Meta credentials live in the separate
@@ -12,6 +12,9 @@ public sealed class GuestHouseWhatsAppOptions
 
 	/// <summary>Master switch. False = no Guest House WhatsApp message is ever claimed or sent.</summary>
 	public bool Enabled { get; set; } = true;
+
+	/// <summary>Explicit activation flag for GuestHouseCheckOutReminderSweepService (disabled by default).</summary>
+	public bool CheckOutReminderSweepEnabled { get; set; } = false;
 
 	/// <summary>Guest booking confirmation. Body (exactly two variables): {{1}} guest name, {{2}} check-in date dd-MM-yyyy.</summary>
 	public GuestHouseWhatsAppTemplate BookingConfirmation { get; set; } = new() { TemplateName = "room_booking_confirmation" };

@@ -1438,7 +1438,9 @@
 
             if (_owners.Any())
             {
-                var proprietorImage = _owners.FirstOrDefault(o => !string.IsNullOrWhiteSpace(o.ProprietorImagePath))?.ProprietorImagePath;
+                var proprietorImage = _owners
+                    .OrderBy(o => o.Id)
+                    .FirstOrDefault(o => !string.IsNullOrWhiteSpace(o.ProprietorImagePath))?.ProprietorImagePath;
                 if (!string.IsNullOrWhiteSpace(proprietorImage))
                     _profileImageUrl = GetFileUrl(proprietorImage);
             }
@@ -1497,11 +1499,16 @@
     private string GetFileUrl(string? filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath)) return "";
+        var normalized = filePath.Replace('\\', '/').TrimStart('/');
+        if (normalized.StartsWith("Uploads/", StringComparison.OrdinalIgnoreCase))
+            normalized = normalized["Uploads/".Length..];
         var baseUrl = Http.BaseAddress?.ToString().TrimEnd('/') ?? "";
-        var escaped = Uri.EscapeDataString(filePath.TrimStart('/')).Replace("%2F", "/");
+        var escaped = Uri.EscapeDataString(normalized).Replace("%2F", "/");
         var token = LoginState.Token ?? "";
         var rawToken = token.StartsWith("Bearer ", StringComparison.Ordinal) ? token["Bearer ".Length..] : token;
-        return $"{baseUrl}/api/DealerFile/view/{escaped}?access_token={rawToken}";
+        return string.IsNullOrWhiteSpace(rawToken)
+            ? $"{baseUrl}/api/DealerFile/view/{escaped}"
+            : $"{baseUrl}/api/DealerFile/view/{escaped}?access_token={rawToken}";
     }
 
     private string GetInitials(string? name)

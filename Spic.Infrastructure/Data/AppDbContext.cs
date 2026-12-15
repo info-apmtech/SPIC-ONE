@@ -107,6 +107,16 @@ namespace Spic.Infrastructure.Data
                     "(\"GuestHouseBookingId\" IS NOT NULL AND \"WelfareApplicationId\" IS NULL) OR (\"GuestHouseBookingId\" IS NULL AND \"WelfareApplicationId\" IS NOT NULL)"));
             });
 
+            builder.Entity<GuestHouseWhatsAppConsent>(entity =>
+            {
+                entity.HasIndex(e => e.GuestHouseBookingId).IsUnique();
+                entity.Property(e => e.ConsentSource).HasMaxLength(64);
+                entity.HasOne(e => e.GuestHouseBooking)
+                    .WithOne()
+                    .HasForeignKey<GuestHouseWhatsAppConsent>(e => e.GuestHouseBookingId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
+
             builder.Entity<GuestHouseRoomType>(entity =>
             {
                 entity.HasKey(rt => rt.Id);
@@ -1360,6 +1370,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<GuestHouseBillLineItem> GuestHouseBillLineItems { get; set; }
         public DbSet<GuestHouseRoomAllocation> GuestHouseRoomAllocations { get; set; }
         public DbSet<GuestHouseWhatsAppNotification> GuestHouseWhatsAppNotifications { get; set; }
+        public DbSet<GuestHouseWhatsAppConsent> GuestHouseWhatsAppConsents { get; set; }
 
         //// SDWA Company Details Master
         public DbSet<SdwaCompany> SdwaCompanies { get; set; }

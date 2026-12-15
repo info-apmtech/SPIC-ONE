@@ -8758,6 +8758,9 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
+                    b.Property<int?>("MaxPersons")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -8774,6 +8777,38 @@ namespace Spic.Infrastructure.Migrations
                     b.HasIndex("Name");
 
                     b.ToTable("GuestHouseRoomTypes");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.GuestHouseWhatsAppConsent", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("ConsentGiven")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ConsentSource")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("ConsentedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("GuestHouseBookingId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("OptedOutAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GuestHouseBookingId")
+                        .IsUnique();
+
+                    b.ToTable("GuestHouseWhatsAppConsents");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouseWhatsAppNotification", b =>
@@ -18095,6 +18130,17 @@ namespace Spic.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("GuestHouseRoom");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.GuestHouseWhatsAppConsent", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.GuestHouseBooking", "GuestHouseBooking")
+                        .WithOne()
+                        .HasForeignKey("SPIC.Core.Entities.GuestHouseWhatsAppConsent", "GuestHouseBookingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("GuestHouseBooking");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouseWhatsAppNotification", b =>

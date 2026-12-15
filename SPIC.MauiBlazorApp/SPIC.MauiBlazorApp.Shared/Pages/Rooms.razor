@@ -298,7 +298,10 @@
                     PricePerNight = first.PricePerNight,
                     ExtraCotPrice = underlying.FirstOrDefault(r => r.ExtraCotPrice.HasValue)?.ExtraCotPrice ?? first.ExtraCotPrice,
                     AvailableQuantity = totalAvailable,
-                    NumberOfAdults = underlying.Max(r => r.NumberOfAdults ?? r.Capacity ?? 2),
+                    // Prefer the backend's authoritative EffectiveCapacity (Room Type Master's
+                    // configured MaxPersons); only fall back to the legacy fields/default when
+                    // nothing is configured anywhere for this room (preserves old behaviour).
+                    NumberOfAdults = underlying.Max(r => r.EffectiveCapacity ?? r.NumberOfAdults ?? r.Capacity ?? 2),
                     SelectedQuantity = totalAvailable > 0 ? 1 : 0,
                     ExtraBedSelected = false,
                     SelectedExtraBeds = 0,
@@ -422,6 +425,9 @@
         public decimal? ExtraCotPrice { get; set; }
         public int? Capacity { get; set; }
         public int? NumberOfAdults { get; set; }
+        // Authoritative capacity resolved server-side (Room Type Master's configured MaxPersons,
+        // narrowed by a genuine per-room override) - see GuestHouseRoomInventory.ResolveEffectiveCapacity.
+        public int? EffectiveCapacity { get; set; }
         public int AvailableQuantity { get; set; }
     }
 }

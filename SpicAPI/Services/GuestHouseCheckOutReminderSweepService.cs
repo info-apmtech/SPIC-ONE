@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Spic.Infrastructure.Data;
 using SPIC.Core.Entities;
 
@@ -31,6 +32,7 @@ namespace SpicAPI.Services
 	{
 		private readonly IServiceScopeFactory _scopeFactory;
 		private readonly ILogger<GuestHouseCheckOutReminderSweepService> _logger;
+		private readonly IOptionsMonitor<GuestHouseWhatsAppOptions>? _options;
 
 		private static readonly TimeSpan StartupDelay = TimeSpan.FromMinutes(1);
 		private static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
@@ -50,10 +52,12 @@ namespace SpicAPI.Services
 
 		public GuestHouseCheckOutReminderSweepService(
 			IServiceScopeFactory scopeFactory,
-			ILogger<GuestHouseCheckOutReminderSweepService> logger)
+			ILogger<GuestHouseCheckOutReminderSweepService> logger,
+			IOptionsMonitor<GuestHouseWhatsAppOptions>? options = null)
 		{
 			_scopeFactory = scopeFactory;
 			_logger = logger;
+			_options = options;
 		}
 
 		protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -86,17 +90,23 @@ namespace SpicAPI.Services
 
 		private async Task RunOnceAsync(CancellationToken ct)
 		{
+			if (_options?.CurrentValue is { } opts &&
+				(!opts.Enabled || !opts.CheckOutReminderSweepEnabled || string.IsNullOrWhiteSpace(opts.CheckOutReminder.LanguageCode)))
+			{
+				return;
+			}
+
 			using var scope = _scopeFactory.CreateScope();
 			var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 			var notifier = scope.ServiceProvider.GetRequiredService<IGuestHouseWhatsAppNotifier>();
 
 			var nowIst = GuestHouseRoomInventory.IndiaNow();
-			var cutoff = nowIst.Add(ReminderWindow);
 
-			// Still CheckedIn, with a scheduled check-out date/time, and that date/time has either
-			// already arrived or is within the reminder window. Never anything else: a Confirmed/
+			// Still CheckedIn, with a scheduled check-out date/time. Never anything else: a Confirmed/
 			// Completed/Cancelled booking cannot reach NotifyCheckOutReminderAsync's own re-check anyway,
-			// but filtering here too keeps the candidate set (and the per-tick query cost) small.
+			// but filtering here too keeps the candidate set (and the per-tick query cost) small. The
+			// actual 0 < remaining <= 2h eligibility (IsEligible) is evaluated in memory below so it is
+			// the exact same, independently testable rule either way.
 			var candidates = await db.GuestHouseBookings
 				.AsNoTracking()
 				.Where(b => b.BookingStatus == GuestHouseBookingStatus.CheckedIn && b.CheckOutDate.HasValue)
@@ -104,7 +114,7 @@ namespace SpicAPI.Services
 				.ToListAsync(ct);
 
 			var eligibleIds = candidates
-				.Where(b => b.CheckOutDate!.Value.Date.Add(b.CheckOutTime ?? TimeSpan.Zero) <= cutoff)
+				.Where(b => IsEligible(GuestHouseBookingStatus.CheckedIn, b.CheckOutDate, b.CheckOutTime, nowIst))
 				.Select(b => b.Id)
 				.ToList();
 

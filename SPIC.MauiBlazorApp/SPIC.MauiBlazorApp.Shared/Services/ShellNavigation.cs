@@ -695,13 +695,13 @@ public static class ShellNavigation
     /// the role's priority list first, then the remaining Candidates in order (except JMDO/MDO,
     /// whose curated 3-item priority list is used as-is - see Pick's allowFallback param).
     /// </summary>
-    public static IReadOnlyList<ShellTab> GetPhoneTabs(LoginState state, bool isIOS = false) =>
-        Pick(state, MaxPhoneTabs, allowFallback: state?.UserRole is not (AppRole.JMDO or AppRole.MDO or AppRole.Farmer), isIOS: isIOS);
+    public static IReadOnlyList<ShellTab> GetPhoneTabs(LoginState state) =>
+        Pick(state, MaxPhoneTabs, allowFallback: state?.UserRole is not (AppRole.JMDO or AppRole.MDO or AppRole.Farmer));
 
     /// <summary>Up to <see cref="MaxRailItems"/> accessible destinations for the tablet rail (same ordering).
     /// A farmer's rail is their own list only (no fill from staff pages).</summary>
-    public static IReadOnlyList<ShellTab> GetRailItems(LoginState state, bool isIOS = false) =>
-        Pick(state, MaxRailItems, allowFallback: state?.UserRole != AppRole.Farmer, isIOS: isIOS);
+    public static IReadOnlyList<ShellTab> GetRailItems(LoginState state) =>
+        Pick(state, MaxRailItems, allowFallback: state?.UserRole != AppRole.Farmer);
 
     // The farmer's shell never offers staff destinations, even ones whose Rule would let a user with
     // no designation through (e.g. CSR-1 Create's `!IsAdmin`): only these keys, each still checked.
@@ -711,12 +711,11 @@ public static class ShellNavigation
     };
 
     /// <summary>Every accessible destination NOT already in the phone tab bar, in Candidate order.</summary>
-    public static IReadOnlyList<ShellTab> MoreItems(LoginState state, bool isIOS = false)
+    public static IReadOnlyList<ShellTab> MoreItems(LoginState state)
     {
-        var tabs = GetPhoneTabs(state, isIOS);
+        var tabs = GetPhoneTabs(state);
         var items = Candidates.Where(c =>
             !tabs.Contains(c)
-            && (!isIOS || !IsIOSHidden(c))
             && IsAccessible(state, c));
 
         // JMDO's and MDO's More sheet stay scoped to the field portal (requirement, 2026-10-24):
@@ -744,9 +743,9 @@ public static class ShellNavigation
     /// <see cref="MoreItems"/> grouped for display: ungrouped items first (null heading), then each
     /// group in first-seen Candidate order.
     /// </summary>
-    public static IReadOnlyList<(string? Group, IReadOnlyList<ShellTab> Items)> MoreItemsGrouped(LoginState state, bool isIOS = false)
+    public static IReadOnlyList<(string? Group, IReadOnlyList<ShellTab> Items)> MoreItemsGrouped(LoginState state)
     {
-        var items = MoreItems(state, isIOS);
+        var items = MoreItems(state);
         var result = new List<(string? Group, IReadOnlyList<ShellTab> Items)>();
 
         var ungrouped = items.Where(i => i.Group is null).ToList();
@@ -758,9 +757,7 @@ public static class ShellNavigation
         return result;
     }
 
-    private static bool IsIOSHidden(ShellTab tab) => tab.Key is "TrackPlayback" or "TeamTracking";
-
-    private static IReadOnlyList<ShellTab> Pick(LoginState state, int max, bool allowFallback = true, bool isIOS = false)
+    private static IReadOnlyList<ShellTab> Pick(LoginState state, int max, bool allowFallback = true)
     {
         var result = new List<ShellTab>(max);
         if (state is null || !state.IsLoggedIn) return result;
@@ -769,7 +766,7 @@ public static class ShellNavigation
         {
             if (result.Count >= max) break;
             var tab = Find(key);
-            if (tab is not null && (!isIOS || !IsIOSHidden(tab)) && !result.Contains(tab) && IsAccessible(state, tab))
+            if (tab is not null && !result.Contains(tab) && IsAccessible(state, tab))
                 result.Add(tab);
         }
 
@@ -783,7 +780,7 @@ public static class ShellNavigation
         {
             if (result.Count >= max) break;
             // More-only destinations (e.g. Schemes parent pages) never take a tab-bar / rail slot.
-            if (tab.MoreOnly || (isIOS && IsIOSHidden(tab))) continue;
+            if (tab.MoreOnly) continue;
             if (!result.Contains(tab) && IsAccessible(state, tab))
                 result.Add(tab);
         }

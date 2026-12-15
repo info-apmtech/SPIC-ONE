@@ -1,7 +1,6 @@
 @inject NavigationManager NavManager
 @inject IJSRuntime JSRuntime
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState loginState
-@inject SPIC.MauiBlazorApp.Shared.Services.PlatformService AppPlatform
 @inject SPIC.MauiBlazorApp.Shared.Services.AppSearchState SearchState
 @inject Microsoft.Extensions.Configuration.IConfiguration Config
 @using SPIC.Core.Entities
@@ -1600,17 +1599,14 @@
                     Mark Attendance
                 </NavLink>
             </li>
-            @if (!AppPlatform.IsIOS)
-            {
-                <li class="submenu-item">
-                    <NavLink class="@SubmenuLinkClass("Track Playback")" href="/TrackPlayback" Match="NavLinkMatch.All">
-                        <i class="bi bi-map SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                        Track Playback
-                    </NavLink>
-                </li>
-            }
+            <li class="submenu-item">
+                <NavLink class="@SubmenuLinkClass("Track Playback")" href="/TrackPlayback" Match="NavLinkMatch.All">
+                    <i class="bi bi-map SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                    Track Playback
+                </NavLink>
+            </li>
         }
-        @if (!AppPlatform.IsIOS && loginState.CanSeeMenu(PagePermission.TeamTracking))
+        @if (loginState.CanSeeMenu(PagePermission.TeamTracking))
         {
             <li class="submenu-item">
                 <NavLink class="@SubmenuLinkClass("Team Tracking")" href="/TeamTracking" Match="NavLinkMatch.All">
@@ -1633,7 +1629,7 @@
         || loginState.CanSeeMenu(PagePermission.TasksAllocation)
         || loginState.CanSeeMenu(PagePermission.MarkAttendance)
         || loginState.CanSeeMenu(PagePermission.MdoReports)
-        || (!AppPlatform.IsIOS && loginState.CanSeeMenu(PagePermission.TeamTracking));
+        || loginState.CanSeeMenu(PagePermission.TeamTracking);
 
     private bool AnyJmdoItemMatches =>
         SearchState.Matches("My Dashboard")
@@ -1647,8 +1643,8 @@
         || SearchState.Matches("Reports")
         || SearchState.Matches("Tasks Allocation")
         || SearchState.Matches("Mark Attendance")
-        || (!AppPlatform.IsIOS && SearchState.Matches("Track Playback"))
-        || (!AppPlatform.IsIOS && SearchState.Matches("Team Tracking"))
+        || SearchState.Matches("Track Playback")
+        || SearchState.Matches("Team Tracking")
         || SearchState.Matches("JMDO");
 
     private bool ShowJmdoExpanded => isJmdoOpen || AnyJmdoItemMatches;

@@ -37,6 +37,9 @@ namespace SPIC.MauiBlazorApp.Shared.Services
         public int? SdwaCompanyId { get; set; }
         public string? GstinNumber { get; set; }
         public string? PhoneNumber { get; set; }
+        // Default checked (UI preference) for a fresh booking session - see GuestDetails.razor's
+        // checkbox, which reads/writes this field so the choice is preserved across booking steps.
+        public bool WhatsAppConsentGiven { get; set; } = true;
         public string? Email { get; set; }
         public string? AadhaarOrPassport { get; set; }
         public string? Nationality { get; set; }
@@ -61,6 +64,7 @@ namespace SPIC.MauiBlazorApp.Shared.Services
         {
             _initialized = false;
             IdProofTempToken = null;
+            WhatsAppConsentGiven = true;
             IdProofFileName = null;
             IdProofContentType = null;
             IdProofFileSize = null;

@@ -488,6 +488,7 @@ namespace SpicAPI.Controllers
 
 			var rooms = await _db.GuestHouseRooms
 				.AsNoTracking()
+				.Include(r => r.RoomTypeMaster)
 				.Where(r => r.GuestHouseId == guestHouseId && r.IsActive)
 				.OrderBy(r => r.RoomType)
 				.ToListAsync();
@@ -555,6 +556,7 @@ namespace SpicAPI.Controllers
 					ExtraCotPrice = room.ExtraCotPrice,
 					Capacity = room.Capacity,
 					NumberOfAdults = room.NumberOfAdults,
+					EffectiveCapacity = GuestHouseRoomInventory.ResolveEffectiveCapacity(room),
 					AvailableQuantity = periodAvailability > 0 ? periodAvailability : 0
 				});
 			}
@@ -578,6 +580,7 @@ namespace SpicAPI.Controllers
 			var room = await _db.GuestHouseRooms
 				.AsNoTracking()
 				.Include(r => r.GuestHouse)
+				.Include(r => r.RoomTypeMaster)
 				.FirstOrDefaultAsync(r => r.Id == roomId && r.IsActive);
 			if (room == null || !await IsGuestHouseInScopeAsync(room.GuestHouseId))
 				return NotFound(new { Success = false, Message = "Room not found." });
@@ -594,7 +597,8 @@ namespace SpicAPI.Controllers
 				PricePerNight = room.PricePerNight,
 				ExtraCotPrice = room.ExtraCotPrice,
 				Capacity = room.Capacity,
-				NumberOfAdults = room.NumberOfAdults
+				NumberOfAdults = room.NumberOfAdults,
+				EffectiveCapacity = GuestHouseRoomInventory.ResolveEffectiveCapacity(room)
 			});
 		}
 
@@ -627,7 +631,7 @@ namespace SpicAPI.Controllers
             if (house == null)
                 return NotFound(new { Success = false, Message = "Guest House not found." });
 
-            var room = await _db.GuestHouseRooms.AsNoTracking().FirstOrDefaultAsync(r => r.Id == request.RoomTypeId && r.GuestHouseId == request.GuestHouseId && r.IsActive);
+            var room = await _db.GuestHouseRooms.AsNoTracking().Include(r => r.RoomTypeMaster).FirstOrDefaultAsync(r => r.Id == request.RoomTypeId && r.GuestHouseId == request.GuestHouseId && r.IsActive);
             if (room == null)
                 return NotFound(new { Success = false, Message = "Room not found." });
 
@@ -669,9 +673,13 @@ namespace SpicAPI.Controllers
             if (guestCountError != null)
                 return BadRequest(new { Success = false, Message = guestCountError });
 
-            // Guests must fit the selected room (plus any additional bed). A room with no capacity
-            // configured is not limited.
-            var roomCapacity = room.Capacity ?? room.NumberOfAdults;
+            // Guests must fit the selected room (plus any additional bed). Authoritative capacity is
+            // resolved server-side (room override, else the mapped Room Type's configured MaxPersons,
+            // else the legacy NumberOfAdults convention) - never trusted from the request. A room with
+            // no capacity configured anywhere is not limited (legacy behaviour preserved). Since a
+            // booking is always exactly one room (MaxRoomsPerBooking, enforced above), the allowed
+            // total is this one room's capacity plus any additional bed.
+            var roomCapacity = GuestHouseRoomInventory.ResolveEffectiveCapacity(room);
             if (roomCapacity is > 0)
             {
                 var guestCount = request.NumberOfPersons!.Value;
@@ -923,7 +931,31 @@ namespace SpicAPI.Controllers
             try
             {
                 await _db.SaveChangesAsync();
+                if (request.WhatsAppConsentGiven)
+                {
+                    // GuestDetails.razor's "Receive booking updates & reminders on WhatsApp" checkbox
+                    // (checked by default, but the guest can uncheck it) is the actual consent action -
+                    // this only ever records true when that was genuinely the checkbox's final state at
+                    // submission, never a hardcoded value regardless of what the guest chose.
+                    _db.GuestHouseWhatsAppConsents.Add(new GuestHouseWhatsAppConsent
+                    {
+                        GuestHouseBookingId = booking.Id,
+                        ConsentGiven = true,
+                        ConsentedAt = DateTime.Now,
+                        ConsentSource = "BookingForm"
+                    });
+                    await _db.SaveChangesAsync();
+                }
                 await transaction.CommitAsync();
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UndefinedTable })
+            {
+                await GuestHouseRoomInventory.SafeRollbackAsync(transaction);
+                return StatusCode(503, new
+                {
+                    Success = false,
+                    Message = "WhatsApp consent storage is not migrated yet (missing GuestHouseWhatsAppConsents). Apply pending database migrations before opting into WhatsApp notifications."
+                });
             }
             catch (Exception ex) when (GuestHouseRoomInventory.IsSerializationFailure(ex))
             {
@@ -1059,6 +1091,51 @@ namespace SpicAPI.Controllers
         // Idempotent: if Razorpay/the client calls this more than once for an already-paid
         // booking (duplicate callback, retry, double-submit), it returns success without
         // re-verifying or re-confirming anything - the same guard shape as the existing
+        [GuestHouseBookingAccess(PagePermission.GuestHouseBooking)]
+        [HttpPost("bookings/{id:int}/whatsapp-opt-out")]
+        public async Task<IActionResult> WithdrawWhatsAppConsent(int id)
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
+
+            var booking = await _db.GuestHouseBookings.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id);
+            if (booking == null) return NotFound();
+
+            var isAdmin = User.IsInRole("Admin") || User.IsInRole("CorporateAdmin");
+            if (!isAdmin && !string.Equals(booking.CreatedBy, userId, StringComparison.Ordinal))
+                return Forbid();
+
+            try
+            {
+                var consent = await _db.GuestHouseWhatsAppConsents.FirstOrDefaultAsync(c => c.GuestHouseBookingId == id);
+                if (consent == null)
+                {
+                    consent = new GuestHouseWhatsAppConsent
+                    {
+                        GuestHouseBookingId = id,
+                        ConsentGiven = false,
+                        OptedOutAt = DateTime.Now
+                    };
+                    _db.GuestHouseWhatsAppConsents.Add(consent);
+                }
+                else if (!consent.OptedOutAt.HasValue)
+                {
+                    consent.OptedOutAt = DateTime.Now;
+                }
+
+                await _db.SaveChangesAsync();
+                return Ok(new { bookingId = id, optedOutAt = consent.OptedOutAt });
+            }
+            catch (Npgsql.PostgresException ex) when (ex.SqlState == Npgsql.PostgresErrorCodes.UndefinedTable)
+            {
+                return StatusCode(503, new { message = "WhatsApp consent storage is not migrated yet (missing GuestHouseWhatsAppConsents)." });
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UndefinedTable })
+            {
+                return StatusCode(503, new { message = "WhatsApp consent storage is not migrated yet (missing GuestHouseWhatsAppConsents)." });
+            }
+        }
+
         // Front Office POST pay endpoint.
         [GuestHouseBookingAccess(PagePermission.GuestHouseBooking)]
         [HttpPost("bookings/{id:int}/payment/verify")]
@@ -2500,6 +2577,10 @@ namespace SpicAPI.Controllers
 		public decimal? ExtraCotPrice { get; set; }
 		public int? Capacity { get; set; }
 		public int? NumberOfAdults { get; set; }
+		// Authoritative per-room capacity resolved server-side: Room.Capacity override, else the
+		// mapped Room Type's configured MaxPersons, else the legacy NumberOfAdults convention. Null
+		// means nothing is configured anywhere - callers must preserve legacy (uncapped) behaviour.
+		public int? EffectiveCapacity { get; set; }
 		public int AvailableQuantity { get; set; }
 	}
 
@@ -2525,6 +2606,8 @@ namespace SpicAPI.Controllers
 		public decimal? ExtraCotPrice { get; set; }
 		public int? Capacity { get; set; }
 		public int? NumberOfAdults { get; set; }
+		// See AvailableRoomDto.EffectiveCapacity - same resolution, same legacy-preserving null meaning.
+		public int? EffectiveCapacity { get; set; }
 	}
 
 	public class VerifyPaymentRequest
@@ -2569,6 +2652,7 @@ namespace SpicAPI.Controllers
 		// after it is created.
 		public string? IdProofTempToken { get; set; }
 		public string? IdProofFileName { get; set; }
+		public bool WhatsAppConsentGiven { get; set; }
 	}
 
 	public class BookingResultDto

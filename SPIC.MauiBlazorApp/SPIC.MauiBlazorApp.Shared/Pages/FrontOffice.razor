@@ -61,10 +61,14 @@
         </div>
 
         @* ---------------------- BOOKING DETAILS (one row per booking) ----------------------
-           Current and future Confirmed / Checked-In bookings from GET bookings/active.
-           The summary cards above still come from GET rooms (today's room inventory). *@
+           Current and future Confirmed / Checked-In bookings from GET bookings/active - intentionally
+           ACTIVE BOOKINGS ONLY (never Completed/Cancelled/Draft/PendingPayment), matching exactly what
+           this screen already shows; the export (Copy/CSV/Excel/PDF/Print) covers this same scope, not
+           a full historical export. The summary cards above still come from GET rooms (today's room
+           inventory). *@
         <div class="fo-bookings-section">
             <h4 class="fo-section-title">Booking Details</h4>
+            <p class="fo-section-subtitle">Active bookings only (current &amp; upcoming Confirmed, and Checked-In) - not a full historical record.</p>
 
             <div class="fo-tabs-container" data-help="gh-fo-tabs">
                 <button class="fo-tab @(_bookingPeriod == "All" ? "active" : "")" @onclick='() => SetBookingPeriod("All")'>All (@_bookings.Count)</button>
@@ -78,8 +82,8 @@
             }
 
             <SpicDataTable Items="SortedBookings"
-                           Title="Bookings"
-                           FileName="FrontOffice_Bookings"
+                           Title="Active Bookings (Confirmed &amp; Checked-In)"
+                           FileName="FrontOffice_ActiveBookings"
                            ExportColumns="GetBookingExportColumns()"
                            SearchText="@_bookingSearchText"
                            EmptyTitle="No bookings found"

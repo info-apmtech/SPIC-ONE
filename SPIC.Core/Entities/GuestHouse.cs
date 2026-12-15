@@ -141,6 +141,11 @@ public class GuestHouseRoomType
 	public int Id { get; set; }                                          // Primary key
 	public string Name { get; set; } = string.Empty;                     // Name of the room type (e.g. "AC Deluxe Room")
 	public bool IsActive { get; set; } = true;                           // Whether the room type is active
+	// Maximum persons a single room of this type accommodates (nullable: existing room types
+	// created before this field existed have no configured value - this is a deliberate backward
+	// compatibility gap, never auto-assigned, never defaulted to a guessed number. Required by
+	// GuestHouseMasterController validation for every new create/update going forward).
+	public int? MaxPersons { get; set; }
 	public string? CreatedBy { get; set; }                               // User who created the record
 	public DateTime CreatedAt { get; set; } = DateTime.Now;              // When the record was created
 	public string? UpdatedBy { get; set; }                               // User who last updated the record
@@ -618,4 +623,19 @@ public class GuestHouseWhatsAppNotification
 	public DateTime CreatedAt { get; set; } = DateTime.Now;              // When the claim was made
 	public DateTime UpdatedAt { get; set; } = DateTime.Now;              // Last status change
 	public DateTime? SentAt { get; set; }                                // When Meta accepted the message
+}
+
+/// <summary>
+/// Explicit opt-in consent and opt-out audit record for Guest House transactional WhatsApp notifications.
+/// Stored in a separate table so unmigrated databases keep querying GuestHouseBookings without 42703 errors.
+/// </summary>
+public class GuestHouseWhatsAppConsent
+{
+	public int Id { get; set; }
+	public int GuestHouseBookingId { get; set; }
+	public GuestHouseBooking? GuestHouseBooking { get; set; }
+	public bool ConsentGiven { get; set; }
+	public DateTime? ConsentedAt { get; set; }
+	public string? ConsentSource { get; set; }
+	public DateTime? OptedOutAt { get; set; }
 }
