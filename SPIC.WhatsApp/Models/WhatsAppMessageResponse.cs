@@ -15,6 +15,10 @@ public sealed class WhatsAppMessageResponse
     /// <summary>The Meta fbtrace_id, useful when raising a support ticket.</summary>
     public string? TraceId { get; init; }
 
+    /// <summary>True only when the connection to Meta never opened (DNS failure, TLS handshake failure, or connection refused), so
+    /// nothing reached Meta and a retry cannot send twice. False for a timeout and for every other failure.</summary>
+    public bool NotAttempted { get; init; }
+
     public static WhatsAppMessageResponse Ok(string? messageId, int status) =>
         new() { Success = true, MessageId = messageId, HttpStatusCode = status };
 

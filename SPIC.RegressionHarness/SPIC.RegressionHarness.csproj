@@ -26,7 +26,18 @@
     <ProjectReference Include="..\Spic.Infrastructure\Spic.Infrastructure.csproj" />
     <ProjectReference Include="..\SpicAPI\SpicAPI.csproj" />
     <ProjectReference Include="..\SPIC.WhatsApp\SPIC.WhatsApp.csproj" />
+    <ProjectReference Include="..\SPIC.Notifications\SPIC.Notifications.csproj" />
     <ProjectReference Include="..\SPIC.MauiBlazorApp\SPIC.MauiBlazorApp.Shared\SPIC.MauiBlazorApp.Shared.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The IFMS automation push sink, compiled in as linked source rather than as a project reference:
+         the automation project is a worker Exe that pulls in Playwright and Tesseract, and its top-level
+         Program would collide with this one. These four files need only SPIC.Core and the shared framework. -->
+    <Compile Include="..\SPIC.Ifms.Automation\Alerts\PushAlertSink.cs" Link="IfmsLinked\PushAlertSink.cs" />
+    <Compile Include="..\SPIC.Ifms.Automation\Alerts\IAlertSink.cs" Link="IfmsLinked\IAlertSink.cs" />
+    <Compile Include="..\SPIC.Ifms.Automation\Alerts\RunSummary.cs" Link="IfmsLinked\RunSummary.cs" />
+    <Compile Include="..\SPIC.Ifms.Automation\Options\AlertOptions.cs" Link="IfmsLinked\AlertOptions.cs" />
   </ItemGroup>
 
   <ItemGroup>

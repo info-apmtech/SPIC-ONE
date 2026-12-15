@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -55,21 +56,7 @@ namespace SpicAPI.Services
 					"enquiry has somewhere to go.");
 			}
 
-			var message = new MimeMessage();
-			message.From.Add(new MailboxAddress(
-				string.IsNullOrWhiteSpace(_options.FromName) ? "SPIC" : _options.FromName,
-				_options.FromAddress));
-
-			if (!string.IsNullOrWhiteSpace(replyToEmail))
-				message.ReplyTo.Add(new MailboxAddress(
-					string.IsNullOrWhiteSpace(replyToName) ? replyToEmail : replyToName,
-					replyToEmail));
-
-			foreach (var to in _options.To.Where(a => !string.IsNullOrWhiteSpace(a)))
-				message.To.Add(MailboxAddress.Parse(to.Trim()));
-
-			message.Subject = subject;
-			message.Body = new BodyBuilder { HtmlBody = htmlBody }.ToMessageBody();
+			var message = BuildContactUsMessage(_options, replyToEmail, replyToName, subject, htmlBody);
 
 			using var client = new SmtpClient();
 
@@ -110,30 +97,9 @@ namespace SpicAPI.Services
 			if (string.IsNullOrWhiteSpace(to))
 			throw new InvalidOperationException("No recipient was supplied for the email.");
 
-			var message = new MimeMessage();
-			message.From.Add(new MailboxAddress(
-				string.IsNullOrWhiteSpace(_options.FromName) ? "SPIC" : _options.FromName,
-				_options.FromAddress));
-
-			foreach (var address in SplitAddresses(to))
-				message.To.Add(MailboxAddress.Parse(address));
-
-			foreach (var address in SplitAddresses(cc))
-				message.Cc.Add(MailboxAddress.Parse(address));
-
-			message.Subject = subject;
-
-			var bodyBuilder = new BodyBuilder { HtmlBody = htmlBody };
-
-			if (!string.IsNullOrWhiteSpace(attachmentFileName) && attachmentContent is { Length: > 0 })
-			{
-				bodyBuilder.Attachments.Add(
-					attachmentFileName,
-					attachmentContent,
-					BuildContentType(attachmentContentType));
-			}
-
-			message.Body = bodyBuilder.ToMessageBody();
+			var message = BuildReportMessage(
+				_options, to, cc, subject, htmlBody,
+				attachmentFileName, attachmentContent, attachmentContentType);
 
 			using var client = new SmtpClient();
 
@@ -155,15 +121,82 @@ namespace SpicAPI.Services
 				string.Join(", ", SplitAddresses(to)));
 		}
 
+		/// <summary>
+		/// The Contact Us message exactly as <see cref="SendAsync"/> sends it. Kept as one method so the
+		/// notification library's copy of the message can be compared with it.
+		/// </summary>
+		internal static MimeMessage BuildContactUsMessage(
+			ContactUsMailOptions options,
+			string replyToEmail,
+			string replyToName,
+			string subject,
+			string htmlBody)
+		{
+			var message = new MimeMessage();
+			message.From.Add(new MailboxAddress(
+				string.IsNullOrWhiteSpace(options.FromName) ? "SPIC" : options.FromName,
+				options.FromAddress));
+
+			if (!string.IsNullOrWhiteSpace(replyToEmail))
+				message.ReplyTo.Add(new MailboxAddress(
+					string.IsNullOrWhiteSpace(replyToName) ? replyToEmail : replyToName,
+					replyToEmail));
+
+			foreach (var to in options.To.Where(a => !string.IsNullOrWhiteSpace(a)))
+				message.To.Add(MailboxAddress.Parse(to.Trim()));
+
+			message.Subject = subject;
+			message.Body = new BodyBuilder { HtmlBody = htmlBody }.ToMessageBody();
+			return message;
+		}
+
+		/// <summary>The message exactly as <see cref="SendWithAttachmentAsync"/> sends it.</summary>
+		internal static MimeMessage BuildReportMessage(
+			ContactUsMailOptions options,
+			string to,
+			string? cc,
+			string subject,
+			string htmlBody,
+			string attachmentFileName,
+			byte[] attachmentContent,
+			string attachmentContentType)
+		{
+			var message = new MimeMessage();
+			message.From.Add(new MailboxAddress(
+				string.IsNullOrWhiteSpace(options.FromName) ? "SPIC" : options.FromName,
+				options.FromAddress));
+
+			foreach (var address in SplitAddresses(to))
+				message.To.Add(MailboxAddress.Parse(address));
+
+			foreach (var address in SplitAddresses(cc))
+				message.Cc.Add(MailboxAddress.Parse(address));
+
+			message.Subject = subject;
+
+			var bodyBuilder = new BodyBuilder { HtmlBody = htmlBody };
+
+			if (!string.IsNullOrWhiteSpace(attachmentFileName) && attachmentContent is { Length: > 0 })
+			{
+				bodyBuilder.Attachments.Add(
+					attachmentFileName,
+					attachmentContent,
+					BuildContentType(attachmentContentType));
+			}
+
+			message.Body = bodyBuilder.ToMessageBody();
+			return message;
+		}
+
 		/// <summary>Semicolon, comma or newline separated addresses become one address each.</summary>
-		private static IEnumerable<string> SplitAddresses(string? raw) =>
+		internal static IEnumerable<string> SplitAddresses(string? raw) =>
 			(raw ?? string.Empty)
 				.Split(new[] { ';', ',', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
 				.Select(address => address.Trim())
 				.Where(address => address.Length > 0);
 
 		/// <summary>"application/vnd...sheet" becomes a MimeKit content type.</summary>
-		private static ContentType BuildContentType(string? raw)
+		internal static ContentType BuildContentType(string? raw)
 		{
 			var value = (raw ?? string.Empty).Trim();
 

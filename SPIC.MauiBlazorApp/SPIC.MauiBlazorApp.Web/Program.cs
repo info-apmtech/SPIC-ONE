@@ -75,6 +75,7 @@ builder.Services.AddScoped<PublicityNotificationState>();
 builder.Services.AddScoped<SasPaymentApi>();
 builder.Services.AddScoped<LabApi>();
 builder.Services.AddScoped<MetricsApi>();
+builder.Services.AddScoped<NotificationAdminApi>();
 builder.Services.AddScoped<JMDOAttendanceApi>();
 builder.Services.AddScoped<JMDOTrackingApi>();
 // Help Desk: guides embedded in SPIC.Core, filtered per user, language remembered per device.

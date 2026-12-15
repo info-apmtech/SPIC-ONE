@@ -1242,6 +1242,82 @@ namespace Spic.Infrastructure.Data
             {
                 entity.HasIndex(x => new { x.TargetUserId, x.ReadAt });
             });
+
+            ConfigureNotifications(builder);
+        }
+
+        private static void ConfigureNotifications(ModelBuilder builder)
+        {
+            builder.Entity<NotificationMessage>(entity =>
+            {
+                entity.Property(x => x.Recipient).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.TargetUserId).HasMaxLength(450);
+                entity.Property(x => x.Title).HasMaxLength(200).IsRequired();
+                entity.Property(x => x.PayloadJson).HasColumnType("jsonb");
+                entity.Property(x => x.SourceModule).HasMaxLength(50).IsRequired();
+                entity.Property(x => x.SourceKey).HasMaxLength(200);
+                entity.Property(x => x.ProviderMessageId).HasMaxLength(200);
+                entity.Property(x => x.ErrorCode).HasMaxLength(50);
+                entity.Property(x => x.ErrorMessage).HasMaxLength(1000);
+                entity.HasIndex(x => new { x.SourceModule, x.SourceKey, x.Channel, x.Recipient })
+                    .IsUnique()
+                    .HasFilter("\"SourceKey\" IS NOT NULL");
+                entity.HasIndex(x => new { x.Status, x.NextAttemptAt });
+                entity.HasIndex(x => x.ProviderMessageId);
+                entity.HasIndex(x => new { x.TargetUserId, x.CreatedAt });
+                entity.HasIndex(x => x.CreatedAt);
+                entity.HasMany(x => x.Attachments)
+                    .WithOne()
+                    .HasForeignKey(a => a.MessageId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne<NotificationDevice>()
+                    .WithMany()
+                    .HasForeignKey(x => x.DeviceId)
+                    .OnDelete(DeleteBehavior.SetNull);
+                entity.HasOne<NotificationApiClient>()
+                    .WithMany()
+                    .HasForeignKey(x => x.ClientId)
+                    .OnDelete(DeleteBehavior.SetNull);
+            });
+
+            builder.Entity<NotificationAttachment>(entity =>
+            {
+                entity.Property(x => x.FileName).HasMaxLength(255).IsRequired();
+                entity.Property(x => x.ContentType).HasMaxLength(100).IsRequired();
+            });
+
+            builder.Entity<NotificationDevice>(entity =>
+            {
+                entity.Property(x => x.UserId).HasMaxLength(450).IsRequired();
+                entity.Property(x => x.TokenHash).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.AppVersion).HasMaxLength(50);
+                entity.Property(x => x.DeviceName).HasMaxLength(200);
+                entity.Property(x => x.DeactivatedReason).HasMaxLength(200);
+                entity.HasIndex(x => x.TokenHash).IsUnique();
+                entity.HasIndex(x => new { x.UserId, x.IsActive });
+            });
+
+            builder.Entity<NotificationApiClient>(entity =>
+            {
+                entity.Property(x => x.Name).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.KeyHash).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.KeyPrefix).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.FixedAudienceRole).HasMaxLength(100);
+                entity.Property(x => x.FixedAudiencePermission).HasMaxLength(100);
+                entity.HasIndex(x => x.KeyHash).IsUnique();
+            });
+
+            builder.Entity<NotificationAdminAction>(entity =>
+            {
+                entity.Property(x => x.UserId).HasMaxLength(450).IsRequired();
+                entity.Property(x => x.UserName).HasMaxLength(256).IsRequired();
+                entity.Property(x => x.Action).HasMaxLength(50).IsRequired();
+                entity.Property(x => x.TargetType).HasMaxLength(20).IsRequired();
+                entity.Property(x => x.TargetId).HasMaxLength(100).IsRequired();
+                entity.Property(x => x.Detail).HasMaxLength(1000);
+                entity.HasIndex(x => new { x.TargetType, x.TargetId });
+                entity.HasIndex(x => x.At);
+            });
         }
 
         // User related
@@ -1541,5 +1617,12 @@ namespace Spic.Infrastructure.Data
         public DbSet<ComplianceCertificateFile> ComplianceCertificateFiles => Set<ComplianceCertificateFile>();
         public DbSet<ComplianceCertificateHistory> ComplianceCertificateHistories => Set<ComplianceCertificateHistory>();
         public DbSet<ComplianceNotification> ComplianceNotifications => Set<ComplianceNotification>();
+
+        //// Notifications
+        public DbSet<NotificationMessage> NotificationMessages => Set<NotificationMessage>();
+        public DbSet<NotificationAttachment> NotificationAttachments => Set<NotificationAttachment>();
+        public DbSet<NotificationDevice> NotificationDevices => Set<NotificationDevice>();
+        public DbSet<NotificationApiClient> NotificationApiClients => Set<NotificationApiClient>();
+        public DbSet<NotificationAdminAction> NotificationAdminActions => Set<NotificationAdminAction>();
     }
 }

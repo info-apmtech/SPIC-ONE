@@ -17,6 +17,7 @@ using Spic.Infrastructure.Services.Telemetry;
 using Microsoft.AspNetCore.Routing;
 using SPIC.Core.Entities;
 using SPIC.Core.Interfaces;
+using SPIC.Notifications;
 using SPIC.WhatsApp.Extensions;
 using SpicAPI.Services;
 using System.Security.Claims;
@@ -109,14 +110,30 @@ builder.Services.AddScoped<SpicAPI.Services.Compliance.ComplianceExpiryScanner>(
 builder.Services.AddHostedService<SpicAPI.Services.Compliance.ComplianceExpiryService>();
 // JWT + refresh token issuing, shared by the username/password login and the farmer OTP login.
 builder.Services.AddScoped<ITokenIssuer, TokenIssuer>();
+// Outside notification door: in-memory per-client one-minute rate limit (per replica).
+builder.Services.AddSingleton<SpicAPI.Notifications.NotifyRateLimiter>();
+
 // Farmer password sign-up: in-memory per-IP / all-sign-ups hourly caps (FarmerPortal:Signup*HourlyCap).
 builder.Services.AddSingleton<SpicAPI.Services.FarmerSignupLimiter>();
 // Farmer password logins: at most 5 checks per user per 15 minutes, even in parallel (final review F5).
 builder.Services.AddSingleton<SpicAPI.Services.FarmerLoginThrottle>();
 // Farmer portal OTP SMS (docs/farmer-portal.md): Sms:Provider = Log (default) | Msg91.
 builder.Services.AddSpicSms(builder.Configuration);
+// WhatsApp webhook events go to a composite handler: first the notification service's receipt handler (Delivered /
+// Read / Failed onto NotificationMessages), then the library's logging handler, which keeps logging every status, including
+// Guest House and Welfare delivery failures with Meta's error code. Registered BEFORE AddWhatsAppIntegration, which only
+// TryAdds the logging handler as its default (SpicAPI/Services/CompositeWhatsAppEventHandler.cs).
+builder.Services.AddWhatsAppEventHandlers();
 // WhatsApp Cloud API: webhook verification / events and message sending (SPIC.WhatsApp, "WhatsApp" section).
 builder.Services.AddWhatsAppIntegration(builder.Configuration);
+// Notification service (docs/notification-service.md): outbox, Email / SMS / WhatsApp channels ("Notifications" section;
+// the channels keep reading Alerts:Email, Sms and WhatsApp), the dispatcher loop and the daily log clean-up.
+builder.Services.AddSpicNotifications(builder.Configuration);
+builder.Services.AddHostedService<SPIC.Notifications.Dispatch.NotificationDispatcher>();
+builder.Services.AddHostedService<SPIC.Notifications.Retention.NotificationRetentionService>();
+// Administrator's screen over the outbox (api/NotificationAdmin): who may use it, and the queries / actions.
+builder.Services.AddScoped<SpicAPI.Notifications.NotificationAdminAccess>();
+builder.Services.AddScoped<SpicAPI.Notifications.NotificationAdminService>();
 // SDWA Guest House WhatsApp notifications (booking confirmation + Admin cancellation alerts) over the
 // registered Meta templates; "GuestHouseWhatsApp" section (template languages).
 builder.Services.Configure<SpicAPI.Services.GuestHouseWhatsAppOptions>(
@@ -168,6 +185,8 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNEC
     !string.IsNullOrWhiteSpace(builder.Configuration["ApplicationInsights:ConnectionString"]))
 {
     builder.Services.AddApplicationInsightsTelemetry();
+    // Push provider calls carry device tokens in their URLs: never record them as dependencies.
+    SpicAPI.Notifications.PushTelemetryFilter.ExcludePushFromHttpClientTelemetry(builder.Services);
 }
 builder.Services.AddScoped<IAckCycleService, AckCycleService>();
 builder.Services.AddScoped<ILiquidationCycleService, LiquidationCycleService>();
@@ -289,6 +308,8 @@ builder.Services.AddAuthentication(options =>
     options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
     options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
 })
+// Outside notification door: not a default scheme, so only endpoints that name it (NotificationsController send/status) ever run it.
+.AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, SpicAPI.Notifications.NotifyKeyAuthenticationHandler>(SpicAPI.Notifications.NotifyKeys.Scheme, null)
 .AddJwtBearer(options =>
 {
     options.RequireHttpsMetadata = false;

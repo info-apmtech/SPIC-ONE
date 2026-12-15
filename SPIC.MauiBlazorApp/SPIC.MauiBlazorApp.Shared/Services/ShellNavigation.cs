@@ -442,6 +442,8 @@ public static class ShellNavigation
         },
         // Metrics (NavMenu: Settings accordion). MoreOnly: never takes a tab-bar / rail slot.
         new("Metrics", "Metrics", "bi-activity", "/Metrics", nameof(PagePermission.Metrics)) { Group = GroupAdminTools, MoreOnly = true },
+        // Notification service admin screen (NavMenu: Settings accordion). MoreOnly like Metrics.
+        new("NotificationAdmin", "Notifications", "bi-bell", "/NotificationAdmin", nameof(PagePermission.NotificationAdmin)) { Group = GroupAdminTools, MoreOnly = true },
 
         // ---- Subsidy Management System accordion ----
         new("StockReport", "Stock Report", "bi-table", "/StockReport", nameof(PagePermission.SalesReport)) { Group = GroupSubsidy },

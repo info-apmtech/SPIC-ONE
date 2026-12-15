@@ -40,6 +40,10 @@ public sealed class ApmGatewaySmsSender : ISmsSender
 
     public bool DeliversRealSms => true;
 
+    /// <summary>The gateway's registration endpoint cannot send free text.</summary>
+    public Task<SmsSendResult> SendTextAsync(string phone, string text, string? templateId, IReadOnlyDictionary<string, string>? variables, CancellationToken ct = default) =>
+        Task.FromResult(SmsSendResult.Fail(SmsFailureKind.Refused, SmsSendResult.OtpOnlyError));
+
     /// <summary>The farmer's own code (<paramref name="code"/>) is ignored on purpose - the gateway
     /// does not accept one; see this class's doc comment. Kept as a parameter only to satisfy the
     /// shared ISmsSender contract every other provider actually uses it for.</summary>
@@ -48,7 +52,7 @@ public sealed class ApmGatewaySmsSender : ISmsSender
         if (string.IsNullOrWhiteSpace(_options.BaseUrl) || string.IsNullOrWhiteSpace(_options.ApiKey))
         {
             _logger.LogError("ApmGateway is selected (Sms:Provider) but Sms:ApmGateway:BaseUrl or Sms:ApmGateway:ApiKey is empty.");
-            return new SmsSendResult(false, "SMS is not set up yet.");
+            return SmsSendResult.Fail(SmsFailureKind.NotConfigured, "SMS is not set up yet.");
         }
 
         var url = $"{_options.BaseUrl.TrimEnd('/')}{RegistrationPath}?ApiKey={Uri.EscapeDataString(_options.ApiKey)}&PhoneNumber={Uri.EscapeDataString(phone)}";
@@ -63,22 +67,28 @@ public sealed class ApmGatewaySmsSender : ISmsSender
             {
                 // Never log `body`: for this gateway the body IS the OTP.
                 _logger.LogWarning("ApmGateway OTP send to {Phone} failed with HTTP {Status}", FarmerPhone.Mask(phone), (int)response.StatusCode);
-                return new SmsSendResult(false, "SMS could not be sent.");
+                var status = (int)response.StatusCode;
+                return SmsSendResult.Fail(status == 429 ? SmsFailureKind.RateLimited : status is >= 400 and < 500 ? SmsFailureKind.Rejected : SmsFailureKind.Ambiguous, "SMS could not be sent.");
             }
 
             var returnedCode = ParseCode(body);
             if (returnedCode is null)
             {
                 _logger.LogWarning("ApmGateway OTP send to {Phone}: response was not a well-formed code.", FarmerPhone.Mask(phone));
-                return new SmsSendResult(false, "SMS could not be sent.");
+                return SmsSendResult.Fail(SmsFailureKind.Ambiguous, "SMS could not be sent.");
             }
 
             return SmsSendResult.WithProviderCode(returnedCode);
         }
+        catch (HttpRequestException ex) when (SmsConnectFailure.NothingWasSent(ex))
+        {
+            _logger.LogWarning("ApmGateway OTP send to {Phone} failed: {Error}, {Kind}", FarmerPhone.Mask(phone), ex.GetType().Name, SmsFailureKind.NotAttempted);
+            return SmsSendResult.Fail(SmsFailureKind.NotAttempted, "SMS could not be sent.");
+        }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
             _logger.LogWarning("ApmGateway OTP send to {Phone} failed: {Error}", FarmerPhone.Mask(phone), ex.GetType().Name);
-            return new SmsSendResult(false, "SMS could not be sent.");
+            return SmsSendResult.Fail(SmsFailureKind.Ambiguous, "SMS could not be sent.");
         }
     }
 

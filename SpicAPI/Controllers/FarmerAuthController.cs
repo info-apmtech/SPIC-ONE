@@ -6,6 +6,8 @@ using SPIC.Core.DTOs;
 using SPIC.Core.Entities;
 using SPIC.Core.FarmerPortal;
 using SPIC.Core.Interfaces;
+using SPIC.Notifications.Abstractions;
+using SPIC.Notifications.Modules;
 using Spic.Infrastructure.Data;
 using SpicAPI.Services;
 using System.Security.Cryptography;
@@ -47,11 +49,16 @@ namespace SpicAPI.Controllers
         private readonly IHostEnvironment _env;
         private readonly ILogger<FarmerAuthController> _logger;
         private readonly FarmerSignupLimiter _signupLimiter;
+        private readonly INotificationService _notifications;
+        private readonly INotificationModuleSwitch _modules;
 
         public FarmerAuthController(AppDbContext db, UserManager<UserInfo> userManager, ITokenIssuer tokens, ISmsSender sms,
-            IConfiguration config, IHostEnvironment env, ILogger<FarmerAuthController> logger, FarmerSignupLimiter signupLimiter)
+            IConfiguration config, IHostEnvironment env, ILogger<FarmerAuthController> logger, FarmerSignupLimiter signupLimiter,
+            INotificationService notifications, INotificationModuleSwitch modules)
         {
             _signupLimiter = signupLimiter;
+            _notifications = notifications;
+            _modules = modules;
             _db = db;
             _userManager = userManager;
             _tokens = tokens;
@@ -162,7 +169,9 @@ namespace SpicAPI.Controllers
             }
 
             // The row stays even when sending fails, so a failing provider cannot be hammered past the limits.
-            var sent = await _sms.SendOtpAsync(phone, code!, HttpContext.RequestAborted);
+            var sent = _modules.IsOn(NotificationModules.FarmerOtp)
+                ? await SendThroughNotificationsAsync(phone, code!)
+                : await _sms.SendOtpAsync(phone, code!, HttpContext.RequestAborted);
             if (!sent.Success)
                 return StatusCode(StatusCodes.Status502BadGateway, Error("We could not send the SMS right now. Please try again in a minute."));
 
@@ -394,6 +403,29 @@ namespace SpicAPI.Controllers
             HttpContext.Connection.RemoteIpAddress?.ToString());
 
         private static FarmerAuthError Error(string message) => new() { Message = message };
+
+        /// <summary>
+        /// Notifications:Modules:FarmerOtp on: the same code to the same number through SendNowAsync (the same ISmsSender
+        /// underneath), mapped onto the old result. A throw is a failed send (502) and never falls back to the old sender:
+        /// after an exception it is not certain that no SMS left, and a code is never sent twice. Only the type is logged.
+        /// </summary>
+        private async Task<SmsSendResult> SendThroughNotificationsAsync(string phone, string code)
+        {
+            try
+            {
+                var r = await _notifications.SendNowAsync(new NotificationRequest
+                {
+                    PhoneNumbers = { phone }, Channels = { NotificationChannelKind.Sms }, Title = "Farmer portal sign-in code",
+                    SourceModule = NotificationModules.FarmerOtp, Sensitive = true
+                }, secretText: code, HttpContext.RequestAborted);
+                return r.Success ? new SmsSendResult(true, ProviderGeneratedCode: r.ProviderGeneratedCode) : new SmsSendResult(false, r.Error);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("Farmer OTP: the notification service threw {Exception}; answered as a failed send.", ex.GetType().Name);
+                return new SmsSendResult(false);
+            }
+        }
 
         /// <summary>CodeHash of a staff-number probe row: it only counts for the per-IP limit.</summary>
         private const string ProbeHash = "";

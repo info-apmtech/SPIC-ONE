@@ -140,7 +140,10 @@ namespace SPIC.Core.Entities
         ComplianceConfiguration,
         ComplianceCertificates,
         ComplianceApprovals,
-        ComplianceReports
+        ComplianceReports,
+
+        // Notification service admin screen (2026-12-13). Appended at the END. No [PageModule].
+        NotificationAdmin
     }
 }
                                                                                                                                                                                                                                                                                                                                                                                                                             

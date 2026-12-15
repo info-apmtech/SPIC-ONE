@@ -260,6 +260,10 @@ internal static class FarmerPortalHardeningTests
 		"POST api/Community/replies/{id:int}/attachments",
 		"POST api/Community/replies/{id:int}/like",
 		"PUT api/Community/discussions/{id:int}",
+		// Push device registration (farmers use the same app and receive push; each action is own-devices-only).
+		"DELETE api/notifications/devices/{id:int}",
+		"GET api/notifications/devices",
+		"POST api/notifications/devices",
 		// Farmer profile dropdowns and the pincode fill.
 		"GET api/District/byState/{stateId}",
 		"GET api/PincodeLookup/{pincode}",
