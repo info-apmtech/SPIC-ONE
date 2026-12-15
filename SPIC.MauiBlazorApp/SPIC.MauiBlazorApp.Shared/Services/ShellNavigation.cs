@@ -444,6 +444,9 @@ public static class ShellNavigation
         new("Metrics", "Metrics", "bi-activity", "/Metrics", nameof(PagePermission.Metrics)) { Group = GroupAdminTools, MoreOnly = true },
         // Notification service admin screen (NavMenu: Settings accordion). MoreOnly like Metrics.
         new("NotificationAdmin", "Notifications", "bi-bell", "/NotificationAdmin", nameof(PagePermission.NotificationAdmin)) { Group = GroupAdminTools, MoreOnly = true },
+        // Usage Summary (management) and Developer Metrics (2026-12-13): route prefix == PagePermission member.
+        new("UsageSummary", "Usage Summary", "bi-people", "/UsageSummary", nameof(PagePermission.UsageSummary)) { Group = GroupAdminTools, MoreOnly = true },
+        new("DeveloperMetrics", "Developer Metrics", "bi-speedometer2", "/DeveloperMetrics", nameof(PagePermission.DeveloperMetrics)) { Group = GroupAdminTools, MoreOnly = true },
 
         // ---- Subsidy Management System accordion ----
         new("StockReport", "Stock Report", "bi-table", "/StockReport", nameof(PagePermission.SalesReport)) { Group = GroupSubsidy },

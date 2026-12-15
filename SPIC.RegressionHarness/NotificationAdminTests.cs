@@ -135,7 +135,9 @@ internal static class NotificationAdminTests
 	private static void Permission_AppendedAtEnd()
 	{
 		var all = Enum.GetValues<PagePermission>();
-		Check.That("Permission_AppendedAtEnd: NotificationAdmin is last", all[^1] == PagePermission.NotificationAdmin);
+		// The metrics pages (UsageSummary, DeveloperMetrics) were appended after it; its own value must not move.
+		Check.That("Permission_AppendedAtEnd: only the metrics pages follow NotificationAdmin",
+			all[^3] == PagePermission.NotificationAdmin && all[^2] == PagePermission.UsageSummary && all[^1] == PagePermission.DeveloperMetrics);
 		Check.Equal("Permission_AppendedAtEnd: value follows ComplianceReports", (int)PagePermission.ComplianceReports + 1, (int)PagePermission.NotificationAdmin);
 	}
 

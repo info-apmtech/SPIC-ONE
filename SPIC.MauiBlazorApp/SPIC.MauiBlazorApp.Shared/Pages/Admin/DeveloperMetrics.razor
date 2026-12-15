@@ -1,0 +1,665 @@
+@page "/DeveloperMetrics"
+@namespace SPIC.MauiBlazorApp.Shared.Pages.Admin
+@using System.Globalization
+@using System.Net
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Metrics
+@inject MetricsApi Api
+@implements IDisposable
+
+@*
+    Developer Metrics (2026-12-13): where the API spends its time and where it fails, so the slowest
+    and costliest endpoints can be fixed first. Reads api/Metrics/dev/* (SPIC.Core/DTOs/MetricsAnalyticsDtos.cs);
+    role SuperAdmin / Admin or page key DeveloperMetrics. Filters (period, device, endpoint, status
+    class, user) drive every section; choosing an endpoint (table link or filter) shows its daily trend.
+    Client-side page load time is not recorded by the telemetry yet, so only server time is shown.
+*@
+
+<div class="us-page">
+    <PageHeader Title="Developer Metrics" Subtitle="Response times, slowest requests and errors per API endpoint: what to optimise first." />
+
+    @if (_noAccess)
+    {
+        <section class="us-card">
+            <EmptyState Icon="bi-shield-lock" Title="You do not have access to developer metrics"
+                        Message="This page is for administrators and designations with the Developer Metrics page." />
+        </section>
+    }
+    else
+    {
+        <div class="dv-filters">
+            <div class="us-seg" role="group" aria-label="Period">
+                @foreach (var p in Presets)
+                {
+                    <button type="button" class="us-seg-btn @(_preset == p.Days ? "is-active" : "")"
+                            aria-pressed="@(_preset == p.Days ? "true" : "false")" @onclick="() => SetPresetAsync(p.Days)">@p.Label</button>
+                }
+            </div>
+            <label class="dv-field"><span>From</span>
+                <input type="date" class="us-input" value="@_from.ToString("yyyy-MM-dd")" max="@_to.ToString("yyyy-MM-dd")" @onchange="OnFromChanged" />
+            </label>
+            <label class="dv-field"><span>To</span>
+                <input type="date" class="us-input" value="@_to.ToString("yyyy-MM-dd")" max="@Today.ToString("yyyy-MM-dd")" @onchange="OnToChanged" />
+            </label>
+            <label class="dv-field"><span>Platform</span>
+                <select class="us-input" value="@(_app?.ToString() ?? "")" @onchange="OnAppChanged">
+                    <option value="">All</option>
+                    @foreach (var a in MetricsText.FilterApps)
+                    {
+                        <option value="@a">@MetricsText.AppName(a)</option>
+                    }
+                </select>
+            </label>
+            <label class="dv-field dv-field-wide"><span>Endpoint</span>
+                <input class="us-input" list="dv-endpoints" placeholder="All endpoints" value="@_endpoint" @onchange="OnEndpointChanged" />
+                <datalist id="dv-endpoints">
+                    @foreach (var e in _endpointNames)
+                    {
+                        <option value="@e"></option>
+                    }
+                </datalist>
+            </label>
+            <label class="dv-field"><span>Status</span>
+                <select class="us-input" value="@(_status ?? "")" @onchange="OnStatusChanged">
+                    <option value="">All</option>
+                    <option value="2xx">2xx success</option>
+                    <option value="3xx">3xx redirect</option>
+                    <option value="4xx">4xx client error</option>
+                    <option value="5xx">5xx server error</option>
+                    <option value="errors">4xx + 5xx</option>
+                </select>
+            </label>
+            <label class="dv-field"><span>User</span>
+                <input type="search" class="us-input" placeholder="User name" value="@_user" @onchange="OnUserChanged" />
+            </label>
+            @if (HasFilters)
+            {
+                <button type="button" class="us-btn" @onclick="ClearFiltersAsync">Clear filters</button>
+            }
+        </div>
+
+        @if (_endpoints is null && _loading)
+        {
+            <div class="us-loading"><span class="spinner-border text-success" role="status"><span class="visually-hidden">Loading</span></span></div>
+        }
+        else if (_endpoints is null)
+        {
+            <section class="us-card">
+                <EmptyState Icon="bi-cloud-slash" Title="Developer metrics could not be loaded" Message="Check the connection and try again." Compact="true">
+                    <button type="button" class="us-btn" @onclick="LoadAllAsync">Try again</button>
+                </EmptyState>
+            </section>
+        }
+        else
+        {
+            var ep = _endpoints;
+            <section class="us-kpis" aria-label="Totals">
+                <article class="us-kpi">
+                    <span class="us-kpi-label">Requests</span>
+                    <span class="us-kpi-value">@MetricsText.Num(ep.TotalRequests)</span>
+                    <span class="us-kpi-note">@MetricsText.Num(ep.Total) @(ep.Total == 1 ? "endpoint" : "endpoints")</span>
+                </article>
+                <article class="us-kpi">
+                    <span class="us-kpi-label">Server errors</span>
+                    <span class="us-kpi-value">@MetricsText.Num(ep.TotalErrors)</span>
+                    <span class="us-kpi-note @(ep.TotalErrors > 0 ? "is-bad" : "")">@Pct(TelemetryRate(ep.TotalErrors, ep.TotalRequests)) of requests</span>
+                </article>
+                <article class="us-kpi">
+                    <span class="us-kpi-label">Server time used</span>
+                    <span class="us-kpi-value">@Duration(ep.TotalMs)</span>
+                    <span class="us-kpi-note">sum of all response times</span>
+                </article>
+                <article class="us-kpi">
+                    <span class="us-kpi-label">Slowest endpoint (p95)</span>
+                    <span class="us-kpi-value">@(_topSlow.FirstOrDefault() is { } top ? MetricsText.Ms(top.P95Ms) : "–")</span>
+                    <span class="us-kpi-note dv-mono">@(_topSlow.FirstOrDefault()?.Endpoint ?? "")</span>
+                </article>
+            </section>
+
+            @if (ep.Source == "detail")
+            {
+                <p class="dv-note" role="note">
+                    <i class="bi bi-info-circle" aria-hidden="true"></i>
+                    The status / user filter is computed from the detailed request log, which keeps
+                    @(ep.DetailFrom is { } df ? $"requests from {df:dd MMM yyyy}" : "the recent days only"). Percentiles are exact.
+                </p>
+            }
+
+            <div class="us-grid">
+                <section class="us-card">
+                    <h2 class="us-h2">Slowest endpoints (p95)</h2>
+                    <p class="us-sub">95 % of calls finish faster than this. High p95 = users wait.@if (_rankFloor > 0) {<text> Endpoints with at least @_rankFloor calls.</text>}</p>
+                    @TopList(_topSlow, _rankFloor > 0 ? $"No endpoint had {_rankFloor} or more calls in this period." : null, r => MetricsText.Ms(r.P95Ms), r => $"{MetricsText.Num(r.Requests)} calls · p50 {MetricsText.Ms(r.P50Ms)} · max {MetricsText.Ms(r.MaxMs)}")
+                </section>
+                <section class="us-card">
+                    <h2 class="us-h2">Most server time consumed</h2>
+                    <p class="us-sub">Calls × average time. Speeding these up saves the most server time.</p>
+                    @TopList(_topTotal, null, r => $"{Duration(r.TotalMs)} ({Pct(r.ShareOfTotal)})", r => $"{MetricsText.Num(r.Requests)} calls × {MetricsText.Ms(r.AvgMs)} avg")
+                </section>
+            </div>
+
+            <section class="us-card">
+                <div class="us-card-head">
+                    <div>
+                        <h2 class="us-h2">All endpoints</h2>
+                        <p class="us-sub">Select an endpoint to see its daily trend below.</p>
+                    </div>
+                    <div class="dv-sortbar us-seg" role="group" aria-label="Sort by">
+                        @foreach (var s in Sorts)
+                        {
+                            <button type="button" class="us-seg-btn @(_sort == s.Key ? "is-active" : "")"
+                                    aria-pressed="@(_sort == s.Key ? "true" : "false")" @onclick="() => SetSortAsync(s.Key)">@s.Label</button>
+                        }
+                    </div>
+                </div>
+
+                @if (ep.Items.Count == 0)
+                {
+                    <EmptyState Icon="bi-arrow-left-right" Title="No requests match these filters" Compact="true" />
+                }
+                else
+                {
+                    <div class="us-table-wrap">
+                        <table class="us-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Endpoint</th>
+                                    <th scope="col" class="num">Requests</th>
+                                    <th scope="col" class="num">Errors</th>
+                                    <th scope="col" class="num">4xx</th>
+                                    <th scope="col" class="num">p50</th>
+                                    <th scope="col" class="num">p95</th>
+                                    <th scope="col" class="num">p99</th>
+                                    <th scope="col" class="num">Max</th>
+                                    <th scope="col" class="num">Avg</th>
+                                    <th scope="col" class="num">Total time</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in ep.Items)
+                                {
+                                    <tr>
+                                        <td><button type="button" class="dv-link dv-mono" @onclick="() => PickEndpointAsync(r.Endpoint)">@r.Endpoint</button></td>
+                                        <td class="num">@MetricsText.Num(r.Requests)</td>
+                                        <td class="num">@MetricsText.Num(r.Errors) <span class="us-muted">(@Pct(r.ErrorRate))</span></td>
+                                        <td class="num">@MetricsText.Num(r.ClientErrors)</td>
+                                        <td class="num">@MetricsText.Ms(r.P50Ms)</td>
+                                        <td class="num"><b>@MetricsText.Ms(r.P95Ms)</b></td>
+                                        <td class="num">@MetricsText.Ms(r.P99Ms)</td>
+                                        <td class="num">@MetricsText.Ms(r.MaxMs)</td>
+                                        <td class="num">@MetricsText.Ms(r.AvgMs)</td>
+                                        <td class="num" title="@Pct(r.ShareOfTotal) of all server time">@Duration(r.TotalMs)<span class="dv-share" aria-hidden="true"><span style="width:@Width(r.ShareOfTotal)"></span></span></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <ul class="dv-cards">
+                        @foreach (var r in ep.Items)
+                        {
+                            <li>
+                                <button type="button" class="dv-link dv-mono" @onclick="() => PickEndpointAsync(r.Endpoint)">@r.Endpoint</button>
+                                <div class="dv-card-line">
+                                    <span>@MetricsText.Num(r.Requests) calls</span>
+                                    <span>errors @MetricsText.Num(r.Errors) (@Pct(r.ErrorRate))</span>
+                                    <span>p50 @MetricsText.Ms(r.P50Ms)</span>
+                                    <span><b>p95 @MetricsText.Ms(r.P95Ms)</b></span>
+                                    <span>p99 @MetricsText.Ms(r.P99Ms)</span>
+                                    <span>max @MetricsText.Ms(r.MaxMs)</span>
+                                    <span>total @Duration(r.TotalMs)</span>
+                                </div>
+                            </li>
+                        }
+                    </ul>
+                    <LabPager Page="_page" PageSize="_pageSize" Total="ep.Total" Sizes="PageSizes"
+                              PageChanged="GoToPageAsync" PageSizeChanged="ChangePageSizeAsync" />
+                    @if (ep.Items.Any(i => !i.Exact))
+                    {
+                        <p class="us-foot">Percentiles over several days are estimated from per-day duration buckets (within about 12 %); a single day, or a status / user filter, gives exact figures.</p>
+                    }
+                }
+            </section>
+
+            @if (!string.IsNullOrWhiteSpace(_endpoint))
+            {
+                <section class="us-card" id="dv-trend">
+                    <div class="us-card-head">
+                        <div>
+                            <h2 class="us-h2">Trend: <span class="dv-mono">@_endpoint</span></h2>
+                            <p class="us-sub">One point per day (UTC day). Response-time percentiles and call volume are separate charts: they have different scales.</p>
+                        </div>
+                        <button type="button" class="us-btn" @onclick="() => _trendTable = !_trendTable">@(_trendTable ? "Show charts" : "Show as table")</button>
+                    </div>
+                    @if (_trend is null)
+                    {
+                        <div class="us-loading"><span class="spinner-border spinner-border-sm text-success" role="status"><span class="visually-hidden">Loading</span></span></div>
+                    }
+                    else if (_trend.Points.All(p => p.Requests == 0))
+                    {
+                        <EmptyState Icon="bi-graph-up" Title="No calls to this endpoint in this period" Compact="true" />
+                    }
+                    else if (_trendTable)
+                    {
+                        <div class="us-table-wrap" style="display:block">
+                            <table class="us-table">
+                                <thead>
+                                    <tr><th scope="col">Day</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Errors</th><th scope="col" class="num">p50</th><th scope="col" class="num">p95</th><th scope="col" class="num">p99</th><th scope="col" class="num">Max</th></tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var p in _trend.Points.Where(p => p.Requests > 0))
+                                    {
+                                        <tr><td>@MetricsText.Day(p.Day)</td><td class="num">@MetricsText.Num(p.Requests)</td><td class="num">@MetricsText.Num(p.Errors)</td><td class="num">@MetricsText.Ms(p.P50Ms)</td><td class="num">@MetricsText.Ms(p.P95Ms)</td><td class="num">@MetricsText.Ms(p.P99Ms)</td><td class="num">@MetricsText.Ms(p.MaxMs)</td></tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="dv-charts">
+                            <div>
+                                <h3 class="dv-chart-title">Response time (ms)</h3>
+                                <MetricsChart Labels="_trendLabels" Datasets="_trendTimes" AriaLabel="Daily p50, p95 and p99 response time" />
+                            </div>
+                            <div>
+                                <h3 class="dv-chart-title">Calls per day</h3>
+                                <MetricsChart Labels="_trendLabels" Datasets="_trendCalls" AriaLabel="Calls per day" />
+                            </div>
+                        </div>
+                    }
+                </section>
+            }
+
+            <section class="us-card">
+                <h2 class="us-h2">Slowest individual requests</h2>
+                <p class="us-sub">The worst single calls in the period (detailed log, last @_detailDays days). Trace id matches the API logs.</p>
+                @if (_slow is null)
+                {
+                    <div class="us-loading"><span class="spinner-border spinner-border-sm text-success" role="status"><span class="visually-hidden">Loading</span></span></div>
+                }
+                else if (_slow.Items.Count == 0)
+                {
+                    <EmptyState Icon="bi-stopwatch" Title="No requests match these filters" Compact="true" />
+                }
+                else
+                {
+                    <div class="us-table-wrap">
+                        <table class="us-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">When (IST)</th>
+                                    <th scope="col" class="num">Duration</th>
+                                    <th scope="col">Endpoint</th>
+                                    <th scope="col">Status</th>
+                                    <th scope="col">User</th>
+                                    <th scope="col">Platform</th>
+                                    <th scope="col">Trace id</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in _slow.Items)
+                                {
+                                    <tr>
+                                        <td>@MetricsText.Stamp(r.At)</td>
+                                        <td class="num"><b>@MetricsText.Ms(r.DurationMs)</b></td>
+                                        <td><button type="button" class="dv-link dv-mono" @onclick="() => PickEndpointAsync(EndpointOf(r))">@r.Method @r.Path</button></td>
+                                        <td><span class="dv-status @StatusTone(r.StatusCode)">@r.StatusCode</span></td>
+                                        <td>@(r.UserName ?? "anonymous")@if (!string.IsNullOrEmpty(r.Role)) {<span class="us-muted"> · @r.Role</span>}</td>
+                                        <td>@MetricsText.AppName(r.App)@if (!string.IsNullOrEmpty(r.AppVersion)) {<span class="us-muted">&nbsp;· v@(r.AppVersion)</span>}</td>
+                                        <td class="dv-mono">@(r.TraceId ?? "–")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <ul class="dv-cards">
+                        @foreach (var r in _slow.Items)
+                        {
+                            <li>
+                                <div class="dv-card-line"><b>@MetricsText.Ms(r.DurationMs)</b><span class="dv-status @StatusTone(r.StatusCode)">@r.StatusCode</span><span>@MetricsText.Stamp(r.At)</span></div>
+                                <span class="dv-mono">@r.Method @r.Path</span>
+                                <div class="dv-card-line"><span>@(r.UserName ?? "anonymous")</span><span>@MetricsText.AppName(r.App)</span></div>
+                            </li>
+                        }
+                    </ul>
+                    <LabPager Page="_slowPage" PageSize="_slowPageSize" Total="_slow.Total" Sizes="PageSizes"
+                              PageChanged="GoToSlowPageAsync" PageSizeChanged="ChangeSlowPageSizeAsync" />
+                }
+            </section>
+
+            <section class="us-card">
+                <h2 class="us-h2">Errors by endpoint and status</h2>
+                <p class="us-sub">@(string.IsNullOrEmpty(_status) ? "Every 4xx and 5xx response." : $"Responses with status {_status}.") Share = part of that endpoint's calls.</p>
+                @if (_errors is null)
+                {
+                    <div class="us-loading"><span class="spinner-border spinner-border-sm text-success" role="status"><span class="visually-hidden">Loading</span></span></div>
+                }
+                else if (_errors.Rows.Count == 0)
+                {
+                    <EmptyState Icon="bi-check2-circle" Title="No error responses in this period" Compact="true" />
+                }
+                else
+                {
+                    <div class="dv-chips">
+                        @foreach (var s in _errors.ByStatus)
+                        {
+                            <span class="dv-chip @StatusTone(s.StatusCode)">@s.StatusCode <span>× @MetricsText.Num(s.Count)</span></span>
+                        }
+                    </div>
+                    <div class="us-table-wrap">
+                        <table class="us-table">
+                            <thead>
+                                <tr><th scope="col">Endpoint</th><th scope="col">Status</th><th scope="col" class="num">Count</th><th scope="col" class="num">Share</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in _errors.Rows)
+                                {
+                                    <tr>
+                                        <td><button type="button" class="dv-link dv-mono" @onclick="() => PickEndpointAsync(r.Endpoint)">@r.Endpoint</button></td>
+                                        <td><span class="dv-status @StatusTone(r.StatusCode)">@r.StatusCode</span></td>
+                                        <td class="num">@MetricsText.Num(r.Count)</td>
+                                        <td class="num">@Pct(r.ShareOfEndpoint)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <ul class="dv-cards">
+                        @foreach (var r in _errors.Rows)
+                        {
+                            <li>
+                                <span class="dv-mono">@r.Endpoint</span>
+                                <div class="dv-card-line"><span class="dv-status @StatusTone(r.StatusCode)">@r.StatusCode</span><span>× @MetricsText.Num(r.Count)</span><span>@Pct(r.ShareOfEndpoint) of its calls</span></div>
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+
+            <p class="us-foot">
+                Endpoint figures come from the daily rollups, refreshed every 15 minutes; the slowest-requests list is live.
+                Page load time in the app is not recorded yet, so only server response time is shown. Times are India time.
+            </p>
+        }
+    }
+</div>
+
+@code {
+    private sealed record Preset(int Days, string Label);
+    private sealed record Sort(string Key, string Label);
+
+    private static readonly Preset[] Presets = { new(1, "Today"), new(7, "7 days"), new(30, "30 days") };
+    private static readonly Sort[] Sorts =
+    {
+        new("p95", "p95"), new("total", "Total time"), new("requests", "Requests"),
+        new("errorrate", "Error rate"), new("p99", "p99"), new("max", "Max")
+    };
+    private static readonly int[] PageSizes = { 25, 50, 100 };
+
+    // dataviz reference palette, light, slots 1-3 (validated all-pairs in the skill's palette.md).
+    // Orange / aqua sit below 3:1 on white, so the trend ships a legend, tooltips and a table view.
+    private const string Blue = "#257de0";
+    private const string Orange = "#f47230";
+    private const string Aqua = "#00b894";
+
+    private static DateTime Today => DateTime.UtcNow.Date;
+
+    private DateTime _from = Today.AddDays(-6);
+    private DateTime _to = Today;
+    private int? _preset = 7;
+    private TelemetryApp? _app;
+    private string? _endpoint;
+    private string? _status;
+    private string? _user;
+    private const int MinCallsForRanking = 20;
+    private int _rankFloor = MinCallsForRanking;
+    private string _sort = "p95";
+    private int _page = 1;
+    private int _pageSize = 25;
+    private int _slowPage = 1;
+    private int _slowPageSize = 25;
+    private readonly int _detailDays = 30;
+
+    private DevEndpointPageDto? _endpoints;
+    private List<DevEndpointRowDto> _topSlow = new();
+    private List<DevEndpointRowDto> _topTotal = new();
+    private PageResult<DevSlowRequestDto>? _slow;
+    private DevErrorBreakdownDto? _errors;
+    private DevTrendDto? _trend;
+    private bool _trendTable;
+    private string[] _trendLabels = Array.Empty<string>();
+    private IReadOnlyList<MetricsChart.Series> _trendTimes = Array.Empty<MetricsChart.Series>();
+    private IReadOnlyList<MetricsChart.Series> _trendCalls = Array.Empty<MetricsChart.Series>();
+    private List<string> _endpointNames = new();
+    private bool _loading;
+    private bool _noAccess;
+    private int _version;
+    private readonly CancellationTokenSource _cts = new();
+
+    private bool HasFilters => _app is not null || !string.IsNullOrWhiteSpace(_endpoint) || !string.IsNullOrWhiteSpace(_status) || !string.IsNullOrWhiteSpace(_user);
+
+    private MetricsApi.DevFilter Filter => new(_from, _to, _app, _endpoint, _status, _user);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAllAsync();
+        if (!_noAccess) _endpointNames = await Api.GetDevEndpointNamesAsync(_cts.Token) ?? new List<string>();
+    }
+
+    private async Task LoadAllAsync()
+    {
+        var version = ++_version;
+        _loading = true;
+        _slow = null;
+        _errors = null;
+        var f = Filter;
+        var ct = _cts.Token;
+
+        var main = Api.GetDevEndpointsAsync(f, _sort, _page, _pageSize, ct);
+        // Ranking by p95 needs enough calls for the figure to mean something; the table below lists every endpoint.
+        // A filter already narrows the data to what the developer asked about, so it shows everything there.
+        _rankFloor = string.IsNullOrEmpty(f.Endpoint) && string.IsNullOrEmpty(f.Status) && string.IsNullOrEmpty(f.User) ? MinCallsForRanking : 0;
+        var slowTop = Api.GetDevEndpointsAsync(f, "p95", 1, 5, ct, _rankFloor);
+        var totalTop = Api.GetDevEndpointsAsync(f, "total", 1, 5, ct);
+        var endpoints = await main;
+        if (version != _version) return;
+        if (endpoints is null)
+        {
+            _noAccess = Api.LastStatus == HttpStatusCode.Forbidden;
+            _endpoints = null;
+            _loading = false;
+            return;
+        }
+        _endpoints = endpoints;
+        _topSlow = (await slowTop)?.Items ?? new();
+        _topTotal = (await totalTop)?.Items ?? new();
+        if (version != _version) return;
+        _loading = false;
+        StateHasChanged();
+
+        var slow = Api.GetDevSlowRequestsAsync(f, _slowPage, _slowPageSize, ct);
+        var errors = Api.GetDevErrorsAsync(f, ct);
+        var trend = LoadTrendAsync(version);
+        _slow = await slow ?? new PageResult<DevSlowRequestDto>();
+        _errors = await errors ?? new DevErrorBreakdownDto();
+        await trend;
+        if (version == _version) StateHasChanged();
+    }
+
+    private async Task LoadEndpointTableAsync()
+    {
+        var version = _version;
+        var endpoints = await Api.GetDevEndpointsAsync(Filter, _sort, _page, _pageSize, _cts.Token);
+        if (version == _version && endpoints is not null) _endpoints = endpoints;
+    }
+
+    private async Task LoadTrendAsync(int version)
+    {
+        _trend = null;
+        if (string.IsNullOrWhiteSpace(_endpoint)) return;
+        var trend = await Api.GetDevTrendAsync(_endpoint, _from, _to, _app, _cts.Token);
+        if (version != _version) return;
+        _trend = trend ?? new DevTrendDto();
+        _trendLabels = _trend.Points.Select(p => MetricsText.Day(p.Day)).ToArray();
+        _trendTimes = new[]
+        {
+            new MetricsChart.Series("p50", _trend.Points.Select(p => p.P50Ms).ToArray(), Blue),
+            new MetricsChart.Series("p95", _trend.Points.Select(p => p.P95Ms).ToArray(), Orange),
+            new MetricsChart.Series("p99", _trend.Points.Select(p => p.P99Ms).ToArray(), Aqua)
+        };
+        _trendCalls = new[] { new MetricsChart.Series("Calls", _trend.Points.Select(p => p.Requests).ToArray(), Blue) };
+    }
+
+    private Task Reload()
+    {
+        _page = 1;
+        _slowPage = 1;
+        return LoadAllAsync();
+    }
+
+    private Task SetPresetAsync(int days)
+    {
+        _preset = days;
+        _to = Today;
+        _from = Today.AddDays(-(days - 1));
+        return Reload();
+    }
+
+    private Task OnFromChanged(ChangeEventArgs e)
+    {
+        if (!DateTime.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) return Task.CompletedTask;
+        _from = d.Date > _to ? _to : d.Date;
+        _preset = null;
+        return Reload();
+    }
+
+    private Task OnToChanged(ChangeEventArgs e)
+    {
+        if (!DateTime.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) return Task.CompletedTask;
+        _to = d.Date > Today ? Today : d.Date;
+        if (_from > _to) _from = _to;
+        _preset = null;
+        return Reload();
+    }
+
+    private Task OnAppChanged(ChangeEventArgs e)
+    {
+        _app = Enum.TryParse<TelemetryApp>(e.Value?.ToString(), out var a) ? a : null;
+        return Reload();
+    }
+
+    private Task OnEndpointChanged(ChangeEventArgs e)
+    {
+        _endpoint = string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value!.ToString()!.Trim();
+        return Reload();
+    }
+
+    private Task OnStatusChanged(ChangeEventArgs e)
+    {
+        _status = string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value!.ToString();
+        return Reload();
+    }
+
+    private Task OnUserChanged(ChangeEventArgs e)
+    {
+        _user = string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value!.ToString()!.Trim();
+        return Reload();
+    }
+
+    private Task ClearFiltersAsync()
+    {
+        _app = null;
+        _endpoint = null;
+        _status = null;
+        _user = null;
+        return Reload();
+    }
+
+    private Task PickEndpointAsync(string endpoint)
+    {
+        _endpoint = endpoint;
+        return Reload();
+    }
+
+    private async Task SetSortAsync(string sort)
+    {
+        if (_sort == sort) return;
+        _sort = sort;
+        _page = 1;
+        await LoadEndpointTableAsync();
+    }
+
+    private async Task GoToPageAsync(int page)
+    {
+        _page = page;
+        await LoadEndpointTableAsync();
+    }
+
+    private async Task ChangePageSizeAsync(int size)
+    {
+        _pageSize = size;
+        _page = 1;
+        await LoadEndpointTableAsync();
+    }
+
+    private async Task LoadSlowAsync()
+    {
+        var slow = await Api.GetDevSlowRequestsAsync(Filter, _slowPage, _slowPageSize, _cts.Token);
+        if (slow is not null) _slow = slow;
+    }
+
+    private Task GoToSlowPageAsync(int page)
+    {
+        _slowPage = page;
+        return LoadSlowAsync();
+    }
+
+    private Task ChangeSlowPageSizeAsync(int size)
+    {
+        _slowPageSize = size;
+        _slowPage = 1;
+        return LoadSlowAsync();
+    }
+
+    private static double TelemetryRate(int part, int total) => total <= 0 ? 0 : (double)part / total;
+
+    private static string Pct(double share) =>
+        share <= 0 ? "0 %" : share < 0.001 ? "<0.1 %" : (share * 100).ToString(share < 0.1 ? "0.0" : "0", CultureInfo.InvariantCulture) + " %";
+
+    private static string Width(double share) => (Math.Clamp(share, 0, 1) * 100).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+
+    /// <summary>12 400 ms -> "12.4 s"; 5 400 000 -> "1 h 30 min".</summary>
+    private static string Duration(long ms)
+    {
+        if (ms < 1000) return $"{ms} ms";
+        var t = TimeSpan.FromMilliseconds(ms);
+        if (t.TotalMinutes < 1) return t.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture) + " s";
+        if (t.TotalHours < 1) return $"{(int)t.TotalMinutes} min {t.Seconds} s";
+        return $"{(int)t.TotalHours} h {t.Minutes} min";
+    }
+
+    private static string EndpointOf(DevSlowRequestDto r) => r.Method + " " + r.Path;
+
+    private static string StatusTone(int status) => status >= 500 ? "is-5xx" : status >= 400 ? "is-4xx" : "";
+
+    private RenderFragment TopList(List<DevEndpointRowDto> rows, string? emptyText, Func<DevEndpointRowDto, string> value, Func<DevEndpointRowDto, string> meta) => __builder =>
+    {
+        if (rows.Count == 0)
+        {
+            <p class="us-muted">@(emptyText ?? "No requests in this period.")</p>
+            return;
+        }
+        <ol class="dv-top">
+            @foreach (var r in rows)
+            {
+                <li>
+                    <button type="button" class="dv-link dv-mono" @onclick="() => PickEndpointAsync(r.Endpoint)">@r.Endpoint</button>
+                    <div class="dv-card-line"><b>@value(r)</b><span class="us-muted">@meta(r)</span></div>
+                </li>
+            }
+        </ol>
+    };
+
+    public void Dispose() => _cts.Cancel();
+}

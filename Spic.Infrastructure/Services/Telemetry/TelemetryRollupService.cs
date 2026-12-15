@@ -123,8 +123,26 @@ public sealed class TelemetryRollupService : BackgroundService
             .Distinct()
             .ToListAsync(ct);
 
+        // V45 (2026-12-13): a day rolled up before the histogram / per-user tables existed is
+        // recomputed once, so the developer and summary pages cover the whole raw window after deploy.
+        var withHistogram = await db.AppRouteDaily.AsNoTracking()
+            .Where(r => r.Day >= from && r.Day < yesterday && r.Kind == TelemetryRouteKind.Endpoint && r.DurationHistogram != null)
+            .Select(r => r.Day)
+            .Distinct()
+            .ToListAsync(ct);
+        var userDays = await db.AppUserDaily.AsNoTracking()
+            .Where(u => u.Day >= from && u.Day < yesterday)
+            .Select(u => u.Day)
+            .Distinct()
+            .ToListAsync(ct);
+
         var done = rolled.Select(d => d.Date).ToHashSet();
-        return requestDays.Concat(viewDays).Select(d => d.Date).Distinct().Where(d => !done.Contains(d)).OrderBy(d => d).ToList();
+        var histogramDone = withHistogram.Select(d => d.Date).ToHashSet();
+        var userDone = userDays.Select(d => d.Date).ToHashSet();
+        return requestDays.Select(d => d.Date).Where(d => !histogramDone.Contains(d))
+            .Concat(viewDays.Select(d => d.Date).Where(d => !userDone.Contains(d)))
+            .Concat(requestDays.Concat(viewDays).Select(d => d.Date).Where(d => !done.Contains(d)))
+            .Distinct().OrderBy(d => d).ToList();
     }
 
     private static async Task RollupDayAsync(AppDbContext db, DateTime day, CancellationToken ct)
@@ -134,8 +152,14 @@ public sealed class TelemetryRollupService : BackgroundService
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.AppUsageDaily.Where(u => u.Day == result.Day).ExecuteDeleteAsync(ct);
         await db.AppRouteDaily.Where(r => r.Day == result.Day).ExecuteDeleteAsync(ct);
+        await db.AppEndpointStatusDaily.Where(r => r.Day == result.Day).ExecuteDeleteAsync(ct);
+        await db.AppUserDaily.Where(r => r.Day == result.Day).ExecuteDeleteAsync(ct);
+        await db.AppUserRouteDaily.Where(r => r.Day == result.Day).ExecuteDeleteAsync(ct);
         if (result.Usage.Count > 0) db.AppUsageDaily.AddRange(result.Usage);
         if (result.Routes.Count > 0) db.AppRouteDaily.AddRange(result.Routes);
+        if (result.Statuses.Count > 0) db.AppEndpointStatusDaily.AddRange(result.Statuses);
+        if (result.UserDays.Count > 0) db.AppUserDaily.AddRange(result.UserDays);
+        if (result.UserRoutes.Count > 0) db.AppUserRouteDaily.AddRange(result.UserRoutes);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         db.ChangeTracker.Clear();
@@ -155,6 +179,9 @@ public sealed class TelemetryRollupService : BackgroundService
         removed += await PurgeBatchedAsync(() => db.AppErrorLogs.Where(x => x.At < errorCut).OrderBy(x => x.Id).Take(PurgeBatch).ExecuteDeleteAsync(ct));
         removed += await PurgeBatchedAsync(() => db.AppUsageDaily.Where(x => x.Day < dailyCut).OrderBy(x => x.Id).Take(PurgeBatch).ExecuteDeleteAsync(ct));
         removed += await PurgeBatchedAsync(() => db.AppRouteDaily.Where(x => x.Day < dailyCut).OrderBy(x => x.Id).Take(PurgeBatch).ExecuteDeleteAsync(ct));
+        removed += await PurgeBatchedAsync(() => db.AppEndpointStatusDaily.Where(x => x.Day < dailyCut).OrderBy(x => x.Id).Take(PurgeBatch).ExecuteDeleteAsync(ct));
+        removed += await PurgeBatchedAsync(() => db.AppUserDaily.Where(x => x.Day < dailyCut).OrderBy(x => x.Id).Take(PurgeBatch).ExecuteDeleteAsync(ct));
+        removed += await PurgeBatchedAsync(() => db.AppUserRouteDaily.Where(x => x.Day < dailyCut).OrderBy(x => x.Id).Take(PurgeBatch).ExecuteDeleteAsync(ct));
 
         _logger.LogInformation("Telemetry purge: {Count} expired row(s) removed", removed);
     }

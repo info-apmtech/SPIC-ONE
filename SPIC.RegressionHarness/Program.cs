@@ -194,6 +194,9 @@ internal static class Program
 		WhatsAppTests.Run();
 		Console.WriteLine();
 
+		// Usage Summary + Developer Metrics (V45_MetricsAnalytics): percentiles, histograms, rollups, active users.
+		MetricsAnalyticsTests.Run();
+
 		return Check.Report("Total");
 	}
 }

@@ -30,6 +30,20 @@ public sealed class MetricsAccess
 
     public bool CanView => IsAdminRole || HasMetricsPage;
 
+    /// <summary>Designation grants the Usage Summary page (management view).</summary>
+    public bool HasUsageSummaryPage { get; private set; }
+    /// <summary>Designation grants the Developer Metrics page.</summary>
+    public bool HasDeveloperMetricsPage { get; private set; }
+
+    /// <summary>api/Metrics/usage: admin roles, the Metrics key or the UsageSummary key.</summary>
+    public bool CanViewUsage => CanView || HasUsageSummaryPage;
+
+    /// <summary>
+    /// api/Metrics/dev: SuperAdmin / Admin, or the DeveloperMetrics key. Deliberately NOT CorporateAdmin
+    /// or the plain Metrics key: the developer page shows per-request detail (users, trace ids).
+    /// </summary>
+    public bool CanViewDeveloper => Role is AppRole.SuperAdmin or AppRole.Admin || HasDeveloperMetricsPage;
+
     public async Task LoadAsync(ClaimsPrincipal user, CancellationToken ct = default)
     {
         if (_loaded) return;
@@ -57,5 +71,7 @@ public sealed class MetricsAccess
 
         DesignationName = designation?.Name;
         HasMetricsPage = RoleAccessPermissions.HasPage(designation?.RoleAccess, PagePermission.Metrics);
+        HasUsageSummaryPage = RoleAccessPermissions.HasPage(designation?.RoleAccess, PagePermission.UsageSummary);
+        HasDeveloperMetricsPage = RoleAccessPermissions.HasPage(designation?.RoleAccess, PagePermission.DeveloperMetrics);
     }
 }

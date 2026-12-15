@@ -29,6 +29,7 @@ public static class TelemetryServiceCollectionExtensions
         services.AddSingleton<TelemetryTodayCache>();
         services.AddScoped<MetricsAccess>();
         services.AddScoped<MetricsQueryService>();
+        services.AddScoped<MetricsAnalyticsService>();
         return services;
     }
 
