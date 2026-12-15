@@ -601,6 +601,12 @@ var apiEnvBase = [
   // Metrics & error telemetry (docs/metrics-telemetry-plan.md section 6).
   { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsights.properties.ConnectionString }
   { name: 'Telemetry__IngestKey', secretRef: 'telemetry-ingest-key' }
+  // Cost controls (Dec 2026). EF Core logged every SQL command at Information, which was nearly
+  // all of the Log Analytics ingestion.
+  { name: 'Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command', value: 'Warning' }
+  // The appsettings file watcher registers every folder under /app on start, including the
+  // mounted Azure Files shares; each replica start cost tens of thousands of share operations.
+  { name: 'DOTNET_hostBuilder__reloadConfigOnChange', value: 'false' }
 ]
 var apiEnvIfms = concat(
   empty(ifmsDeviceKey) ? [] : [{ name: 'IfmsAutomation__DeviceKey', secretRef: 'ifms-device-key' }],
