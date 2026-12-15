@@ -137,6 +137,26 @@
                                         </select>
                                     </label>
                                     <label class="csr-inline-field">
+                                        Responsible Person 2 (optional)
+
+                                        <select class="form-select"
+                                                @bind:get="reviewRequest.CSR1.ResponsiblePerson2Id"
+                                                @bind:set="SetReviewResponsiblePerson2">
+                                            <option value="">Select Person 2</option>
+                                            @if (!string.IsNullOrWhiteSpace(reviewRequest.CSR1.ResponsiblePerson2Id) &&
+                                                 !reviewEmployees.Any(e => string.Equals(e.UserId, reviewRequest.CSR1.ResponsiblePerson2Id, StringComparison.Ordinal)))
+                                            {
+                                                <option value="@reviewRequest.CSR1.ResponsiblePerson2Id">
+                                                    @ShowValue(details.ResponsiblePerson2Name) (saved employee)
+                                                </option>
+                                            }
+                                            @foreach (var e in reviewEmployees)
+                                            {
+                                                <option value="@e.UserId">@e.Name - @e.UserName</option>
+                                            }
+                                        </select>
+                                    </label>
+                                    <label class="csr-inline-field">
                                         Program Date
                                         <input type="date" class="form-control" @bind="reviewRequest.CSR1.CSR1Date" @bind:format="yyyy-MM-dd" min="@ReviewMinDate" max="@ReviewMaxDate" />
                                     </label>
@@ -151,6 +171,7 @@
                                     <div class="csr-pd-field"><span>Program Name</span><strong>@ShowValue(details.ProgramName)</strong></div>
                                     <div class="csr-pd-field"><span>Number of Programs</span><strong>@details.NumberOfPrograms</strong></div>
                                     <div class="csr-pd-field"><span>Responsible Person</span><strong>@ShowValue(details.ResponsiblePersonName)</strong></div>
+                                    <div class="csr-pd-field"><span>Responsible Person 2</span><strong>@ShowValue(details.ResponsiblePerson2Name)</strong></div>
                                 </div>
                                 <div class="csr-pd-info-column">
                                     <div class="csr-pd-field"><span>HQ</span><strong>@ShowValue(details.HeadquarterName)</strong></div>
@@ -824,8 +845,8 @@
 
 
     /* =========================================================
-                                       DRAWER
-                                       ========================================================= */
+                                           DRAWER
+                                           ========================================================= */
 
     .csr-pd-overlay {
         position: fixed;
@@ -849,8 +870,8 @@
 
 
     /* =========================================================
-                                       HEADER
-                                       ========================================================= */
+                                           HEADER
+                                           ========================================================= */
 
     .csr-pd-header {
         min-height: 72px;
@@ -960,8 +981,8 @@
 
 
     /* =========================================================
-                                       CONTENT
-                                       ========================================================= */
+                                           CONTENT
+                                           ========================================================= */
 
     .csr-pd-content {
         flex: 1;
@@ -988,8 +1009,8 @@
 
 
     /* =========================================================
-                                       PROGRAM INFO
-                                       ========================================================= */
+                                           PROGRAM INFO
+                                           ========================================================= */
 
     .csr-pd-info-grid {
         display: grid;
@@ -1037,8 +1058,8 @@
 
 
     /* =========================================================
-                                       EXPENSE
-                                       ========================================================= */
+                                           EXPENSE
+                                           ========================================================= */
 
     .csr-pd-expense-grid {
         display: grid;
@@ -1085,8 +1106,8 @@
 
 
     /* =========================================================
-                                       FOCUS AREA
-                                       ========================================================= */
+                                           FOCUS AREA
+                                           ========================================================= */
 
     .csr-pd-focus-grid {
         padding: 12px;
@@ -1140,8 +1161,8 @@
 
 
     /* =========================================================
-                                       TIMELINE
-                                       ========================================================= */
+                                           TIMELINE
+                                           ========================================================= */
 
     .csr-pd-timeline {
         padding: 3px 2px;
@@ -1216,8 +1237,8 @@
 
 
     /* =========================================================
-                                       REMARKS
-                                       ========================================================= */
+                                           REMARKS
+                                           ========================================================= */
 
     .csr-pd-remarks {
         padding: 12px;
@@ -1228,8 +1249,8 @@
 
 
     /* =========================================================
-                                       FOOTER
-                                       ========================================================= */
+                                           FOOTER
+                                           ========================================================= */
 
     .csr-pd-footer {
         min-height: 60px;
@@ -1369,8 +1390,8 @@
 
 
     /* =========================================================
-                                       LOADING
-                                       ========================================================= */
+                                           LOADING
+                                           ========================================================= */
 
     .csr-pd-loading {
         min-height: 300px;
@@ -1384,8 +1405,8 @@
 
 
     /* =========================================================
-                                       RESPONSIVE
-                                       ========================================================= */
+                                           RESPONSIVE
+                                           ========================================================= */
 
     @@media (max-width: 768px) {
 
@@ -1582,6 +1603,30 @@
         else if (!selected) list.Remove(productId);
         reviewError = "";
     }
+    // A user explicitly selecting the empty option sends an empty string.
+    // A null value from a legacy request must not erase an existing assignment.
+    private void SetReviewResponsiblePerson2(string? value)
+    {
+        if (reviewRequest?.CSR1 != null)
+            reviewRequest.CSR1.ResponsiblePerson2Id = value ?? string.Empty;
+    }
+
+    private bool ValidateReviewResponsiblePersons()
+    {
+        var plan = reviewRequest?.CSR1;
+        if (plan == null) return false;
+
+        if (!string.IsNullOrWhiteSpace(plan.ResponsiblePerson2Id) &&
+            string.Equals(plan.ResponsiblePersonId?.Trim(), plan.ResponsiblePerson2Id.Trim(),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            ShowCSRPopup("Responsible Person 2 must be different from Responsible Person.", false);
+            return false;
+        }
+
+        return true;
+    }
+
     private async Task LoadReviewFormAsync()
     {
         reviewRequest = null;
@@ -1824,6 +1869,7 @@
     private async Task ValidateCSR1()
     {
         if (details == null || isActionInProgress || !CanValidate || reviewRequest == null) return;
+        if (!ValidateReviewResponsiblePersons()) return;
         try
         {
             isActionInProgress = true;
@@ -1854,6 +1900,7 @@
     private async Task ApproveCSR1()
     {
         if (details == null || isActionInProgress || !CanApprove || reviewRequest == null) return;
+        if (!ValidateReviewResponsiblePersons()) return;
         try
         {
             isActionInProgress = true;

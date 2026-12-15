@@ -509,8 +509,8 @@ else
                     </td>
                     <td>
                         ₹@program.TotalBudget.ToString(
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    "N0",
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    CultureInfo.CreateSpecificCulture("en-IN"))
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            "N0",
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            CultureInfo.CreateSpecificCulture("en-IN"))
                     </td>
                     <td style="text-align:right;">
                         @if (CanApplyCsr1)
@@ -696,6 +696,18 @@ else
                                 </option>
                             }
 
+                        </select>
+                    </div>
+
+                    <!-- Responsible Person 2 (optional) -->
+                    <div class="csr-form-group">
+                        <label class="csr-form-label">Responsible Person 2</label>
+                        <select class="csr-form-select" @bind="selectedEmployee2Id">
+                            <option value="0">Select responsible person 2 (optional)</option>
+                            @foreach (var item in Employees)
+                            {
+                                <option value="@item.Id">@item.Name - @item.UserName</option>
+                            }
                         </select>
                     </div>
 
@@ -2109,8 +2121,8 @@ else
             font-weight: 700;
         }
     /* =========================================================
-                                                                                                                               BUDGET PLAN FILTER
-                                                                                                                               ========================================================= */
+                                                                                                                                   BUDGET PLAN FILTER
+                                                                                                                                   ========================================================= */
 
     .csr-filter-card {
         background: #ffffff;
@@ -2447,7 +2459,7 @@ else
                 min-height: 44px;
             }
         /* minmax(0,…) so a long "₹ 50,00,000" cannot push the tile (and the
-                                                                                                                                   page) wider than the 392px viewport. */
+                                                                                                                                       page) wider than the 392px viewport. */
         .csr-stats-grid-4 {
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 10px;
@@ -2486,7 +2498,7 @@ else
             display: none; /* decorative only */
         }
         /* Program table becomes one card per program so "Apply CSR 1" and the
-                                                                                                                                   budget columns are on screen instead of off the right edge. */
+                                                                                                                                       budget columns are on screen instead of off the right edge. */
         .csr-table-container {
             overflow: visible;
             padding: 0 12px 4px;
@@ -2651,7 +2663,7 @@ else
         }
 
     /* Budget plan list (SpicDataTable) pagination on phones: one row, "Items Per Page"
-                                                                                                   left and the pager right, only prev / current / next — same as the other lists. */
+                                                                                                       left and the pager right, only prev / current / next — same as the other lists. */
     @@media (max-width: 767.98px) {
         .csr1c-page .spic-dt .pagination-container {
             flex-direction: row;
@@ -3046,6 +3058,7 @@ else
     private string selectedHq = "";
     private string selectedLocation = "";
     private int selectedEmployeeId = 0;
+    private int selectedEmployee2Id = 0;
     private DateTime? selectedDate = DateTime.Today;
 
     private int selectedFocusProduct1Id = 0;
@@ -3943,6 +3956,12 @@ else
                 return;
             }
 
+            if (selectedEmployee2Id > 0 && selectedEmployee2Id == selectedEmployeeId)
+            {
+                ShowCSRPopup("Responsible Person 2 must be different from Responsible Person.", false);
+                return;
+            }
+
             if (!selectedDate.HasValue || selectedDate.Value == default)
             {
                 ShowCSRPopup("Please select Date.", false);
@@ -4085,6 +4104,9 @@ else
     selectedEmployeeId > 0
         ? selectedEmployeeId.ToString()
         : null;
+
+            csr1Model.ResponsiblePerson2Id =
+                selectedEmployee2Id > 0 ? selectedEmployee2Id.ToString() : null;
 
             csr1Model.CreatedAt = DateTime.Now;
             csr1Model.CSR1Date = selectedDate.Value;
@@ -4524,6 +4546,7 @@ else
         selectedHQId = 0;
         selectedZoneId = 0;
         selectedEmployeeId = 0;
+        selectedEmployee2Id = 0;
         selectedDate = DateTime.Today;
 
         selectedFocusCrop1Id = 0;
