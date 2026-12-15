@@ -120,17 +120,31 @@ internal static class FarmerPortalSignupTests
 		// F2 (2026-12-09): an OTP never opens a password sign-up whose number was not proved; nothing is changed.
 		Check.That("F2: OTP refused for an unverified password sign-up", FarmerSignupRules.OtpBlockedByPasswordAccount(FarmerSignupRules.CreatedBy, phoneConfirmed: false));
 		Check.That("F2: a confirmed sign-up account is not refused", !FarmerSignupRules.OtpBlockedByPasswordAccount(FarmerSignupRules.CreatedBy, phoneConfirmed: true));
-		Check.That("F2: OTP / staff-made accounts still sign in by OTP", !FarmerSignupRules.OtpBlockedByPasswordAccount("FarmerOtp", false) && !FarmerSignupRules.OtpBlockedByPasswordAccount(null, false));
+		Check.That("F2: the password-sign-up rule does not itself cover OTP / staff-made accounts", !FarmerSignupRules.OtpBlockedByPasswordAccount("FarmerOtp", false) && !FarmerSignupRules.OtpBlockedByPasswordAccount(null, false));
 		Check.That("F2: the refusal message points to user name and password", FarmerSignupRules.PasswordAccountOtpMessage.Contains("user name and password"));
-		Check.That("F2: verify refuses with 409 before any account change and creates no second account",
-			controller.Contains("FarmerSignupRules.OtpBlockedByPasswordAccount(") && controller.Contains("return (null, false, true);")
-			&& controller.Contains("Conflict(Error(FarmerSignupRules.PasswordAccountOtpMessage))"));
+
+		// F6 (2026-12-09): OTP opens an existing account only when its number is already verified.
+		Check.Equal("F6: unverified password sign-up refused with the password message", FarmerSignupRules.PasswordAccountOtpMessage,
+			FarmerSignupRules.OtpRefusalForExisting(FarmerSignupRules.CreatedBy, phoneConfirmed: false));
+		Check.Equal("F6: unverified staff-made account refused", FarmerSignupRules.UnverifiedAccountOtpMessage,
+			FarmerSignupRules.OtpRefusalForExisting("4f1c2a9e-staff-user-id", phoneConfirmed: false));
+		Check.Equal("F6: unverified account with no creator (reassigned / legacy) refused", FarmerSignupRules.UnverifiedAccountOtpMessage,
+			FarmerSignupRules.OtpRefusalForExisting(null, phoneConfirmed: false));
+		Check.Equal("F6: an unconfirmed OTP account (never expected) is refused too", FarmerSignupRules.UnverifiedAccountOtpMessage,
+			FarmerSignupRules.OtpRefusalForExisting("FarmerOtp", phoneConfirmed: false));
+		Check.That("F6: verified accounts open (OTP-made, verified sign-up, verified staff-made)",
+			FarmerSignupRules.OtpRefusalForExisting("FarmerOtp", true) is null && FarmerSignupRules.OtpRefusalForExisting(FarmerSignupRules.CreatedBy, true) is null
+			&& FarmerSignupRules.OtpRefusalForExisting("staff", true) is null);
+		Check.That("F6: verify refuses with 409 before any account change and creates no second account",
+			controller.Contains("FarmerSignupRules.OtpRefusalForExisting(existing.CreatedBy, existing.PhoneNumberConfirmed)")
+			&& controller.Contains("return (null, false, refusal);") && controller.Contains("return Conflict(Error(refusal));"));
+		Check.That("F6: the OTP path never confirms an existing account's number",
+			!controller.Contains("existing.PhoneNumberConfirmed = true"));
 		Check.That("F2: the OTP path no longer resets passwords or revokes sessions",
 			!controller.Contains("RemovePasswordAsync(") && !controller.Contains("UpdateSecurityStampAsync(") && !controller.Contains("OtpResetsPassword"));
-		var blockAt = controller.IndexOf("OtpBlockedByPasswordAccount(existing", StringComparison.Ordinal);
-		Check.That("F2: the refusal is checked before the number is confirmed or re-spelled",
-			blockAt > 0 && blockAt < controller.IndexOf("existing.PhoneNumberConfirmed = true", StringComparison.Ordinal)
-			&& blockAt < controller.IndexOf("IsOtherSpelling(existing.PhoneNumber", StringComparison.Ordinal));
+		var blockAt = controller.IndexOf("OtpRefusalForExisting(existing", StringComparison.Ordinal);
+		Check.That("F6: the refusal is checked before the stored number is re-spelled",
+			blockAt > 0 && blockAt < controller.IndexOf("IsOtherSpelling(existing.PhoneNumber", StringComparison.Ordinal));
 
 		// F5: parallel guesses cannot get past the farmer lockout (atomic, in-memory, per user).
 		var throttle = new SpicAPI.Services.FarmerLoginThrottle();

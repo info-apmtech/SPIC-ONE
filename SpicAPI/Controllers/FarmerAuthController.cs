@@ -252,12 +252,13 @@ namespace SpicAPI.Controllers
             if (consumed == 0)
                 return BadRequest(Error(expiredMessage));
 
-            var (user, isNewUser, passwordAccount) = await FindOrCreateFarmerAsync(phone);
-            if (passwordAccount)
+            var (user, isNewUser, refusal) = await FindOrCreateFarmerAsync(phone);
+            if (refusal is not null)
             {
-                // The number is held unverified by a password sign-up: the code proves the phone, not the account.
-                _logger.LogInformation("Farmer {Phone}: OTP sign-in refused, the number belongs to an unverified password account", FarmerPhone.Mask(phone));
-                return Conflict(Error(FarmerSignupRules.PasswordAccountOtpMessage));
+                // The number belongs to an account whose number was never verified: the code proves the phone, not the account.
+                _logger.LogInformation("Farmer {Phone}: OTP sign-in refused, the number belongs to an account with an unverified number ({Kind})",
+                    FarmerPhone.Mask(phone), refusal == FarmerSignupRules.PasswordAccountOtpMessage ? "password sign-up" : "staff-made or reassigned");
+                return Conflict(Error(refusal));
             }
             if (user is null)
                 return StatusCode(StatusCodes.Status500InternalServerError, Error("We could not create your account. Please try again."));
@@ -452,21 +453,23 @@ namespace SpicAPI.Controllers
         /// <summary>
         /// The farmer account for this mobile: the self sign-up user name first, then any existing
         /// Farmer account (for example one an administrator made for SAS) with the same number, else
-        /// a new account. Returns null only if Identity refuses to create it. PasswordAccount = true (and nothing
-        /// changed) when the match is a password sign-up whose number was never proved: see
-        /// FarmerSignupRules.OtpBlockedByPasswordAccount.
+        /// a new account. Returns null only if Identity refuses to create it. Refusal is set (and nothing changed)
+        /// when the match is an account whose number was never verified: see FarmerSignupRules.OtpRefusalForExisting.
         /// </summary>
-        private async Task<(UserInfo? User, bool IsNew, bool PasswordAccount)> FindOrCreateFarmerAsync(string phone)
+        private async Task<(UserInfo? User, bool IsNew, string? Refusal)> FindOrCreateFarmerAsync(string phone)
         {
             var existing = await FindFarmerAsync(phone);
             if (existing is not null)
             {
-                if (FarmerSignupRules.OtpBlockedByPasswordAccount(existing.CreatedBy, existing.PhoneNumberConfirmed))
-                    return (null, false, true);
+                // Ownership rule: only an account whose number is already verified may be opened by OTP. Nothing on
+                // a refused account changes (no confirm, no password reset, no second account).
+                var refusal = FarmerSignupRules.OtpRefusalForExisting(existing.CreatedBy, existing.PhoneNumberConfirmed);
+                if (refusal is not null)
+                    return (null, false, refusal);
 
-                // The OTP just proved the number (an admin-made Farmer account may not say so yet).
+                // Verified account: only normalise how the (already proved) number is stored.
                 var otherSpelling = FarmerPhone.IsOtherSpelling(existing.PhoneNumber, phone);
-                if (!existing.PhoneNumberConfirmed || string.IsNullOrEmpty(existing.PhoneNumber) || otherSpelling)
+                if (string.IsNullOrEmpty(existing.PhoneNumber) || otherSpelling)
                 {
                     if (otherSpelling)
                     {
@@ -480,12 +483,9 @@ namespace SpicAPI.Controllers
                         existing.PhoneNumber = phone;
                     }
                     existing.PhoneNumber ??= phone;
-                    // Only OTP- or staff-made accounts get here (a password sign-up was refused above): the code
-                    // proves the number such an account was given, so mark it confirmed. No password changes.
-                    existing.PhoneNumberConfirmed = true;
                     await _db.SaveChangesAsync();
                 }
-                return (existing, false, false);
+                return (existing, false, null);
             }
 
             var now = DateTime.UtcNow;
@@ -507,15 +507,15 @@ namespace SpicAPI.Controllers
             };
 
             var result = await _userManager.CreateAsync(user, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
-            if (result.Succeeded) return (user, true, false);
+            if (result.Succeeded) return (user, true, null);
 
             // Two verifies for the same number at once: the other request created it first.
             var raced = await FindFarmerAsync(phone);
-            if (raced is not null) return (raced, false, false);
+            if (raced is not null) return (raced, false, null);
 
             _logger.LogError("Could not create the farmer account for {Phone}: {Errors}", FarmerPhone.Mask(phone),
                 string.Join("; ", result.Errors.Select(e => e.Code)));
-            return (null, false, false);
+            return (null, false, null);
         }
 
         private async Task<UserInfo?> FindFarmerAsync(string phone)
