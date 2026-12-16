@@ -2075,6 +2075,22 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<DateTime?>("DateOfIssue")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<DateTime?>("DirectRenewalCompletedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("DirectRenewalNewCertificateId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("DirectRenewalReceiptAmount")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTime?>("DirectRenewalReceiptDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("DirectRenewalRemarks")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
                     b.Property<int>("DocumentTypeId")
                         .HasColumnType("integer");
 

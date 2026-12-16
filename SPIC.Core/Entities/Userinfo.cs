@@ -141,7 +141,7 @@ namespace SPIC.Core.Entities
         ComplianceCertificates,
         ComplianceApprovals,
         ComplianceReports,
-
+        ComplianceRenewals,
         // Notification service admin screen (2026-12-13). Appended at the END. No [PageModule].
         NotificationAdmin,
         // Usage summary (management) and developer analysis pages over the telemetry rollups
