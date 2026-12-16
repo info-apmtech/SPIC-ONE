@@ -908,7 +908,32 @@
                  NormalizeStatus(x.Status).Contains(searchText, StringComparison.OrdinalIgnoreCase)));
         }
 
-        return result.ToList();
+        // Sort the complete filtered list before pagination.
+        // Show actionable statuses first and the latest CSR-1 date within each status.
+        return result
+            .OrderBy(x => GetStatusSortOrder(x.Status))
+            .ThenByDescending(x => x.CSR1Date)
+            .ThenByDescending(x => x.Id)
+            .ToList();
+    }
+
+    private static int GetStatusSortOrder(string? raw)
+    {
+        if (!TryGetCSR1Status(raw, out var status))
+            return int.MaxValue;
+
+        return status switch
+        {
+            CSR1Status.Pending => 0,
+            CSR1Status.Submitted or CSR1Status.SubmittedForValidation => 1,
+            CSR1Status.Validated => 2,
+            CSR1Status.Level1Approved => 3,
+            CSR1Status.Level2Approved => 4,
+            CSR1Status.Approved => 5,
+            CSR1Status.Rejected => 6,
+            CSR1Status.Draft => 7,
+            _ => int.MaxValue
+        };
     }
 
     private void OnProgramTypeChanged()

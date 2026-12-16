@@ -1,0 +1,163 @@
+﻿@page "/CSRReport"
+@using System.Globalization
+@using System.Net.Http.Json
+@using Microsoft.JSInterop
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<PageTitle>CSR Reports · SPIC ONE</PageTitle>
+<div class="container-fluid py-3">
+    <div class="card shadow-sm">
+        <div class="card-body">
+            <h4>CSR Reports</h4>
+            <p class="text-muted">Generate field programme reports for approved CSR-2 records.</p>
+            <div class="row g-3 align-items-end">
+                <div class="col-md-4"><label for="csr-from" class="form-label">From Date</label><input id="csr-from" type="date" class="form-control" @bind="FromDate" disabled="@Busy" /></div>
+                <div class="col-md-4"><label for="csr-to" class="form-label">To Date</label><input id="csr-to" type="date" class="form-control" @bind="ToDate" disabled="@Busy" /></div>
+                <div class="col-md-4"><button type="button" class="btn btn-success" disabled="@Busy" @onclick="GenerateAsync">@(Busy ? "Please wait..." : "Generate Report")</button></div>
+            </div>
+            @if (!string.IsNullOrEmpty(Error))
+            {
+                <div class="alert alert-danger mt-3" role="alert">@Error</div>
+            }
+        </div>
+    </div>
+    @if (Tables.Count > 0)
+    {
+        <div class="card shadow-sm mt-3">
+            <div class="card-body">
+                <div class="small text-muted mb-2">Generated period: @LoadedFrom to @LoadedTo</div>
+                <div class="nav nav-tabs mb-3">
+                    @for (int i = 0; i < Tables.Count; i++)
+                    {
+                        var index = i;
+                        <button type="button" class="nav-link @(Active == index ? "active" : "")" @onclick="() => SelectTab(index)">@Tables[index].Name</button>
+                    }
+                </div>
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                    <strong>@Current.Name</strong>
+                    <input type="search" class="form-control form-control-sm" style="max-width:280px" placeholder="Search report..." @bind="Search" @bind:event="oninput" @bind:after="ResetPage" />
+                </div>
+                <div class="d-flex flex-wrap gap-1 mb-2">
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick='() => ExportVisibleAsync("copy")'>Copy</button>
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick='() => ExportVisibleAsync("csv")'>CSV</button>
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick="DownloadExcelAsync">Excel (3 sheets)</button>
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick='() => ExportVisibleAsync("pdf")'>PDF</button>
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick='() => ExportVisibleAsync("print")'>Print</button>
+                </div>
+                <div class="table-responsive csr-report-scroll">
+                    <table class="table table-sm table-bordered table-hover align-middle mb-0 csr-report-table">
+                        <thead class="table-light"><tr>@foreach (var header in Current.Headers) {
+                            <th scope="col">@header</th>
+                        }
+                    </tr></thead>
+                    <tbody>
+                        @foreach (var row in Filtered.Skip((Page - 1) * PageSize).Take(PageSize))
+                        {
+                            <tr class="@(IsTotal(row) ? "fw-bold table-light" : "")">@foreach (var value in row) {
+                                <td>@value</td>
+                            }
+                        </tr>
+                    }
+                    @if (Filtered.Count == 0)
+                    {
+                        <tr><td colspan="@Current.Headers.Length" class="text-center text-muted py-3">No records found.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3">
+            <span class="small">@Filtered.Count rows (includes totals where applicable)</span>
+            <select aria-label="Rows per page" class="form-select form-select-sm" style="width:auto" @bind="PageSize" @bind:after="ResetPage"><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select>
+            <div><button class="btn btn-sm btn-outline-secondary" disabled="@(Page <= 1)" @onclick="() => Page--">Previous</button> <span class="small">@Page / @TotalPages</span> <button class="btn btn-sm btn-outline-secondary" disabled="@(Page >= TotalPages)" @onclick="() => Page++">Next</button></div>
+        </div>
+    </div>
+</div>
+    }
+</div>
+<style>
+    .csr-report-scroll {
+        max-height: 65vh;
+        overflow: auto;
+    }
+
+    .csr-report-table {
+        font-size: 12px;
+        white-space: nowrap;
+    }
+
+        .csr-report-table th {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            background: #f0f2f4;
+        }
+
+        .csr-report-table td, .csr-report-table th {
+            padding: 9px 12px;
+        }
+</style>
+@code {
+    private DateTime? FromDate = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime? ToDate = DateTime.Today;
+    private bool Busy;
+    private string Error = "", Search = "", LoadedFrom = "", LoadedTo = "";
+    private int Active, Page = 1, PageSize = 25;
+    private List<ReportTable> Tables = new();
+    private ReportTable Current => Tables[Active];
+    private List<string[]> Filtered => Current.Rows.Where(r => string.IsNullOrWhiteSpace(Search) || r.Any(v => (v ?? "").Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase))).ToList();
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(Filtered.Count / (double)PageSize));
+    private void ResetPage() => Page = 1;
+    private void SelectTab(int index) { Active = index; Search = ""; ResetPage(); }
+    private static bool IsTotal(string[] row) => row.Length > 0 && (row[0] == "Grand Total" || row[0].EndsWith(" Total", StringComparison.Ordinal));
+    private sealed class ReportTable { public string Name { get; set; } = ""; public string[] Headers { get; set; } = Array.Empty<string>(); public string[][] Rows { get; set; } = Array.Empty<string[]>(); }
+    private sealed class ReportResponse { public List<ReportTable> Tables { get; set; } = new(); }
+    private const string Endpoint = "api/CSR2/reports/field-programs";
+    private const string ModulePath = "./_content/SPIC.MauiBlazorApp.Shared/js/csr-report-download.js";
+    private async Task GenerateAsync()
+    {
+        if (Busy) return;
+        Error = "";
+        if (!FromDate.HasValue || !ToDate.HasValue || FromDate.Value.Date > ToDate.Value.Date) { Error = "Select a valid From Date and To Date."; return; }
+        Busy = true; Tables.Clear();
+        try
+        {
+            var from = FromDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var to = ToDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            using var response = await Http.GetAsync($"{Endpoint}?fromDate={from}&toDate={to}&preview=true");
+            if (!response.IsSuccessStatusCode) { Error = $"Unable to generate report (HTTP {(int)response.StatusCode}). " + await response.Content.ReadAsStringAsync(); return; }
+            var data = await response.Content.ReadFromJsonAsync<ReportResponse>();
+            if (data?.Tables.Count != 3) { Error = "Invalid report response. Check the updated report API."; return; }
+            Tables = data.Tables; LoadedFrom = from; LoadedTo = to; SelectTab(0);
+        }
+        catch (Exception ex) { Error = "Report generation failed: " + ex.Message; }
+        finally { Busy = false; }
+    }
+    private async Task DownloadExcelAsync()
+    {
+        if (Busy || Tables.Count == 0) return;
+        Busy = true; Error = "";
+        try
+        {
+            using var response = await Http.GetAsync($"{Endpoint}?fromDate={LoadedFrom}&toDate={LoadedTo}", HttpCompletionOption.ResponseHeadersRead);
+            if (!response.IsSuccessStatusCode) { Error = $"Excel download failed (HTTP {(int)response.StatusCode})."; return; }
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            using var reference = new DotNetStreamReference(stream);
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            await module.InvokeVoidAsync("downloadReport", $"CSR_Field_Programs_{LoadedFrom}_{LoadedTo}.xlsx", reference);
+        }
+        catch (Exception ex) { Error = "Excel download failed: " + ex.Message; }
+        finally { Busy = false; }
+    }
+    private async Task ExportVisibleAsync(string action)
+    {
+        if (Busy || Tables.Count == 0) return;
+        Error = "";
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", ModulePath);
+            await module.InvokeVoidAsync("exportTable", action, Current.Name, Current.Headers, Filtered.ToArray());
+        }
+        catch (Exception ex) { Error = "Report export failed: " + ex.Message; }
+    }
+}

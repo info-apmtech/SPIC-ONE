@@ -483,9 +483,9 @@ else if (csr1Plan != null)
                                       title="@video.FileName">
                                     @video.FileName
                                     (@FormatVideoSize(
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                video.Bytes.LongLength > 0
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? video.Bytes.LongLength
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    : video.SavedFileSize))
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        video.Bytes.LongLength > 0
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? video.Bytes.LongLength
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            : video.SavedFileSize))
                                 </span>
 
                                 <input type="text"
@@ -764,7 +764,7 @@ else if (csr1Plan != null)
                 <!-- Expense & Proof: CSR-1 planned amounts with CSR-2 actual amounts -->
                 <div class="dmtp-card">
                     <h3 class="dmtp-card-title">Expense &amp; Proof</h3>
-                    <p class="dmtp-card-subtitle dmtp-expense-subtitle">Add actual expenses and upload bills/proofs for verification. Planned amounts are from approved CSR-1.</p>
+                    <p class="dmtp-card-subtitle dmtp-expense-subtitle">@(ShowExpenseProofUpload ? "Add actual expenses and upload bills/proofs for verification." : "Add actual expenses, bill numbers and dates.") Planned amounts are from approved CSR-1.</p>
                     <div class="dmtp-expense-color-grid">
                         @foreach (var group in expenseItems.GroupBy(x => x.ExpenseId).OrderBy(x => x.Key))
                         {
@@ -800,7 +800,7 @@ else if (csr1Plan != null)
                                                 }
                                             </div>
 
-                                            <div class="dmtp-expense-color-fields">
+                                            <div class="dmtp-expense-color-fields @((CanEditCurrentCSR2 && ShowExpenseProofUpload) ? "" : "dmtp-expense-no-upload")">
                                                 <div class="dmtp-form-group">
                                                     <label class="dmtp-form-label">Actual amount (₹)</label>
                                                     <input type="number" step="0.01" min="0" class="dmtp-form-control" placeholder="₹ 0" @bind="item.ActualAmount" disabled="@(!CanEditCurrentCSR2)" />
@@ -813,7 +813,7 @@ else if (csr1Plan != null)
                                                     <label class="dmtp-form-label">Date</label>
                                                     <input type="date" class="dmtp-form-control" @bind="item.ExpenseDate" disabled="@(!CanEditCurrentCSR2)" />
                                                 </div>
-                                                @if (CanEditCurrentCSR2)
+                                                @if (CanEditCurrentCSR2 && ShowExpenseProofUpload)
                                                 {
                                                     <div class="dmtp-form-group dmtp-expense-proof-control">
                                                         <label class="dmtp-form-label">&nbsp;</label>
@@ -1310,7 +1310,7 @@ else if (csr1Plan != null)
 }
 
 <script>
-    window.csr2GetCurrentPosition = function () {
+    window.csr2GetCurrentPosition = function() {
         return new Promise((resolve, reject) => {
             if (!navigator.geolocation) {
                 reject("Geolocation is not supported by this browser.");
@@ -1678,6 +1678,10 @@ else if (csr1Plan != null)
         align-items: end
     }
 
+        .dmtp-expense-color-fields.dmtp-expense-no-upload {
+            grid-template-columns: repeat(3,minmax(0,1fr));
+        }
+
         .dmtp-expense-color-fields .dmtp-form-group {
             min-width: 0
         }
@@ -1864,7 +1868,8 @@ else if (csr1Plan != null)
             flex-basis: 36px
         }
 
-        .dmtp-expense-color-fields {
+        .dmtp-expense-color-fields,
+        .dmtp-expense-color-fields.dmtp-expense-no-upload {
             grid-template-columns: minmax(0,1fr) minmax(0,1fr)
         }
 
@@ -1883,6 +1888,8 @@ else if (csr1Plan != null)
 </style>
 
 @code {
+    // Temporarily hide expense proof uploads; set true to restore the existing UI.
+    private bool ShowExpenseProofUpload = false;
     [SupplyParameterFromQuery(Name = "csr1Id")]
     public int? CSR1Id { get; set; }
     // A single modal replaces scattered inline toasts, matching the requested alert design.
@@ -1911,6 +1918,7 @@ else if (csr1Plan != null)
         public string? ApprovedByName { get; set; }
         public DateTime? ApprovedAt { get; set; }
         public string? ResponsiblePersonId { get; set; }
+        public string? ResponsiblePerson2Id { get; set; }
         public string? ResponsiblePersonEmployeeId { get; set; }
         public string? ResponsiblePersonName { get; set; }
         public List<CSR1PlannedExpenseApiDto> Expenses { get; set; } = new();
@@ -2202,7 +2210,10 @@ else if (csr1Plan != null)
     private bool IsRole(params string[] roles) => roles.Any(x => string.Equals(CurrentRole, x, StringComparison.OrdinalIgnoreCase));
     private bool IsResponsiblePersonLogin =>
         !string.IsNullOrWhiteSpace(LoginState.UserId) &&
-        string.Equals(csr1DisplayDetails?.ResponsiblePersonId, LoginState.UserId, StringComparison.OrdinalIgnoreCase);
+        (string.Equals(csr1DisplayDetails?.ResponsiblePersonId ?? csr1Plan?.ResponsiblePersonId,
+            LoginState.UserId, StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(csr1DisplayDetails?.ResponsiblePerson2Id,
+            LoginState.UserId, StringComparison.OrdinalIgnoreCase));
 
     private bool IsStateCSR2 =>
         string.Equals(csr2WorkflowScope, "State", StringComparison.OrdinalIgnoreCase) ||

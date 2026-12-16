@@ -1064,6 +1064,10 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<string>("Remarks")
                         .HasColumnType("text");
 
+                    b.Property<string>("ResponsiblePerson2Id")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<string>("ResponsiblePersonId")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
