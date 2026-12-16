@@ -24,7 +24,7 @@ namespace SpicAPI.Controllers
     [Authorize]
     [ApiController]
     [Route("api/[controller]")]
-    public class CSR2Controller : ControllerBase
+    public partial class CSR2Controller : ControllerBase
     {
         private readonly AppDbContext _db;
         private readonly IWebHostEnvironment _env;
@@ -56,7 +56,7 @@ namespace SpicAPI.Controllers
             // corresponding CSR-2 so they can complete Tabs 1 & 2 and apply it.
             // Reviewer scope is OR-ed with this ownership rule; it never replaces it.
             var responsiblePredicate = query.Where(x =>
-                x.ResponsiblePersonId == userId);
+                (x.ResponsiblePersonId == userId || x.ResponsiblePerson2Id == userId));
 
             var loginScope = await _db.Set<Employeelogin>()
                 .AsNoTracking()
@@ -88,7 +88,7 @@ namespace SpicAPI.Controllers
                 var stateId = loginScope.StateId;
 
                 return query.Where(csr1 =>
-                    csr1.ResponsiblePersonId == userId ||
+                    csr1.ResponsiblePersonId == userId || csr1.ResponsiblePerson2Id == userId ||
                     _db.Set<Employeelogin>().Any(applicantLogin =>
                         applicantLogin.IsActive &&
                         applicantLogin.UserId == csr1.CreatedBy &&
@@ -104,7 +104,7 @@ namespace SpicAPI.Controllers
                 var stateId = loginScope.StateId;
 
                 return query.Where(csr1 =>
-                    csr1.ResponsiblePersonId == userId ||
+                    csr1.ResponsiblePersonId == userId || csr1.ResponsiblePerson2Id == userId ||
                     _db.Set<Employeelogin>().Any(applicantLogin =>
                         applicantLogin.IsActive &&
                         applicantLogin.UserId == csr1.CreatedBy &&
@@ -124,7 +124,7 @@ namespace SpicAPI.Controllers
                 var hqId = loginScope.HeadquartersId;
 
                 return query.Where(csr1 =>
-                    csr1.ResponsiblePersonId == userId ||
+                    csr1.ResponsiblePersonId == userId || csr1.ResponsiblePerson2Id == userId ||
                     _db.Set<Employeelogin>().Any(applicantLogin =>
                         applicantLogin.IsActive &&
                         applicantLogin.UserId == csr1.CreatedBy &&
@@ -165,7 +165,7 @@ namespace SpicAPI.Controllers
 
             // Responsible Person must always retain access to own CSR-1/CSR-2.
             var responsiblePredicate = query.Where(x =>
-                x.ResponsiblePersonId == userId);
+                (x.ResponsiblePersonId == userId || x.ResponsiblePerson2Id == userId));
 
             // ============================================================
             // GLOBAL MULTI-LEVEL CSR-2 APPROVERS
@@ -224,7 +224,7 @@ namespace SpicAPI.Controllers
                 var stateId = loginScope.StateId;
 
                 return query.Where(csr1 =>
-                    csr1.ResponsiblePersonId == userId ||
+                    csr1.ResponsiblePersonId == userId || csr1.ResponsiblePerson2Id == userId ||
                     _db.Set<Employeelogin>().Any(applicantLogin =>
                         applicantLogin.IsActive &&
                         applicantLogin.UserId == csr1.CreatedBy &&
@@ -243,7 +243,7 @@ namespace SpicAPI.Controllers
                 var stateId = loginScope.StateId;
 
                 return query.Where(csr1 =>
-                    csr1.ResponsiblePersonId == userId ||
+                    csr1.ResponsiblePersonId == userId || csr1.ResponsiblePerson2Id == userId ||
                     _db.Set<Employeelogin>().Any(applicantLogin =>
                         applicantLogin.IsActive &&
                         applicantLogin.UserId == csr1.CreatedBy &&
@@ -267,7 +267,7 @@ namespace SpicAPI.Controllers
                 var headquartersId = loginScope.HeadquartersId;
 
                 return query.Where(csr1 =>
-                    csr1.ResponsiblePersonId == userId ||
+                    csr1.ResponsiblePersonId == userId || csr1.ResponsiblePerson2Id == userId ||
                     _db.Set<Employeelogin>().Any(applicantLogin =>
                         applicantLogin.IsActive &&
                         applicantLogin.UserId == csr1.CreatedBy &&
@@ -298,6 +298,7 @@ namespace SpicAPI.Controllers
                     x.LocationId,
                     x.HeadquarterId,
                     x.ResponsiblePersonId,
+                    x.ResponsiblePerson2Id,
                     CSR1Status = x.Status
                 }).ToListAsync();
             var ids = records.Select(x => x.ProgramId).Distinct().ToList();
@@ -322,6 +323,7 @@ namespace SpicAPI.Controllers
                     x.LocationId,
                     x.HeadquarterId,
                     x.ResponsiblePersonId,
+                    x.ResponsiblePerson2Id,
                     CSR1Status = x.CSR1Status.ToString(),
                     ProgramName = master?.ProgramName ?? "",
                     ProgramType = master?.ProgramType ?? ""
@@ -383,6 +385,7 @@ namespace SpicAPI.Controllers
                 csr1.HeadquarterId,
                 csr1.LocationId,
                 csr1.ResponsiblePersonId,
+                csr1.ResponsiblePerson2Id,
                 Status = csr1.Status.ToString(),
                 Expenses = plannedExpenses,
                 Focus1 = focus1,
@@ -599,7 +602,8 @@ namespace SpicAPI.Controllers
 
         private bool IsResponsiblePerson(CSR1 csr1) =>
             !string.IsNullOrWhiteSpace(CurrentUserId) &&
-            string.Equals(csr1.ResponsiblePersonId, CurrentUserId, StringComparison.OrdinalIgnoreCase);
+            (string.Equals(csr1.ResponsiblePersonId, CurrentUserId, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(csr1.ResponsiblePerson2Id, CurrentUserId, StringComparison.OrdinalIgnoreCase));
 
         private async Task<string> ResolveCSR2ScopeAsync(CSR1 csr1)
         {
@@ -808,6 +812,14 @@ namespace SpicAPI.Controllers
             // Exceeded-date flow: MO, SMD/SMDO and RMDO may apply
             // (subject to the existing CSR-1 visibility/scope authorization).
             return HasRole(effectiveRoles, "MO", "SMD", "SMDO", "RMDO");
+        }
+
+        private async Task<bool> IsTwoTabDraftAssigneeAsync(CSR1 csr1, CSR2? report)
+        {
+            if (!IsResponsiblePerson(csr1) || (report != null && report.Status != CSR2Status.Draft))
+                return false;
+            // Existing UI grants the SMDO exception; all other draft assignees use Tabs 1 & 2.
+            return !HasRole(await GetEffectiveCSR2RolesAsync(), "SMDO");
         }
 
         private async Task<bool> CanEditCSR2Async(CSR1 csr1, CSR2 report)
@@ -1547,51 +1559,57 @@ namespace SpicAPI.Controllers
                     _db.Set<CSR2Products3>().Remove(product3);
                 }
 
-                // Save only expense rows where ActualAmount > 0.
-                // Rows with null/0 amount are not persisted. If an existing row
-                // is changed to null/0, it is removed from CSR2Expenses.
-                var validIncomingExpenses = dto.Expenses
-                    .Where(x => x.ActualAmount.HasValue && x.ActualAmount.Value > 0)
-                    .ToList();
-
-                var incomingExistingIds = validIncomingExpenses
-                    .Where(x => x.Id.HasValue && x.Id.Value > 0)
-                    .Select(x => x.Id!.Value)
-                    .ToHashSet();
-
-                var removedExpenses = report.Expenses
-                    .Where(x => x.Id > 0 && !incomingExistingIds.Contains(x.Id))
-                    .ToList();
-
-                if (removedExpenses.Count > 0)
-                    _db.Set<CSR2Expense>().RemoveRange(removedExpenses);
-
-                foreach (var item in validIncomingExpenses)
+                // A Tabs 1 & 2 draft save must not modify or erase previously saved expenses.
+                var removedExpenses = new List<CSR2Expense>();
+                if (!await IsTwoTabDraftAssigneeAsync(csr1, report))
                 {
-                    CSR2Expense? expense = null;
+                    // Save only expense rows where ActualAmount > 0.
+                    // Rows with null/0 amount are not persisted. If an existing row
+                    // is changed to null/0, it is removed from CSR2Expenses.
+                    var validIncomingExpenses = dto.Expenses
+                        .Where(x => x.ActualAmount.HasValue && x.ActualAmount.Value > 0)
+                        .ToList();
 
-                    if (item.Id.HasValue && item.Id.Value > 0)
-                    {
-                        expense = report.Expenses.FirstOrDefault(x => x.Id == item.Id.Value);
-                        if (expense == null)
-                            return BadRequest($"Expense row #{item.Id.Value} does not belong to this CSR-2.");
-                    }
+                    var incomingExistingIds = validIncomingExpenses
+                        .Where(x => x.Id.HasValue && x.Id.Value > 0)
+                        .Select(x => x.Id!.Value)
+                        .ToHashSet();
 
-                    if (expense == null)
+                    removedExpenses = report.Expenses
+                        .Where(x => x.Id > 0 && !incomingExistingIds.Contains(x.Id))
+                        .ToList();
+
+                    if (removedExpenses.Count > 0)
+                        _db.Set<CSR2Expense>().RemoveRange(removedExpenses);
+
+                    foreach (var item in validIncomingExpenses)
                     {
-                        expense = new CSR2Expense
+                        CSR2Expense? expense = null;
+
+                        if (item.Id.HasValue && item.Id.Value > 0)
                         {
-                            CSR2Id = report.Id
-                        };
-                        report.Expenses.Add(expense);
+                            expense = report.Expenses.FirstOrDefault(x => x.Id == item.Id.Value);
+                            if (expense == null)
+                                return BadRequest($"Expense row #{item.Id.Value} does not belong to this CSR-2.");
+                        }
+
+                        if (expense == null)
+                        {
+                            expense = new CSR2Expense
+                            {
+                                CSR2Id = report.Id
+                            };
+                            report.Expenses.Add(expense);
+                        }
+
+                        expense.ExpenseInformationId = item.ExpenseInformationId;
+                        expense.ActualAmount = item.ActualAmount;
+                        expense.ExpenseDate = item.ExpenseDate;
+                        expense.BillNo = string.IsNullOrWhiteSpace(item.BillNo)
+                            ? null
+                            : item.BillNo.Trim();
                     }
 
-                    expense.ExpenseInformationId = item.ExpenseInformationId;
-                    expense.ActualAmount = item.ActualAmount;
-                    expense.ExpenseDate = item.ExpenseDate;
-                    expense.BillNo = string.IsNullOrWhiteSpace(item.BillNo)
-                        ? null
-                        : item.BillNo.Trim();
                 }
 
                 await _db.SaveChangesAsync(HttpContext.RequestAborted);
@@ -1959,7 +1977,7 @@ namespace SpicAPI.Controllers
             if (report == null) return NotFound();
             var csr1 = await ApprovedCsr1Async(report.CSR1Id);
             if (csr1 == null) return NotFound();
-            if (!await CanEditCSR2Async(csr1, report))
+            if (!await CanEditCSR2Async(csr1, report) || await IsTwoTabDraftAssigneeAsync(csr1, report))
                 return StatusCode(StatusCodes.Status403Forbidden, "You are not allowed to upload expense proofs at the current workflow stage.");
 
             var expense = await _db.Set<CSR2Expense>()
@@ -2053,7 +2071,7 @@ namespace SpicAPI.Controllers
             if (report == null) return NotFound();
             var csr1 = await ApprovedCsr1Async(report.CSR1Id);
             if (csr1 == null) return NotFound();
-            if (!await CanEditCSR2Async(csr1, report)) return StatusCode(StatusCodes.Status403Forbidden);
+            if (!await CanEditCSR2Async(csr1, report) || await IsTwoTabDraftAssigneeAsync(csr1, report)) return StatusCode(StatusCodes.Status403Forbidden);
             _db.Remove(proof); await _db.SaveChangesAsync();
             System.IO.File.Delete(ResolveStoragePath(proof.StorageKey)); return NoContent();
         }
@@ -2258,6 +2276,7 @@ namespace SpicAPI.Controllers
                     x.CSR2.ActualLocation,
                     x.CSR2.SubmittedAt,
                     ResponsiblePersonId = x.CSR1.ResponsiblePersonId,
+                    ResponsiblePerson2Id = x.CSR1.ResponsiblePerson2Id,
                     CSR1CreatedBy = x.CSR1.CreatedBy
                 })
                 .ToListAsync(HttpContext.RequestAborted);
@@ -2408,7 +2427,8 @@ namespace SpicAPI.Controllers
 
                 var isResponsiblePerson =
                     !string.IsNullOrWhiteSpace(CurrentUserId) &&
-                    string.Equals(x.ResponsiblePersonId, CurrentUserId, StringComparison.OrdinalIgnoreCase);
+                    (string.Equals(x.ResponsiblePersonId, CurrentUserId, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(x.ResponsiblePerson2Id, CurrentUserId, StringComparison.OrdinalIgnoreCase));
 
                 // Workflow behavior intentionally unchanged by this performance patch.
                 var canValidate =
@@ -2519,7 +2539,8 @@ namespace SpicAPI.Controllers
                     x.Id,
                     x.ApprovedBy,
                     x.ApprovedAt,
-                    x.ResponsiblePersonId
+                    x.ResponsiblePersonId,
+                    x.ResponsiblePerson2Id
                 })
                 .FirstOrDefaultAsync();
 
@@ -2596,6 +2617,7 @@ namespace SpicAPI.Controllers
                 approvedByName = approvedByName ?? "",
                 approvedAt = csr1.ApprovedAt,
                 responsiblePersonId = csr1.ResponsiblePersonId,
+                responsiblePerson2Id = csr1.ResponsiblePerson2Id,
                 responsiblePersonEmployeeId = responsiblePersonEmployeeId?.ToString(),
                 responsiblePersonName = responsiblePersonName ?? "",
                 expenses = plannedExpenses

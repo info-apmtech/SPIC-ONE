@@ -37,7 +37,7 @@ public sealed class SalesAuditController : ControllerBase
     // Used by PeriodEndReview UI. Role is resolved from the authenticated login,
     // never from a user-supplied query string or request body.
     [HttpGet("current-extension-role")]
-    public async Task<IActionResult> GetCurrentExtensionRole()
+    public async Task<IActionResult> GetCurrentExtensionRole([FromQuery] int? csr2Id = null)
     {
         if (User.Identity?.IsAuthenticated != true) return Unauthorized();
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -47,7 +47,11 @@ public sealed class SalesAuditController : ControllerBase
             .FirstOrDefaultAsync(x => x.IsActive && x.UserId == userId,
                 HttpContext.RequestAborted);
         var role = employee is null ? string.Empty : ResolveTrackingRole(employee, User);
-        return Ok(new { canRequestExtension = role == AppRole.SMM.ToString().ToUpperInvariant() });
+        var canRequest = role == AppRole.SMM.ToString().ToUpperInvariant();
+        if (csr2Id.HasValue)
+            canRequest = canRequest && await CanRequestExtensionAsync(csr2Id.Value, userId)
+                && await CanRequestForPeriodAsync(csr2Id.Value);
+        return Ok(new { canRequestExtension = canRequest });
     }
 
     // Read-only extension request list for AVP and existing Admin/SuperAdmin reviewers.
@@ -627,6 +631,8 @@ public sealed class SalesAuditController : ControllerBase
         var auditRecord = await _db.Set<SalesAuditRecord>().AsNoTracking()
             .FirstOrDefaultAsync(x => x.CSR2Id == csr2Id, HttpContext.RequestAborted);
         if (auditRecord is null) return NotFound(new { message = "Sales Audit record not found." });
+        if (!IsExtensionPeriodEligible(auditRecord))
+            return Conflict(new { message = "Extension is available only for an expired, open scheme with an unmet target." });
         if (!auditRecord.SchemeTo.HasValue)
         {
             return BadRequest(new
@@ -692,8 +698,7 @@ public sealed class SalesAuditController : ControllerBase
         return false;
     }
 
-    // Write permission: active owner OR explicitly supported tracking role within its
-    // actual server-side geographic scope. This does not alter other write endpoints.
+    // SMM-only extension permission within the existing server-side geographic scope.
     private async Task<bool> CanRequestExtensionAsync(int csr2Id, string userId)
     {
         var employee = await _db.Set<Employeelogin>().AsNoTracking()
@@ -703,20 +708,54 @@ public sealed class SalesAuditController : ControllerBase
         var role = ResolveTrackingRole(employee, User);
         if (role != AppRole.SMM.ToString().ToUpperInvariant()) return false;
 
-        var programIds = (_options.EligibleProgramIds ?? Array.Empty<int>())
-            .Where(x => x > 0).Distinct().ToArray();
-        var row = await (from c2 in _db.Set<CSR2>().AsNoTracking()
-                         join c1 in _db.Set<CSR1>().AsNoTracking() on c2.CSR1Id equals c1.Id
-                         where c2.Id == csr2Id && c2.Status == CSR2Status.Approved
-                             && c1.Status == CSR1Status.Approved && c1.IsActive
-                         select new { c1.ResponsiblePersonId, c1.ProgramId, c1.HeadquarterId })
-            .FirstOrDefaultAsync(HttpContext.RequestAborted);
-        if (row is null || (programIds.Length > 0 && !programIds.Contains(row.ProgramId))) return false;
-        // Preserve existing owner and SMM geography checks, but only after SMM role validation.
-        if (row.ResponsiblePersonId == userId) return true;
-        if (!row.HeadquarterId.HasValue) return false;
-        return ReadIds(employee, "HeadquartersIds", "HeadquartersId", "HQId")
-            .Contains(row.HeadquarterId.Value);
+        return await CanViewTrackingRecordAsync(csr2Id);
+    }
+
+    // Shared owner-only authorization for UI and existing write handlers.
+    // Geographic tracking roles do not inherit edit rights.
+    private async Task<bool> IsAssignedAuditOwnerAsync(int csr2Id, string userId)
+    {
+        if (csr2Id <= 0 || string.IsNullOrWhiteSpace(userId)) return false;
+        if (!await _db.Set<Employeelogin>().AsNoTracking().AnyAsync(e => e.IsActive && e.UserId == userId, HttpContext.RequestAborted)) return false;
+        var ids = (_options.EligibleProgramIds ?? Array.Empty<int>()).Where(x => x > 0).Distinct().ToArray();
+        return await (from c2 in _db.Set<CSR2>().AsNoTracking()
+                      join c1 in _db.Set<CSR1>().AsNoTracking() on c2.CSR1Id equals c1.Id
+                      where c2.Id == csr2Id && c2.Status == CSR2Status.Approved
+                          && c1.Status == CSR1Status.Approved && c1.IsActive
+                          && (c1.ResponsiblePersonId == userId || c1.ResponsiblePerson2Id == userId)
+                          && (ids.Length == 0 || ids.Contains(c1.ProgramId))
+                      select c2.Id).AnyAsync(HttpContext.RequestAborted);
+    }
+
+    [HttpGet("current-access")]
+    public async Task<IActionResult> GetCurrentAccess([FromQuery] int csr2Id)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
+        return Ok(new { canEdit = await IsAssignedAuditOwnerAsync(csr2Id, userId) });
+    }
+
+    private static bool IsExtensionPeriodEligible(SalesAuditRecord audit) =>
+        audit.SchemeTo.HasValue && audit.SchemeFrom.HasValue &&
+        audit.SchemeTo.Value.Date < DateTime.UtcNow.AddHours(5.5).Date &&
+        audit.RequiredTurnover is > 0m && (audit.ActualTurnover ?? 0m) < audit.RequiredTurnover.Value &&
+        audit.DocumentStatus is "Plan Confirmed" or "In Progress" or "Sales Tracking" or "Period Expired" or "Extension Request";
+
+    private async Task<bool> CanRequestForPeriodAsync(int csr2Id)
+    {
+        var audit = await _db.Set<SalesAuditRecord>().AsNoTracking().FirstOrDefaultAsync(x => x.CSR2Id == csr2Id, HttpContext.RequestAborted);
+        return audit is not null && IsExtensionPeriodEligible(audit) &&
+            !await _db.Set<SalesAuditExtensionRequest>().AsNoTracking().AnyAsync(x => x.CSRId == csr2Id && x.Status == SalesAuditExtensionRequestStatus.Submitted, HttpContext.RequestAborted);
+    }
+
+    private static string TrackingDisplayStatus(string status, DateTime? schemeTo, decimal? required, decimal? actual, bool pending)
+    {
+        if (status == "Completed") return status;
+        if (status is not ("Plan Confirmed" or "In Progress" or "Sales Tracking" or "Period Expired" or "Extension Request")) return status;
+        if (pending) return "Extension Request";
+        if (schemeTo.HasValue && required is > 0m && (actual ?? 0m) < required.Value &&
+            schemeTo.Value.Date < DateTime.UtcNow.AddHours(5.5).Date) return "Period Expired";
+        return status is "Period Expired" or "Extension Request" ? "Sales Tracking" : status;
     }
 
     // Existing Sales Audit endpoint: unchanged. This endpoint intentionally
@@ -738,7 +777,7 @@ public sealed class SalesAuditController : ControllerBase
                     join pm in _db.Set<ProgramMaster>().AsNoTracking() on c1.ProgramId equals pm.Id
                     where c2.Status == CSR2Status.Approved
                           && c1.Status == CSR1Status.Approved && c1.IsActive
-                          && c1.ResponsiblePersonId == userId
+                          && (c1.ResponsiblePersonId == userId || c1.ResponsiblePerson2Id == userId)
                     select new { c2, c1, pm };
 
         if (programIds.Length > 0)
@@ -768,11 +807,15 @@ public sealed class SalesAuditController : ControllerBase
         var byCsr2 = savedRecords.GroupBy(x => x.CSR2Id)
             .ToDictionary(x => x.Key, x => x.First());
 
+        var pendingIds = await _db.Set<SalesAuditExtensionRequest>().AsNoTracking()
+            .Where(x => csr2Ids.Contains(x.CSRId) && x.Status == SalesAuditExtensionRequestStatus.Submitted)
+            .Select(x => x.CSRId).ToListAsync(HttpContext.RequestAborted);
+        var pendingSet = pendingIds.ToHashSet();
         return Ok(rows.Select(x => {
             byCsr2.TryGetValue(x.CSR2Id, out var record);
             var requiredCr = record?.RequiredTurnover ?? 0m;
             var actualCr = record?.ActualTurnover ?? 0m;
-            var status = record?.DocumentStatus ?? "Not Started";
+            var status = TrackingDisplayStatus(record?.DocumentStatus ?? "Not Started", record?.SchemeTo, record?.RequiredTurnover, record?.ActualTurnover, pendingSet.Contains(x.CSR2Id));
             return new
             {
                 x.CSR2Id,
@@ -787,7 +830,7 @@ public sealed class SalesAuditController : ControllerBase
                 ProgressPercent = requiredCr > 0m ? actualCr / requiredCr * 100m : 0m,
                 RemainingTurnover = Math.Max(0m, requiredCr - actualCr),
                 IsAuditCompleted = status == "Completed",
-                CanSaveAchievement = status is "Plan Confirmed" or "In Progress"
+                CanSaveAchievement = record?.DocumentStatus is "Plan Confirmed" or "In Progress"
             };
         }).ToList());
     }
@@ -816,7 +859,7 @@ public sealed class SalesAuditController : ControllerBase
         string scopeField = role switch
         {
             "RM" or "RMM" => "RegionId",
-            "SMM" => "HeadquartersId",
+            "SMM" => ReadIds(employee, "StateIds", "StateId").Count > 0 ? "StateId" : "HeadquartersId",
             "SMDO" or "SMD" => "StateId",
             _ => ""
         };
@@ -927,6 +970,10 @@ public sealed class SalesAuditController : ControllerBase
         var byId = records.GroupBy(x => x.CSR2Id)
             .ToDictionary(g => g.Key, g => g.First());
 
+        var pendingIds = await _db.Set<SalesAuditExtensionRequest>().AsNoTracking()
+            .Where(x => trackingCsr2Ids.Contains(x.CSRId) && x.Status == SalesAuditExtensionRequestStatus.Submitted)
+            .Select(x => x.CSRId).ToListAsync(HttpContext.RequestAborted);
+        var pendingSet = pendingIds.ToHashSet();
         return Ok(visible.Select(x =>
         {
             byId.TryGetValue(x.CSR2Id, out var record);
@@ -942,7 +989,7 @@ public sealed class SalesAuditController : ControllerBase
                 SchemeTo = record?.SchemeTo,
                 RequiredTurnover = record?.RequiredTurnover,
                 ActualTurnover = record?.ActualTurnover,
-                DocumentStatus = record?.DocumentStatus ?? "Not Started",
+                DocumentStatus = TrackingDisplayStatus(record?.DocumentStatus ?? "Not Started", record?.SchemeTo, record?.RequiredTurnover, record?.ActualTurnover, pendingSet.Contains(x.CSR2Id)),
                 ProgressPercent = required > 0m ? actual / required * 100m : 0m
             };
         }).ToList());
@@ -965,7 +1012,7 @@ public sealed class SalesAuditController : ControllerBase
         var scopeField = role switch
         {
             "RM" or "RMM" => "RegionId",
-            "SMM" => "HeadquartersId",
+            "SMM" => ReadIds(employee, "StateIds", "StateId").Count > 0 ? "StateId" : "HeadquartersId",
             "SMDO" or "SMD" => "StateId",
             _ => ""
         };
@@ -1033,16 +1080,7 @@ public sealed class SalesAuditController : ControllerBase
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId)) return false;
 
-        var active = await _db.Set<Employeelogin>().AsNoTracking()
-            .AnyAsync(e => e.IsActive && e.UserId == userId, HttpContext.RequestAborted);
-        if (!active) return false;
-
-        var isOwner = await (from c2 in _db.Set<CSR2>().AsNoTracking()
-                             join c1 in _db.Set<CSR1>().AsNoTracking()
-                                 on c2.CSR1Id equals c1.Id
-                             where c2.Id == csr2Id && c1.ResponsiblePersonId == userId
-                             select c2.Id).AnyAsync(HttpContext.RequestAborted);
-        if (isOwner) return true;
+        if (await IsAssignedAuditOwnerAsync(csr2Id, userId)) return true;
 
         // Approved CSR2, approved/active CSR1, programme filter, role,
         // and employee geography are checked inside this existing method.

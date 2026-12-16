@@ -316,15 +316,15 @@
                 <p>Track actual sales performance against the planned targets.</p>
             </div>
             <div class="trk-header-actions">
-                <button type="button" class="trk-btn-outline-green" @onclick="@(() => Nav.NavigateTo(TrackingView ? "/SalesTrackingList" : $"/PlanReview?csr2Id={CSR2Id}"))">
+                <button type="button" class="trk-btn-outline-green" @onclick="@(() => Nav.NavigateTo((TrackingView || !CanEditAudit) ? "/SalesTrackingList" : $"/PlanReview?csr2Id={CSR2Id}"))">
                     <SalesAuditIcon Name="arrow-left" Size="15" />
-                    @(TrackingView ? "Back to Tracking List" : "Back to Plan Review")
+                    @((TrackingView || !CanEditAudit) ? "Back to Tracking List" : "Back to Plan Review")
                 </button>
                 <button type="button" class="trk-btn-outline" disabled="@(!IsLoaded || IsExporting)" @onclick="DownloadTrackingReportAsync" title="Download an Excel (.xlsx) copy of the currently loaded tracking data">
                     <SalesAuditIcon Name="download" Size="15" />
                     @(IsExporting ? "Preparing Excel..." : "Download Tracking Report")
                 </button>
-                @if (HasData && !TrackingView)
+                @if (IsLoaded && IsPlanConfirmed)
                 {
                     <button type="button" class="trk-btn-solid" @onclick="GoToPeriodEndReview">
                         View Final Review
@@ -812,14 +812,14 @@
             <div class="trk-card" style="padding: 16px; margin: 12px 0;">
                 <h3 class="trk-card-title">Import actual sales achievements (SAP invoice report)</h3>
                 <p>Upload a full .xlsx/.xls invoice snapshot for this confirmed scheme. Only invoice items with valid billing dates and exact product-master names are accepted. Uploading again replaces the previous product achievement snapshot.</p>
-                @if (!TrackingView && IsPlanConfirmed && !IsFinalSubmitted)
+                @if (CanEditAudit && !TrackingView && IsPlanConfirmed && !IsFinalSubmitted)
                 {
                     <InputFile OnChange="UploadAchievementsAsync" accept=".xlsx,.xls"
                                disabled="@IsUploadingAchievements" />
                 }
                 else
                 {
-                    <p>@(TrackingView ? "Read-only Sales Tracking view. Import is unavailable." : IsFinalSubmitted ? "Final-submitted Sales Audit is locked." : "Confirm the plan in Tab 4 before importing achievements.")</p>
+                    <p>@((TrackingView || !CanEditAudit) ? "Read-only Sales Tracking view. Import is unavailable." : IsFinalSubmitted ? "Final-submitted Sales Audit is locked." : "Confirm the plan in Tab 4 before importing achievements.")</p>
                 }
                 @if (IsUploadingAchievements)
                 {
@@ -849,11 +849,11 @@
                     }
                     else
                     {
-                        <span class="trk-footer-note"><SalesAuditIcon Name="info" Size="16" /> Sales data is required to review performance.</span>
+                        <span class="trk-footer-note"><SalesAuditIcon Name="info" Size="16" /> No saved achievement rows yet; confirmed schemes can still be reviewed.</span>
                     }
                     <button type="button"
                             class="trk-btn trk-btn-primary"
-                            disabled="@(CSR2Id is null or <= 0 || !HasData)"
+                            disabled="@(CSR2Id is null or <= 0 || !IsLoaded || !IsPlanConfirmed)"
                             @onclick="GoToPeriodEndReview">
                         Go To Final Review
                         <SalesAuditIcon Name="chevrons-right" Size="16" />
@@ -868,6 +868,20 @@
 
 
 @code {
+    private sealed class AuditAccessDto { public bool CanEdit { get; set; } }
+    private bool CanEditAudit;
+    private async Task LoadAuditAccessAsync(int id)
+    {
+        CanEditAudit = false;
+        try
+        {
+            using var access = await Http.GetAsync($"api/SalesAudit/current-access?csr2Id={id}");
+            if (access.IsSuccessStatusCode)
+                CanEditAudit = (await access.Content.ReadFromJsonAsync<AuditAccessDto>())?.CanEdit == true;
+        }
+        catch { /* Fail closed; read-only access remains available. */ }
+    }
+
     [SupplyParameterFromQuery(Name = "csr2Id")]
     public int? CSR2Id { get; set; }
 
@@ -1160,7 +1174,7 @@
 
     private async Task UploadAchievementsAsync(InputFileChangeEventArgs e)
     {
-        if (TrackingView || CSR2Id is null or <= 0 || !IsPlanConfirmed || IsFinalSubmitted || IsUploadingAchievements)
+        if (!CanEditAudit || TrackingView || CSR2Id is null or <= 0 || !IsPlanConfirmed || IsFinalSubmitted || IsUploadingAchievements)
             return;
         var file = e.File;
         ImportError = ImportResult = "";
@@ -1313,6 +1327,7 @@
     protected override async Task OnParametersSetAsync()
     {
         IsLoaded = false;
+        CanEditAudit = false;
         IsLoading = true;
         Error = "";
         HasData = false;
@@ -1339,6 +1354,7 @@
         try
         {
             var id = CSR2Id.Value;
+            await LoadAuditAccessAsync(id);
             // Launch independent read requests together; each endpoint enforces
             // its own server-side authorization. Keep the existing error order.
             // ReadAs... below remains sequential, but network latency overlaps.
@@ -1700,14 +1716,14 @@
         catch (JSDisconnectedException) { }
         catch (JSException) { }
     }
-    private void BackToList() => Nav.NavigateTo(TrackingView ? "/SalesTrackingList" : "/SalesAudit");
+    private void BackToList() => Nav.NavigateTo((TrackingView || !CanEditAudit) ? "/SalesTrackingList" : "/SalesAudit");
     private void RequestExtension() { /* No extension API is present; do not fake requests. */ }
     private void GoToPeriodEndReview()
     {
-        if (CSR2Id is null or <= 0 || !HasData)
+        if (CSR2Id is null or <= 0 || !IsLoaded || !IsPlanConfirmed)
             return;
 
         Nav.NavigateTo(
-            $"/PeriodEndReview?csr2Id={CSR2Id.Value}&trackingView={TrackingView.ToString().ToLowerInvariant()}");
+            $"/PeriodEndReview?csr2Id={CSR2Id.Value}&trackingView={(TrackingView || !CanEditAudit).ToString().ToLowerInvariant()}");
     }
 }

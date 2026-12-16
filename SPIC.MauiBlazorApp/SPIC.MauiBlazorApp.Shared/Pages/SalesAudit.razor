@@ -197,8 +197,9 @@
                             <th>Location</th>
                             <th>Scheme Period</th>
                             <th>Required TO <span class="sa-th-muted">(Auto)</span></th>
-                            <th>Actual Turnover</th>
-                            <th>Achievement</th>
+                            <th>Achieved Amount</th>
+                            <th>Difference</th>
+                            <th>Progress %</th>
                             <th>Document Status</th>
                             <th>Status</th>
                         </tr>
@@ -207,7 +208,7 @@
                         @if (!PagedList.Any())
                         {
                             <tr>
-                                <td colspan="9" class="sa-empty-cell">@(IsLoading ? "Loading records..." : "No eligible sales audit records found")</td>
+                                <td colspan="10" class="sa-empty-cell">@(IsLoading ? "Loading records..." : "No eligible sales audit records found")</td>
                             </tr>
                         }
                         @foreach (var item in PagedList)
@@ -245,7 +246,8 @@
                                         <span class="sa-amount">@FormatCrore(item.ActualTurnover.Value)</span>
                                     }
                                 </td>
-                                <td data-label="Achievement">
+                                <td data-label="Difference"><span class="sa-amount">@(item.RequiredTurnover.HasValue && item.ActualTurnover.HasValue ? FormatCrore(item.ActualTurnover.Value - item.RequiredTurnover.Value) : "--")</span></td>
+                                <td data-label="Progress %">
                                     @if (AchievementPercent(item) is null)
                                     {
                                         <span class="sa-dash">--</span>
@@ -331,7 +333,7 @@
     private int PageSize = 16;
 
     private static readonly string[] DocumentStatuses =
-        { "Not Started", "Draft", "In Progress", "Sales Tracking", "Period Expired", "Extension Request", "Completed" };
+        { "Not Started", "Draft", "Plan Confirmed", "In Progress", "Sales Tracking", "Period Expired", "Extension Request", "Completed" };
 
     private record SummaryCard(string Title, int Value, string Description, string Icon, string Tone);
 
@@ -340,7 +342,7 @@
         new SummaryCard("Total Programs", AuditList.Count, "Eligible programs", "file-chart", "blue"),
         new SummaryCard("Not started", AuditList.Count(x => x.DocumentStatus == "Not Started"), "Audit not yet started", "file-pen", "gray"),
         new SummaryCard("In Progress", AuditList.Count(x => x.DocumentStatus == "In Progress"), "Plan preparation in progress", "clock", "yellow"),
-        new SummaryCard("Sales Tracking", AuditList.Count(x => x.DocumentStatus == "Sales Tracking"), "Period active", "file-chart", "teal"),
+        new SummaryCard("Sales Tracking", AuditList.Count(x => x.DocumentStatus is "Sales Tracking" or "Plan Confirmed"), "Period active", "file-chart", "teal"),
         new SummaryCard("Period expired", AuditList.Count(x => x.DocumentStatus == "Period Expired"), "Target not achieved", "clock", "yellow"),
         new SummaryCard("Extension Request", AuditList.Count(x => x.DocumentStatus == "Extension Request"), "Awaiting decision", "file-up", "purple"),
         new SummaryCard("Draft", AuditList.Count(x => x.DocumentStatus == "Draft"), "Continue the plan", "file-pen", "gray"),
@@ -387,8 +389,8 @@
     {
         "Not Started" => "Start Audit",
         "Completed" => "View Audit",
-        "Sales Tracking" => "View Achievement",
-        "Period Expired" => "Request Extension",
+        "Sales Tracking" or "Plan Confirmed" or "In Progress" => "View Achievement",
+        "Period Expired" => "View Review",
         "Extension Request" => "View Request",
         _ => "View / Continue"
     };
@@ -469,13 +471,13 @@
                 Nav.NavigateTo("/AuditOverview" + query);
                 break;
             case "View Achievement":
-                Nav.NavigateTo("/SalesAuditDetails" + query);
+                Nav.NavigateTo("/SalesTracking" + query);
                 break;
-            case "Request Extension":
-                Nav.NavigateTo("/SalesAuditDetails" + query);
+            case "View Review":
+                Nav.NavigateTo("/PeriodEndReview" + query);
                 break;
             case "View Request":
-                Nav.NavigateTo("/SalesTracking" + query + "&extension=pending");
+                Nav.NavigateTo("/SalesTracking" + query);
                 break;
         }
     }

@@ -447,8 +447,9 @@
                             <th>Location</th>
                             <th>Scheme Period</th>
                             <th>Required TO (Auto)</th>
-                            <th>Actual Turnover</th>
-                            <th>Achievement</th>
+                            <th>Achieved Amount</th>
+                            <th>Difference</th>
+                            <th>Progress %</th>
                             <th>Document Status</th>
                             <th>Action</th>
                         </tr>
@@ -469,6 +470,7 @@
                                 </td>
                                 <td class="stl-money">@Crore(item.RequiredTurnover)</td>
                                 <td class="stl-money">@Crore(item.ActualTurnover)</td>
+                                <td class="stl-money">@Crore(item.ActualTurnover - item.RequiredTurnover)</td>
                                 <td>
                                     <span class="stl-progress-label">@(item.ActualTurnover.HasValue && item.RequiredTurnover is > 0m ? Percent(item.ActualTurnover, item.RequiredTurnover).ToString("0.00", CultureInfo.InvariantCulture) + "%" : "--")</span>
                                     <div class="stl-progress-track" role="progressbar" aria-label="Achievement" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@(Math.Clamp(Percent(item.ActualTurnover, item.RequiredTurnover), 0m, 100m).ToString(CultureInfo.InvariantCulture))">
@@ -487,7 +489,7 @@
                         }
                         @if (FilteredRows.Count == 0)
                         {
-                            <tr><td colspan="9" class="stl-message">No accessible Sales Audit records found.</td></tr>
+                            <tr><td colspan="10" class="stl-message">No accessible Sales Audit records found.</td></tr>
                         }
                     </tbody>
                 </table>

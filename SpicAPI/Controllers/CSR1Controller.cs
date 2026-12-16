@@ -1428,6 +1428,24 @@ namespace SpicAPI.Controllers
                         ? "Selected RMDO / headquarters target is not assigned to this login."
                         : "Required CSR-1 login location is missing or invalid."
                     });
+                // Explicit assignment grants approved-program visibility to MDO/JMDO
+                // for CSR-2 execution, without changing RMDO target or reviewer scope.
+                var assignedUserId = CurrentUserId;
+                bool IsAssigned(CSR1 c) =>
+                    !string.IsNullOrWhiteSpace(assignedUserId) && assignedUserId != "System" &&
+                    (string.Equals(c.ResponsiblePersonId, assignedUserId, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(c.ResponsiblePerson2Id, assignedUserId, StringComparison.OrdinalIgnoreCase));
+
+                if (!targetHeadquarterId.HasValue &&
+                    (User.IsInRole("MDO") || User.IsInRole("JMDO")) &&
+                    await _db.Employeelogins.AsNoTracking().AnyAsync(x =>
+                        x.IsActive && x.UserId == assignedUserId))
+                {
+                    scopedRecords = scopedRecords.Concat(csr1Records.Where(c =>
+                            c.IsActive && c.Status == CSR1Status.Approved && IsAssigned(c)))
+                        .GroupBy(c => c.Id).Select(g => g.First())
+                        .OrderByDescending(c => c.Id).ToList();
+                }
                 csr1Records = scopedRecords;
 
                 // =========================================================
@@ -1438,12 +1456,7 @@ namespace SpicAPI.Controllers
                 if (mine)
                 {
                     csr1Records = csr1Records
-                        .Where(c =>
-                            !string.IsNullOrWhiteSpace(c.ResponsiblePersonId) &&
-                            string.Equals(
-                                c.ResponsiblePersonId,
-                                CurrentUserId,
-                                StringComparison.OrdinalIgnoreCase))
+                        .Where(IsAssigned)
                         .ToList();
                 }
 
