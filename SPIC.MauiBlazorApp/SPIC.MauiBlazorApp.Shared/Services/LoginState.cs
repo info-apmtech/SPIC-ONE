@@ -250,6 +250,20 @@ namespace SPIC.MauiBlazorApp.Shared.Services
         public bool HasGuestHouseAdminPermission =>
             HasPageStrict(PagePermission.GHAdmin) || HasPageStrict(PagePermission.SDWAAdmin);
 
+        // RMD Publicity Review (view-only tracking access): RMD may always reach the existing
+        // Publicity Review page to track their own submissions, independent of whether their
+        // Designation happens to have PublicityReview ticked - PublicityController.ScopedAsync
+        // already restricts what an RMD sees there to their own created/requested/HQ-scoped rows,
+        // and every approve/reject/forward action is independently gated on
+        // PublicityApi.IsApprover/MyStage (RM/SMD/SMM/ADMIN-MD CS/DGM-MD CS only, RMD excluded) - so
+        // this never grants RM-level review authority, only the ability to open the page. The ONE
+        // place both NavMenu (menu visibility) and PageGuard/RouteAccess (the actual route guard)
+        // ask this question, so they can never disagree the way a NavMenu-only bypass would. Every
+        // other role still answers purely from CanAccess(PublicityReview) - their Designation's own
+        // grant - unchanged.
+        public bool CanViewPublicityReview =>
+            UserRole == AppRole.RMD || CanAccess(PagePermission.PublicityReview);
+
         // Page-level: can the user REACH this page at all? Used by the route guard (PageGuard),
         // page-internal feature checks and the API. Menu / tab visibility uses CanSeeMenu below.
         public bool CanAccess(PagePermission page) => CanAccess(page.ToString());

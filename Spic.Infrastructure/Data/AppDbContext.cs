@@ -411,12 +411,22 @@ namespace Spic.Infrastructure.Data
                 entity.HasMany(x => x.Items).WithOne(i => i.Request).HasForeignKey(i => i.RequestId).OnDelete(DeleteBehavior.Cascade);
                 entity.HasMany(x => x.Dispatches).WithOne(d => d.Request).HasForeignKey(d => d.RequestId).OnDelete(DeleteBehavior.Cascade);
                 entity.HasMany(x => x.Events).WithOne(e => e.Request).HasForeignKey(e => e.RequestId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasMany(x => x.Locations).WithOne(l => l.Request).HasForeignKey(l => l.RequestId).OnDelete(DeleteBehavior.Cascade);
             });
             builder.Entity<PublicityRequestItem>(entity =>
             {
                 entity.HasKey(x => x.Id);
                 entity.HasIndex(x => x.RequestId);
                 entity.HasIndex(x => x.ProductId);
+            });
+            // Region/HQ "All" dropdown ticket (2026-12-16 redesign): every authorized Headquarter a
+            // multi-location request was raised for - one row per (RequestId, HeadquarterId), never a
+            // duplicate of the same HQ for the same request.
+            builder.Entity<PublicityRequestLocation>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+                entity.HasIndex(x => new { x.RequestId, x.HeadquarterId }).IsUnique();
+                entity.HasIndex(x => x.HeadquarterId);
             });
             builder.Entity<PublicityDispatch>(entity =>
             {
@@ -1511,6 +1521,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<PublicityMaterialType> PublicityMaterialTypes { get; set; }
         public DbSet<PublicityRequest> PublicityRequests { get; set; }
         public DbSet<PublicityRequestItem> PublicityRequestItems { get; set; }
+        public DbSet<PublicityRequestLocation> PublicityRequestLocations { get; set; }
         public DbSet<PublicityDispatch> PublicityDispatches { get; set; }
         public DbSet<PublicityDispatchItem> PublicityDispatchItems { get; set; }
         public DbSet<PublicityAcknowledgement> PublicityAcknowledgements { get; set; }

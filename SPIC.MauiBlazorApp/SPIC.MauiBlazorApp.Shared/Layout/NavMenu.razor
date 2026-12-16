@@ -2088,8 +2088,14 @@
 
     // Publicity group: pure union of its children's CanSeeMenu, same shape as DemoDocumentation.
     private bool AnyPublicityAccessible =>
-        loginState.CanSeeMenu(PagePermission.PublicityRequest) || loginState.CanSeeMenu(PagePermission.PublicityReview)
+        loginState.CanSeeMenu(PagePermission.PublicityRequest) || CanSeePublicityReview
         || CanManagePublicityMaterials || CanManageDeliveryAddresses;
+
+    // Publicity Review: LoginState.CanViewPublicityReview is the ONE place this is decided (also
+    // used by PageGuard/RouteAccess.cs for the actual route guard) - a menu-only bypass here
+    // previously showed the link without PageGuard ever letting RMD past it on click. See that
+    // property's own comment for why this never grants RM-level review/approval authority.
+    private bool CanSeePublicityReview => loginState.CanViewPublicityReview;
 
     // Publicity Material Master (2026-11-27 authorization fix): a normal Designation-grid permission
     // (PagePermission.PublicityMaterialMaster), replacing the previous hardcoded CommonRole +
@@ -2125,7 +2131,7 @@
                 </NavLink>
             </li>
         }
-        @if (loginState.CanSeeMenu(PagePermission.PublicityReview))
+        @if (CanSeePublicityReview)
         {
             <li class="submenu-item">
                 <NavLink href="/PublicityReview" class="@SubmenuLinkClass("Publicity Review")" Match="NavLinkMatch.All">

@@ -129,14 +129,24 @@ internal static class HelpCatalogTests
 	private static string Ids(HelpCatalog catalog) =>
 		string.Join(",", catalog.VisibleModules("en").SelectMany(m => m.Sections).Select(s => s.Section.Id));
 
+	// Changed 2026-12-16 (RMD Publicity Review view-only access): RMD can now always open
+	// /PublicityReview and /PublicityReview/{id} (LoginState.CanViewPublicityReview), regardless of
+	// Designation/RoleAccess - IsVisible asks RouteAccess the same question PageGuard does, so
+	// "review" (bare list) and "review-one" ({id} detail) now correctly show alongside
+	// "raise-request". "dispatch" and "consolidation" stay hidden: their routes
+	// (/PublicityReview/{id}/dispatch, /PublicityReview/consolidation) are NOT part of the RMD
+	// bypass and "dispatch" also keeps its own ADMIN-MD CS/DGM-MD CS designation restriction.
 	private static void RmdoSeesRaiseNotReview() =>
-		Check.Equal("RMDO with Entry sees only raise-request", "raise-request",
+		Check.Equal("RMDO with Entry sees raise-request plus view-only review", "raise-request,review,review-one",
 			Ids(Catalog(TestLogin.As(AppRole.RMD, "PublicityRequest.View,PublicityRequest.Entry"))));
 
+	// "raise-request" needs the PublicityRequest.Entry action token (still correctly hidden without
+	// it) - but "review"/"review-one" are gated on ROLE+route reachability only, never a RoleAccess
+	// action token, so they still show even for a view-only (no Entry) RMD.
 	private static void ViewOnlyRmdoDoesNotSeeRaise()
 	{
 		var catalog = Catalog(TestLogin.As(AppRole.RMD, "PublicityRequest.View"));
-		Check.Equal("view-only RMDO sees no publicity module", 0, catalog.VisibleModules("en").Count);
+		Check.Equal("view-only RMDO still sees Review (not Raise)", "review,review-one", Ids(catalog));
 	}
 
 	private static void ReviewerWithoutMdCsDoesNotSeeDispatch() =>

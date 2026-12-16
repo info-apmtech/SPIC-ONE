@@ -113,6 +113,7 @@ namespace SPIC.Core.Entities
         public List<PublicityDispatch> Dispatches { get; set; } = new();
         public List<PublicityEvent> Events { get; set; } = new();
         public List<PublicityRequestItem> Items { get; set; } = new();
+        public List<PublicityRequestLocation> Locations { get; set; } = new();
     }
 
     /// <summary>One product line item within a parent PublicityRequest (used primarily for Specific Product
@@ -125,6 +126,28 @@ namespace SPIC.Core.Entities
         public int ProductId { get; set; }
         public int Quantity { get; set; }
         public int OriginalQuantity { get; set; }
+    }
+
+    /// <summary>One authorized Headquarter a "Region/HQ All" request was raised against ("All
+    /// Headquarters" ticket, 2026-12-16 redesign). The parent PublicityRequest's own StateId/RegionId/
+    /// HeadquarterId stay populated with the FIRST selected location (the "representative" location) -
+    /// every existing single-HQ consumer (dispatch destination, notifications, excess/transfer
+    /// matching, next-approver resolution, exports) keeps reading those three scalar fields completely
+    /// unchanged, working correctly because that representative location is a genuine, real location
+    /// the request was actually raised for. This child table is the ADDITIONAL, authoritative record of
+    /// every OTHER location also selected - consulted only by code that must show or scope by the
+    /// request's FULL location set (list/detail display, ScopedAsync visibility, List filters).
+    /// A single-location request (the overwhelmingly common case, and every pre-existing request) has
+    /// no rows here at all - code that reads Locations must fall back to the parent's own StateId/
+    /// RegionId/HeadquarterId when this collection is empty, never assume at least one row exists.</summary>
+    public class PublicityRequestLocation
+    {
+        public int Id { get; set; }
+        public int RequestId { get; set; }
+        public PublicityRequest? Request { get; set; }
+        public int StateId { get; set; }
+        public int RegionId { get; set; }
+        public int HeadquarterId { get; set; }
     }
 
     /// <summary>One Region's sign-off for its state-level approver's review pass - either every

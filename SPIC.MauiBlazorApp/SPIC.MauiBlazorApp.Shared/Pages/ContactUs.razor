@@ -1,12 +1,5 @@
 ﻿@page "/ContactUs"
 @layout SPIC.MauiBlazorApp.Shared.Layout.ContactUsLayout
-@* Reachable both anonymously (Login page's button) and while signed in (the sidebar link).
-   ContactUsLayout (Layout/ContactUsLayout.razor) picks the right real layout for each case -
-   EmptyLayout for anonymous (no _isReady gate, no PageGuard, no token restore, so nothing can ever
-   redirect this page away), MainLayout for a genuinely signed-in visitor (full sidebar/topbar,
-   exactly like every other authenticated page). See that file for why a single static @@layout
-   directive here can't serve both audiences, and how it decides between them without racing
-   MainLayout's own token-restore/refresh flow. *@
 @using SPIC.Core.Entities
 @inject IJSRuntime JS
 @inject HttpClient Http
@@ -262,22 +255,13 @@ Chennai – 600032</h3>
     private const double SpicOfficeLatitude = 13.011683879768821;
     private const double SpicOfficeLongitude = 80.21861485797974;
 
-    // The verified "SPIC building, Chennai" Google Maps place listing - used by both Open in Maps
-    // buttons (address card + Quick Contact Actions) and as the Get Directions destination. Kept
-    // separate from SpicOfficeLatitude/Longitude above, which only feed the embedded map further
-    // down (left untouched per this ticket's restriction).
+   
     private const string SpicBuildingPlaceUrl =
         "https://www.google.com/maps/place/SPIC+building,+Chennai/@13.0116434,80.2185321,962m/data=!3m2!1e3!4b1!4m6!3m5!1s0x3a52676d2c611437:0xcb5513f24ef9b04a!8m2!3d13.0116434!4d80.2185321!16s%2Fm%2F0kf_5r7?entry=ttu";
     private const double SpicBuildingPlaceLatitude = 13.0116434;
     private const double SpicBuildingPlaceLongitude = 80.2185321;
 
-    // Google's keyless embeddable map URL (the same one Google's own "Share > Embed a map" produces for
-    // a plain, unauthenticated embed) - no API key configuration exists anywhere in this app (checked
-    // appsettings/config), and creating one is out of scope for this page-only fix. This replaces the
-    // previous Leaflet/OpenStreetMap tile embed with an actual Google Maps display without needing a key
-    // or touching any shared/global file. If a Google Maps Embed API key is added to configuration later,
-    // this is the one line to swap for the official `https://www.google.com/maps/embed/v1/place?key=...`
-    // endpoint.
+   
     private static string GoogleMapsEmbedSrc =>
         $"https://www.google.com/maps?q={SpicOfficeLatitude.ToString(System.Globalization.CultureInfo.InvariantCulture)},{SpicOfficeLongitude.ToString(System.Globalization.CultureInfo.InvariantCulture)}&output=embed";
 
