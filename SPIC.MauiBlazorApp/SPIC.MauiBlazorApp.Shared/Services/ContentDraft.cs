@@ -39,6 +39,18 @@ namespace SPIC.MauiBlazorApp.Shared.Services
         public string? DocumentName { get; set; }
         public long DocumentSize { get; set; }
 
+        /// <summary>
+        /// Brochure PDFs by language (V47) as the form shows them. Changes are kept here and sent
+        /// after the brochure itself is saved: picked files as bytes, removals by language.
+        /// </summary>
+        public List<PdfVersion> PdfVersions { get; } = new();
+
+        /// <summary>Languages whose saved PDF the user removed in this session.</summary>
+        public List<int> RemovedPdfLanguageIds { get; } = new();
+
+        /// <summary>The language that is the default on the server (null = none), to order the calls.</summary>
+        public int? SavedDefaultLanguageId { get; set; }
+
         // Step 2: related content
         public RelatedSelection Videos { get; } = new() { ViewMode = "Card View", MaxItems = 3 };
         public RelatedSelection Brochures { get; } = new() { ViewMode = "List View", MaxItems = 3 };
@@ -122,6 +134,7 @@ namespace SPIC.MauiBlazorApp.Shared.Services
 
             DocumentName = dto.DocumentName;
             DocumentSize = dto.DocumentSize ?? 0;
+            LoadPdfVersions(dto.Documents);
 
             if (!string.IsNullOrWhiteSpace(dto.CoverImagePath))
             {
@@ -151,6 +164,72 @@ namespace SPIC.MauiBlazorApp.Shared.Services
 
             IsDraft = dto.Status != LibraryContentStatus.Published;
         }
+
+        // --------------------------------------------------------- brochure PDFs (V47)
+
+        /// <summary>Loads the saved versions (default first) and forgets any unsent change.</summary>
+        public void LoadPdfVersions(IEnumerable<LibraryDocumentVersionDto> versions)
+        {
+            PdfVersions.Clear();
+            RemovedPdfLanguageIds.Clear();
+            foreach (var v in versions)
+            {
+                PdfVersions.Add(new PdfVersion
+                {
+                    LanguageId = v.LanguageId,
+                    LanguageCode = v.LanguageCode,
+                    LanguageName = v.LanguageName,
+                    FileName = v.FileName,
+                    Size = v.Size,
+                    IsDefault = v.IsDefault,
+                    IsSaved = true
+                });
+            }
+            SavedDefaultLanguageId = PdfVersions.FirstOrDefault(v => v.IsDefault)?.LanguageId;
+        }
+
+        /// <summary>Adds or replaces the PDF for a language. The first version becomes the default.</summary>
+        public void StagePdf(LibraryLanguageDto language, string fileName, byte[] bytes)
+        {
+            var existing = PdfVersions.FirstOrDefault(v => v.LanguageId == language.Id);
+            if (existing is null)
+            {
+                existing = new PdfVersion
+                {
+                    LanguageId = language.Id,
+                    LanguageCode = language.Code,
+                    LanguageName = language.Name,
+                    IsDefault = PdfVersions.Count == 0
+                };
+                PdfVersions.Add(existing);
+            }
+            existing.FileName = fileName;
+            existing.Size = bytes.LongLength;
+            existing.PendingBytes = bytes;
+            RemovedPdfLanguageIds.Remove(language.Id);
+        }
+
+        public void MakePdfDefault(int languageId)
+        {
+            if (PdfVersions.All(v => v.LanguageId != languageId)) return;
+            foreach (var v in PdfVersions) v.IsDefault = v.LanguageId == languageId;
+        }
+
+        /// <summary>False (nothing changed) for the default while other versions remain.</summary>
+        public bool RemovePdf(int languageId)
+        {
+            var v = PdfVersions.FirstOrDefault(x => x.LanguageId == languageId);
+            if (v is null) return true;
+            if (v.IsDefault && PdfVersions.Count > 1) return false;
+            PdfVersions.Remove(v);
+            if (v.IsSaved && !RemovedPdfLanguageIds.Contains(languageId)) RemovedPdfLanguageIds.Add(languageId);
+            return true;
+        }
+
+        public bool HasPdfChanges =>
+            RemovedPdfLanguageIds.Count > 0
+            || PdfVersions.Any(v => v.PendingBytes is not null)
+            || PdfVersions.FirstOrDefault(v => v.IsDefault)?.LanguageId != SavedDefaultLanguageId;
 
         private static string? Empty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
@@ -184,6 +263,21 @@ namespace SPIC.MauiBlazorApp.Shared.Services
             var span = TimeSpan.FromSeconds(seconds.Value);
             return span.TotalHours >= 1 ? span.ToString(@"h\:mm\:ss") : span.ToString(@"mm\:ss");
         }
+    }
+
+    /// <summary>One brochure PDF language version as the form shows it.</summary>
+    public sealed class PdfVersion
+    {
+        public int LanguageId { get; set; }
+        public string LanguageCode { get; set; } = "";
+        public string LanguageName { get; set; } = "";
+        public string FileName { get; set; } = "";
+        public long Size { get; set; }
+        public bool IsDefault { get; set; }
+        /// <summary>The server has a PDF for this language (it may still be replaced by PendingBytes).</summary>
+        public bool IsSaved { get; set; }
+        /// <summary>A file picked in this session, not sent yet.</summary>
+        public byte[]? PendingBytes { get; set; }
     }
 
     public sealed class CustomSection

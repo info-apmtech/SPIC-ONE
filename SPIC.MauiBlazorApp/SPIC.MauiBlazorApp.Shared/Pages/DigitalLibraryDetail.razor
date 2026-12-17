@@ -4,6 +4,7 @@
 @inject DigitalLibraryApi Api
 @inject FileDownloadService Files
 @inject LoginState LoginState
+@inject HelpLanguageState HelpLang
 @using SPIC.Core.DTOs
 @using SPIC.Core.Entities
 
@@ -167,6 +168,7 @@ else
         _error = null;
         StateHasChanged();
 
+        _docLanguageId = null;
         Detail = await Api.GetAsync(Id);
         if (Detail is null)
         {
@@ -259,7 +261,19 @@ else
                     {
                         <div class="dv-document">
                             <img src="@CoverUrl" alt="" onerror="this.onerror=null;this.src='@DigitalLibraryItem.PlaceholderImage(item.Id)'" />
-                            @if (!string.IsNullOrWhiteSpace(item.DocumentPath))
+                            @if (item.Documents.Count > 1)
+                            {
+                                <div class="dv-doc-langs" role="group" aria-label="Brochure language">
+                                    @foreach (var doc in item.Documents)
+                                    {
+                                        var version = doc;
+                                        var active = SelectedDocument?.LanguageId == version.LanguageId;
+                                        <button type="button" class="dv-doc-lang @(active ? "active" : "")" aria-pressed="@(active ? "true" : "false")"
+                                                @onclick="() => _docLanguageId = version.LanguageId">@version.LanguageName</button>
+                                    }
+                                </div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(SelectedDocumentPath))
                             {
                                 <button type="button" class="dv-doc-btn" disabled="@_downloading" @onclick="OpenDocument">
                                     <i class="bi bi-file-earmark-pdf"></i> Open brochure (@DocumentLabel)
@@ -430,10 +444,10 @@ else
     {
         get
         {
-            var name = Detail?.DocumentName ?? "";
+            var name = SelectedDocumentName ?? "";
             var dot = name.LastIndexOf('.');
             var ext = dot > 0 ? name[(dot + 1)..].ToUpperInvariant() : "PDF";
-            var size = Detail?.DocumentSize;
+            var size = SelectedDocument?.Size ?? Detail?.DocumentSize;
             if (size is not > 0) return ext;
             return size.Value >= 1024 * 1024
                 ? $"{ext}, {(size.Value / 1024.0 / 1024.0):0.0} MB"
@@ -443,15 +457,43 @@ else
 
     private bool _downloading;
 
+    // Brochure language (V47): the version the visitor picked, else the one in the device's Help
+    // language, else the default. Without versions (older API) the single DocumentPath is used.
+    private int? _docLanguageId;
+
+    private LibraryDocumentVersionDto? SelectedDocument
+    {
+        get
+        {
+            var docs = Detail?.Documents;
+            if (docs is null || docs.Count == 0) return null;
+            return docs.FirstOrDefault(d => d.LanguageId == _docLanguageId)
+                ?? docs.FirstOrDefault(d => string.Equals(d.LanguageCode, HelpLang.Current, StringComparison.OrdinalIgnoreCase))
+                ?? docs.FirstOrDefault(d => d.IsDefault)
+                ?? docs[0];
+        }
+    }
+
+    private string? SelectedDocumentPath => SelectedDocument?.Path ?? Detail?.DocumentPath;
+    private string? SelectedDocumentName => SelectedDocument?.FileName ?? Detail?.DocumentName;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        var before = HelpLang.Current;
+        await HelpLang.LoadAsync();
+        if (HelpLang.Current != before) StateHasChanged();
+    }
+
     private async Task OpenDocument()
     {
-        if (Detail?.DocumentPath is not { Length: > 0 } path || _downloading) return;
+        if (SelectedDocumentPath is not { Length: > 0 } path || _downloading) return;
         _downloading = true;
         try
         {
             // Same route as every other authenticated file in the app: the client fetches the
             // bytes with the bearer token and hands them to the host to open or save.
-            await Files.GetAsync(DigitalLibraryApi.FilePath(path), Detail.DocumentName ?? "brochure.pdf");
+            await Files.GetAsync(DigitalLibraryApi.FilePath(path), SelectedDocumentName ?? "brochure.pdf");
         }
         catch (Exception ex)
         {
