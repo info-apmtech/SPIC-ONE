@@ -25,6 +25,15 @@ using System.Text;
 
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 
+// QuestPDF looks for font files the first time a PDF needs them. By default it searches the whole
+// app folder, which in Azure includes the mounted Azure Files shares (Uploads, wwwroot/uploads,
+// PrivateUploads, keys). Every API start then listed every upload folder: hundreds of thousands
+// of billed file-share operations and minutes of startup. Search only the two folders that hold
+// fonts: LatoFont (QuestPDF's default font) and Fonts (lab report scripts, see LabFonts).
+QuestPDF.Settings.FontDiscoveryPaths.Clear();
+QuestPDF.Settings.FontDiscoveryPaths.Add(Path.Combine(AppContext.BaseDirectory, "LatoFont"));
+QuestPDF.Settings.FontDiscoveryPaths.Add(Path.Combine(AppContext.BaseDirectory, "Fonts"));
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Farmer portal hardening (docs/farmer-portal.md): a Farmer JWT comes from open phone sign-up, so the

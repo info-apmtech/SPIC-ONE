@@ -7,12 +7,14 @@ WORKDIR /src
 COPY SPIC.Core/SPIC.Core.csproj SPIC.Core/
 COPY Spic.Infrastructure/Spic.Infrastructure.csproj Spic.Infrastructure/
 COPY SPIC.WhatsApp/SPIC.WhatsApp.csproj SPIC.WhatsApp/
+COPY SPIC.Notifications/SPIC.Notifications.csproj SPIC.Notifications/
 COPY SpicAPI/SpicAPI.csproj SpicAPI/
 RUN dotnet restore SpicAPI/SpicAPI.csproj -r linux-x64
 
 COPY SPIC.Core/ SPIC.Core/
 COPY Spic.Infrastructure/ Spic.Infrastructure/
 COPY SPIC.WhatsApp/ SPIC.WhatsApp/
+COPY SPIC.Notifications/ SPIC.Notifications/
 COPY SpicAPI/ SpicAPI/
 # Publishing for linux-x64 keeps only that platform's native libraries (SkiaSharp,
 # PDFium, Tesseract). A portable publish ships every OS/arch and is ~600 MB larger.
