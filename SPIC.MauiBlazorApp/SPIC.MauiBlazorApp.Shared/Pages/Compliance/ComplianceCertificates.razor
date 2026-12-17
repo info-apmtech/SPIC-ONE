@@ -85,23 +85,32 @@
                     <label class="cmp-label" for="cmp-q-type">Document type</label>
                     <select id="cmp-q-type" class="cmp-select" value="@(_q.TypeId?.ToString() ?? "")" @onchange="e => SetFilterAsync(() => _q.TypeId = ToInt(e))">
                         <option value="">All types</option>
-                        @foreach (var t in _types) { <option value="@t.Id">@t.Name</option> }
+                        @foreach (var t in _types)
+                        {
+                            <option value="@t.Id">@t.Name</option>
+                        }
                     </select>
                 </div>
                 <div class="cmp-field">
                     <label class="cmp-label" for="cmp-q-state">State</label>
                     <select id="cmp-q-state" class="cmp-select" value="@(_q.StateId?.ToString() ?? "")" @onchange="e => SetFilterAsync(() => _q.StateId = ToInt(e))">
                         <option value="">All states</option>
-                        @foreach (var s in _states) { <option value="@s.Id">@s.Name</option> }
+                        @foreach (var s in _states)
+                        {
+                            <option value="@s.Id">@s.Name</option>
+                        }
                     </select>
                 </div>
                 <div class="cmp-field">
-                    <label class="cmp-label" for="cmp-q-status">Status</label>
+                    <label class="cmp-label" for="cmp-q-status">Stored certificate status</label>
                     <select id="cmp-q-status" class="cmp-select" value="@(_q.PendingOnly ? "pending" : ((int?)_q.Status)?.ToString() ?? "")"
                             @onchange="e => SetFilterAsync(() => SetStatus(e.Value?.ToString()))">
                         <option value="">All statuses</option>
                         <option value="pending">Pending (any stage)</option>
-                        @foreach (var s in Enum.GetValues<ComplianceStatus>()) { <option value="@((int)s)">@CmpText.Status(s)</option> }
+                        @foreach (var s in Enum.GetValues<ComplianceStatus>())
+                        {
+                            <option value="@((int)s)">@(s == ComplianceStatus.DirectPending ? "Pending (direct)" : s == ComplianceStatus.DirectInProcess ? "In Process (direct)" : CmpText.Status(s))</option>
+                        }
                     </select>
                 </div>
                 <div class="cmp-field">
@@ -234,27 +243,27 @@
                 <button type="button" class="cmp-icon-btn" aria-label="Close" @onclick="CloseMenu" @ref="_menuClose"><i class="bi bi-x-lg"></i></button>
             </div>
             <div class="cmp-modal__body">
-                    <div class="cmp-menu">
-                        @if (_menuRow.CanRenew)
-                        {
-                            <button type="button" class="cmp-menu__item" disabled="@_menuBusy" @onclick="RenewAsync">
-                                <i class="bi bi-arrow-repeat" aria-hidden="true"></i> Renew
-                            </button>
-                        }
-                        <a class="cmp-menu__item" href="@($"/Compliance/Certificates/{_menuRow.Id}#history")">
-                            <i class="bi bi-clock-history" aria-hidden="true"></i> History
-                        </a>
-                        @if (_menuRow.CanDelete)
-                        {
-                            <button type="button" class="cmp-menu__item cmp-menu__item--danger" disabled="@_menuBusy" @onclick="DeleteDraftAsync">
-                                <i class="bi bi-trash" aria-hidden="true"></i> Delete draft
-                            </button>
-                        }
-                    </div>
-                    @if (!_menuRow.CanRenew && !_menuRow.CanDelete)
+                <div class="cmp-menu">
+                    @if (_menuRow.CanRenew)
                     {
-                        <p class="cmp-help">@MenuHint(_menuRow)</p>
+                        <button type="button" class="cmp-menu__item" disabled="@_menuBusy" @onclick="RenewAsync">
+                            <i class="bi bi-arrow-repeat" aria-hidden="true"></i> Renew
+                        </button>
                     }
+                    <a class="cmp-menu__item" href="@($"/Compliance/Certificates/{_menuRow.Id}#history")">
+                        <i class="bi bi-clock-history" aria-hidden="true"></i> History
+                    </a>
+                    @if (_menuRow.CanDelete)
+                    {
+                        <button type="button" class="cmp-menu__item cmp-menu__item--danger" disabled="@_menuBusy" @onclick="DeleteDraftAsync">
+                            <i class="bi bi-trash" aria-hidden="true"></i> Delete draft
+                        </button>
+                    }
+                </div>
+                @if (!_menuRow.CanRenew && !_menuRow.CanDelete)
+                {
+                    <p class="cmp-help">@MenuHint(_menuRow)</p>
+                }
             </div>
         </div>
     </div>
@@ -420,7 +429,10 @@
         if (c.SpecialtyName is not null) bits.Add(c.SpecialtyName);
         if (c.VersionNo > 1) bits.Add($"v{c.VersionNo}{(c.IsRenewal ? " · Renewal" : "")}");
         if (!c.IsCurrent && c.Status == ComplianceStatus.Approved) bits.Add("Superseded");
-        if (bits.Count > 0) { <small>@string.Join(" · ", bits)</small> }
+        if (bits.Count > 0)
+        {
+            <small>@string.Join(" · ", bits)</small>
+        }
     };
 
     private RenderFragment FileCell(CmpCertificateRowDto c) => __builder =>
@@ -441,7 +453,7 @@
     private RenderFragment StatusCell(CmpCertificateRowDto c) => __builder =>
     {
         <div class="cmp-stack" style="gap:4px;align-items:flex-start">
-            <CmpStatusPill Status="c.Status" Title="@CmpText.StatusLong(c.Status)" />
+            <span class="cmp-pill cmp-pill--sm @(c.FlowStatus == "Approved" ? "cmp-pill--valid" : c.FlowStatus == "In Process" ? "cmp-pill--info" : c.FlowStatus == "Rejected" ? "cmp-pill--expired" : "cmp-pill--expiring")">@(c.FlowStatus ?? CmpText.Status(c.Status))</span>
             @if (c.Status == ComplianceStatus.Approved && c.IsCurrent && c.Validity != ComplianceValidity.NotApplicable)
             {
                 <CmpStatusPill Validity="c.Validity" Small="true" Dot="false" />
@@ -488,24 +500,16 @@
         ComplianceStatus.Approved when !d.IsCurrent => "This version has been replaced by a newer one; renew the current version instead.",
         ComplianceStatus.Approved => "A renewal of this certificate is already in progress, or you do not have the right to renew it.",
         ComplianceStatus.Draft or ComplianceStatus.Rejected => "Only the creator can change or delete this certificate.",
-        _ => "This certificate is in approval. You can follow it on its details page."
+        _ => "Renewal becomes available when the reminder period starts and you have Entry permission."
     };
 
-    private async Task RenewAsync()
+    private Task RenewAsync()
     {
-        if (_menuRow is null || _menuBusy) return;
-        _menuBusy = true;
-        try
-        {
-            var created = await Api.RenewCertificateAsync(_menuRow.Id);
-            if (created is null) return;
-            Toast.Success("Renewal started. Enter the new dates and upload the new file.");
-            _menuBusy = false;
-            CloseMenu();
-            _version++;
-            Nav.NavigateTo($"/Compliance/Certificates?edit={created.Id}");
-        }
-        finally { _menuBusy = false; }
+        if (_menuRow is null || _menuBusy || !_menuRow.CanRenew) return Task.CompletedTask;
+        var id = _menuRow.Id;
+        CloseMenu();
+        Nav.NavigateTo($"/Compliance/Renewals?id={id}");
+        return Task.CompletedTask;
     }
 
     private async Task DeleteDraftAsync()

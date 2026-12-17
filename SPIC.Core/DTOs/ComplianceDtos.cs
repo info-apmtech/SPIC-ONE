@@ -172,6 +172,7 @@ public class CmpCertificateRowDto
     public string? Remarks { get; set; }
 
     public ComplianceStatus Status { get; set; }
+    public string? FlowStatus { get; set; }
     /// <summary>The stage the certificate waits at; null unless pending.</summary>
     public ComplianceStage? PendingStage { get; set; }
     public ComplianceValidity Validity { get; set; }
@@ -521,4 +522,11 @@ public class CmpRenewalRowDto
     public DateTime? CompletedAt { get; set; }
     public string CreatedByUserId { get; set; } = string.Empty;
     public string? CreatedByName { get; set; }
+}
+
+public class CmpDirectRenewalReceiptDto
+{
+    public decimal? ReceiptAmount { get; set; }
+    public DateTime? ReceiptDate { get; set; }
+    public string? Remarks { get; set; }
 }
