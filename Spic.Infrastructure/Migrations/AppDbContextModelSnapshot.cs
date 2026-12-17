@@ -17,7 +17,7 @@ namespace Spic.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.11")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -1064,6 +1064,10 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<string>("Remarks")
                         .HasColumnType("text");
 
+                    b.Property<string>("ResponsiblePerson2Id")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<string>("ResponsiblePersonId")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -2070,6 +2074,22 @@ namespace Spic.Infrastructure.Migrations
 
                     b.Property<DateTime?>("DateOfIssue")
                         .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime?>("DirectRenewalCompletedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("DirectRenewalNewCertificateId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("DirectRenewalReceiptAmount")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTime?>("DirectRenewalReceiptDate")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("DirectRenewalRemarks")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
 
                     b.Property<int>("DocumentTypeId")
                         .HasColumnType("integer");
@@ -14096,6 +14116,36 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("PublicityRequestItems");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.PublicityRequestLocation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("HeadquarterId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RegionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RequestId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("StateId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HeadquarterId");
+
+                    b.HasIndex("RequestId", "HeadquarterId")
+                        .IsUnique();
+
+                    b.ToTable("PublicityRequestLocations");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.RMDHQMapping", b =>
                 {
                     b.Property<int>("Id")
@@ -19079,6 +19129,17 @@ namespace Spic.Infrastructure.Migrations
                     b.Navigation("Request");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.PublicityRequestLocation", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.PublicityRequest", "Request")
+                        .WithMany("Locations")
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Request");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.RackPoint", b =>
                 {
                     b.HasOne("SPIC.Core.Entities.District", "District")
@@ -19589,6 +19650,8 @@ namespace Spic.Infrastructure.Migrations
                     b.Navigation("Events");
 
                     b.Navigation("Items");
+
+                    b.Navigation("Locations");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.RegionBudgetSummary", b =>

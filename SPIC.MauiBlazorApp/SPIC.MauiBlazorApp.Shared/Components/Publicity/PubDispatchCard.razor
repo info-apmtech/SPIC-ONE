@@ -94,7 +94,7 @@
             <PubStepper Steps="X.Steps" Label="Delivery status" />
 
             <h3 class="pub-h3">Dispatch Documents</h3>
-            <PubDocs Files="X.Files.Where(f => f.Kind != PublicityFileKind.AckPhoto).ToList()" />
+            <PubDocs Files="VisibleDispatchFiles" />
 
             @if (ShowAck && X.Ack is { IsDraft: false })
             {
@@ -118,6 +118,10 @@
     private bool _open = true;
     protected override void OnInitialized() => _open = StartOpen;
     private PubFileDto? Proof => X.Files.LastOrDefault(f => f.Kind == PublicityFileKind.CourierProof);
+    private bool CanViewNoteApproval => Api.IsAdminMdCs || Api.IsDgmMdCs;
+    private List<PubFileDto> VisibleDispatchFiles => X.Files
+        .Where(f => f.Kind != PublicityFileKind.AckPhoto && (f.Kind != PublicityFileKind.NoteApproval || CanViewNoteApproval))
+        .ToList();
     private string TransferredProductLabel =>
         !string.IsNullOrWhiteSpace(X.Product) ? X.Product :
         (X.Items is { Count: 1 } ? X.Items[0].ProductName :

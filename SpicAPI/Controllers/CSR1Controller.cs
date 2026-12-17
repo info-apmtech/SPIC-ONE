@@ -135,6 +135,26 @@ namespace SpicAPI.Controllers
                 .Select(x => x.UserId)
                 .FirstOrDefaultAsync();
         }
+        // Optional second person: use the same EmployeeInformation.Id ->
+        // Employeelogins.UserId conversion as ResponsiblePersonId.
+        // Null/blank means not selected on creation. The existing Update action
+        // explicitly preserves the stored value when older clients omit the field.
+        private async Task<(string? UserId, string? Error)> ResolveResponsiblePerson2Async(
+            string? responsiblePerson2Id, string? primaryResponsiblePersonUserId)
+        {
+            if (string.IsNullOrWhiteSpace(responsiblePerson2Id))
+                return (null, null);
+
+            var userId = await ResolveResponsiblePersonUserIdAsync(responsiblePerson2Id);
+            if (string.IsNullOrWhiteSpace(userId))
+                return (null, "Selected Responsible Person 2 does not have a valid Employee Login.");
+
+            if (string.Equals(userId, primaryResponsiblePersonUserId, StringComparison.OrdinalIgnoreCase))
+                return (null, "Responsible Person 2 must be different from Responsible Person.");
+
+            return (userId, null);
+        }
+
         private async Task NormalizeCSR1UserIdsAsync()
         {
             try
@@ -293,6 +313,14 @@ namespace SpicAPI.Controllers
                 // Save Employeelogins.UserId, NOT EmployeeInformation.Id
                 model.ResponsiblePersonId =
                     responsiblePersonUserId;
+
+                var (responsiblePerson2UserId, responsiblePerson2Error) =
+                    await ResolveResponsiblePerson2Async(
+                        model.ResponsiblePerson2Id, model.ResponsiblePersonId);
+                if (responsiblePerson2Error != null)
+                    return BadRequest(new { message = responsiblePerson2Error });
+
+                model.ResponsiblePerson2Id = responsiblePerson2UserId;
 
                 // =====================================================
                 // VALIDATE PROGRAM
@@ -899,6 +927,23 @@ namespace SpicAPI.Controllers
                 if (entity.Budget > 0 && updateExpenseTotal > entity.Budget)
                     return BadRequest(new { message = $"Total Expense Breakdown (₹{updateExpenseTotal:N2}) exceeds the allocated Budget (₹{entity.Budget:N2})." });
 
+                // Preserve the second person when an existing/older edit client
+                // does not send this new optional field.
+                if (string.IsNullOrWhiteSpace(entity.ResponsiblePerson2Id))
+                {
+                    entity.ResponsiblePerson2Id = existing.ResponsiblePerson2Id;
+                }
+                else
+                {
+                    var (responsiblePerson2UserId, responsiblePerson2Error) =
+                        await ResolveResponsiblePerson2Async(
+                            entity.ResponsiblePerson2Id, entity.ResponsiblePersonId);
+                    if (responsiblePerson2Error != null)
+                        return BadRequest(new { message = responsiblePerson2Error });
+
+                    entity.ResponsiblePerson2Id = responsiblePerson2UserId;
+                }
+
                 // =====================================================
                 // UPDATE AUDIT
                 // =====================================================
@@ -1383,6 +1428,24 @@ namespace SpicAPI.Controllers
                         ? "Selected RMDO / headquarters target is not assigned to this login."
                         : "Required CSR-1 login location is missing or invalid."
                     });
+                // Explicit assignment grants approved-program visibility to MDO/JMDO
+                // for CSR-2 execution, without changing RMDO target or reviewer scope.
+                var assignedUserId = CurrentUserId;
+                bool IsAssigned(CSR1 c) =>
+                    !string.IsNullOrWhiteSpace(assignedUserId) && assignedUserId != "System" &&
+                    (string.Equals(c.ResponsiblePersonId, assignedUserId, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(c.ResponsiblePerson2Id, assignedUserId, StringComparison.OrdinalIgnoreCase));
+
+                if (!targetHeadquarterId.HasValue &&
+                    (User.IsInRole("MDO") || User.IsInRole("JMDO")) &&
+                    await _db.Employeelogins.AsNoTracking().AnyAsync(x =>
+                        x.IsActive && x.UserId == assignedUserId))
+                {
+                    scopedRecords = scopedRecords.Concat(csr1Records.Where(c =>
+                            c.IsActive && c.Status == CSR1Status.Approved && IsAssigned(c)))
+                        .GroupBy(c => c.Id).Select(g => g.First())
+                        .OrderByDescending(c => c.Id).ToList();
+                }
                 csr1Records = scopedRecords;
 
                 // =========================================================
@@ -1393,12 +1456,7 @@ namespace SpicAPI.Controllers
                 if (mine)
                 {
                     csr1Records = csr1Records
-                        .Where(c =>
-                            !string.IsNullOrWhiteSpace(c.ResponsiblePersonId) &&
-                            string.Equals(
-                                c.ResponsiblePersonId,
-                                CurrentUserId,
-                                StringComparison.OrdinalIgnoreCase))
+                        .Where(IsAssigned)
                         .ToList();
                 }
 
@@ -1692,6 +1750,24 @@ namespace SpicAPI.Controllers
                 }
 
 
+                // Resolve optional Responsible Person 2 using the same stored UserId.
+                EmployeeInformation? employee2 = null;
+                if (!string.IsNullOrWhiteSpace(csr1.ResponsiblePerson2Id))
+                {
+                    var responsibleEmployee2Id = await _db.Employeelogins
+                        .AsNoTracking()
+                        .Where(x => x.UserId == csr1.ResponsiblePerson2Id)
+                        .Select(x => (int?)x.EmployeeInformationID)
+                        .FirstOrDefaultAsync();
+
+                    if (responsibleEmployee2Id.HasValue)
+                    {
+                        employee2 = await _employeeRepo
+                            .GetWhere(x => x.Id == responsibleEmployee2Id.Value)
+                            .FirstOrDefaultAsync();
+                    }
+                }
+
                 // =====================================================
                 // MASTER DATA
                 // =====================================================
@@ -1841,6 +1917,14 @@ namespace SpicAPI.Controllers
 
                         ResponsiblePersonName =
                             employee?.Name ?? "-",
+
+                        ResponsiblePerson2Id =
+                            csr1.ResponsiblePerson2Id,
+
+                        ResponsiblePerson2Name =
+                            string.IsNullOrWhiteSpace(csr1.ResponsiblePerson2Id)
+                                ? null
+                                : employee2?.Name ?? csr1.ResponsiblePerson2Id,
 
 
                         Status =
@@ -2233,8 +2317,19 @@ namespace SpicAPI.Controllers
                             "Selected Responsible Person does not have a valid Employee Login.");
                     }
 
+                    // An omitted/null field from an older client preserves the assignment.
+                    // The updated review drawer sends an empty string to clear it.
+                    var requestedResponsiblePerson2Id =
+                        incoming.ResponsiblePerson2Id ?? persistent.ResponsiblePerson2Id;
+                    var (responsiblePerson2UserId, responsiblePerson2Error) =
+                        await ResolveResponsiblePerson2Async(
+                            requestedResponsiblePerson2Id, responsiblePersonUserId);
+                    if (responsiblePerson2Error != null)
+                        throw new ArgumentException(responsiblePerson2Error);
+
                     persistent.ResponsiblePersonId =
                         responsiblePersonUserId;
+                    persistent.ResponsiblePerson2Id = responsiblePerson2UserId;
                     persistent.CSR1Date = incoming.CSR1Date;
 
                     // Replace normalized CSR-1 expense rows.

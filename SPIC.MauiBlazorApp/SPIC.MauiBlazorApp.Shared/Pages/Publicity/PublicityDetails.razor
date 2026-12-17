@@ -348,7 +348,7 @@
                                 <div class="pub-field">
                                     <span class="pub-label pub-req">Material Condition</span>
                                     <div class="pub-radios">
-                                        <label class="pub-radio @(!_ack.IsDamaged ? "is-good" : "")"><input type="radio" name="cond" checked="@(!_ack.IsDamaged)" @onchange="() => _ack.IsDamaged = false" /> In Good Condition</label>
+                                        <label class="pub-radio @(!_ack.IsDamaged ? "is-good" : "")"><input type="radio" name="cond" checked="@(!_ack.IsDamaged)" @onchange="OnGoodConditionSelected" /> In Good Condition</label>
                                         <label class="pub-radio @(_ack.IsDamaged ? "is-bad" : "")"><input type="radio" name="cond" checked="@_ack.IsDamaged" @onchange="() => _ack.IsDamaged = true" /> In Damaged Condition</label>
                                     </div>
                                 </div>
@@ -370,7 +370,27 @@
                                     <input id="ack-rem" class="pub-input" placeholder="Received 90 posters, out of which 5 posters are damaged." @bind="_ack.Remarks" />
                                 </div>
                             </div>
-                            <PubDrop @bind-Files="_ackFiles" Title="Drag &amp; drop images or click to upload" />
+                            @if (_ack.IsDamaged)
+                            {
+                                <div class="pub-field" style="margin-top: .75rem;">
+                                    <label class="pub-label pub-req">Damage Proof Image(s)</label>
+                                    <PubDrop @bind-Files="_ackFiles" Title="Drag &amp; drop damage proof images or click to upload" />
+                                    @{ var savedAckPhotos = _ackTarget.Files.Where(f => f.Kind == PublicityFileKind.AckPhoto).ToList(); }
+                                    @if (savedAckPhotos.Count > 0)
+                                    {
+                                        <div class="pub-chips" style="margin-top: .5rem;">
+                                            @foreach (var f in savedAckPhotos)
+                                            {
+                                                <div class="pub-chip">
+                                                    <i class="bi bi-paperclip"></i> @f.FileName
+                                                    <a href="@Api.FileUrl(f.Path)" target="_blank" rel="noopener" title="Preview"><i class="bi bi-eye"></i></a>
+                                                    <button type="button" aria-label="Remove @f.FileName" @onclick="() => RemoveAckPhotoAsync(f)"><i class="bi bi-x"></i></button>
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
                         }
                         else
                         {
@@ -421,10 +441,13 @@
                                         </td>
                                         <td><input class="pub-input" placeholder="Remarks" @bind="item.Remarks" /></td>
                                         <td>
-                                            <label class="pub-btn pub-btn--line pub-btn--sm" style="cursor:pointer">
-                                                Upload Proof
-                                                <InputFile style="display:none" accept="@PublicityApi.Accept" OnChange="e => PickItemProofAsync(item, e)" />
-                                            </label>
+                                            @if (item.IsDamaged)
+                                            {
+                                                <label class="pub-btn pub-btn--line pub-btn--sm" style="cursor:pointer">
+                                                    Upload Proof
+                                                    <InputFile style="display:none" accept="@PublicityApi.Accept" OnChange="e => PickItemProofAsync(item, e)" />
+                                                </label>
+                                            }
                                             @foreach (var f in ItemProofFiles(item))
                                             {
                                                 <div class="pub-chip">
@@ -473,11 +496,14 @@
                                                 <input class="pub-input" placeholder="Remarks" @bind="item.Remarks" />
                                             </div>
                                             <div class="pub-field pub-field--wide">
-                                                <span class="pub-label">Upload Proof</span>
-                                                <label class="pub-btn pub-btn--line" style="cursor:pointer">
-                                                    Upload Proof
-                                                    <InputFile style="display:none" accept="@PublicityApi.Accept" OnChange="e => PickItemProofAsync(item, e)" />
-                                                </label>
+                                                @if (item.IsDamaged)
+                                                {
+                                                    <span class="pub-label pub-req">Upload Proof</span>
+                                                    <label class="pub-btn pub-btn--line" style="cursor:pointer">
+                                                        Upload Proof
+                                                        <InputFile style="display:none" accept="@PublicityApi.Accept" OnChange="e => PickItemProofAsync(item, e)" />
+                                                    </label>
+                                                }
                                                 @foreach (var f in ItemProofFiles(item))
                                                 {
                                                     <div class="pub-chip">
@@ -859,12 +885,17 @@
             default:
                 <section class="pub-card">
                     <h2 class="pub-h2">Related Documents</h2>
-                    @foreach (var g in d.Files.GroupBy(f => f.Kind))
+                    @{
+                        var visibleDocs = d.Files
+                            .Where(f => f.Kind != PublicityFileKind.NoteApproval || Api.IsAdminMdCs || Api.IsDgmMdCs)
+                            .ToList();
+                    }
+                    @foreach (var g in visibleDocs.GroupBy(f => f.Kind))
                     {
                         <h3 class="pub-h3">@PubText.FileKind(g.Key)</h3>
                         <PubDocs Files="g.ToList()" />
                     }
-                    @if (d.Files.Count == 0) { <EmptyState Icon="bi-folder2-open" Title="No documents" Message="Files uploaded during the request, dispatch and acknowledgement appear here." /> }
+                    @if (visibleDocs.Count == 0) { <EmptyState Icon="bi-folder2-open" Title="No documents" Message="Files uploaded during the request, dispatch and acknowledgement appear here." /> }
                 </section>
                 break;
         }
@@ -968,6 +999,23 @@
         if (_ackTarget is null) return;
         if (await Api.DeleteFileAsync(f.Id)) { _ackTarget.Files.Remove(f); StateHasChanged(); }
     }
+
+    private void OnGoodConditionSelected()
+    {
+        _ack.IsDamaged = false;
+        _ack.DamagedQty = 0;
+        _ackFiles.Clear();
+    }
+
+    private async Task RemoveAckPhotoAsync(PubFileDto f)
+    {
+        if (_ackTarget is null) return;
+        if (await Api.DeleteFileAsync(f.Id)) { _ackTarget.Files.Remove(f); StateHasChanged(); }
+    }
+
+    private bool HasSingleItemDamageImage() =>
+        _ackFiles.Any(f => PubText.IsImage(f.Name)) ||
+        (_ackTarget?.Files.Any(f => f.Kind == PublicityFileKind.AckPhoto && PubText.IsImage(f.FileName)) ?? false);
 
     private static List<ExportColumn<PubDispatchItemDto>> ReadOnlyAckExportColumns() => new()
     {
@@ -1111,6 +1159,8 @@
                 if (item.ReceivedQty < 0) { Toast.Error($"Enter the received quantity for {item.ProductName}."); return; }
                 if (item.IsDamaged && (item.DamagedQty <= 0 || item.DamagedQty > item.ReceivedQty))
                 { Toast.Error($"Damaged quantity for {item.ProductName} must be between 1 and the received quantity."); return; }
+                if (submit && item.IsDamaged && !ItemProofFiles(item).Any(f => PubText.IsImage(f.FileName)))
+                { Toast.Error($"Please upload at least one supporting image/photo for damaged product {item.ProductName}."); return; }
             }
             _ack.Items = _ackTarget.Items.Select(item => new PubAckItemUpsertDto
             {
@@ -1122,6 +1172,9 @@
         {
             if (_ack.ReceivedQty < 0) { Toast.Error("Enter the received quantity."); return; }
             if (_ack.IsDamaged && (_ack.DamagedQty <= 0 || _ack.DamagedQty > _ack.ReceivedQty)) { Toast.Error("Damaged quantity must be between 1 and the received quantity."); return; }
+            if (!_ack.IsDamaged) _ackFiles.Clear();
+            if (submit && _ack.IsDamaged && !HasSingleItemDamageImage())
+            { Toast.Error("Please upload at least one supporting image/photo as damage proof."); return; }
             if (_ackTarget.Items.Count == 1)
             {
                 _ack.Items = new List<PubAckItemUpsertDto>
@@ -1140,7 +1193,7 @@
         if (submit && !await Toast.ConfirmAsync("Submit acknowledgement", AckType.Length > 0
                 ? $"{AckType} will be raised as an exception to the ADMIN - MD CS. Submit?" : "Confirm that the material is received in good condition.", "Submit")) return;
         _busy = true;
-        if (_ackFiles.Count > 0 && await Api.UploadAsync(Id, PublicityFileKind.AckPhoto, _ackFiles, _ackTarget.Id) is null) { _busy = false; return; }
+        if (_ack.IsDamaged && _ackFiles.Count > 0 && await Api.UploadAsync(Id, PublicityFileKind.AckPhoto, _ackFiles, _ackTarget.Id) is null) { _busy = false; return; }
         _ackFiles = new();
         _ack.Submit = submit;
         var ok = await Api.AcknowledgeAsync(_ackTarget.Id, _ack);

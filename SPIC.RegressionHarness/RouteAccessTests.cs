@@ -28,7 +28,15 @@ internal static class RouteAccessTests
 		Expect("DealerNeverReachesSchemeApproval", TestLogin.As(AppRole.Dealer, "SchemeApproval.View"), "/SchemeApproval", false, "/SDWADashboard");
 		Expect("DirectorReachesSchemeApprovalWithoutDesignation", TestLogin.As(AppRole.Director, ""), "/SchemeApproval", true, null);
 		Expect("RmdoReachesPublicityRequest", TestLogin.As(AppRole.RMD, "PublicityRequest.View"), "/PublicityRequest/new", true, null);
-		Expect("RmdoCannotReachPublicityReview", TestLogin.As(AppRole.RMD, "PublicityRequest.View"), "/PublicityReview", false, Landing);
+		// RMD Publicity Review (view-only tracking access, LoginState.CanViewPublicityReview):
+		// changed 2026-12-16 from denied to allowed - RMD must be able to open the existing
+		// Publicity Review page to track its own submissions, without needing PublicityReview on
+		// its Designation and without gaining RM-level review/approval authority (that stays
+		// restricted by PublicityApi.IsApprover/MyStage, unaffected by this route-level change).
+		Expect("RmdReachesPublicityReviewViewOnly", TestLogin.As(AppRole.RMD, "PublicityRequest.View"), "/PublicityReview", true, null);
+		// MDO is NOT included in the RMD-specific bypass - without PublicityReview on its own
+		// Designation, it is still denied exactly as before.
+		Expect("MdoCannotReachPublicityReviewWithoutDesignation", TestLogin.As(AppRole.MDO, "PublicityRequest.View"), "/PublicityReview", false, Landing);
 		Expect("ShellHubOpenToDefaultRoles", TestLogin.As(AppRole.MDO, "PublicityRequest.View"), "/Community", true, null);
 		Expect("ShellHubClosedToDesignationOnlyRoles", TestLogin.As(AppRole.CommonRole, "PublicityRequest.View"), "/Community", false, Landing);
 		Expect("NoDesignationGoesToWelcome", TestLogin.As(AppRole.MDO, ""), "/PublicityRequest", false, "/Welcome");

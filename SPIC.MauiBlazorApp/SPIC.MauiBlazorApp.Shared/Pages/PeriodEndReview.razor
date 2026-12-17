@@ -196,7 +196,7 @@
                         <p>
                             @(TargetAchieved
                                 ? "The saved turnover meets the required turnover. A final closure workflow has not yet been connected."
-                                : "The saved turnover is below the required turnover. Extension and closure actions are unavailable until their APIs are configured.")
+                                : "The saved turnover is below the required turnover. An authorized SMM may request an extension once the scheme has expired.")
                         </p>
                     </div>
                 </div>
@@ -233,12 +233,12 @@
                         <ul>
                             <li><SalesAuditIcon Name="info" Size="15" /> Provide Reason for extension</li>
                             <li><SalesAuditIcon Name="info" Size="15" /> Suggest extended period</li>
-                            <li><SalesAuditIcon Name="info" Size="15" /> Subject to Admin Approval</li>
+                            <li><SalesAuditIcon Name="info" Size="15" /> Subject to AVP approval (existing Admin/SuperAdmin permissions retained)</li>
                         </ul>
                         <button type="button"
                                 class="perv-option-btn perv-option-btn-orange"
                                 disabled="@(!CanRequestExtension)"
-                                title="@(CanRequestExtension ? "Request Extension" : "Only SMM can request an extension")"
+                                title="@(CanRequestExtension ? "Request Extension" : "Only authorized SMM can request an extension for an expired unmet scheme without a pending request")"
                                 @onclick="GoToRequestExtension">
                             Request Extension
                             <SalesAuditIcon Name="chevrons-right" Size="16" />
@@ -348,7 +348,7 @@
             int id = CSR2Id.Value;
             // UI permission comes from the server-validated login/AppRole.
             // Any failed lookup leaves Request Extension disabled.
-            using (var roleResponse = await Http.GetAsync("api/SalesAudit/current-extension-role"))
+            using (var roleResponse = await Http.GetAsync($"api/SalesAudit/current-extension-role?csr2Id={id}"))
             {
                 if (roleResponse.IsSuccessStatusCode)
                 {

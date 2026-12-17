@@ -113,14 +113,20 @@
                     @if (dates.Count > 0)
                     {
                         <div class="cmp-grid @(dates.Count >= 3 ? "cmp-grid-3" : dates.Count == 2 ? "cmp-grid-2" : "")">
-                            @foreach (var k in dates) { @FieldBlock(k, false) }
+                            @foreach (var k in dates)
+                            {
+                                @FieldBlock(k, false)
+                            }
                         </div>
                     }
                 }
                 else if (loc.Count + dates.Count > 0)
                 {
                     <div class="cmp-grid cmp-grid-2">
-                        @foreach (var k in loc.Concat(dates)) { @FieldBlock(k, false) }
+                        @foreach (var k in loc.Concat(dates))
+                        {
+                            @FieldBlock(k, false)
+                        }
                     </div>
                 }
 
@@ -187,15 +193,29 @@
                 @if (_type is not null && CanWrite)
                 {
                     <button type="button" class="cmp-btn cmp-btn--ghost" disabled="@_busy" @onclick="() => SaveAsync(submit: false)">
-                        @if (_busyAction == "draft") { <span class="cmp-spinner" aria-hidden="true"></span> }
-                        else { <i class="bi bi-save" aria-hidden="true"></i> }
+                        @if (_busyAction == "draft")
+                        {
+                            <span class="cmp-spinner" aria-hidden="true"></span>
+                        }
+                        else
+                        {
+
+                            <i class="bi bi-save" aria-hidden="true"></i>
+                        }
                         Save as draft
                     </button>
                     @if (CanSubmitNow)
                     {
                         <button type="button" class="cmp-btn cmp-btn--primary" disabled="@_busy" @onclick="() => SaveAsync(submit: true)">
-                            @if (_busyAction == "submit") { <span class="cmp-spinner" aria-hidden="true"></span> <span>@_busyText</span> }
-                            else { <i class="bi bi-play-fill" aria-hidden="true"></i> <span>@(_cert?.Status == ComplianceStatus.Rejected ? "Resubmit Document" : "Submit Document")</span> }
+                            @if (_busyAction == "submit")
+                            {
+                                <span class="cmp-spinner" aria-hidden="true"></span> <span>@_busyText</span>
+                            }
+                            else
+                            {
+
+                                <i class="bi bi-play-fill" aria-hidden="true"></i> <span>@(_cert?.Status == ComplianceStatus.Rejected ? "Resubmit Document" : "Submit Document")</span>
+                            }
                         </button>
                     }
                 }
@@ -306,10 +326,17 @@
         _type = Types.FirstOrDefault(t => t.Id == cert.DocumentTypeId) ?? FallbackType(cert);
         _m = new Model
         {
-            TypeId = cert.DocumentTypeId, StateId = cert.StateId, RegionId = cert.RegionId, HqId = cert.HeadquarterId,
-            DealerId = cert.EntityDealerId, DealerText = cert.EntityDealerId is null ? null : $"{cert.EntityName} — {cert.EntityCode ?? "-"}",
-            SpecialtyId = cert.SpecialtyId, Issue = cert.DateOfIssue, Expiry = cert.DateOfExpiry,
-            Reminder = cert.ReminderDays ?? _type.DefaultReminderDays, Remarks = cert.Remarks
+            TypeId = cert.DocumentTypeId,
+            StateId = cert.StateId,
+            RegionId = cert.RegionId,
+            HqId = cert.HeadquarterId,
+            DealerId = cert.EntityDealerId,
+            DealerText = cert.EntityDealerId is null ? null : $"{cert.EntityName} — {cert.EntityCode ?? "-"}",
+            SpecialtyId = cert.SpecialtyId,
+            Issue = cert.DateOfIssue,
+            Expiry = cert.DateOfExpiry,
+            Reminder = cert.ReminderDays ?? _type.DefaultReminderDays,
+            Remarks = cert.Remarks
         };
         _files = new();
         _regions = _m.StateId is int s ? await Api.GetRegionsAsync(s) ?? new() : new();
@@ -330,7 +357,8 @@
             ComplianceFieldKey.UploadDoc, ComplianceFieldKey.Remarks });
         return new CmpDocumentTypeDto
         {
-            Id = c.DocumentTypeId, Name = c.DocumentTypeName,
+            Id = c.DocumentTypeId,
+            Name = c.DocumentTypeName,
             Fields = keys.Select(k => new CmpDocumentTypeFieldDto { FieldKey = k, IsVisible = true }).ToList()
         };
     }
@@ -428,21 +456,30 @@
                 case ComplianceFieldKey.State:
                     <select id="@id" class="cmp-select @Invalid(k)" disabled="@disabled" value="@(_m.StateId?.ToString() ?? "")" @onchange="OnStateAsync">
                         <option value="">Select State</option>
-                        @foreach (var s in States) { <option value="@s.Id">@s.Name</option> }
+                        @foreach (var s in States)
+                        {
+                            <option value="@s.Id">@s.Name</option>
+                        }
                     </select>
                     break;
                 case ComplianceFieldKey.Region:
                     <select id="@id" class="cmp-select @Invalid(k)" disabled="@(disabled || (IsVisible(ComplianceFieldKey.State) && _m.StateId is null))"
                             value="@(_m.RegionId?.ToString() ?? "")" @onchange="OnRegionAsync">
                         <option value="">@(IsVisible(ComplianceFieldKey.State) && _m.StateId is null ? "Select a state first" : "Select Region")</option>
-                        @foreach (var r in _regions) { <option value="@r.Id">@r.Name</option> }
+                        @foreach (var r in _regions)
+                        {
+                            <option value="@r.Id">@r.Name</option>
+                        }
                     </select>
                     break;
                 case ComplianceFieldKey.HQ:
                     <select id="@id" class="cmp-select @Invalid(k)" disabled="@(disabled || (IsVisible(ComplianceFieldKey.Region) && _m.RegionId is null))"
                             value="@(_m.HqId?.ToString() ?? "")" @onchange="OnHq">
                         <option value="">@(IsVisible(ComplianceFieldKey.Region) && _m.RegionId is null ? "Select a region first" : "Select HQ")</option>
-                        @foreach (var h in _hqs) { <option value="@h.Id">@h.Name</option> }
+                        @foreach (var h in _hqs)
+                        {
+                            <option value="@h.Id">@h.Name</option>
+                        }
                     </select>
                     break;
                 case ComplianceFieldKey.Entity:
@@ -453,7 +490,10 @@
                     <select id="@id" class="cmp-select @Invalid(k)" disabled="@disabled" value="@(_m.SpecialtyId?.ToString() ?? "")"
                             @onchange="e => { _m.SpecialtyId = int.TryParse(e.Value?.ToString(), out var v) ? v : null; _errors.Remove(k); }">
                         <option value="">Select Specialty</option>
-                        @foreach (var s in Specialties) { <option value="@s.Id">@s.Name</option> }
+                        @foreach (var s in Specialties)
+                        {
+                            <option value="@s.Id">@s.Name</option>
+                        }
                         @if (_m.SpecialtyId is int sid && Specialties.All(s => s.Id != sid) && _cert?.SpecialtyName is { } sn)
                         {
                             <option value="@sid">@sn</option>
@@ -487,7 +527,11 @@
 
     private RenderFragment Error(ComplianceFieldKey k) => __builder =>
     {
-        if (_errors.TryGetValue(k, out var msg)) { <p class="cmp-error">@msg</p> }
+        if (_errors.TryGetValue(k, out var msg))
+        {
+
+            <p class="cmp-error">@msg</p>
+        }
     };
 
     // ---------------------------------------------------------------- validation + save
@@ -590,9 +634,7 @@
                 await RefreshCertAsync();
                 return;
             }
-            Toast.Success(submitted.Status == ComplianceStatus.Approved
-                ? $"{submitted.DocumentTypeName} submitted and approved (no approval needed)."
-                : $"{submitted.DocumentTypeName} submitted - {CmpText.StatusLong(submitted.Status)}.");
+            Toast.Success($"{submitted.DocumentTypeName} submitted - {submitted.FlowStatus ?? CmpText.StatusLong(submitted.Status)}.");
             await Changed.InvokeAsync();
             var wasEditing = EditId is not null;
             await ResetToNewAsync(keepType: !wasEditing);

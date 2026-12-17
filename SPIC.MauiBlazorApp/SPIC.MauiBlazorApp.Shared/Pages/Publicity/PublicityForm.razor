@@ -75,21 +75,43 @@
                             @foreach (var p in _lookups.People) { <option value="@p.UserId" selected="@(_dto.RequestedByUserId == p.UserId)">@p.Name @(p.Role is null ? "" : $"({p.Role})")</option> }
                         </select>
                     </div>
-                    <div class="pub-field">
-                        <label class="pub-label pub-req" for="prb-state">State</label>
-                        <select id="prb-state" class="pub-input" value="@_dto.StateId" @onchange="StateChanged"><option value="0">Select State</option>
-                            @foreach (var s in _states) { <option value="@s.Id">@s.Name</option> }</select>
-                    </div>
-                    <div class="pub-field">
-                        <label class="pub-label pub-req" for="prb-region">Region</label>
-                        <select id="prb-region" class="pub-input" value="@_dto.RegionId" @onchange="RegionChanged"><option value="0">Select Region</option>
-                            @foreach (var s in _regions) { <option value="@s.Id">@s.Name</option> }</select>
-                    </div>
-                    <div class="pub-field">
-                        <label class="pub-label pub-req" for="prb-hq">Headquarter (HQ)</label>
-                        <select id="prb-hq" class="pub-input" @bind="_dto.HeadquarterId"><option value="0">Select Headquarter</option>
-                            @foreach (var s in _hqs) { <option value="@s.Id">@s.Name</option> }</select>
-                    </div>
+                    @if (IsScopedCreatorRole)
+                    {
+                        <div class="pub-field">
+                            <label class="pub-label" for="prb-state">State</label>
+                            <select id="prb-state" class="pub-input" value="@_dto.StateId" @onchange="ScopedStateChanged">
+                                @foreach (var s in _requestStates) { <option value="@s.Id">@s.Name</option> }</select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="prb-region">Region</label>
+                            <select id="prb-region" class="pub-input" value="@_dto.RegionId" @onchange="RegionChanged">
+                                @foreach (var s in _requestRegions) { <option value="@s.Id">@s.Name</option> }</select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="prb-hq">Headquarter (HQ)</label>
+                            <select id="prb-hq" class="pub-input" @bind="_dto.HeadquarterId">
+                                @if (_requestHqs.Count == 0) { <option value="0">Select Headquarter</option> }
+                                @foreach (var s in _requestHqs) { <option value="@s.Id">@s.Name</option> }</select>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="pub-field">
+                            <label class="pub-label" for="prb-state">State</label>
+                            <select id="prb-state" class="pub-input" value="@_dto.StateId" @onchange="StateChanged"><option value="0">Select State</option>
+                                @foreach (var s in _states) { <option value="@s.Id">@s.Name</option> }</select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="prb-region">Region</label>
+                            <select id="prb-region" class="pub-input" value="@_dto.RegionId" @onchange="RegionChanged"><option value="0">Select Region</option>
+                                @foreach (var s in _regions) { <option value="@s.Id">@s.Name</option> }</select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="prb-hq">Headquarter (HQ)</label>
+                            <select id="prb-hq" class="pub-input" @bind="_dto.HeadquarterId"><option value="0">Select Headquarter</option>
+                                @foreach (var s in _hqs) { <option value="@s.Id">@s.Name</option> }</select>
+                        </div>
+                    }
                 </div>
 
                 <div class="pub-upload-box">
@@ -277,21 +299,43 @@
                 <h2 class="pub-h2">Location</h2>
                 <p class="pub-muted">Select the state, region and headquarters where the material is required.</p>
                 <div class="pub-form pub-form--3">
-                    <div class="pub-field">
-                        <label class="pub-label pub-req" for="pr-state">State</label>
-                        <select id="pr-state" class="pub-input" value="@_dto.StateId" @onchange="StateChanged"><option value="0">Select State</option>
-                            @foreach (var s in _states) { <option value="@s.Id">@s.Name</option> }</select>
-                    </div>
-                    <div class="pub-field">
-                        <label class="pub-label pub-req" for="pr-region">Region</label>
-                        <select id="pr-region" class="pub-input" value="@_dto.RegionId" @onchange="RegionChanged"><option value="0">Select Region</option>
-                            @foreach (var s in _regions) { <option value="@s.Id">@s.Name</option> }</select>
-                    </div>
-                    <div class="pub-field">
-                        <label class="pub-label pub-req" for="pr-hq">Headquarter (HQ)</label>
-                        <select id="pr-hq" class="pub-input" @bind="_dto.HeadquarterId"><option value="0">Select Headquarter</option>
-                            @foreach (var s in _hqs) { <option value="@s.Id">@s.Name</option> }</select>
-                    </div>
+                    @if (IsScopedCreatorRole)
+                    {
+                        <div class="pub-field">
+                            <label class="pub-label" for="pr-state">State</label>
+                            <select id="pr-state" class="pub-input" value="@_dto.StateId" @onchange="ScopedStateChanged">
+                                @foreach (var s in _requestStates) { <option value="@s.Id">@s.Name</option> }</select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pr-region">Region</label>
+                            <select id="pr-region" class="pub-input" value="@_dto.RegionId" @onchange="RegionChanged">
+                                @foreach (var s in _requestRegions) { <option value="@s.Id">@s.Name</option> }</select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pr-hq">Headquarter (HQ)</label>
+                            <select id="pr-hq" class="pub-input" @bind="_dto.HeadquarterId">
+                                @if (_requestHqs.Count == 0) { <option value="0">Select Headquarter</option> }
+                                @foreach (var s in _requestHqs) { <option value="@s.Id">@s.Name</option> }</select>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="pub-field">
+                            <label class="pub-label" for="pr-state">State</label>
+                            <select id="pr-state" class="pub-input" value="@_dto.StateId" @onchange="StateChanged"><option value="0">Select State</option>
+                                @foreach (var s in _states) { <option value="@s.Id">@s.Name</option> }</select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pr-region">Region</label>
+                            <select id="pr-region" class="pub-input" value="@_dto.RegionId" @onchange="RegionChanged"><option value="0">Select Region</option>
+                                @foreach (var s in _regions) { <option value="@s.Id">@s.Name</option> }</select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pr-hq">Headquarter (HQ)</label>
+                            <select id="pr-hq" class="pub-input" @bind="_dto.HeadquarterId"><option value="0">Select Headquarter</option>
+                                @foreach (var s in _hqs) { <option value="@s.Id">@s.Name</option> }</select>
+                        </div>
+                    }
                 </div>
             </section>
         }
@@ -326,6 +370,13 @@
     private List<PubFileDto> _existing = new();
     private List<PubOption> _states = new(), _regions = new(), _hqs = new();
     private bool _busy;
+
+    // ---- Region/HQ "All" scope (Region/HQ dropdown ticket) ---------------------------------
+    // SMD/SMM/RM/RMD/MDO per the ticket's matrix - everyone else (Admin/SuperAdmin, the only other
+    // roles PublicityApi.CanCreate allows) keeps the existing free State/Region/HQ pickers below
+    // completely untouched, via the existing _states/_regions/_hqs + StatesAsync/RegionsAsync/HqsAsync.
+    private bool IsScopedCreatorRole => Api.Role is AppRole.SMD or AppRole.SMM or AppRole.RM or AppRole.RMD or AppRole.MDO;
+    private List<PubRequestLocationOption> _requestStates = new(), _requestRegions = new(), _requestHqs = new();
 
     // ---- mode toggles (new-request only; Id is null) --------------------------------------
     private enum MainMode { PublicityMaterial, GiftArticles }
@@ -526,8 +577,39 @@
             // when their region matches).
             await RefreshPeopleForRegionAsync();
         }
-        if (_dto.StateId > 0) _regions = await Api.RegionsAsync(_dto.StateId) ?? new();
-        if (_dto.RegionId > 0) _hqs = await Api.HqsAsync(_dto.RegionId) ?? new();
+        if (IsScopedCreatorRole)
+        {
+            _requestStates = await Api.RequestStatesAsync();
+            // The caller's own claim could in principle not be in their own authorized list on a
+            // fresh/misconfigured account - fall back to whatever IS authorized rather than leaving
+            // the State select on a value with no matching <option> (silently blank).
+            if (_requestStates.Count > 0 && _requestStates.All(s => s.Id != _dto.StateId))
+                _dto.StateId = _requestStates[0].Id;
+            _requestRegions = await Api.RequestRegionsAsync();
+            if (Id is null && Api.Role is AppRole.SMD or AppRole.SMM)
+            {
+                // State-scoped roles (SMD/SMM) default to "All Regions" and "All Headquarters" on a new request.
+                _dto.RegionId = _requestRegions.FirstOrDefault(r => r.IsAll)?.Id
+                    ?? _requestRegions.FirstOrDefault()?.Id
+                    ?? 0;
+            }
+            else if (_requestRegions.Count > 0 && _requestRegions.All(r => r.Id != _dto.RegionId))
+            {
+                _dto.RegionId = _requestRegions[0].Id;
+            }
+            _requestHqs = _dto.RegionId != 0 ? await Api.RequestHeadquartersAsync(_dto.RegionId) : new();
+            if (Id is null && Api.Role is AppRole.SMD or AppRole.SMM)
+            {
+                _dto.HeadquarterId = _requestHqs.FirstOrDefault(h => h.IsAll)?.Id
+                    ?? _requestHqs.FirstOrDefault()?.Id
+                    ?? 0;
+            }
+        }
+        else
+        {
+            if (_dto.StateId > 0) _regions = await Api.RegionsAsync(_dto.StateId) ?? new();
+            if (_dto.RegionId > 0) _hqs = await Api.HqsAsync(_dto.RegionId) ?? new();
+        }
     }
 
     // Narrows _lookups.People to the current _dto.RegionId (see GetAuthorizedPeopleAsync(regionId) on
@@ -613,6 +695,29 @@
 
     public void Dispose() => _objRef?.Dispose();
 
+    // Scoped roles (SMD/SMM/RM/RMD/MDO): no role has more than one authorized State today, so this
+    // mostly just confirms the single <option> stays selected - but it reloads Regions/HQs from the
+    // new State and keeps Region/HQ as-is only if still authorized under it, so a role that gains a
+    // second State later behaves correctly with no further change here.
+    private async Task ScopedStateChanged(ChangeEventArgs e)
+    {
+        var newStateId = int.TryParse(e.Value?.ToString(), out var v) ? v : 0;
+        if (newStateId == _dto.StateId) return;
+        _dto.StateId = newStateId;
+
+        var previousRegionId = _dto.RegionId;
+        var previousHqId = _dto.HeadquarterId;
+
+        _requestRegions = await Api.RequestRegionsAsync();
+        var regionStillValid = _requestRegions.Any(r => r.Id == previousRegionId && !r.IsAll);
+        _dto.RegionId = regionStillValid ? previousRegionId : _requestRegions.FirstOrDefault(r => !r.IsAll)?.Id ?? 0;
+
+        _requestHqs = _dto.RegionId != 0 ? await Api.RequestHeadquartersAsync(_dto.RegionId) : new();
+        _dto.HeadquarterId = regionStillValid && _requestHqs.Any(h => h.Id == previousHqId) ? previousHqId : 0;
+
+        await RefreshPeopleForRegionAsync();
+    }
+
     private async Task StateChanged(ChangeEventArgs e)
     {
         _dto.StateId = int.TryParse(e.Value?.ToString(), out var v) ? v : 0;
@@ -625,7 +730,21 @@
     {
         _dto.RegionId = int.TryParse(e.Value?.ToString(), out var v) ? v : 0;
         _dto.HeadquarterId = 0;
-        _hqs = _dto.RegionId > 0 ? await Api.HqsAsync(_dto.RegionId) ?? new() : new();
+        if (IsScopedCreatorRole)
+        {
+            // _dto.RegionId may be PublicityApi.AllScopeSentinel ("All Regions") here - the server
+            // resolves that to every Headquarter across every authorized Region in the caller's State.
+            _requestHqs = _dto.RegionId != 0 ? await Api.RequestHeadquartersAsync(_dto.RegionId) : new();
+            if (_requestHqs.Any(h => h.IsAll))
+                _dto.HeadquarterId = PublicityApi.AllScopeSentinel;
+        }
+        else
+        {
+            _hqs = _dto.RegionId > 0 ? await Api.HqsAsync(_dto.RegionId) ?? new() : new();
+        }
+        // "All Regions"/"All Headquarters" never narrow the Requested By list to one real Region -
+        // RefreshPeopleForRegionAsync already no-ops below RegionId <= 0, and PublicityApi.AllScopeSentinel
+        // (-1) hits that same guard, so the People list simply stays at its caller-hierarchy-wide default.
         await RefreshPeopleForRegionAsync();
     }
 
@@ -677,8 +796,23 @@
 
     private async Task SaveBulkAsync(bool submit)
     {
+        if (IsScopedCreatorRole)
+        {
+            if (_dto.RegionId == 0 && _requestRegions.Any(r => r.IsAll)) _dto.RegionId = PublicityApi.AllScopeSentinel;
+            if (_dto.HeadquarterId == 0 && _requestHqs.Any(h => h.IsAll)) _dto.HeadquarterId = PublicityApi.AllScopeSentinel;
+        }
+        var isAllScope = IsScopedCreatorRole && (_dto.RegionId == PublicityApi.AllScopeSentinel || _dto.HeadquarterId == PublicityApi.AllScopeSentinel);
+        List<int>? headquarterIds = null;
+        if (isAllScope)
+        {
+            headquarterIds = _dto.HeadquarterId == PublicityApi.AllScopeSentinel
+                ? _requestHqs.Where(h => !h.IsAll).Select(h => h.Id).ToList()
+                : new List<int> { _dto.HeadquarterId };
+            if (headquarterIds.Count == 0) { Toast.Error("No authorized headquarters were found for this selection."); return; }
+        }
+
         string? error = _dto.MaterialTypeId <= 0 ? "Select the type of publicity material."
-            : _dto.HeadquarterId <= 0 ? "Select the state, region and headquarter."
+            : !isAllScope && _dto.HeadquarterId <= 0 ? "Select the state, region and headquarter."
             : _bulkRows.Count == 0 ? "Import or add at least one item." : null;
         if (error != null) { Toast.Error(error); return; }
         foreach (var row in _bulkRows)
@@ -691,6 +825,7 @@
         {
             MaterialTypeId = _dto.MaterialTypeId, RequestedByUserId = _dto.RequestedByUserId,
             StateId = _dto.StateId, RegionId = _dto.RegionId, HeadquarterId = _dto.HeadquarterId,
+            HeadquarterIds = headquarterIds,
             Remarks = _dto.Remarks, Submit = submit,
             Items = _bulkRows.Select(r => new PubBulkItemDto { ProductId = r.ProductId, Quantity = r.Quantity }).ToList()
         };
@@ -714,8 +849,18 @@
     // already holds whatever was loaded (or explicitly re-picked), same as the single-item path.
     private async Task SaveItemsEditAsync(bool submit)
     {
+        var isAllScope = IsScopedCreatorRole && (_dto.RegionId == PublicityApi.AllScopeSentinel || _dto.HeadquarterId == PublicityApi.AllScopeSentinel);
+        List<int>? headquarterIds = null;
+        if (isAllScope)
+        {
+            headquarterIds = _dto.HeadquarterId == PublicityApi.AllScopeSentinel
+                ? _requestHqs.Where(h => !h.IsAll).Select(h => h.Id).ToList()
+                : new List<int> { _dto.HeadquarterId };
+            if (headquarterIds.Count == 0) { Toast.Error("No authorized headquarters were found for this selection."); return; }
+        }
+
         string? error = _dto.MaterialTypeId <= 0 ? "Select the type of publicity material."
-            : _dto.HeadquarterId <= 0 ? "Select the state, region and headquarter."
+            : !isAllScope && _dto.HeadquarterId <= 0 ? "Select the state, region and headquarter."
             : _bulkRows.Count == 0 ? "Keep at least one item." : null;
         if (error != null) { Toast.Error(error); return; }
         foreach (var row in _bulkRows)
@@ -727,7 +872,9 @@
         _dto.ProductId = _bulkRows[0].ProductId;
         _dto.Quantity = _bulkRows.Sum(r => r.Quantity);
         _dto.Submit = false;
+        _dto.HeadquarterIds = headquarterIds;
         var savedParent = await Api.SaveAsync(Id, _dto);
+        _dto.HeadquarterIds = null;
         if (savedParent is null) { _busy = false; return; }
 
         var itemsDto = new PubItemsUpdateDto { Items = _bulkRows.Select(r => new PubItemUpdateDto { Id = r.Id, ProductId = r.ProductId, Quantity = r.Quantity }).ToList() };
@@ -774,10 +921,18 @@
         if (ShowBulk) { await SaveBulkAsync(submit); return; }
         if (ShowItemsEditor) { await SaveItemsEditAsync(submit); return; }
 
+        if (Id is null && IsScopedCreatorRole)
+        {
+            if (_dto.RegionId == 0 && _requestRegions.Any(r => r.IsAll)) _dto.RegionId = PublicityApi.AllScopeSentinel;
+            if (_dto.HeadquarterId == 0 && _requestHqs.Any(h => h.IsAll)) _dto.HeadquarterId = PublicityApi.AllScopeSentinel;
+        }
+
         string? error = _dto.MaterialTypeId <= 0 ? "Select the type of publicity material."
             : _dto.ProductId <= 0 ? "Select the product."
             : _qty is not >= 0 ? "Enter the required quantity."
-            : _dto.HeadquarterId <= 0 ? "Select the state, region and headquarter." : null;
+            // PublicityApi.AllScopeSentinel is a valid, deliberate HeadquarterId here ("All
+            // Headquarters"/"All Regions" picked) - only a genuinely unselected 0 is rejected.
+            : _dto.HeadquarterId <= 0 && _dto.HeadquarterId != PublicityApi.AllScopeSentinel ? "Select the state, region and headquarter." : null;
         if (error != null) { Toast.Error(error); return; }
         _dto.IsGiftArticle = GiftMode;
         if (Approver)
@@ -813,6 +968,15 @@
         }
         if (submit && !await Toast.ConfirmAsync("Submit request", "Submit this request for RM review? You cannot edit it after submission unless it is returned.", "Submit")) return;
 
+        // Region/HQ "All" dropdown: only ever offered (and only ever meaningful) on a brand-new
+        // request - an existing one always has one real, already-saved Headquarter by the time it can
+        // be re-opened for edit, so this branch never runs for Id is not null.
+        if (Id is null && IsScopedCreatorRole && (_dto.RegionId == PublicityApi.AllScopeSentinel || _dto.HeadquarterId == PublicityApi.AllScopeSentinel))
+        {
+            await SaveAllScopeAsync(submit);
+            return;
+        }
+
         _busy = true;
         _dto.Quantity = _qty!.Value;
         _dto.Submit = false;
@@ -834,6 +998,61 @@
         _busy = false;
         if (saved is null) return;
         Toast.Success(submit ? $"Request {saved.IndentNo} submitted for RM review." : $"Draft {saved.IndentNo} saved.");
+        Nav.NavigateTo(submit ? $"/PublicityRequest/{saved.Id}" : "/PublicityRequest");
+    }
+
+    /// <summary>"All Regions"/"All Headquarters" resolved to the already-loaded, server-authorized
+    /// _requestHqs - PublicityController re-validates every id again regardless, so this is purely
+    /// "which ids to ask for", never the actual access decision. Creates ONE PublicityRequest with
+    /// all selected authorized Headquarters in PublicityRequestLocations (one IndentNo, one approval
+    /// flow). When design files are attached, creates Draft first so files can upload, then submits.</summary>
+    private async Task SaveAllScopeAsync(bool submit)
+    {
+        var headquarterIds = _dto.HeadquarterId == PublicityApi.AllScopeSentinel
+            ? _requestHqs.Where(h => !h.IsAll).Select(h => h.Id).ToList()
+            : new List<int> { _dto.HeadquarterId }; // "All Regions" picked, then one specific Headquarter from the resulting cross-region list
+        if (headquarterIds.Count == 0) { Toast.Error("No authorized headquarters were found for this selection."); return; }
+
+        _busy = true;
+        _dto.Quantity = _qty!.Value;
+        _dto.Submit = submit && _files.Count == 0;
+        _dto.HeadquarterIds = headquarterIds;
+        var saved = await Api.CreateAsync(_dto);
+        if (saved is null || saved.Id <= 0)
+        {
+            _dto.HeadquarterIds = null;
+            _busy = false;
+            return;
+        }
+
+        if (_files.Count > 0)
+        {
+            var uploaded = await Api.UploadAsync(saved.Id, PublicityFileKind.Design, _files);
+            if (uploaded is null)
+            {
+                _dto.HeadquarterIds = null;
+                _busy = false;
+                return;
+            }
+            _files = new();
+            if (submit)
+            {
+                _dto.Submit = true;
+                var submitted = await Api.SaveAsync(saved.Id, _dto);
+                if (submitted is null)
+                {
+                    _dto.HeadquarterIds = null;
+                    _busy = false;
+                    return;
+                }
+            }
+        }
+
+        _dto.HeadquarterIds = null; // never leak into a later single-location save from this same _dto instance
+        _busy = false;
+        Toast.Success(submit
+            ? $"Request {saved.IndentNo} submitted for RM review."
+            : $"Draft {saved.IndentNo} saved.");
         Nav.NavigateTo(submit ? $"/PublicityRequest/{saved.Id}" : "/PublicityRequest");
     }
 }

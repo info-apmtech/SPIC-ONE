@@ -2708,14 +2708,10 @@
         dapTarget = "";
         npsTarget = "";
         othersTarget = "";
-        await CheckPlanningAllocationAsync();
+        await Task.WhenAll(CheckPlanningAllocationAsync(), LoadProgramsAsync());
     }
 
-    // Mirrors CheckExistingAllocationAsync below but scoped to whichever week is selected here,
-    // and passes weekStart explicitly so the server skips its "fall back to the latest allocation
-    // ever" behaviour - that fallback exists for CheckExistingAllocationAsync's always-current-week
-    // case (so there's always something to show), but would otherwise make it impossible to ever
-    // see a genuinely empty, not-yet-submitted week once ANY allocation exists.
+    
     private async Task CheckPlanningAllocationAsync()
     {
         _isCheckingPlanning = true;
@@ -3343,10 +3339,12 @@
 
     private readonly List<ProgramOption> Programs = new();
 
-    // MD programs are assigned directly on the CSR1 record (ResponsiblePersonId), not something
-    // the JMDO picks for themselves - api/CSR1/list?mine=true scopes the result server-side to
-    // only the CSR1 rows where the signed-in JMDO IS the responsible person, so every program
-    // returned here is automatically part of this week's submission.
+    // MD programs are assigned directly on the CSR1 record (ResponsiblePersonId, and now optionally
+    // ResponsiblePerson2Id - a program can have two Responsible Persons), not something the JMDO
+    // picks for themselves - api/CSR1/list?mine=true scopes the result server-side (CSR1Controller.
+    // GetCSR1List's IsAssigned check) to only the CSR1 rows where the signed-in JMDO IS one of the
+    // (one or two) responsible persons, so every program returned here is automatically part of
+    // this week's submission, for whichever of the two assigned JMDOs is signed in.
     private async Task LoadProgramsAsync()
     {
         isLoadingPrograms = true;

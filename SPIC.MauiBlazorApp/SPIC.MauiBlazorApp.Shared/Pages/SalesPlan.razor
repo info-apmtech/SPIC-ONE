@@ -256,6 +256,20 @@
 </div>
 
 @code {
+    private sealed class AuditAccessDto { public bool CanEdit { get; set; } }
+    private bool CanEditAudit;
+    private async Task LoadAuditAccessAsync(int id)
+    {
+        CanEditAudit = false;
+        try
+        {
+            using var access = await Http.GetAsync($"api/SalesAudit/current-access?csr2Id={id}");
+            if (access.IsSuccessStatusCode)
+                CanEditAudit = (await access.Content.ReadFromJsonAsync<AuditAccessDto>())?.CanEdit == true;
+        }
+        catch { /* Fail closed; read-only access remains available. */ }
+    }
+
     [SupplyParameterFromQuery(Name = "csr2Id")]
     public int? CSR2Id { get; set; }
 
@@ -274,7 +288,7 @@
     private DateTime? FromDate;
     private DateTime? ToDate;
 
-    private bool IsReadOnly => Details?.IsFinalSubmitted == true || Details?.IsPlanConfirmed == true;
+    private bool IsReadOnly => !CanEditAudit || Details?.IsFinalSubmitted == true || Details?.IsPlanConfirmed == true;
     private decimal RequiredTurnover => Details?.RequiredTurnoverRs ?? 0m;
 
     private sealed class ProductDto
@@ -335,6 +349,7 @@
     protected override async Task OnParametersSetAsync()
     {
         Details = null;
+        CanEditAudit = false;
         Rows.Clear();
         Products.Clear();
         ProductGroups.Clear();
@@ -349,6 +364,7 @@
         IsLoading = true;
         try
         {
+            await LoadAuditAccessAsync(CSR2Id.Value);
             using var response = await Http.GetAsync($"api/SalesAudit/details?csr2Id={CSR2Id.Value}");
             if (!response.IsSuccessStatusCode)
             {

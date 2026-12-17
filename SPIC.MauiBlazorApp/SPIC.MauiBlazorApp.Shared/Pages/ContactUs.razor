@@ -1,4 +1,5 @@
 ﻿@page "/ContactUs"
+@layout SPIC.MauiBlazorApp.Shared.Layout.ContactUsLayout
 @using SPIC.Core.Entities
 @inject IJSRuntime JS
 @inject HttpClient Http
@@ -134,17 +135,16 @@ Chennai – 600032</h3>
             </div>
 
             <div class="cu-map-wrapper">
-                <div class="cu-leaflet-map" id="contactUsLeafletMap"></div>
+                <iframe class="cu-google-map"
+                        title="SPIC Office Location"
+                        src="@GoogleMapsEmbedSrc"
+                        loading="lazy"
+                        referrerpolicy="no-referrer-when-downgrade"
+                        allowfullscreen="true"></iframe>
                 <div class="cu-map-badge cu-badge-interactive">
                     @if (_isGettingLocation)
                     {
                         <i class="bi bi-arrow-repeat spin"></i> <span>Getting Location...</span>
-                    }
-                    else if (_distanceToSpic.HasValue)
-                    {
-                        <span>Distance to SPIC Office: @_distanceToSpic.Value.ToString("F1") km (approx.)</span>
-                        <br />
-                        <span>Estimated travel time: @(_travelTimeMin.HasValue ? _travelTimeMin.Value.ToString("0") : "?") min (approx.)</span>
                     }
                     else if (!string.IsNullOrEmpty(_locationErrorMessage))
                     {
@@ -152,7 +152,7 @@ Chennai – 600032</h3>
                     }
                     else
                     {
-                        <span>Tap "Get Directions" to show your route</span>
+                        <span>Tap "Get Directions" to open Google Maps</span>
                     }
                 </div>
             </div>
@@ -240,8 +240,6 @@ Chennai – 600032</h3>
 
 @code {
     private bool _isGettingLocation;
-    private double? _distanceToSpic;
-    private double? _travelTimeMin;
     private string? _locationErrorMessage;
 
     private string _fullName = string.Empty;
@@ -254,25 +252,18 @@ Chennai – 600032</h3>
     private bool _sending;
     private bool _sent;
 
-    private const string MapElementId = "contactUsLeafletMap";
     private const double SpicOfficeLatitude = 13.011683879768821;
     private const double SpicOfficeLongitude = 80.21861485797974;
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (firstRender)
-        {
-            try
-            {
-                await JS.InvokeVoidAsync("initLeafletMap", MapElementId, (object?)null);
-                await JS.InvokeVoidAsync("updateLeafletMap", MapElementId, SpicOfficeLatitude, SpicOfficeLongitude);
-            }
-            catch
-            {
-                // Map unavailable — page remains functional; Get Directions still computes distance.
-            }
-        }
-    }
+   
+    private const string SpicBuildingPlaceUrl =
+        "https://www.google.com/maps/place/SPIC+building,+Chennai/@13.0116434,80.2185321,962m/data=!3m2!1e3!4b1!4m6!3m5!1s0x3a52676d2c611437:0xcb5513f24ef9b04a!8m2!3d13.0116434!4d80.2185321!16s%2Fm%2F0kf_5r7?entry=ttu";
+    private const double SpicBuildingPlaceLatitude = 13.0116434;
+    private const double SpicBuildingPlaceLongitude = 80.2185321;
+
+   
+    private static string GoogleMapsEmbedSrc =>
+        $"https://www.google.com/maps?q={SpicOfficeLatitude.ToString(System.Globalization.CultureInfo.InvariantCulture)},{SpicOfficeLongitude.ToString(System.Globalization.CultureInfo.InvariantCulture)}&output=embed";
 
     private async Task SendFeedbackAsync()
     {
@@ -333,16 +324,13 @@ Chennai – 600032</h3>
 
     private async Task OpenInMapsAsync()
     {
-        var url =
-            $"https://maps.google.com/maps?q={SpicOfficeLatitude.ToString(System.Globalization.CultureInfo.InvariantCulture)},{SpicOfficeLongitude.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
-        await JS.InvokeVoidAsync("open", url, "_blank");
+        await JS.InvokeVoidAsync("open", SpicBuildingPlaceUrl, "_blank");
     }
 
     private async Task GetDirectionsAsync()
     {
         _isGettingLocation = true;
         _locationErrorMessage = null;
-        _distanceToSpic = null;
         StateHasChanged();
 
         try
@@ -351,23 +339,16 @@ Chennai – 600032</h3>
             if (!string.IsNullOrEmpty(result.Error))
             {
                 _locationErrorMessage = result.Error.Contains("denied", StringComparison.OrdinalIgnoreCase)
-                    ? "Location permission is required to calculate the distance to SPIC Office."
+                    ? "Location permission is required to get directions to SPIC Office."
                     : $"Location error: {result.Error}";
                 return;
             }
 
-            var route = await JS.InvokeAsync<RoadRouteResult>("showRouteOnMap", MapElementId,
-                result.Latitude, result.Longitude,
-                SpicOfficeLatitude, SpicOfficeLongitude);
-
-            if (!string.IsNullOrEmpty(route.Error))
-            {
-                _locationErrorMessage = "Unable to calculate road route right now.";
-                return;
-            }
-
-            _distanceToSpic = route.DistanceKm;
-            _travelTimeMin = route.DurationMin;
+            var url = "https://www.google.com/maps/dir/?api=1" +
+                $"&origin={result.Latitude.ToString(System.Globalization.CultureInfo.InvariantCulture)},{result.Longitude.ToString(System.Globalization.CultureInfo.InvariantCulture)}" +
+                $"&destination={SpicBuildingPlaceLatitude.ToString(System.Globalization.CultureInfo.InvariantCulture)},{SpicBuildingPlaceLongitude.ToString(System.Globalization.CultureInfo.InvariantCulture)}" +
+                "&travelmode=driving";
+            await JS.InvokeVoidAsync("open", url, "_blank");
         }
         catch (Exception ex)
         {
@@ -378,13 +359,6 @@ Chennai – 600032</h3>
             _isGettingLocation = false;
             StateHasChanged();
         }
-    }
-
-    private class RoadRouteResult
-    {
-        public double DistanceKm { get; set; }
-        public double DurationMin { get; set; }
-        public string? Error { get; set; }
     }
 
     private class GeoLocationResult

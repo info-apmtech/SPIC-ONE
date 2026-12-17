@@ -341,6 +341,17 @@
 
     private bool ShowState => Api.Role is not (AppRole.RM or AppRole.SMD or AppRole.SMM);
 
+    // Region/HQ "All" dropdown ticket: RM/SMD/SMM/RMD/MDO's Region/HQ filter options are sourced from
+    // the role-scoped request-regions/request-headquarters endpoints instead of the unscoped
+    // api/RMDHQMapping ones, same as PublicityForm's IsScopedCreatorRole - everyone else's existing
+    // filter population is untouched. The filter bar already has its own "All Region"/"All HQ" (value
+    // 0 = no filter) option on every select below, so the synthetic "All" row those endpoints also
+    // return is filtered out here to avoid two redundant "All" entries in the same dropdown.
+    private bool IsScopedFilterRole => Api.Role is AppRole.SMD or AppRole.SMM or AppRole.RM or AppRole.RMD or AppRole.MDO;
+
+    private static List<PubOption> ToOptions(List<PubRequestLocationOption> src) =>
+        src.Where(x => !x.IsAll).Select(x => new PubOption { Id = x.Id, Name = x.Name }).ToList();
+
     private string TableTitle => _awaitingMe ? "Awaiting My Review"
         : _selectedCategory == 0 ? "Excel Upload Request"
         : Review ? "Submitted Request" : "Submitted Request";
@@ -439,12 +450,12 @@
         if (Review && ShowState) _states = await Api.StatesAsync() ?? new();
         else if (Review && _lookups is not null)
         {
-            _regions = await Api.RegionsAsync(_lookups.MyStateId) ?? new();
-            if (Api.Role == AppRole.RM) _hqs = await Api.HqsAsync(_lookups.MyRegionId) ?? new();
+            _regions = IsScopedFilterRole ? ToOptions(await Api.RequestRegionsAsync()) : await Api.RegionsAsync(_lookups.MyStateId) ?? new();
+            if (Api.Role == AppRole.RM) _hqs = IsScopedFilterRole ? ToOptions(await Api.RequestHeadquartersAsync(_lookups.MyRegionId)) : await Api.HqsAsync(_lookups.MyRegionId) ?? new();
         }
         else if (_lookups is not null)
         {
-            _hqs = await Api.HqsAsync(_lookups.MyRegionId) ?? new();
+            _hqs = IsScopedFilterRole ? ToOptions(await Api.RequestHeadquartersAsync(_lookups.MyRegionId)) : await Api.HqsAsync(_lookups.MyRegionId) ?? new();
         }
         _stats = await statsTask;
         _rmConsolidation = await rmConsolidationTask;
@@ -540,7 +551,9 @@
     {
         _region = int.TryParse(e.Value?.ToString(), out var v) ? v : 0;
         _hq = 0;
-        _hqs = _region > 0 ? await Api.HqsAsync(_region) ?? new() : new();
+        _hqs = _region <= 0 ? new()
+            : IsScopedFilterRole ? ToOptions(await Api.RequestHeadquartersAsync(_region))
+            : await Api.HqsAsync(_region) ?? new();
     }
 
     private Task ClearAsync()

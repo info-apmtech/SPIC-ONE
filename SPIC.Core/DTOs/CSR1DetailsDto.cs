@@ -30,6 +30,9 @@ namespace SPIC.Core.DTOs
         public string? ResponsiblePersonId { get; set; }
         public string ResponsiblePersonName { get; set; } = "";
 
+        public string? ResponsiblePerson2Id { get; set; }
+        public string? ResponsiblePerson2Name { get; set; }
+
 
         // Expenses
         public decimal PrintingAndStationery { get; set; }

@@ -39,22 +39,22 @@
             <div class="card-body">
                 <h5>Scheme Period & Budget</h5>
                 <div class="row g-3">
-                    <div class="col-md-3"><label>Scheme From</label><input class="form-control" type="date" @bind="data.SchemeFrom" disabled="@data.IsFinalSubmitted" /></div>
-                    <div class="col-md-3"><label>Scheme To</label><input class="form-control" type="date" @bind="data.SchemeTo" disabled="@data.IsFinalSubmitted" /></div>
+                    <div class="col-md-3"><label>Scheme From</label><input class="form-control" type="date" @bind="data.SchemeFrom" disabled="@IsReadOnly" /></div>
+                    <div class="col-md-3"><label>Scheme To</label><input class="form-control" type="date" @bind="data.SchemeTo" disabled="@IsReadOnly" /></div>
                     <div class="col-md-3"><label>CSR-1 Budget (₹)</label><input class="form-control" value="@(data.Csr1BudgetRs.ToString("N2"))" disabled /></div>
-                    <div class="col-md-3"><label>Additional Approved Budget (₹)</label><input class="form-control" type="number" min="0" step="0.01" @bind="data.AdditionalApprovedBudgetRs" disabled="@data.IsFinalSubmitted" /></div>
+                    <div class="col-md-3"><label>Additional Approved Budget (₹)</label><input class="form-control" type="number" min="0" step="0.01" @bind="data.AdditionalApprovedBudgetRs" disabled /></div>
                 </div>
                 <div class="row g-3 mt-1">
                     <div class="col-md-4"><label>Total Approved Budget</label><h5>₹ @TotalBudget.ToString("N2")</h5></div>
-                    <div class="col-md-4"><label>Required Turnover (1.5×)</label><h5>₹ @RequiredTurnover.ToString("N2")</h5></div>
+                    <div class="col-md-4"><label>Required Turnover (Auto)</label><h5>₹ @RequiredTurnover.ToString("N2")</h5></div>
                     <div class="col-md-4"><label>Audit Status</label><h5>@data.DocumentStatus</h5></div>
                 </div>
-                <small class="text-muted">Additional budget must be entered only after verifying its separate approval. Formula follows the sheet; example numbers need reconciliation.</small>
+                <small class="text-muted">Additional budget must be entered only after verifying its separate approval. Required turnover is loaded from the server. Use the main Sales Plan workflow for budget changes.</small>
             </div>
         </div>
         <div class="card mb-3">
             <div class="card-body">
-                <div class="d-flex justify-content-between"><h5>P — Sales Plan / Committee (Product-wise Breakup)</h5><button class="btn btn-sm btn-outline-success" @onclick="AddPlan" disabled="@data.IsFinalSubmitted">+ Add Product</button></div>
+                <div class="d-flex justify-content-between"><h5>P — Sales Plan / Committee (Product-wise Breakup)</h5><button class="btn btn-sm btn-outline-success" @onclick="AddPlan" disabled="@IsReadOnly">+ Add Product</button></div>
                 <div class="table-responsive">
                     <table class="table table-bordered align-middle">
                         <thead><tr><th>Product</th><th>Qty (MT/L)</th><th>Value (₹)</th><th></th></tr></thead>
@@ -62,13 +62,16 @@
                             @foreach (var line in data.Plan)
                             {
                                 <tr @key="line">
-                                    <td><select class="form-select" @bind="line.ProductId" disabled="@data.IsFinalSubmitted"><option value="0">Select Product</option>@foreach (var p in data.Products) {
-                                        <option value="@p.Id">@p.Name</option>
-                                    }
-                                </select></td>
-                                <td><input type="number" class="form-control" min="0" step="0.001" @bind="line.QuantityMT" disabled="@data.IsFinalSubmitted" /></td>
-                                <td><input type="number" class="form-control" min="0" step="0.01" @bind="line.ValueRs" disabled="@data.IsFinalSubmitted" /></td>
-                                <td><button class="btn btn-sm btn-outline-danger" @onclick="() => data.Plan.Remove(line)" disabled="@data.IsFinalSubmitted">Remove</button></td>
+                                    <td>
+                                        <select class="form-select" @bind="line.ProductId" disabled="@IsReadOnly">
+                                            <option value="0">Select Product</option>@foreach (var p in data.Products) {
+                                            <option value="@p.Id">@p.Name</option>
+                                        }
+                                    </select>
+                                </td>
+                                <td><input type="number" class="form-control" min="0" step="0.001" @bind="line.QuantityMT" disabled="@IsReadOnly" /></td>
+                                <td><input type="number" class="form-control" min="0" step="0.01" @bind="line.ValueRs" disabled="@IsReadOnly" /></td>
+                                <td><button class="btn btn-sm btn-outline-danger" @onclick="() => data.Plan.Remove(line)" disabled="@IsReadOnly">Remove</button></td>
                             </tr>
                         }
                     </tbody>
@@ -79,7 +82,7 @@
     </div>
     <div class="card mb-3">
         <div class="card-body">
-            <div class="d-flex justify-content-between"><h5>SP — Sales / Achievement</h5><button class="btn btn-sm btn-outline-success" @onclick="AddAchievement" disabled="@data.IsFinalSubmitted">+ Add Product</button></div>
+            <div class="d-flex justify-content-between"><h5>SP — Sales / Achievement</h5><button class="btn btn-sm btn-outline-success" @onclick="AddAchievement" disabled="@IsReadOnly">+ Add Product</button></div>
             <div class="table-responsive">
                 <table class="table table-bordered align-middle">
                     <thead><tr><th>Product</th><th>Quantity (MT/L)</th><th>Value (₹)</th><th></th></tr></thead>
@@ -87,33 +90,50 @@
                         @foreach (var line in data.Achievement)
                         {
                             <tr @key="line">
-                                <td><select class="form-select" @bind="line.ProductId" disabled="@data.IsFinalSubmitted"><option value="0">Select Product</option>@foreach (var p in data.Products) {
-                                    <option value="@p.Id">@p.Name</option>
-                                }
-                            </select></td>
-                            <td><input type="number" class="form-control" min="0" step="0.001" @bind="line.QuantityMT" disabled="@data.IsFinalSubmitted" /></td>
-                            <td><input type="number" class="form-control" min="0" step="0.01" @bind="line.ValueRs" disabled="@data.IsFinalSubmitted" /></td>
-                            <td><button class="btn btn-sm btn-outline-danger" @onclick="() => data.Achievement.Remove(line)" disabled="@data.IsFinalSubmitted">Remove</button></td>
+                                <td>
+                                    <select class="form-select" @bind="line.ProductId" disabled="@IsReadOnly">
+                                        <option value="0">Select Product</option>@foreach (var p in data.Products) {
+                                        <option value="@p.Id">@p.Name</option>
+                                    }
+                                </select>
+                            </td>
+                            <td><input type="number" class="form-control" min="0" step="0.001" @bind="line.QuantityMT" disabled="@IsReadOnly" /></td>
+                            <td><input type="number" class="form-control" min="0" step="0.01" @bind="line.ValueRs" disabled="@IsReadOnly" /></td>
+                            <td><button class="btn btn-sm btn-outline-danger" @onclick="() => data.Achievement.Remove(line)" disabled="@IsReadOnly">Remove</button></td>
                         </tr>
                     }
                 </tbody>
             </table>
         </div>
-        <div class="d-flex justify-content-end gap-4"><strong>Actual: ₹ @ActualTotal.ToString("N2")</strong><strong>Achievement: @AchievementPercent.ToString("N2")%</strong></div>
+        <div class="d-flex justify-content-end gap-4"><strong>Actual: ₹ @ActualTotal.ToString("N2")</strong><strong>Difference: ₹ @((ActualTotal - RequiredTurnover).ToString("N2"))</strong><strong>Achievement: @AchievementPercent.ToString("N2")%</strong></div>
     </div>
 </div>
-@if (!data.IsFinalSubmitted)
+@if (!IsReadOnly)
 {
     <div class="d-flex justify-content-end gap-2"><button class="btn btn-outline-secondary" disabled="@isSaving" @onclick="() => Save(false)">Save Draft</button><button class="btn btn-success" disabled="@isSaving" @onclick="() => Save(true)">Final Submit</button></div>
 }
 else
 {
 
-    <div class="alert alert-success">Sales Audit final-submitted — read only.</div>
+    <div class="alert alert-success">Sales Audit is read only for this login or confirmed plan.</div>
 }
     }
 </div>
 @code {
+    private sealed class AuditAccessDto { public bool CanEdit { get; set; } }
+    private bool CanEditAudit;
+    private async Task LoadAuditAccessAsync(int id)
+    {
+        CanEditAudit = false;
+        try
+        {
+            using var access = await Http.GetAsync($"api/SalesAudit/current-access?csr2Id={id}");
+            if (access.IsSuccessStatusCode)
+                CanEditAudit = (await access.Content.ReadFromJsonAsync<AuditAccessDto>())?.CanEdit == true;
+        }
+        catch { /* Fail closed; read-only access remains available. */ }
+    }
+
     [SupplyParameterFromQuery(Name = "csr2Id")] public int? CSR2Id { get; set; }
     private bool isLoading = true, isSaving;
     private string error = "", success = "";
@@ -133,21 +153,25 @@ else
         public DateTime? SchemeTo { get; set; }
         public string DocumentStatus { get; set; } = "Not Started";
         public bool IsFinalSubmitted { get; set; }
+        public bool IsPlanConfirmed { get; set; }
+        public decimal RequiredTurnoverRs { get; set; }
         public List<LineDto> Plan { get; set; } = new();
         public List<LineDto> Achievement { get; set; } = new();
         public List<ProductOption> Products { get; set; } = new();
     }
     private decimal TotalBudget => (data?.Csr1BudgetRs ?? 0) + (data?.AdditionalApprovedBudgetRs ?? 0);
-    private decimal RequiredTurnover => TotalBudget * 1.5m;
+    private decimal RequiredTurnover => data?.RequiredTurnoverRs ?? 0m;
+    private bool IsReadOnly => !CanEditAudit || data is null || data.IsFinalSubmitted || data.IsPlanConfirmed;
     private decimal PlanTotal => data?.Plan.Sum(x => x.ValueRs) ?? 0;
     private decimal ActualTotal => data?.Achievement.Sum(x => x.ValueRs) ?? 0;
     private decimal AchievementPercent => RequiredTurnover > 0 ? ActualTotal / RequiredTurnover * 100 : 0;
     protected override async Task OnParametersSetAsync()
     {
-        isLoading = true; error = ""; data = null;
+        isLoading = true; error = ""; data = null; CanEditAudit = false;
         try
         {
             if (CSR2Id is null or <= 0) { error = "Invalid CSR-2 ID"; return; }
+            await LoadAuditAccessAsync(CSR2Id.Value);
             using var response = await Http.GetAsync($"api/SalesAudit/details?csr2Id={CSR2Id}");
             if (!response.IsSuccessStatusCode) { error = $"Unable to load Sales Audit (HTTP {(int)response.StatusCode})"; return; }
             data = await response.Content.ReadFromJsonAsync<DetailDto>();
@@ -160,10 +184,10 @@ else
     private void AddAchievement() => data?.Achievement.Add(new LineDto());
     private async Task Save(bool finalSubmit)
     {
-        if (data == null || isSaving) return;
+        if (data == null || isSaving || IsReadOnly) return;
         error = success = "";
         if (data.SchemeFrom.HasValue && data.SchemeTo.HasValue && data.SchemeTo < data.SchemeFrom) { error = "Invalid scheme period."; return; }
-        if (finalSubmit && (PlanTotal < RequiredTurnover || ActualTotal < RequiredTurnover || data.Plan.Count == 0 || !data.SchemeFrom.HasValue || !data.SchemeTo.HasValue)) { error = "Complete scheme dates and product plan meeting the required target."; return; }
+        if (finalSubmit && (RequiredTurnover <= 0m || PlanTotal < RequiredTurnover || ActualTotal < RequiredTurnover || data.Plan.Count == 0 || !data.SchemeFrom.HasValue || !data.SchemeTo.HasValue)) { error = "Complete scheme dates and product plan meeting the required target."; return; }
         isSaving = true;
         try
         {

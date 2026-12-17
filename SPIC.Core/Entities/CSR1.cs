@@ -28,6 +28,9 @@ namespace SPIC.Core.Entities
         [MaxLength(100)]
         public string? ResponsiblePersonId { get; set; }
 
+        [MaxLength(100)]
+        public string? ResponsiblePerson2Id { get; set; }
+
         // -------------------------
         // Expense Breakdown
         // -------------------------
