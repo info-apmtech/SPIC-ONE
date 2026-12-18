@@ -73,7 +73,12 @@
     <CodesignKey>Apple Distribution: APM TECHNOLOGIES SOLUTIONS PRIVATE LIMITED (L9DG68JHYP)</CodesignKey>
     <CodesignRequireProvisioningProfile>true</CodesignRequireProvisioningProfile>
   </PropertyGroup>
-
+	
+	<!-- Windows Store packaging only -->
+	<PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows' And '$(Configuration)' == 'Release'">
+		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
+	</PropertyGroup>
+	
   <!-- ===== Platform-Specific Settings ===== -->
   <PropertyGroup>
     <!-- To develop, package, and publish an app to the Microsoft Store, see: https://aka.ms/MauiTemplateUnpackaged -->
