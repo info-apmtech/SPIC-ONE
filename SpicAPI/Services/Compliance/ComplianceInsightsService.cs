@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Spic.Infrastructure.Data;
 using SPIC.Core.Compliance;
@@ -9,7 +10,7 @@ namespace SpicAPI.Services.Compliance;
 
 /// <summary>
 /// Query code behind the Compliance dashboard, reports and notifications list. Every certificate query starts from
-/// ComplianceAccess.VisibleCertificates, so nobody counts or exports a certificate they cannot see. Validity uses
+/// ComplianceAccess.VisibleCertificates; dashboard and report queries additionally apply document-role and State restrictions. Validity uses
 /// ComplianceCertificateService.FilterValidity (the SQL form of ComplianceWorkflow.ValidityOf).
 /// </summary>
 public sealed class ComplianceInsightsService
@@ -45,8 +46,14 @@ public sealed class ComplianceInsightsService
 
     private static CmpNotificationDto Map(ComplianceNotification n) => new()
     {
-        Id = n.Id, Title = n.Title, Message = n.Message, CertificateId = n.CertificateId, Type = n.Type,
-        CreatedAt = ServerTimeToUtc(n.CreatedAt), ReadAt = n.ReadAt, IsRead = n.ReadAt != null
+        Id = n.Id,
+        Title = n.Title,
+        Message = n.Message,
+        CertificateId = n.CertificateId,
+        Type = n.Type,
+        CreatedAt = ServerTimeToUtc(n.CreatedAt),
+        ReadAt = n.ReadAt,
+        IsRead = n.ReadAt != null
     };
 
     public async Task<CmpPaged<CmpNotificationDto>> NotificationsAsync(string userId, bool unreadOnly, int? page, int? pageSize)
@@ -132,11 +139,11 @@ public sealed class ComplianceInsightsService
     private static string? Name(Dictionary<int, string> d, int? id) => id is int i && d.TryGetValue(i, out var v) ? v : null;
 
     /// <summary>Dashboard for one view; the caller must already be entitled to it.</summary>
-    public async Task<CmpDashboardDto> DashboardAsync(string view, ComplianceCaller caller, CmpRights rights, int? stateId, int? typeId, ComplianceValidity? validity = null)
+    public async Task<CmpDashboardDto> DashboardAsync(string view, ComplianceCaller caller, CmpRights rights, int? stateId, int? typeId, ClaimsPrincipal user, ComplianceValidity? validity = null)
     {
         var today = ComplianceCertificateService.Today();
         var todayStart = today.ToDateTime(TimeOnly.MinValue);
-        IQueryable<ComplianceCertificate> scope = _access.VisibleCertificates(caller, rights.EditRight).AsNoTracking()
+        IQueryable<ComplianceCertificate> scope = VisibleScopedCertificates(caller, rights, user)
             .Where(x => x.Status != ComplianceStatus.Draft || x.CreatedByUserId == caller.UserId);
         if (stateId is > 0) scope = scope.Where(x => x.StateId == stateId);
         if (typeId is > 0) scope = scope.Where(x => x.DocumentTypeId == typeId);
@@ -174,7 +181,9 @@ public sealed class ComplianceInsightsService
         if (isCreator)
             dto.Cards.Add(new CmpCardDto
             {
-                Key = "rejected", Label = "Rejected - needs my action", Value = await scope.CountAsync(x => x.Status == ComplianceStatus.Rejected)
+                Key = "rejected",
+                Label = "Rejected - needs my action",
+                Value = await scope.CountAsync(x => x.Status == ComplianceStatus.Rejected)
             });
 
         dto.ExpiryByMonth = await ExpiryByMonthAsync(rated, today);
@@ -186,7 +195,8 @@ public sealed class ComplianceInsightsService
             var byStage = await Pending(scope).GroupBy(x => x.Status).Select(g => new { Status = g.Key, N = g.Count() }).ToListAsync();
             dto.PendingByStage = Stages.Select(s => new CmpStageCountDto
             {
-                Stage = s, Count = byStage.Where(b => ComplianceWorkflow.StageOf(b.Status) == s).Sum(b => b.N)
+                Stage = s,
+                Count = byStage.Where(b => ComplianceWorkflow.StageOf(b.Status) == s).Sum(b => b.N)
             }).ToList();
             dto.PendingByType = await PendingByTypeAsync(Pending(scope));
             dto.StateWise = await StateWiseAsync(scope, rated, today);
@@ -199,7 +209,9 @@ public sealed class ComplianceInsightsService
         foreach (var s in Stages.Where(x => c.Stages.Contains(x)))
             dto.Cards.Add(new CmpCardDto
             {
-                Key = "pending" + s, Label = $"Pending with me - {s}", Value = await PendingForMe(scope, c, s).CountAsync()
+                Key = "pending" + s,
+                Label = $"Pending with me - {s}",
+                Value = await PendingForMe(scope, c, s).CountAsync()
             });
 
         var monthStart = MonthStart(today);
@@ -214,7 +226,8 @@ public sealed class ComplianceInsightsService
         var oldest = await mine.OrderBy(x => x.SubmittedAt ?? x.CreatedAt).Select(x => new { x.Id, Since = x.SubmittedAt ?? x.CreatedAt }).FirstOrDefaultAsync();
         dto.Cards.Add(new CmpCardDto
         {
-            Key = "oldestPendingDays", Label = "Oldest pending (days)",
+            Key = "oldestPendingDays",
+            Label = "Oldest pending (days)",
             Value = oldest is null ? 0 : Math.Max(0, today.DayNumber - DateOnly.FromDateTime(oldest.Since).DayNumber)
         });
 
@@ -227,10 +240,16 @@ public sealed class ComplianceInsightsService
             var since = r.SubmittedAt ?? r.CreatedAt;
             return new CmpQueueItemDto
             {
-                CertificateId = r.Id, VersionNo = r.VersionNo, IsRenewal = r.IsRenewal,
-                DocumentTypeName = Name(types, r.DocumentTypeId) ?? string.Empty, StateName = Name(states, r.StateId),
-                EntityName = r.EntityName, Stage = ComplianceWorkflow.StageOf(r.Status)!.Value, SubmittedAt = r.SubmittedAt,
-                AgeDays = Math.Max(0, today.DayNumber - DateOnly.FromDateTime(since).DayNumber), DateOfExpiry = r.DateOfExpiry,
+                CertificateId = r.Id,
+                VersionNo = r.VersionNo,
+                IsRenewal = r.IsRenewal,
+                DocumentTypeName = Name(types, r.DocumentTypeId) ?? string.Empty,
+                StateName = Name(states, r.StateId),
+                EntityName = r.EntityName,
+                Stage = ComplianceWorkflow.StageOf(r.Status)!.Value,
+                SubmittedAt = r.SubmittedAt,
+                AgeDays = Math.Max(0, today.DayNumber - DateOnly.FromDateTime(since).DayNumber),
+                DateOfExpiry = r.DateOfExpiry,
                 CreatedByName = users.GetValueOrDefault(r.CreatedByUserId)
             };
         }).ToList();
@@ -270,7 +289,9 @@ public sealed class ComplianceInsightsService
             var m = first.AddMonths(i);
             return new CmpMonthCountDto
             {
-                Year = m.Year, Month = m.Month, Label = m.ToString("MMM yyyy"),
+                Year = m.Year,
+                Month = m.Month,
+                Label = m.ToString("MMM yyyy"),
                 Count = dates.Count(d => d.Year == m.Year && d.Month == m.Month)
             };
         }).ToList();
@@ -289,9 +310,12 @@ public sealed class ComplianceInsightsService
         var names = await StateNamesAsync(ids.Where(i => i > 0));
         return ids.Select(i => new CmpStateWiseDto
         {
-            StateId = i == 0 ? null : i, StateName = i == 0 ? "No state" : Name(names, i) ?? $"State {i}",
-            Valid = valid.GetValueOrDefault(i), ExpiringSoon = soon.GetValueOrDefault(i),
-            Expired = expired.GetValueOrDefault(i), Pending = pending.GetValueOrDefault(i)
+            StateId = i == 0 ? null : i,
+            StateName = i == 0 ? "No state" : Name(names, i) ?? $"State {i}",
+            Valid = valid.GetValueOrDefault(i),
+            ExpiringSoon = soon.GetValueOrDefault(i),
+            Expired = expired.GetValueOrDefault(i),
+            Pending = pending.GetValueOrDefault(i)
         }).OrderBy(x => x.StateId == null).ThenBy(x => x.StateName).ToList();
     }
 
@@ -317,9 +341,14 @@ public sealed class ComplianceInsightsService
             .Select(x => new { x.CertificateGroupId, x.VersionNo }).ToListAsync();
         return ordered.Select(o => new CmpAttentionDto
         {
-            CertificateId = o.x.Id, Kind = o.Item2, DocumentTypeName = Name(types, o.x.DocumentTypeId) ?? string.Empty,
-            StateName = Name(states, o.x.StateId), EntityName = o.x.EntityName, DateOfExpiry = o.x.DateOfExpiry,
-            DaysLeft = ComplianceWorkflow.DaysLeft(o.x.DateOfExpiry, today), Status = o.x.Status,
+            CertificateId = o.x.Id,
+            Kind = o.Item2,
+            DocumentTypeName = Name(types, o.x.DocumentTypeId) ?? string.Empty,
+            StateName = Name(states, o.x.StateId),
+            EntityName = o.x.EntityName,
+            DateOfExpiry = o.x.DateOfExpiry,
+            DaysLeft = ComplianceWorkflow.DaysLeft(o.x.DateOfExpiry, today),
+            Status = o.x.Status,
             RejectionReason = o.Item2 == "Rejected" ? o.x.RejectionReason : null,
             CanRenew = canRenew && o.Item2 != "Rejected"
                        && ComplianceWorkflow.CanRenew(o.x.Status, o.x.IsCurrent, openVersions.Any(v => v.CertificateGroupId == o.x.CertificateGroupId && v.VersionNo > o.x.VersionNo))
@@ -354,19 +383,30 @@ public sealed class ComplianceInsightsService
             certs.TryGetValue(h.CertificateId, out var c);
             return new CmpActivityDto
             {
-                CertificateId = h.CertificateId, DocumentTypeName = c is null ? string.Empty : Name(types, c.DocumentTypeId) ?? string.Empty,
-                StateName = c is null ? null : Name(states, c.StateId), Action = h.Action, Stage = h.Stage, Comments = h.Comments,
-                ByName = h.ByName, At = ServerTimeToUtc(h.At)
+                CertificateId = h.CertificateId,
+                DocumentTypeName = c is null ? string.Empty : Name(types, c.DocumentTypeId) ?? string.Empty,
+                StateName = c is null ? null : Name(states, c.StateId),
+                Action = h.Action,
+                Stage = h.Stage,
+                Comments = h.Comments,
+                ByName = h.ByName,
+                At = ServerTimeToUtc(h.At)
             };
         }).ToList();
     }
 
     // ---------------------------------------------------------------- reports
 
+    // Same authorization boundary as Certificates and direct Renewal Tracking.
+    private IQueryable<ComplianceCertificate> VisibleScopedCertificates(ComplianceCaller caller, CmpRights rights, ClaimsPrincipal user) =>
+        ComplianceDocumentTypeRoleAccess.ForRecords(_db, user, caller,
+            _access.VisibleCertificates(caller, rights.EditRight)).AsNoTracking();
+
     /// <summary>Visible, submitted certificates (no drafts) narrowed by the common report filters.</summary>
-    public IQueryable<ComplianceCertificate> ReportScope(ComplianceCaller caller, CmpRights rights, CmpReportFilter f, DateOnly today)
+    public IQueryable<ComplianceCertificate> ReportScope(ComplianceCaller caller, CmpRights rights, CmpReportFilter f, DateOnly today, ClaimsPrincipal user)
     {
-        var q = _access.VisibleCertificates(caller, rights.EditRight).AsNoTracking().Where(x => x.Status != ComplianceStatus.Draft);
+        var q = VisibleScopedCertificates(caller, rights, user)
+            .Where(x => x.Status != ComplianceStatus.Draft);
         if (f.StateId is > 0) q = q.Where(x => x.StateId == f.StateId);
         if (f.TypeId is > 0) q = q.Where(x => x.DocumentTypeId == f.TypeId);
         if (f.Status is not null) q = q.Where(x => x.Status == f.Status);
@@ -409,16 +449,29 @@ public sealed class ComplianceInsightsService
         var n = await _svc.NamesAsync(certs);
         return certs.Select(c => new CmpReportRowDto
         {
-            Id = c.Id, CertificateGroupId = c.CertificateGroupId, VersionNo = c.VersionNo, IsRenewal = c.IsRenewal, IsCurrent = c.IsCurrent,
+            Id = c.Id,
+            CertificateGroupId = c.CertificateGroupId,
+            VersionNo = c.VersionNo,
+            IsRenewal = c.IsRenewal,
+            IsCurrent = c.IsCurrent,
             DocumentTypeName = ComplianceCertificateService.NameOf(n.Types, c.DocumentTypeId) ?? string.Empty,
-            StateName = ComplianceCertificateService.NameOf(n.States, c.StateId), RegionName = ComplianceCertificateService.NameOf(n.Regions, c.RegionId),
-            HeadquarterName = ComplianceCertificateService.NameOf(n.Hqs, c.HeadquarterId), EntityName = c.EntityName, EntityCode = c.EntityCode,
+            StateName = ComplianceCertificateService.NameOf(n.States, c.StateId),
+            RegionName = ComplianceCertificateService.NameOf(n.Regions, c.RegionId),
+            HeadquarterName = ComplianceCertificateService.NameOf(n.Hqs, c.HeadquarterId),
+            EntityName = c.EntityName,
+            EntityCode = c.EntityCode,
             SpecialtyName = ComplianceCertificateService.NameOf(n.Specialties, c.SpecialtyId),
-            DateOfIssue = c.DateOfIssue, DateOfExpiry = c.DateOfExpiry, ReminderDays = c.ReminderDays,
-            Status = c.Status, PendingStage = ComplianceWorkflow.StageOf(c.Status),
+            DateOfIssue = c.DateOfIssue,
+            DateOfExpiry = c.DateOfExpiry,
+            ReminderDays = c.ReminderDays,
+            Status = c.Status,
+            PendingStage = ComplianceWorkflow.StageOf(c.Status),
             Validity = ComplianceWorkflow.ValidityOf(c.Status, c.IsCurrent, c.DateOfExpiry, c.ReminderDays, today),
-            DaysLeft = ComplianceWorkflow.DaysLeft(c.DateOfExpiry, today), SubmittedAt = c.SubmittedAt,
-            CreatedByUserId = c.CreatedByUserId, CreatedByName = c.CreatedByName ?? n.Users.GetValueOrDefault(c.CreatedByUserId), Remarks = c.Remarks
+            DaysLeft = ComplianceWorkflow.DaysLeft(c.DateOfExpiry, today),
+            SubmittedAt = c.SubmittedAt,
+            CreatedByUserId = c.CreatedByUserId,
+            CreatedByName = c.CreatedByName ?? n.Users.GetValueOrDefault(c.CreatedByUserId),
+            Remarks = c.Remarks
         }).ToList();
     }
 
@@ -433,10 +486,10 @@ public sealed class ComplianceInsightsService
     };
 
     /// <summary>All submitted certificates; "latest" hides older approved versions that a renewal replaced, "all" keeps them.</summary>
-    public async Task<CmpReportDto<CmpReportRowDto>> RegisterAsync(ComplianceCaller caller, CmpRights rights, CmpReportFilter f, bool allVersions)
+    public async Task<CmpReportDto<CmpReportRowDto>> RegisterAsync(ComplianceCaller caller, CmpRights rights, CmpReportFilter f, bool allVersions, ClaimsPrincipal user)
     {
         var today = ComplianceCertificateService.Today();
-        var q = ReportScope(caller, rights, f, today);
+        var q = ReportScope(caller, rights, f, today, user);
         if (!allVersions) q = q.Where(x => x.IsCurrent || x.Status != ComplianceStatus.Approved);
         var (certs, truncated) = await CappedAsync(q.OrderBy(x => x.DocumentTypeId).ThenBy(x => x.CertificateGroupId).ThenByDescending(x => x.VersionNo));
         var rows = await MapRowsAsync(certs, today);
@@ -444,11 +497,11 @@ public sealed class ComplianceInsightsService
     }
 
     /// <summary>Current approved certificates that expired, or expire within 30 / 60 / 90 days; soonest first.</summary>
-    public async Task<CmpReportDto<CmpReportRowDto>> ExpiryAsync(ComplianceCaller caller, CmpRights rights, CmpReportFilter f, string window)
+    public async Task<CmpReportDto<CmpReportRowDto>> ExpiryAsync(ComplianceCaller caller, CmpRights rights, CmpReportFilter f, string window, ClaimsPrincipal user)
     {
         var today = ComplianceCertificateService.Today();
         var todayStart = today.ToDateTime(TimeOnly.MinValue);
-        var q = ReportScope(caller, rights, f, today).Where(x => x.Status == ComplianceStatus.Approved && x.IsCurrent && x.DateOfExpiry != null);
+        var q = ReportScope(caller, rights, f, today, user).Where(x => x.Status == ComplianceStatus.Approved && x.IsCurrent && x.DateOfExpiry != null);
         if (window == "expired") q = q.Where(x => x.DateOfExpiry < todayStart);
         else
         {
@@ -461,10 +514,10 @@ public sealed class ComplianceInsightsService
     }
 
     /// <summary>Per completed (Approved) version: days spent at each required stage, and in total from submission (latest round).</summary>
-    public async Task<CmpReportDto<CmpTurnaroundRowDto>> TurnaroundAsync(ComplianceCaller caller, CmpRights rights, CmpReportFilter f)
+    public async Task<CmpReportDto<CmpTurnaroundRowDto>> TurnaroundAsync(ComplianceCaller caller, CmpRights rights, CmpReportFilter f, ClaimsPrincipal user)
     {
         var today = ComplianceCertificateService.Today();
-        var q = ReportScope(caller, rights, f, today).Where(x => x.Status == ComplianceStatus.Approved && x.SubmittedAt != null);
+        var q = ReportScope(caller, rights, f, today, user).Where(x => x.Status == ComplianceStatus.Approved && x.SubmittedAt != null);
         var (certs, truncated) = await CappedAsync(q.OrderByDescending(x => x.SubmittedAt).ThenByDescending(x => x.Id));
         var n = await _svc.NamesAsync(certs);
 
@@ -476,11 +529,17 @@ public sealed class ComplianceInsightsService
             var last = new[] { c.StateApprovedAt, c.CentralApprovedAt, c.GovernmentApprovedAt }.Where(d => d != null).Max();
             return new CmpTurnaroundRowDto
             {
-                Id = c.Id, CertificateGroupId = c.CertificateGroupId, VersionNo = c.VersionNo, IsRenewal = c.IsRenewal,
+                Id = c.Id,
+                CertificateGroupId = c.CertificateGroupId,
+                VersionNo = c.VersionNo,
+                IsRenewal = c.IsRenewal,
                 DocumentTypeName = ComplianceCertificateService.NameOf(n.Types, c.DocumentTypeId) ?? string.Empty,
-                StateName = ComplianceCertificateService.NameOf(n.States, c.StateId), EntityName = c.EntityName,
-                SubmittedAt = sub, CompletedAt = last ?? sub,
-                StateDays = Days(sub, c.StateApprovedAt), CentralDays = Days(c.StateApprovedAt ?? sub, c.CentralApprovedAt),
+                StateName = ComplianceCertificateService.NameOf(n.States, c.StateId),
+                EntityName = c.EntityName,
+                SubmittedAt = sub,
+                CompletedAt = last ?? sub,
+                StateDays = Days(sub, c.StateApprovedAt),
+                CentralDays = Days(c.StateApprovedAt ?? sub, c.CentralApprovedAt),
                 GovernmentDays = Days(c.CentralApprovedAt ?? c.StateApprovedAt ?? sub, c.GovernmentApprovedAt),
                 TotalDays = Days(sub, last ?? sub) ?? 0
             };
@@ -489,42 +548,57 @@ public sealed class ComplianceInsightsService
         double Avg(IEnumerable<double?> v) { var l = v.Where(x => x != null).Select(x => x!.Value).ToList(); return l.Count == 0 ? 0 : Math.Round(l.Average(), 1); }
         return new CmpReportDto<CmpTurnaroundRowDto>
         {
-            Rows = rows, Total = rows.Count, Truncated = truncated,
+            Rows = rows,
+            Total = rows.Count,
+            Truncated = truncated,
             Totals = new()
             {
-                ["total"] = rows.Count, ["avgTotalDays"] = Avg(rows.Select(r => (double?)r.TotalDays)),
-                ["avgStateDays"] = Avg(rows.Select(r => r.StateDays)), ["avgCentralDays"] = Avg(rows.Select(r => r.CentralDays)),
+                ["total"] = rows.Count,
+                ["avgTotalDays"] = Avg(rows.Select(r => (double?)r.TotalDays)),
+                ["avgStateDays"] = Avg(rows.Select(r => r.StateDays)),
+                ["avgCentralDays"] = Avg(rows.Select(r => r.CentralDays)),
                 ["avgGovernmentDays"] = Avg(rows.Select(r => r.GovernmentDays))
             }
         };
     }
 
     /// <summary>Every submitted renewal version with the expiry it replaces.</summary>
-    public async Task<CmpReportDto<CmpRenewalRowDto>> RenewalsAsync(ComplianceCaller caller, CmpRights rights, CmpReportFilter f)
+    public async Task<CmpReportDto<CmpRenewalRowDto>> RenewalsAsync(ComplianceCaller caller, CmpRights rights, CmpReportFilter f, ClaimsPrincipal user)
     {
         var today = ComplianceCertificateService.Today();
-        var q = ReportScope(caller, rights, f, today).Where(x => x.IsRenewal);
+        var q = ReportScope(caller, rights, f, today, user).Where(x => x.IsRenewal);
         var (certs, truncated) = await CappedAsync(q.OrderByDescending(x => x.SubmittedAt ?? x.CreatedAt).ThenByDescending(x => x.Id));
         var n = await _svc.NamesAsync(certs);
         var prevIds = certs.Where(c => c.PreviousVersionId != null).Select(c => c.PreviousVersionId!.Value).Distinct().ToList();
         var prevExpiry = prevIds.Count == 0 ? new Dictionary<int, DateTime?>()
-            : await _db.ComplianceCertificates.AsNoTracking().Where(x => prevIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.DateOfExpiry);
+            : await VisibleScopedCertificates(caller, rights, user).Where(x => prevIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.DateOfExpiry);
 
         var rows = certs.Select(c => new CmpRenewalRowDto
         {
-            Id = c.Id, CertificateGroupId = c.CertificateGroupId, VersionNo = c.VersionNo, PreviousVersionId = c.PreviousVersionId,
+            Id = c.Id,
+            CertificateGroupId = c.CertificateGroupId,
+            VersionNo = c.VersionNo,
+            PreviousVersionId = c.PreviousVersionId,
             DocumentTypeName = ComplianceCertificateService.NameOf(n.Types, c.DocumentTypeId) ?? string.Empty,
-            StateName = ComplianceCertificateService.NameOf(n.States, c.StateId), EntityName = c.EntityName,
+            StateName = ComplianceCertificateService.NameOf(n.States, c.StateId),
+            EntityName = c.EntityName,
             PreviousExpiry = c.PreviousVersionId is int p && prevExpiry.TryGetValue(p, out var pe) ? pe : null,
-            DateOfIssue = c.DateOfIssue, DateOfExpiry = c.DateOfExpiry, Status = c.Status, IsCurrent = c.IsCurrent, SubmittedAt = c.SubmittedAt,
+            DateOfIssue = c.DateOfIssue,
+            DateOfExpiry = c.DateOfExpiry,
+            Status = c.Status,
+            IsCurrent = c.IsCurrent,
+            SubmittedAt = c.SubmittedAt,
             CompletedAt = c.Status == ComplianceStatus.Approved
                 ? new[] { c.StateApprovedAt, c.CentralApprovedAt, c.GovernmentApprovedAt }.Where(d => d != null).Max() ?? c.SubmittedAt
                 : null,
-            CreatedByUserId = c.CreatedByUserId, CreatedByName = c.CreatedByName ?? n.Users.GetValueOrDefault(c.CreatedByUserId)
+            CreatedByUserId = c.CreatedByUserId,
+            CreatedByName = c.CreatedByName ?? n.Users.GetValueOrDefault(c.CreatedByUserId)
         }).ToList();
         return new CmpReportDto<CmpRenewalRowDto>
         {
-            Rows = rows, Total = rows.Count, Truncated = truncated,
+            Rows = rows,
+            Total = rows.Count,
+            Truncated = truncated,
             Totals = new()
             {
                 ["total"] = rows.Count,

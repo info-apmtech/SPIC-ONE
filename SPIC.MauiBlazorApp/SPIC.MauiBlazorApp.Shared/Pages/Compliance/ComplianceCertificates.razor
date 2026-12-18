@@ -38,7 +38,7 @@
             </div>
         </section>
     }
-    else if (_types is null || _states is null || _specialties is null || _me is null)
+    else if (_types is null || _selectableTypes is null || _states is null || _specialties is null || _me is null)
     {
         <div class="cmp-cert-layout" aria-busy="true">
             <section class="cmp-card cmp-card__body cmp-stack">
@@ -60,7 +60,7 @@
             @if (CanCreate || EditId is not null)
             {
                 <div @ref="_formAnchor" tabindex="-1" style="outline:none">
-                    <CmpCertificateForm Types="_types" States="_states" Specialties="_specialties" EditId="EditId" CanCreate="CanCreate"
+                    <CmpCertificateForm Types="@(EditId is not null ? _types : _selectableTypes)" States="_states" Specialties="_specialties" EditId="EditId" CanCreate="CanCreate"
                                         TypeNameChanged="OnTypeName" Changed="OnChangedAsync" EditClosed="CloseEdit" />
                 </div>
             }
@@ -85,7 +85,7 @@
                     <label class="cmp-label" for="cmp-q-type">Document type</label>
                     <select id="cmp-q-type" class="cmp-select" value="@(_q.TypeId?.ToString() ?? "")" @onchange="e => SetFilterAsync(() => _q.TypeId = ToInt(e))">
                         <option value="">All types</option>
-                        @foreach (var t in _types)
+                        @foreach (var t in _selectableTypes)
                         {
                             <option value="@t.Id">@t.Name</option>
                         }
@@ -278,6 +278,7 @@
     private readonly CancellationTokenSource _cts = new();
     private CmpMeDto? _me;
     private List<CmpDocumentTypeDto>? _types;
+    private List<CmpDocumentTypeDto>? _selectableTypes;
     private List<CmpLookupDto>? _states;
     private List<CmpSpecialtyDto>? _specialties;
     private string? _baseError;
@@ -346,11 +347,12 @@
         _baseError = null;
         var me = Api.GetMeAsync(ct: _cts.Token);
         var types = Api.GetActiveDocumentTypesAsync(_cts.Token);
+        var selectableTypes = Api.GetSelectableDocumentTypesAsync(_cts.Token);
         var states = Api.GetStatesAsync(_cts.Token);
         var specialties = Api.GetActiveSpecialtiesAsync(_cts.Token);
-        await Task.WhenAll(me, types, states, specialties);
+        await Task.WhenAll(me, types, selectableTypes, states, specialties);
         if (_cts.IsCancellationRequested) return;
-        if (me.Result is null || types.Result is null || states.Result is null || specialties.Result is null)
+        if (me.Result is null || types.Result is null || selectableTypes.Result is null || states.Result is null || specialties.Result is null)
         {
             _baseError = Api.LastError ?? ComplianceApi.ConnectionText;
         }
@@ -358,6 +360,7 @@
         {
             _me = me.Result;
             _types = types.Result;
+            _selectableTypes = selectableTypes.Result;
             _states = states.Result;
             _specialties = specialties.Result;
         }

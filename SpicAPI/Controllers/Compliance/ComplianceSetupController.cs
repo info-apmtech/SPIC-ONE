@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Spic.Infrastructure.Data;
 using SPIC.Core.DTOs;
 using SPIC.Core.Entities;
+using static SPIC.Core.Entities.EmployeeRegistration;
 using SpicAPI.Services.Compliance;
 
 namespace SpicAPI.Controllers.Compliance
@@ -51,7 +52,7 @@ namespace SpicAPI.Controllers.Compliance
                 SortOrder = i
             }).ToList();
 
-        private static CmpDocumentTypeDto ToDto(ComplianceDocumentType t, int certificateCount) => new()
+        private static CmpDocumentTypeDto ToDto(ComplianceDocumentType t, int certificateCount, List<CmpLookupDto> roles) => new()
         {
             Id = t.Id,
             Name = t.Name,
@@ -62,12 +63,56 @@ namespace SpicAPI.Controllers.Compliance
             RequiresGovernmentApproval = t.RequiresGovernmentApproval,
             IsActive = t.IsActive,
             CertificateCount = certificateCount,
+            Roles = roles,
             Fields = t.Fields.OrderBy(f => f.SortOrder).ThenBy(f => f.FieldKey)
                 .Select(f => new CmpDocumentTypeFieldDto
                 {
-                    FieldKey = f.FieldKey, IsVisible = f.IsVisible, IsRequired = f.IsRequired, SortOrder = f.SortOrder
+                    FieldKey = f.FieldKey,
+                    IsVisible = f.IsVisible,
+                    IsRequired = f.IsRequired,
+                    SortOrder = f.SortOrder
                 }).ToList()
         };
+
+        // Match the AppRole options used by EmployeeRegistration and DocumentTypes.razor.
+        private static readonly HashSet<int> AllowedRoleIds = new[]
+        {
+            AppRole.CorporateAdmin, AppRole.Director, AppRole.AVP, AppRole.SMD,
+            AppRole.SMM, AppRole.RM, AppRole.RMD, AppRole.MDO, AppRole.MO,
+            AppRole.JMDO, AppRole.SpecialAdmin, AppRole.CommonRole,
+            AppRole.MDAdmin, AppRole.MDHOD
+        }.Select(r => (int)r).ToHashSet();
+
+        private async Task<Dictionary<int, List<CmpLookupDto>>> LoadDocumentTypeRolesAsync(IEnumerable<int> documentTypeIds)
+        {
+            var ids = documentTypeIds.Distinct().ToArray();
+            if (ids.Length == 0) return new();
+            var rows = await _db.CmpDocumentTypeRoles.AsNoTracking()
+                .Where(x => ids.Contains(x.DocumentTypeId))
+                .Select(x => new { x.DocumentTypeId, x.RoleId }).ToListAsync();
+            return rows.GroupBy(x => x.DocumentTypeId).ToDictionary(g => g.Key,
+                g => g.Select(x => x.RoleId).Distinct().OrderBy(id => id)
+                    .Select(id => new CmpLookupDto { Id = id, Name = ((AppRole)id).ToString() }).ToList());
+        }
+
+        private async Task<List<CmpLookupDto>> LoadDocumentTypeRolesAsync(int documentTypeId)
+        {
+            var roles = await LoadDocumentTypeRolesAsync(new[] { documentTypeId });
+            return roles.GetValueOrDefault(documentTypeId) ?? new();
+        }
+
+        // Null preserves mappings for old clients; an explicit empty list clears them.
+        private async Task SyncDocumentTypeRolesAsync(int documentTypeId, List<int>? roleIds)
+        {
+            if (roleIds is null) return;
+            var wanted = roleIds.ToHashSet();
+            var existing = await _db.CmpDocumentTypeRoles
+                .Where(x => x.DocumentTypeId == documentTypeId).ToListAsync();
+            var existingIds = existing.Select(x => x.RoleId).ToHashSet();
+            _db.CmpDocumentTypeRoles.RemoveRange(existing.Where(x => !wanted.Contains(x.RoleId)));
+            _db.CmpDocumentTypeRoles.AddRange(wanted.Where(id => !existingIds.Contains(id))
+                .Select(id => new CmpDocumentTypeRole { DocumentTypeId = documentTypeId, RoleId = id }));
+        }
 
         private async Task<Dictionary<int, int>> CertificateCountsAsync() =>
             await _db.ComplianceCertificates.AsNoTracking()
@@ -82,6 +127,8 @@ namespace SpicAPI.Controllers.Compliance
             if (dto.Name.Trim().Length > 150) return "Name must be 150 characters or fewer.";
             if (dto.Description is { Length: > 500 }) return "Description must be 500 characters or fewer.";
             if (dto.DefaultReminderDays < 0 || dto.DefaultReminderDays > 3650) return "Reminder days must be between 0 and 3650.";
+            if (dto.RoleIds is not null && dto.RoleIds.Any(id => !AllowedRoleIds.Contains(id)))
+                return "One or more selected roles are invalid.";
             if (dto.Fields is not null)
             {
                 if (dto.Fields.GroupBy(f => f.FieldKey).Any(g => g.Count() > 1)) return "A field key appears more than once.";
@@ -122,7 +169,8 @@ namespace SpicAPI.Controllers.Compliance
             var counts = await CertificateCountsAsync();
             var types = await _db.ComplianceDocumentTypes.AsNoTracking().Include(t => t.Fields)
                 .OrderBy(t => t.Name).ToListAsync();
-            return Ok(types.Select(t => ToDto(t, counts.GetValueOrDefault(t.Id))).ToList());
+            var roles = await LoadDocumentTypeRolesAsync(types.Select(t => t.Id));
+            return Ok(types.Select(t => ToDto(t, counts.GetValueOrDefault(t.Id), roles.GetValueOrDefault(t.Id) ?? new())).ToList());
         }
 
         /// <summary>Dropdown source for any signed-in user; includes the field rules.</summary>
@@ -132,7 +180,20 @@ namespace SpicAPI.Controllers.Compliance
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var types = await _db.ComplianceDocumentTypes.AsNoTracking().Include(t => t.Fields)
                 .Where(t => t.IsActive).OrderBy(t => t.Name).ToListAsync();
-            return Ok(types.Select(t => ToDto(t, 0)).ToList());
+            var roles = await LoadDocumentTypeRolesAsync(types.Select(t => t.Id));
+            return Ok(types.Select(t => ToDto(t, 0, roles.GetValueOrDefault(t.Id) ?? new())).ToList());
+        }
+
+        /// <summary>Active document types selectable by the authenticated caller for new certificates.</summary>
+        [HttpGet("document-types/selectable")]
+        public async Task<IActionResult> GetSelectableDocumentTypes()
+        {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
+            var caller = await _access.CallerAsync(User);
+            var types = await ComplianceDocumentTypeRoleAccess.ForSelection(_db, User, caller)
+                .Include(t => t.Fields).OrderBy(t => t.Name).ToListAsync();
+            var roles = await LoadDocumentTypeRolesAsync(types.Select(t => t.Id));
+            return Ok(types.Select(t => ToDto(t, 0, roles.GetValueOrDefault(t.Id) ?? new())).ToList());
         }
 
         [HttpGet("document-types/{id:int}")]
@@ -145,7 +206,7 @@ namespace SpicAPI.Controllers.Compliance
                 .FirstOrDefaultAsync(x => x.Id == id);
             if (t is null) return NotFound(new { message = "Document type not found." });
             var count = await _db.ComplianceCertificates.CountAsync(c => c.DocumentTypeId == id);
-            return Ok(ToDto(t, count));
+            return Ok(ToDto(t, count, await LoadDocumentTypeRolesAsync(id)));
         }
 
         [HttpPost("document-types")]
@@ -175,10 +236,21 @@ namespace SpicAPI.Controllers.Compliance
             };
             if (dto.Fields is { Count: > 0 }) ApplyFields(entity, dto.Fields);
 
+            await using var tx = await _db.Database.BeginTransactionAsync();
             _db.ComplianceDocumentTypes.Add(entity);
-            try { await _db.SaveChangesAsync(); }
-            catch (DbUpdateException) { return BadRequest(new { message = $"Document type '{name}' already exists." }); }
-            return Ok(ToDto(entity, 0));
+            try
+            {
+                await _db.SaveChangesAsync(); // Generate the document type ID first.
+                await SyncDocumentTypeRolesAsync(entity.Id, dto.RoleIds);
+                await _db.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+            catch (DbUpdateException)
+            {
+                await tx.RollbackAsync();
+                return Conflict(new { message = "Could not save the document type and its roles. Check the mapping configuration or refresh and retry." });
+            }
+            return Ok(ToDto(entity, 0, await LoadDocumentTypeRolesAsync(entity.Id)));
         }
 
         [HttpPut("document-types/{id:int}")]
@@ -207,10 +279,22 @@ namespace SpicAPI.Controllers.Compliance
             entity.UpdatedAt = DateTime.Now;
             if (dto.Fields is not null) ApplyFields(entity, dto.Fields);
 
-            try { await _db.SaveChangesAsync(); }
-            catch (DbUpdateException) { return BadRequest(new { message = $"Document type '{name}' already exists." }); }
+            await using var tx = await _db.Database.BeginTransactionAsync();
+            try
+            {
+                // Save the parent first; its update holds the row lock until commit.
+                await _db.SaveChangesAsync();
+                await SyncDocumentTypeRolesAsync(id, dto.RoleIds);
+                await _db.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+            catch (DbUpdateException)
+            {
+                await tx.RollbackAsync();
+                return Conflict(new { message = "Could not save the document type and its roles. Check the mapping configuration or refresh and retry." });
+            }
             var count = await _db.ComplianceCertificates.CountAsync(c => c.DocumentTypeId == id);
-            return Ok(ToDto(entity, count));
+            return Ok(ToDto(entity, count, await LoadDocumentTypeRolesAsync(id)));
         }
 
         [HttpPatch("document-types/{id:int}/status")]
@@ -237,6 +321,9 @@ namespace SpicAPI.Controllers.Compliance
             if (await _db.ComplianceCertificates.AnyAsync(c => c.DocumentTypeId == id))
                 return BadRequest(new { message = "This document type has certificates and cannot be deleted. Deactivate it instead." });
 
+            // Remove role mappings too (works whether the FK cascades or restricts).
+            var roles = await _db.CmpDocumentTypeRoles.Where(x => x.DocumentTypeId == id).ToListAsync();
+            _db.CmpDocumentTypeRoles.RemoveRange(roles);
             _db.ComplianceDocumentTypes.Remove(entity); // fields cascade
             await _db.SaveChangesAsync();
             return Ok(new { message = "Document type deleted." });

@@ -25,6 +25,7 @@ public class CmpDocumentTypeDto
     /// <summary>Number of certificates (any version) of this type; a type with certificates cannot be deleted.</summary>
     public int CertificateCount { get; set; }
     public List<CmpDocumentTypeFieldDto> Fields { get; set; } = new();
+    public List<CmpLookupDto> Roles { get; set; } = new();
 }
 
 public class CmpDocumentTypeSaveDto
@@ -38,6 +39,8 @@ public class CmpDocumentTypeSaveDto
     public bool IsActive { get; set; } = true;
     /// <summary>Null or empty on create = all ten keys with the defaults; null on update = leave the fields as they are.</summary>
     public List<CmpDocumentTypeFieldDto>? Fields { get; set; }
+    // Null on update preserves mappings; empty explicitly clears them.
+    public List<int>? RoleIds { get; set; }
 }
 
 public class CmpStatusDto

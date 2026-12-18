@@ -94,7 +94,7 @@ public sealed class BudgetReallocationsController : ControllerBase
         new { Code = "BUDGET_MAPPING_REQUIRED", Message = "Budget pool or CSR-2 spending classification unavailable. Check saved allocation, FY and CSR-1 creator geography/role mapping." });
 
     // Uses the real Employeelogin geography for non-global roles.
-    // AVP is intentionally limited to its recorded login scope; no blanket access.
+    // General budget access remains geography-scoped; AVP stage approval is handled separately.
     private async Task<bool?> CanAccessBudgetAsync(string userId, string role, BudgetPoolKey pool, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(userId) || pool.FinancialYearId <= 0 || pool.EntityId <= 0)
@@ -447,13 +447,21 @@ public sealed class BudgetReallocationsController : ControllerBase
         });
     }
 
-    // The initiator sees their own requests; the current approver sees only pending
-    // requests in their authorized State/Region/HQ scope.
+    // The initiator sees their own requests; SMM approval is geography-scoped.
+    // AVP has nationwide access only at its pending approval stage.
     private async Task<bool> CanApproveRequestAsync(BudgetReallocation r, CancellationToken ct)
     {
         var role = ApproverRole(r.Status);
-        if (role == null || !User.IsInRole(role) || r.InitiatedBy == Actor)
+        if (string.IsNullOrWhiteSpace(Actor) || role == null ||
+            !User.IsInRole(role) || r.InitiatedBy == Actor)
             return false;
+
+        // AVP can review requests at PendingAVP across states, without
+        // expanding general budget access or bypassing the approval sequence.
+        if (role == "AVP")
+            return r.FinancialYearId > 0 && r.SourceId > 0 && r.DestinationId > 0 &&
+                   ValidLevel(r.SourceLevel) && ValidLevel(r.DestinationLevel);
+
         var source = Key(r.FinancialYearId, r.SourceLevel, r.SourceId);
         var destination = Key(r.FinancialYearId, r.DestinationLevel, r.DestinationId);
         return await CanAccessBudgetAsync(Actor, role, source, ct) == true &&
@@ -470,7 +478,7 @@ public sealed class BudgetReallocationsController : ControllerBase
         if (User.IsInRole("MDHOD")) pending.Add(ReallocationStatus.PendingMDHOD);
 
         // Filter by creator/current stage BEFORE retrieving entities. Enforce
-        // exact geographical authorization per request below.
+        // stage-specific approval authorization per request below.
         var candidates = await _db.Set<BudgetReallocation>().AsNoTracking()
             .Where(x => x.InitiatedBy == Actor || pending.Contains(x.Status))
             .OrderByDescending(x => x.Id).Take(300).ToListAsync(ct);

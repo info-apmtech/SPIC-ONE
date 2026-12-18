@@ -1725,6 +1725,19 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("Categories");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.CmpDocumentTypeRole", b =>
+                {
+                    b.Property<int>("DocumentTypeId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RoleId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("DocumentTypeId", "RoleId");
+
+                    b.ToTable("CmpDocumentTypeRoles");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.CommunityPost", b =>
                 {
                     b.Property<int>("Id")

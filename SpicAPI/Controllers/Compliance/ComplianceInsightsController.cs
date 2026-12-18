@@ -75,7 +75,7 @@ namespace SpicAPI.Controllers.Compliance
             var chosen = string.IsNullOrWhiteSpace(view) ? available[0] : view.Trim().ToLowerInvariant();
             if (!available.Contains(chosen))
                 return Forbid();
-            return Ok(await _insights.DashboardAsync(chosen, caller, rights, stateId, typeId, validity));
+            return Ok(await _insights.DashboardAsync(chosen, caller, rights, stateId, typeId, User, validity));
         }
 
         // ---------------------------------------------------------------- reports
@@ -96,7 +96,7 @@ namespace SpicAPI.Controllers.Compliance
             if (error is not null) return error;
             var v = (versions ?? "latest").Trim().ToLowerInvariant();
             if (v is not ("latest" or "all")) return BadRequest(new { message = "versions must be latest or all." });
-            return Ok(await _insights.RegisterAsync(caller!, rights!, f, v == "all"));
+            return Ok(await _insights.RegisterAsync(caller!, rights!, f, v == "all", User));
         }
 
         /// <summary>window = 30, 60, 90 or expired (default 30): current approved certificates, soonest expiry first.</summary>
@@ -107,7 +107,7 @@ namespace SpicAPI.Controllers.Compliance
             if (error is not null) return error;
             var w = (window ?? "30").Trim().ToLowerInvariant();
             if (w is not ("30" or "60" or "90" or "expired")) return BadRequest(new { message = "window must be 30, 60, 90 or expired." });
-            return Ok(await _insights.ExpiryAsync(caller!, rights!, f, w));
+            return Ok(await _insights.ExpiryAsync(caller!, rights!, f, w, User));
         }
 
         [HttpGet("reports/turnaround")]
@@ -115,7 +115,7 @@ namespace SpicAPI.Controllers.Compliance
         {
             var (error, caller, rights) = await ReportGuardAsync(f);
             if (error is not null) return error;
-            return Ok(await _insights.TurnaroundAsync(caller!, rights!, f));
+            return Ok(await _insights.TurnaroundAsync(caller!, rights!, f, User));
         }
 
         [HttpGet("reports/renewals")]
@@ -123,7 +123,7 @@ namespace SpicAPI.Controllers.Compliance
         {
             var (error, caller, rights) = await ReportGuardAsync(f);
             if (error is not null) return error;
-            return Ok(await _insights.RenewalsAsync(caller!, rights!, f));
+            return Ok(await _insights.RenewalsAsync(caller!, rights!, f, User));
         }
     }
 }

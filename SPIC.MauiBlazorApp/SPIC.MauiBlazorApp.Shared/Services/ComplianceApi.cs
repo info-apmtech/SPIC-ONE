@@ -199,12 +199,19 @@ public sealed class ComplianceApi : ApiClientBase, IDisposable
 
     // ================================================================ setup (ComplianceSetupController)
 
+    /// <summary>Role master options for document type role mapping.</summary>
+    public Task<List<CmpLookupDto>?> GetDocumentTypeRolesAsync(CancellationToken ct = default) =>
+        GetAsync<List<CmpLookupDto>>("document-types/roles", "the document type roles", ct);
+
     public Task<List<CmpDocumentTypeDto>?> GetDocumentTypesAsync(CancellationToken ct = default) =>
         GetAsync<List<CmpDocumentTypeDto>>("document-types", "the document types", ct);
 
     /// <summary>Active types with their field rules (dropdown source for any Compliance user).</summary>
     public Task<List<CmpDocumentTypeDto>?> GetActiveDocumentTypesAsync(CancellationToken ct = default) =>
         GetAsync<List<CmpDocumentTypeDto>>("document-types/active", "the document types", ct);
+
+    public Task<List<CmpDocumentTypeDto>?> GetSelectableDocumentTypesAsync(CancellationToken ct = default) =>
+        GetAsync<List<CmpDocumentTypeDto>>("document-types/selectable", "the permitted document types", ct);
 
     public Task<CmpDocumentTypeDto?> GetDocumentTypeAsync(int id) =>
         GetAsync<CmpDocumentTypeDto>($"document-types/{id}", "the document type");

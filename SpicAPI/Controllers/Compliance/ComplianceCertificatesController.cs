@@ -35,6 +35,13 @@ namespace SpicAPI.Controllers.Compliance
 
         private Task<CmpRights> RightsAsync() => _svc.RightsAsync(User);
 
+        private IQueryable<ComplianceCertificate> VisibleRecords(ComplianceCaller caller, CmpRights rights) =>
+            ComplianceDocumentTypeRoleAccess.ForRecords(_db, User, caller,
+                _access.VisibleCertificates(caller, rights.EditRight));
+
+        private Task<bool> CanAccessRecordAsync(int id, ComplianceCaller caller, CmpRights rights) =>
+            VisibleRecords(caller, rights).AnyAsync(c => c.Id == id);
+
         /// <summary>
         /// The certificate if it exists and the caller may see it (no tracking, files + history loaded). Entry or
         /// Update counts as the creation-side right for visibility, the same as for editing.
@@ -42,7 +49,7 @@ namespace SpicAPI.Controllers.Compliance
         private async Task<ComplianceCertificate?> VisibleAsync(int id, ComplianceCaller caller, CmpRights rights)
         {
             var cert = await _svc.LoadFullAsync(id);
-            return cert is not null && _access.CanSee(caller, cert, rights.EditRight) ? cert : null;
+            return cert is not null && await CanAccessRecordAsync(id, caller, rights) ? cert : null;
         }
 
         private async Task<IActionResult> DetailAsync(int id, ComplianceCaller caller, CmpRights rights)
@@ -61,7 +68,7 @@ namespace SpicAPI.Controllers.Compliance
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var caller = await _access.CallerAsync(User);
             var rights = await RightsAsync();
-            var q = _access.VisibleCertificates(caller, rights.EditRight);
+            var q = VisibleRecords(caller, rights);
 
             if (typeId is > 0) q = q.Where(c => c.DocumentTypeId == typeId);
             if (stateId is > 0) q = q.Where(c => c.StateId == stateId);
@@ -128,6 +135,8 @@ namespace SpicAPI.Controllers.Compliance
             ComplianceStage? first = null;
             await using (var tx = await _db.Database.BeginTransactionAsync())
             {
+                if (!await ComplianceDocumentTypeRoleAccess.CanSelectAsync(_db, User, caller, type.Id))
+                    return Forbid();
                 _db.ComplianceCertificates.Add(cert);
                 await _db.SaveChangesAsync();
                 _svc.AddHistory(cert, caller, ComplianceHistoryAction.Created);
@@ -171,11 +180,19 @@ namespace SpicAPI.Controllers.Compliance
             await using (var tx = await _db.Database.BeginTransactionAsync())
             {
                 var locked = await _svc.LockAsync(id);
-                if (locked is null) return NotFound(NotFoundBody);
+                if (locked is null || !await CanAccessRecordAsync(id, caller, rights)) return NotFound(NotFoundBody);
                 cert = locked;
                 if (cert.DirectRenewalCompletedAt != null || !ComplianceCertificateService.CanEdit(caller, cert, rights))
                     return BadRequest(new { message = "This certificate changed and can no longer be edited." });
 
+                // Check the locked row, not the potentially stale snapshot.
+                if (type.Id != cert.DocumentTypeId)
+                {
+                    if (cert.Status != ComplianceStatus.Draft || cert.IsRenewal)
+                        return Conflict(new { message = "The document type can only be changed on a new Draft." });
+                    if (!await ComplianceDocumentTypeRoleAccess.CanSelectAsync(_db, User, caller, type.Id))
+                        return Forbid();
+                }
                 cert.DocumentTypeId = type.Id;
                 var error = await _svc.ApplyValuesAsync(cert, type, dto, caller);
                 if (error is not null) return BadRequest(new { message = error });
@@ -223,7 +240,7 @@ namespace SpicAPI.Controllers.Compliance
             await using (var tx = await _db.Database.BeginTransactionAsync())
             {
                 var locked = await _svc.LockAsync(id);
-                if (locked is null) return NotFound(NotFoundBody);
+                if (locked is null || !await CanAccessRecordAsync(id, caller, rights)) return NotFound(NotFoundBody);
                 cert = locked;
                 if (cert.DirectRenewalCompletedAt != null || !ComplianceCertificateService.CanSubmit(caller, cert, rights))
                     return BadRequest(new { message = "This certificate has already been submitted." });
@@ -258,7 +275,7 @@ namespace SpicAPI.Controllers.Compliance
             await using (var tx = await _db.Database.BeginTransactionAsync())
             {
                 var cert = await _svc.LockAsync(id);
-                if (cert is null) return NotFound(NotFoundBody);
+                if (cert is null || !await CanAccessRecordAsync(id, caller, rights)) return NotFound(NotFoundBody);
                 if (!ComplianceCertificateService.CanDelete(caller, cert, rights))
                     return BadRequest(new { message = "Only a Draft can be deleted." });
                 var files = await _db.ComplianceCertificateFiles.Where(f => f.CertificateId == id).ToListAsync();
@@ -308,7 +325,7 @@ namespace SpicAPI.Controllers.Compliance
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var caller = await _access.CallerAsync(User);
             var rights = await RightsAsync();
-            var visible = _access.VisibleCertificates(caller, rights.EditRight);
+            var visible = VisibleRecords(caller, rights);
             var today = ComplianceCertificateService.Today();
             var due = visible.Where(c => c.IsCurrent && c.DateOfExpiry != null &&
                 (c.Status == ComplianceStatus.PendingState || c.Status == ComplianceStatus.PendingCentral ||
@@ -378,7 +395,7 @@ namespace SpicAPI.Controllers.Compliance
                 return BadRequest(new { message = "Enter a valid receipt amount, date (not future) and remarks (up to 1000 characters)." });
             await using var tx = await _db.Database.BeginTransactionAsync();
             var old = await _svc.LockAsync(id);
-            if (old is null) return NotFound(NotFoundBody);
+            if (old is null || !await CanAccessRecordAsync(id, caller, rights)) return NotFound(NotFoundBody);
             if (!CanDirectRenew(caller, rights, old)) return Forbid();
             if (!DirectRenewalDue(old) || old.DirectRenewalReceiptDate != null || old.DirectRenewalCompletedAt != null ||
                 await _svc.HasOpenRenewalAsync(old))
@@ -420,7 +437,7 @@ namespace SpicAPI.Controllers.Compliance
             await using (var tx = await _db.Database.BeginTransactionAsync())
             {
                 var old = await _svc.LockAsync(id);
-                if (old is null) return NotFound(NotFoundBody);
+                if (old is null || !await CanAccessRecordAsync(id, caller, rights)) return NotFound(NotFoundBody);
                 if (!CanDirectRenew(caller, rights, old)) return Forbid();
                 if (!DirectRenewalEligibleStatus(old.Status) || !old.IsCurrent || old.DirectRenewalReceiptDate is null ||
                     old.DirectRenewalCompletedAt != null || expiryDate.Value.Date <= old.DateOfExpiry?.Date || await _svc.HasOpenRenewalAsync(old))
@@ -540,7 +557,7 @@ namespace SpicAPI.Controllers.Compliance
             {
                 // Re-check under the row lock, so a racing submit / approve cannot let a stale file change through.
                 var cert = await _svc.LockAsync(id);
-                if (cert is null) return NotFound(NotFoundBody);
+                if (cert is null || !await CanAccessRecordAsync(id, caller, rights)) return NotFound(NotFoundBody);
                 if (cert.DirectRenewalCompletedAt != null || !ComplianceCertificateService.CanChangeFiles(caller, cert, rights)) return BadRequest(FilesChangedBody);
 
                 var stage = ComplianceWorkflow.StageOf(cert.Status);
@@ -604,7 +621,7 @@ namespace SpicAPI.Controllers.Compliance
             await using (var tx = await _db.Database.BeginTransactionAsync())
             {
                 var cert = await _svc.LockAsync(id);
-                if (cert is null) return NotFound(NotFoundBody);
+                if (cert is null || !await CanAccessRecordAsync(id, caller, rights)) return NotFound(NotFoundBody);
                 if (cert.DirectRenewalCompletedAt != null || !ComplianceCertificateService.CanChangeFiles(caller, cert, rights)) return BadRequest(FilesChangedBody);
                 var file = await _db.ComplianceCertificateFiles.FirstOrDefaultAsync(f => f.Id == fileId && f.CertificateId == id);
                 if (file is null || file.IsDeleted) return NotFound(FileNotFoundBody);
@@ -644,7 +661,7 @@ namespace SpicAPI.Controllers.Compliance
             if (file is null) return NotFound(FileNotFoundBody);
             var caller = await _access.CallerAsync(User);
             var cert = await _db.ComplianceCertificates.AsNoTracking().FirstOrDefaultAsync(c => c.Id == file.CertificateId);
-            if (cert is null || !_access.CanSee(caller, cert, (await RightsAsync()).EditRight)) return NotFound(FileNotFoundBody);
+            if (cert is null || !await CanAccessRecordAsync(cert.Id, caller, await RightsAsync())) return NotFound(FileNotFoundBody);
 
             var full = _svc.ResolveStoredPath(file.StoredPath);
             if (full is null || !file.StoredPath.StartsWith($"Compliance/{cert.Id}/", StringComparison.Ordinal))
