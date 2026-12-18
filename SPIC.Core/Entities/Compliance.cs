@@ -9,7 +9,7 @@ public enum ComplianceStage { State = 1, Central = 2, Government = 3 }
 
 public enum ComplianceStatus
 {
-    Draft = 0, PendingState = 1, PendingCentral = 2, PendingGovernment = 3, Approved = 4, Rejected = 5
+    Draft = 0, PendingState = 1, PendingCentral = 2, PendingGovernment = 3, Approved = 4, Rejected = 5, DirectPending = 6,  DirectInProcess = 7
 }
 
 /// <summary>Derived, never stored.</summary>
@@ -168,6 +168,13 @@ public class ComplianceCertificate
 
     public List<ComplianceCertificateFile> Files { get; set; } = new();
     public List<ComplianceCertificateHistory> History { get; set; } = new();
+
+    [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "numeric(18,2)")]
+    public decimal? DirectRenewalReceiptAmount { get; set; }
+    public DateTime? DirectRenewalReceiptDate { get; set; }
+    [MaxLength(1000)] public string? DirectRenewalRemarks { get; set; }
+    public DateTime? DirectRenewalCompletedAt { get; set; }
+    public int? DirectRenewalNewCertificateId { get; set; }
 }
 
 public class ComplianceCertificateFile

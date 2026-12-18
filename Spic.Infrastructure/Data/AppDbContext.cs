@@ -173,6 +173,43 @@ namespace Spic.Infrastructure.Data
                     .OnDelete(DeleteBehavior.Restrict);
             });
 
+            // Brochure languages (V47): language master + one PDF per brochure per language.
+            builder.Entity<LibraryLanguage>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+                entity.Property(x => x.Code).IsRequired().HasMaxLength(10);
+                entity.Property(x => x.Name).IsRequired().HasMaxLength(60);
+                entity.HasIndex(x => x.Code).IsUnique();
+
+                var seededAt = new DateTime(2026, 12, 17);
+                entity.HasData(
+                    new LibraryLanguage { Id = 1, Code = "en", Name = "English", SortOrder = 1, IsActive = true, IsDefault = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 2, Code = "hi", Name = "Hindi", SortOrder = 2, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 3, Code = "ta", Name = "Tamil", SortOrder = 3, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 4, Code = "te", Name = "Telugu", SortOrder = 4, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 5, Code = "ml", Name = "Malayalam", SortOrder = 5, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 6, Code = "kn", Name = "Kannada", SortOrder = 6, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 7, Code = "mr", Name = "Marathi", SortOrder = 7, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 8, Code = "bn", Name = "Bengali", SortOrder = 8, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt });
+            });
+
+            builder.Entity<LibraryContentDocument>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+                entity.Property(x => x.FilePath).IsRequired().HasMaxLength(500);
+                entity.Property(x => x.FileName).IsRequired().HasMaxLength(260);
+                entity.HasIndex(x => new { x.ContentId, x.LanguageId }).IsUnique();
+                entity.HasIndex(x => x.LanguageId);
+                entity.HasOne(x => x.Content)
+                    .WithMany()
+                    .HasForeignKey(x => x.ContentId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(x => x.Language)
+                    .WithMany()
+                    .HasForeignKey(x => x.LanguageId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
             // ---------------------------------------------------------------- SAS sample collection
             builder.Entity<SasFarmer>(entity =>
             {
@@ -1490,6 +1527,8 @@ namespace Spic.Infrastructure.Data
         public DbSet<LibraryConversation> LibraryConversations { get; set; }
         public DbSet<LibraryMessage> LibraryMessages { get; set; }
         public DbSet<LibraryCategory> LibraryCategories { get; set; }
+        public DbSet<LibraryLanguage> LibraryLanguages { get; set; }
+        public DbSet<LibraryContentDocument> LibraryContentDocuments { get; set; }
 
         //// JMDO Attendance and Tracking
         public DbSet<JMDOAttendance> JMDOAttendances { get; set; }

@@ -28,7 +28,7 @@ namespace SpicAPI.Controllers
     [Authorize]
     [ApiController]
     [Route("api/[controller]")]
-    public class LibraryController : ControllerBase
+    public partial class LibraryController : ControllerBase
     {
         private const long MaxCoverBytes = 5L * 1024 * 1024;
         private const long MaxVideoBytes = 700L * 1024 * 1024;
@@ -262,6 +262,7 @@ namespace SpicAPI.Controllers
 
             var detail = MapDetail(content);
             await ResolveRelatedAsync(detail);
+            detail.Documents = await BuildVersionsAsync(content);
             return Ok(detail);
         }
 
@@ -295,6 +296,7 @@ namespace SpicAPI.Controllers
 
             var detail = MapDetail(content);
             await ResolveRelatedAsync(detail);
+            detail.Documents = await BuildVersionsAsync(content);
             return Ok(detail);
         }
 
@@ -320,6 +322,7 @@ namespace SpicAPI.Controllers
 
             var detail = MapDetail(content);
             await ResolveRelatedAsync(detail);
+            detail.Documents = await BuildVersionsAsync(content);
             return Ok(detail);
         }
 
@@ -445,6 +448,8 @@ namespace SpicAPI.Controllers
                     content.DocumentPath = relativePath;
                     content.DocumentName = Path.GetFileName(file.FileName);
                     content.DocumentSize = file.Length;
+                    // V47: a brochure with language versions keeps its default version on this file.
+                    await SyncDefaultRowFromLegacyUploadAsync(content);
                     break;
             }
 

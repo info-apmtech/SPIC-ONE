@@ -21,6 +21,12 @@ namespace SPIC.Core.DTOs;
 ///   PUT    api/Library/categories/{id}                             -> LibraryCategoryDto (a rename is carried into the content rows)
 ///   PATCH  api/Library/categories/{id}/active?value=true|false     -> LibraryCategoryDto
 ///   DELETE api/Library/categories/{id}                             (409 while content uses the name or it has sub-categories)
+///   -- brochure languages (V47; reads for every signed-in user, writes need the DigitalLibrary page) --
+///   GET    api/Library/languages?includeInactive=                  -> List&lt;LibraryLanguageDto&gt;
+///   POST   api/Library/languages                                   -> LibraryLanguageDto (body: LibraryLanguageCreateDto; 409 duplicate)
+///   POST   api/Library/{id}/documents/{languageId}                 (multipart "file", PDF) -> List&lt;LibraryDocumentVersionDto&gt;
+///   PATCH  api/Library/{id}/documents/{languageId}/default         -> List&lt;LibraryDocumentVersionDto&gt;
+///   DELETE api/Library/{id}/documents/{languageId}                 -> List&lt;LibraryDocumentVersionDto&gt; (409 for the default while others exist)
 ///   -- assistant --
 ///   GET    api/Library/assistant/conversations                     -> List&lt;AssistantConversationDto&gt; (mine)
 ///   GET    api/Library/assistant/conversations/{id}                -> AssistantConversationDetailDto
@@ -72,6 +78,50 @@ public class LibraryContentDetailDto : LibraryContentSummaryDto
     public List<LibraryLayoutSectionDto> Layout { get; set; } = new();
     public string? UpdatedBy { get; set; }
     public DateTime UpdatedAt { get; set; }
+    /// <summary>
+    /// Brochures (V47): the PDF in each language, default version first, then language order.
+    /// A brochure that only has the single DocumentPath returns it as one legacy version
+    /// (Id 0, IsLegacy) in the default language. DocumentPath above always mirrors the default.
+    /// </summary>
+    public List<LibraryDocumentVersionDto> Documents { get; set; } = new();
+}
+
+// ---------------------------------------------------------------- brochure languages (V47)
+
+/// <summary>One row of the Digital Library language master.</summary>
+public class LibraryLanguageDto
+{
+    public int Id { get; set; }
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public int SortOrder { get; set; }
+    public bool IsActive { get; set; } = true;
+    /// <summary>The library-wide default language (English).</summary>
+    public bool IsDefault { get; set; }
+}
+
+/// <summary>Body of POST api/Library/languages.</summary>
+public class LibraryLanguageCreateDto
+{
+    public string Name { get; set; } = "";
+    /// <summary>2-10 characters: a-z, 0-9 or "-" (stored lower case), e.g. "or" for Odia.</summary>
+    public string Code { get; set; } = "";
+}
+
+/// <summary>One language version of a brochure PDF.</summary>
+public class LibraryDocumentVersionDto
+{
+    /// <summary>0 for the legacy single PDF that has no version row yet.</summary>
+    public int Id { get; set; }
+    public int LanguageId { get; set; }
+    public string LanguageCode { get; set; } = "";
+    public string LanguageName { get; set; } = "";
+    /// <summary>Relative path served by GET api/Library/file/{path}.</summary>
+    public string Path { get; set; } = "";
+    public string FileName { get; set; } = "";
+    public long Size { get; set; }
+    public bool IsDefault { get; set; }
+    public bool IsLegacy { get; set; }
 }
 
 public class LibraryCustomSectionDto

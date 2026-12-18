@@ -121,7 +121,7 @@ namespace SpicAPI.Controllers.Compliance
             var settings = submit ? await _svc.LoadSettingsAsync() : null;
             if (submit)
             {
-                error = ComplianceCertificateService.SubmitError(cert, type, settings, liveFiles: 0);
+                error = ComplianceCertificateService.SubmitError(cert, type, settings, liveFiles: 0, directSubmission: !cert.IsRenewal);
                 if (error is not null) return BadRequest(new { message = error });
             }
 
@@ -152,7 +152,7 @@ namespace SpicAPI.Controllers.Compliance
             var caller = await _access.CallerAsync(User);
             var current = await VisibleAsync(id, caller, rights);
             if (current is null) return NotFound(NotFoundBody);
-            if (!ComplianceCertificateService.CanEdit(caller, current, rights))
+            if (current.DirectRenewalCompletedAt != null || !ComplianceCertificateService.CanEdit(caller, current, rights))
                 return ComplianceWorkflow.CanEdit(current.Status)
                     ? Forbid()
                     : BadRequest(new { message = "Only a Draft or Rejected certificate can be edited." });
@@ -173,7 +173,7 @@ namespace SpicAPI.Controllers.Compliance
                 var locked = await _svc.LockAsync(id);
                 if (locked is null) return NotFound(NotFoundBody);
                 cert = locked;
-                if (!ComplianceCertificateService.CanEdit(caller, cert, rights))
+                if (cert.DirectRenewalCompletedAt != null || !ComplianceCertificateService.CanEdit(caller, cert, rights))
                     return BadRequest(new { message = "This certificate changed and can no longer be edited." });
 
                 cert.DocumentTypeId = type.Id;
@@ -183,7 +183,7 @@ namespace SpicAPI.Controllers.Compliance
                 if (dto.Submit)
                 {
                     var liveFiles = await _db.ComplianceCertificateFiles.CountAsync(f => f.CertificateId == id && !f.IsDeleted);
-                    error = ComplianceCertificateService.SubmitError(cert, type, await _svc.LoadSettingsAsync(), liveFiles);
+                    error = ComplianceCertificateService.SubmitError(cert, type, await _svc.LoadSettingsAsync(), liveFiles, directSubmission: !cert.IsRenewal);
                     if (error is not null) return BadRequest(new { message = error });
                 }
 
@@ -208,7 +208,7 @@ namespace SpicAPI.Controllers.Compliance
             var caller = await _access.CallerAsync(User);
             var current = await VisibleAsync(id, caller, rights);
             if (current is null) return NotFound(NotFoundBody);
-            if (!ComplianceCertificateService.CanSubmit(caller, current, rights))
+            if (current.DirectRenewalCompletedAt != null || !ComplianceCertificateService.CanSubmit(caller, current, rights))
                 return ComplianceWorkflow.CanEdit(current.Status)
                     ? Forbid()
                     : BadRequest(new { message = "Only a Draft or Rejected certificate can be submitted." });
@@ -225,11 +225,11 @@ namespace SpicAPI.Controllers.Compliance
                 var locked = await _svc.LockAsync(id);
                 if (locked is null) return NotFound(NotFoundBody);
                 cert = locked;
-                if (!ComplianceCertificateService.CanSubmit(caller, cert, rights))
+                if (cert.DirectRenewalCompletedAt != null || !ComplianceCertificateService.CanSubmit(caller, cert, rights))
                     return BadRequest(new { message = "This certificate has already been submitted." });
 
                 var liveFiles = await _db.ComplianceCertificateFiles.CountAsync(f => f.CertificateId == id && !f.IsDeleted);
-                var error = ComplianceCertificateService.SubmitError(cert, type, settings, liveFiles);
+                var error = ComplianceCertificateService.SubmitError(cert, type, settings, liveFiles, directSubmission: !cert.IsRenewal);
                 if (error is not null) return BadRequest(new { message = error });
 
                 first = await _svc.ApplySubmitAsync(cert, type, caller);
@@ -283,33 +283,159 @@ namespace SpicAPI.Controllers.Compliance
             var caller = await _access.CallerAsync(User);
             var current = await VisibleAsync(id, caller, rights);
             if (current is null) return NotFound(NotFoundBody);
-            var type = await _svc.LoadTypeAsync(current.DocumentTypeId);
-            if (type is null || !type.IsActive)
-                return BadRequest(new { message = "This document type is inactive, so the certificate cannot be renewed." });
+            return Conflict(new { message = "Use Compliance Renewal Tracking to record the receipt and upload the renewed document." });
+        }
 
+        // Direct renewal tracking: independent of the existing approval-based renewal route.
+        private static bool DirectRenewalEligibleStatus(ComplianceStatus status) =>
+            status is ComplianceStatus.PendingState or ComplianceStatus.PendingCentral
+                or ComplianceStatus.PendingGovernment or ComplianceStatus.Approved
+                 or ComplianceStatus.DirectPending or ComplianceStatus.DirectInProcess;
+
+        private static bool DirectRenewalDue(ComplianceCertificate c) =>
+            DirectRenewalEligibleStatus(c.Status) && c.IsCurrent &&
+            ComplianceWorkflow.DaysLeft(c.DateOfExpiry, ComplianceCertificateService.Today()) is int days &&
+            days <= (c.ReminderDays ?? 0);
+
+        private bool CanDirectRenew(ComplianceCaller caller, CmpRights rights, ComplianceCertificate c) =>
+            rights.Entry && _access.CanSee(caller, c, rights.EditRight) &&
+            (caller.IsAdmin || c.StateId is null || ComplianceCertificateService.MyStates(caller).Count == 0 ||
+             ComplianceCertificateService.MyStates(caller).Contains(c.StateId.Value));
+
+        [HttpGet("renewal-tracking")]
+        public async Task<IActionResult> DirectRenewalList()
+        {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
+            var caller = await _access.CallerAsync(User);
+            var rights = await RightsAsync();
+            var visible = _access.VisibleCertificates(caller, rights.EditRight);
+            var today = ComplianceCertificateService.Today();
+            var due = visible.Where(c => c.IsCurrent && c.DateOfExpiry != null &&
+                (c.Status == ComplianceStatus.PendingState || c.Status == ComplianceStatus.PendingCentral ||
+                 c.Status == ComplianceStatus.PendingGovernment || c.Status == ComplianceStatus.Approved ||
+                 c.Status == ComplianceStatus.DirectPending || c.Status == ComplianceStatus.DirectInProcess));
+            var candidates = await due.Concat(visible.Where(c => !c.IsCurrent && c.DirectRenewalCompletedAt != null))
+                .AsNoTracking().OrderBy(c => c.DateOfExpiry).ThenBy(c => c.Id).ToListAsync();
+            var records = candidates.Where(c => c.DirectRenewalCompletedAt != null || c.DirectRenewalReceiptDate != null || DirectRenewalDue(c)).ToList();
+            var names = await _svc.NamesAsync(records);
+            // The existing batch helper only considers approved versions. Include pending originals too.
+            var active = records.Where(c => c.IsCurrent && c.DirectRenewalCompletedAt == null).ToList();
+            var groups = active.Select(c => c.CertificateGroupId).Distinct().ToList();
+            var later = await _db.ComplianceCertificates.AsNoTracking()
+                .Where(c => groups.Contains(c.CertificateGroupId) && c.Status != ComplianceStatus.Approved)
+                .Select(c => new { c.CertificateGroupId, c.VersionNo }).ToListAsync();
+            var open = active.Where(c => later.Any(n => n.CertificateGroupId == c.CertificateGroupId && n.VersionNo > c.VersionNo))
+                .Select(c => c.Id).ToHashSet();
+            var oldIds = records.Where(c => c.DirectRenewalCompletedAt != null).Select(c => c.Id).ToList();
+            var renewed = await visible.AsNoTracking().Include(c => c.Files)
+                .Where(c => c.PreviousVersionId.HasValue && oldIds.Contains(c.PreviousVersionId.Value) && c.Status == ComplianceStatus.Approved)
+                .ToListAsync();
+            return Ok(records.Select(c =>
+            {
+                var next = renewed.FirstOrDefault(n => n.Id == c.DirectRenewalNewCertificateId);
+                var completed = c.DirectRenewalCompletedAt != null;
+                return new
+                {
+                    CertificateId = c.Id,
+                    DocumentTypeId = c.DocumentTypeId,
+                    StateId = c.StateId,
+                    EntityName = c.EntityName,
+                    CreatedByName = c.CreatedByName ?? names.Users.GetValueOrDefault(c.CreatedByUserId),
+                    DateOfIssue = c.DateOfIssue,
+                    CompletedAt = c.DirectRenewalCompletedAt,
+                    DocumentTypeName = ComplianceCertificateService.NameOf(names.Types, c.DocumentTypeId) ?? "",
+                    StateName = ComplianceCertificateService.NameOf(names.States, c.StateId) ?? "",
+                    ExpiryDate = c.DateOfExpiry,
+                    ReminderDays = c.ReminderDays ?? 0,
+                    ReminderDate = c.DateOfExpiry?.AddDays(-(c.ReminderDays ?? 0)),
+                    DaysLeft = ComplianceWorkflow.DaysLeft(c.DateOfExpiry, today),
+                    Status = completed ? "Approved" : c.DirectRenewalReceiptDate != null ? "In Process" : "Pending",
+                    CanUpdate = !completed && c.IsCurrent && CanDirectRenew(caller, rights, c) && !open.Contains(c.Id),
+                    ReceiptAmount = c.DirectRenewalReceiptAmount,
+                    ReceiptDate = c.DirectRenewalReceiptDate,
+                    Remarks = c.DirectRenewalRemarks,
+                    NewStartDate = next?.DateOfIssue,
+                    NewExpiryDate = next?.DateOfExpiry,
+                    NewFileName = next?.Files.FirstOrDefault(f => !f.IsDeleted)?.FileName,
+                    NewCertificateId = next?.Id
+                };
+            }).ToList());
+        }
+
+        [HttpPost("renewal-tracking/{id:int}/receipt")]
+        public async Task<IActionResult> SaveDirectRenewalReceipt(int id, [FromBody] CmpDirectRenewalReceiptDto dto)
+        {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
+            var rights = await RightsAsync();
+            if (!rights.Entry) return Forbid();
+            var caller = await _access.CallerAsync(User);
+            var snapshot = await VisibleAsync(id, caller, rights);
+            if (snapshot is null) return NotFound(NotFoundBody);
+            if (!CanDirectRenew(caller, rights, snapshot)) return Forbid();
+            if (dto.ReceiptAmount is null || dto.ReceiptAmount < 0 || dto.ReceiptAmount > 9999999999999999.99m ||
+                decimal.Round(dto.ReceiptAmount.Value, 2) != dto.ReceiptAmount.Value || dto.ReceiptDate is null ||
+                DateOnly.FromDateTime(dto.ReceiptDate.Value) > ComplianceCertificateService.Today() || dto.Remarks?.Length > 1000)
+                return BadRequest(new { message = "Enter a valid receipt amount, date (not future) and remarks (up to 1000 characters)." });
+            await using var tx = await _db.Database.BeginTransactionAsync();
+            var old = await _svc.LockAsync(id);
+            if (old is null) return NotFound(NotFoundBody);
+            if (!CanDirectRenew(caller, rights, old)) return Forbid();
+            if (!DirectRenewalDue(old) || old.DirectRenewalReceiptDate != null || old.DirectRenewalCompletedAt != null ||
+                await _svc.HasOpenRenewalAsync(old))
+                return Conflict(new { message = "Renewal is not due or is already started. Refresh the list." });
+            var type = await _svc.LoadTypeAsync(old.DocumentTypeId);
+            if (type is null || !type.IsActive) return BadRequest(InactiveTypeBody);
+            if (old.Status == ComplianceStatus.DirectPending) old.Status = ComplianceStatus.DirectInProcess;
+            old.DirectRenewalReceiptAmount = dto.ReceiptAmount;
+            old.DirectRenewalReceiptDate = DateTime.SpecifyKind(dto.ReceiptDate.Value.Date, DateTimeKind.Unspecified);
+            old.DirectRenewalRemarks = dto.Remarks?.Trim();
+            old.UpdatedBy = caller.UserId;
+            old.UpdatedAt = DateTime.Now;
+            _svc.AddHistory(old, caller, ComplianceHistoryAction.RenewalStarted, null, "Direct renewal receipt recorded; In Progress.");
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Ok(new { status = "In Process" });
+        }
+
+        [HttpPost("renewal-tracking/{id:int}/complete")]
+        [RequestSizeLimit(12L * 1024 * 1024)]
+        [RequestFormLimits(MultipartBodyLengthLimit = 12L * 1024 * 1024)]
+        public async Task<IActionResult> CompleteDirectRenewal(int id, [FromForm] DateTime? startDate,
+            [FromForm] DateTime? expiryDate, [FromForm] IFormFile? file)
+        {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
+            var rights = await RightsAsync();
+            if (!rights.Entry) return Forbid();
+            var caller = await _access.CallerAsync(User);
+            var snapshot = await VisibleAsync(id, caller, rights);
+            if (snapshot is null) return NotFound(NotFoundBody);
+            if (!CanDirectRenew(caller, rights, snapshot)) return Forbid();
+            if (startDate is null || expiryDate is null || expiryDate.Value.Date <= startDate.Value.Date ||
+                expiryDate.Value.Date <= snapshot.DateOfExpiry?.Date || file is null)
+                return BadRequest(new { message = "Upload a new file and enter valid dates. New expiry must extend the previous expiry." });
+            var fileError = ComplianceCertificateService.FileError(file) ?? await ComplianceCertificateService.ContentErrorAsync(file);
+            if (fileError is not null) return BadRequest(new { message = fileError });
             ComplianceCertificate renewal;
+            string? storedPath = null;
             await using (var tx = await _db.Database.BeginTransactionAsync())
             {
-                // Locking the version being renewed makes a second, concurrent renewal wait and then see the first.
                 var old = await _svc.LockAsync(id);
                 if (old is null) return NotFound(NotFoundBody);
-                if (!ComplianceWorkflow.CanRenew(old.Status, old.IsCurrent, await _svc.HasOpenRenewalAsync(old)))
-                    return BadRequest(new
-                    {
-                        message = old.Status == ComplianceStatus.Approved && old.IsCurrent
-                            ? "A renewal of this certificate is already in progress."
-                            : "Only the current, approved version of a certificate can be renewed."
-                    });
-
-                var nextVersion = await _db.ComplianceCertificates
-                    .Where(x => x.CertificateGroupId == old.CertificateGroupId).MaxAsync(x => x.VersionNo) + 1;
+                if (!CanDirectRenew(caller, rights, old)) return Forbid();
+                if (!DirectRenewalEligibleStatus(old.Status) || !old.IsCurrent || old.DirectRenewalReceiptDate is null ||
+                    old.DirectRenewalCompletedAt != null || expiryDate.Value.Date <= old.DateOfExpiry?.Date || await _svc.HasOpenRenewalAsync(old))
+                    return Conflict(new { message = "Receipt is missing or certificate has changed. Refresh the list." });
+                var type = await _svc.LoadTypeAsync(old.DocumentTypeId);
+                if (type is null || !type.IsActive) return BadRequest(InactiveTypeBody);
+                var nextVersion = await _db.ComplianceCertificates.Where(x => x.CertificateGroupId == old.CertificateGroupId)
+                    .MaxAsync(x => x.VersionNo) + 1;
                 renewal = new ComplianceCertificate
                 {
                     CertificateGroupId = old.CertificateGroupId,
                     VersionNo = nextVersion,
                     PreviousVersionId = old.Id,
                     IsRenewal = true,
-                    IsCurrent = false, // the old version stays current until this one is fully approved
+                    IsCurrent = false,
                     DocumentTypeId = old.DocumentTypeId,
                     StateId = old.StateId,
                     RegionId = old.RegionId,
@@ -319,20 +445,70 @@ namespace SpicAPI.Controllers.Compliance
                     EntityCode = old.EntityCode,
                     SpecialtyId = old.SpecialtyId,
                     ReminderDays = old.ReminderDays,
-                    Status = ComplianceStatus.Draft,
+                    Remarks = old.Remarks,
+                    DateOfIssue = DateTime.SpecifyKind(startDate.Value.Date, DateTimeKind.Unspecified),
+                    DateOfExpiry = DateTime.SpecifyKind(expiryDate.Value.Date, DateTimeKind.Unspecified),
+                    Status = ComplianceStatus.Approved,
+                    ReqState = false,
+                    ReqCentral = false,
+                    ReqGovernment = false,
                     CreatedByUserId = caller.UserId,
                     CreatedByName = caller.Name,
                     CreatedBy = caller.UserId,
                     CreatedAt = DateTime.Now
                 };
-                _db.ComplianceCertificates.Add(renewal);
-                await _db.SaveChangesAsync();
-                _svc.AddHistory(renewal, caller, ComplianceHistoryAction.RenewalStarted, null, $"Renewal of version {old.VersionNo}.");
-                _svc.AddHistory(old, caller, ComplianceHistoryAction.RenewalStarted, null, $"Version {nextVersion} started.");
-                await _db.SaveChangesAsync();
-                await tx.CommitAsync();
+                try
+                {
+                    _db.ComplianceCertificates.Add(renewal);
+                    await _db.SaveChangesAsync();
+                    var safe = ComplianceCertificateService.StoredFileName(file.FileName);
+                    var folder = Path.Combine(_svc.FilesRoot(), renewal.Id.ToString());
+                    Directory.CreateDirectory(folder);
+                    storedPath = $"Compliance/{renewal.Id}/{safe}";
+                    await using (var stream = System.IO.File.Create(Path.Combine(folder, safe))) await file.CopyToAsync(stream);
+                    _db.ComplianceCertificateFiles.Add(new ComplianceCertificateFile
+                    {
+                        CertificateId = renewal.Id,
+                        FileName = DisplayName(file.FileName),
+                        StoredPath = storedPath,
+                        ContentType = ComplianceCertificateService.ContentTypeFor(safe),
+                        SizeBytes = file.Length,
+                        UploadedByUserId = caller.UserId,
+                        UploadedAt = DateTime.Now
+                    });
+                    _svc.AddHistory(renewal, caller, ComplianceHistoryAction.Created, null, $"Direct renewal of version {old.VersionNo}.");
+                    _svc.AddHistory(renewal, caller, ComplianceHistoryAction.FileAdded, null, DisplayName(file.FileName));
+                    _svc.AddHistory(renewal, caller, ComplianceHistoryAction.Completed, null, "Direct renewal completed without approval.");
+                    _svc.AddHistory(old, caller, ComplianceHistoryAction.Edited, null, $"Direct renewal completed as version {nextVersion}.");
+                    old.DirectRenewalCompletedAt = DateTime.Now;
+                    old.DirectRenewalNewCertificateId = renewal.Id;
+                    old.UpdatedBy = caller.UserId; old.UpdatedAt = DateTime.Now;
+                    // Clear old current flag before promoting the new version (also supports a unique current index).
+                    old.IsCurrent = false;
+                    if (old.Status is ComplianceStatus.DirectPending or ComplianceStatus.DirectInProcess)
+                        old.Status = ComplianceStatus.Approved; // Historical direct cycle closed; new version is current.
+                    // A pending original must not remain actionable in the legacy approval queue.
+                    // Use the existing terminal Rejected status, with an explicit supersession reason.
+                    if (ComplianceWorkflow.StageOf(old.Status) is ComplianceStage pendingStage)
+                    {
+                        old.Status = ComplianceStatus.Rejected;
+                        old.RejectedStage = null; // Supersession is not a stage rejection.
+                        old.RejectionReason = $"Superseded by direct renewal version {nextVersion}; pending approval closed without a rejection decision.";
+                        _svc.AddHistory(old, caller, ComplianceHistoryAction.Edited, pendingStage, old.RejectionReason);
+                    }
+                    await _db.SaveChangesAsync();
+                    renewal.IsCurrent = true;
+                    await _db.SaveChangesAsync();
+                    await tx.CommitAsync();
+                }
+                catch
+                {
+                    if (storedPath is not null) _svc.DeleteFromDisk(storedPath);
+                    throw;
+                }
             }
-            return Ok(new CmpIdDto { Id = renewal.Id });
+            await _svc.NotifyAsync(renewal, ComplianceNotificationType.Completed, null, caller);
+            return Ok(new { status = "Approved", id = renewal.Id });
         }
 
         // ---------------------------------------------------------------- files
@@ -350,7 +526,7 @@ namespace SpicAPI.Controllers.Compliance
             var rights = await RightsAsync();
             var snapshot = await VisibleAsync(id, caller, rights);
             if (snapshot is null) return NotFound(NotFoundBody);
-            if (!ComplianceCertificateService.CanChangeFiles(caller, snapshot, rights)) return Forbid();
+            if (snapshot.DirectRenewalCompletedAt != null || !ComplianceCertificateService.CanChangeFiles(caller, snapshot, rights)) return Forbid();
 
             if (files is null || files.Count == 0) return BadRequest(new { message = "No file uploaded." });
             foreach (var f in files)
@@ -365,7 +541,7 @@ namespace SpicAPI.Controllers.Compliance
                 // Re-check under the row lock, so a racing submit / approve cannot let a stale file change through.
                 var cert = await _svc.LockAsync(id);
                 if (cert is null) return NotFound(NotFoundBody);
-                if (!ComplianceCertificateService.CanChangeFiles(caller, cert, rights)) return BadRequest(FilesChangedBody);
+                if (cert.DirectRenewalCompletedAt != null || !ComplianceCertificateService.CanChangeFiles(caller, cert, rights)) return BadRequest(FilesChangedBody);
 
                 var stage = ComplianceWorkflow.StageOf(cert.Status);
                 var folder = Path.Combine(_svc.FilesRoot(), id.ToString());
@@ -422,14 +598,14 @@ namespace SpicAPI.Controllers.Compliance
             var snapshot = await VisibleAsync(id, caller, rights);
             if (snapshot is null) return NotFound(NotFoundBody);
             if (!snapshot.Files.Any(f => f.Id == fileId && !f.IsDeleted)) return NotFound(FileNotFoundBody);
-            if (!ComplianceCertificateService.CanChangeFiles(caller, snapshot, rights)) return Forbid();
+            if (snapshot.DirectRenewalCompletedAt != null || !ComplianceCertificateService.CanChangeFiles(caller, snapshot, rights)) return Forbid();
 
             string? hardDeletedPath = null;
             await using (var tx = await _db.Database.BeginTransactionAsync())
             {
                 var cert = await _svc.LockAsync(id);
                 if (cert is null) return NotFound(NotFoundBody);
-                if (!ComplianceCertificateService.CanChangeFiles(caller, cert, rights)) return BadRequest(FilesChangedBody);
+                if (cert.DirectRenewalCompletedAt != null || !ComplianceCertificateService.CanChangeFiles(caller, cert, rights)) return BadRequest(FilesChangedBody);
                 var file = await _db.ComplianceCertificateFiles.FirstOrDefaultAsync(f => f.Id == fileId && f.CertificateId == id);
                 if (file is null || file.IsDeleted) return NotFound(FileNotFoundBody);
 

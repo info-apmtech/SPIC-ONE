@@ -68,21 +68,7 @@ else
             {
                 <div class="pf-grid2">
                     @CategoryField("Main Category / Type", "Select Category Type..")
-                    <div class="pf-field">
-                        <label class="pf-field-label" for="pf-subcategory">Associated Program / Sub-Category</label>
-                        <select id="pf-subcategory" value="@SubCategorySelectValue" @onchange="OnSubCategoryChanged" disabled="@(Draft.Category == "")">
-                            <option value="">@(Draft.Category == "" ? "Select Category first.." : "Select Sub-Category..")</option>
-                            @foreach (var c in SubCategoryOptions) { <option value="@c">@c</option> }
-                            @if (CurrentCategoryNode is not null)
-                            {
-                                <option value="@NewOptionValue">+ Add new sub-category…</option>
-                            }
-                        </select>
-                        @if (_mini == MiniAdd.SubCategory)
-                        {
-                            @MiniAddBox("New sub-category under " + (CurrentCategoryNode?.Name ?? Draft.Category))
-                        }
-                    </div>
+                    @SubCategoryField("Associated Program / Sub-Category", "Select Category first..", "Select Sub-Category..", showManageLink: false)
                     <label class="pf-field">
                         <span>Resource Content Format</span>
                         <select @bind="Draft.Format">
@@ -159,6 +145,26 @@ else
                         </div>
                     </div>
                 </div>
+            }
+            else if (Kind == DigitalLibraryType.Brochures)
+            {
+                <p class="pf-note">These details are shared by every language version of this brochure.</p>
+                <div class="pf-grid2">
+                    <label class="pf-field">
+                        <span>Title</span>
+                        <input type="text" placeholder="Enter a descriptive brochure title..." @bind="Draft.Title" @bind:event="oninput" />
+                    </label>
+                    @CategoryField("Category", "Select Category")
+                    @SubCategoryField("Subcategory", "Select a category first", "Select Subcategory", showManageLink: true)
+                    <div class="pf-field">
+                        <span>Tags</span>
+                        @TagsEditor
+                    </div>
+                </div>
+                <label class="pf-field">
+                    <span>Short Description</span>
+                    <textarea rows="4" placeholder="Brief description of the brochure content..." @bind="Draft.ShortDescription"></textarea>
+                </label>
             }
             else
             {
@@ -257,8 +263,7 @@ else
         else
         {
             <section class="pf-card">
-                <h2 class="pf-card-title">Brochure Media</h2>
-                <span class="pf-label">Brochure File &amp; Cover</span>
+                <h2 class="pf-card-title">Cover Image</h2>
                 <div class="pf-grid2 pf-grid2-media">
                     @ImageUpload("Click to upload cover image")
                     <div class="pf-preview-box">
@@ -274,25 +279,9 @@ else
                         }
                     </div>
                 </div>
-                <span class="pf-label">Brochure PDF</span>
-                <label class="pf-upload">
-                    <InputFile OnChange="OnDocument" accept="application/pdf" />
-                    @if (Draft.DocumentName is not null)
-                    {
-                        <i class="bi bi-file-earmark-pdf-fill pf-upload-icon" aria-hidden="true"></i>
-                        <span class="pf-upload-title">@Draft.DocumentName</span>
-                        <span class="pf-upload-hint">@((Draft.DocumentSize / 1024.0 / 1024.0).ToString("0.0")) MB</span>
-                        <span class="pf-btn pf-btn-outline pf-btn-sm">Change file</span>
-                    }
-                    else
-                    {
-                        <i class="bi bi-cloud-arrow-up pf-upload-icon" aria-hidden="true"></i>
-                        <span class="pf-upload-title">Click to upload PDF file</span>
-                        <span class="pf-upload-hint">PDF up to 25 MB</span>
-                        <span class="pf-btn pf-btn-outline pf-btn-sm">Browse Files</span>
-                    }
-                </label>
             </section>
+
+            @BrochureLanguagesCard
         }
 
         @if (Kind != DigitalLibraryType.Brochures)
@@ -466,7 +455,7 @@ else
     private string SubHeading => Kind switch
     {
         DigitalLibraryType.Videos => "Create comprehensive AI video information and configure how it appears on the detail page",
-        DigitalLibraryType.Brochures => "Upload a brochure and configure how it appears on the detail page",
+        DigitalLibraryType.Brochures => "Upload a brochure, then add a PDF for each language it is available in.",
         _ => "Create comprehensive product information and configure how it appears on the detail page"
     };
     private string ListUrl => $"/DigitalLibrary/content?type={DigitalLibraryItem.RouteOf(Kind)}";
@@ -486,6 +475,17 @@ else
     private string _coverName = "cover.jpg";
     private IBrowserFile? _videoFile;
     private IBrowserFile? _documentFile;
+
+    // Brochure PDFs by language (V47): languages from the master, the language being uploaded and
+    // the inline "+ Add language" box. Picked PDFs are read to bytes at once (Draft.StagePdf), so
+    // several languages can be picked before the first save.
+    private List<LibraryLanguageDto> PdfLanguages { get; set; } = new();
+    private int? _pdfLanguageId;
+    private bool _addingLanguage;
+    private string _newLanguageName = "";
+    private string _newLanguageCode = "";
+    private string? _languageError;
+    private bool _languageBusy;
 
     // Lookups
     private List<string> Categories { get; set; } = new();
@@ -624,6 +624,12 @@ else
             Toast.Warning(Api.LastError ?? "Category lists could not be loaded.");
         }
 
+        if (kind == DigitalLibraryType.Brochures)
+        {
+            PdfLanguages = await Api.GetLanguagesAsync();
+            if (Api.LastError is not null) Toast.Warning(Api.LastError);
+        }
+
         if (Id is int id)
         {
             var detail = await Api.GetAsync(id);
@@ -750,6 +756,136 @@ else
                 @MiniAddBox("New category")
             }
         </div>
+    };
+
+    // Sub-category select narrowed to the chosen category, with "+ Add new sub-category…" (products, brochures).
+    private RenderFragment SubCategoryField(string label, string emptyText, string pickText, bool showManageLink) => __builder =>
+    {
+        <div class="pf-field">
+            <div class="pf-field-head">
+                <label class="pf-field-label" for="pf-subcategory">@label</label>
+                @if (showManageLink)
+                {
+                    <a class="pf-manage-link" href="/DigitalLibrary/categories"><i class="bi bi-gear"></i> Manage subcategories</a>
+                }
+            </div>
+            <select id="pf-subcategory" value="@SubCategorySelectValue" @onchange="OnSubCategoryChanged" disabled="@(Draft.Category == "")">
+                <option value="">@(Draft.Category == "" ? emptyText : pickText)</option>
+                @foreach (var c in SubCategoryOptions) { <option value="@c">@c</option> }
+                @if (CurrentCategoryNode is not null)
+                {
+                    <option value="@NewOptionValue">+ Add new sub-category…</option>
+                }
+            </select>
+            @if (_mini == MiniAdd.SubCategory)
+            {
+                @MiniAddBox("New sub-category under " + (CurrentCategoryNode?.Name ?? Draft.Category))
+            }
+        </div>
+    };
+
+    // ---------- brochure PDFs by language (V47) ----------
+    private RenderFragment BrochureLanguagesCard => __builder =>
+    {
+        var selected = SelectedPdfLanguage;
+        var selectedHas = selected is not null && Draft.PdfVersions.Any(v => v.LanguageId == selected.Id);
+        <section class="pf-card">
+            <div class="pf-card-headrow">
+                <div>
+                    <h2 class="pf-card-title">Brochure PDFs by Language</h2>
+                    <p class="pf-card-sub">Pick a language, then upload the matching PDF. Visitors will see the version that matches their language.</p>
+                </div>
+                <span class="pf-lang-count"><strong>@Draft.PdfVersions.Count</strong> of @PdfLanguages.Count languages uploaded</span>
+            </div>
+
+            <div class="pf-lang-grid">
+                <div class="pf-field">
+                    <label class="pf-field-label" for="pf-pdf-lang">1. Choose language</label>
+                    <select id="pf-pdf-lang" value="@PdfLanguageSelectValue" @onchange="OnPdfLanguageChanged">
+                        <option value="">Select language...</option>
+                        @foreach (var l in PdfLanguages)
+                        {
+                            <option value="@l.Id">@l.Name@(l.IsDefault ? " (Default)" : "")@(Draft.PdfVersions.Any(v => v.LanguageId == l.Id) ? " - uploaded" : "")</option>
+                        }
+                        <option value="@NewOptionValue">+ Add language…</option>
+                    </select>
+                    @if (_addingLanguage)
+                    {
+                        <div class="pf-mini-add" role="group" aria-label="New language">
+                            <span class="pf-mini-caption">New language</span>
+                            <div class="pf-mini-row">
+                                <input type="text" maxlength="60" aria-label="Language name" placeholder="Name, e.g. Odia"
+                                       value="@_newLanguageName" @oninput="e => _newLanguageName = e.Value?.ToString() ?? string.Empty" />
+                                <input type="text" maxlength="10" class="pf-lang-code-input" aria-label="Language code" placeholder="Code, e.g. or"
+                                       value="@_newLanguageCode" @oninput="e => _newLanguageCode = e.Value?.ToString() ?? string.Empty"
+                                       @onkeydown="OnLanguageKey" />
+                            </div>
+                            <div class="pf-mini-row">
+                                <button type="button" class="pf-btn pf-btn-primary pf-btn-sm" disabled="@_languageBusy" @onclick="SaveLanguageAsync"><i class="bi bi-check-lg"></i> Add</button>
+                                <button type="button" class="pf-btn pf-btn-ghost pf-btn-sm" disabled="@_languageBusy" @onclick="CancelLanguage">Cancel</button>
+                            </div>
+                            @if (_languageError is not null)
+                            {
+                                <small class="pf-mini-error" role="alert">@_languageError</small>
+                            }
+                        </div>
+                    }
+                </div>
+                <div class="pf-field">
+                    <span class="pf-field-label">2. Upload PDF for the selected language</span>
+                    <label class="pf-upload pf-upload-row @(selected is null ? "is-disabled" : "")">
+                        @if (selected is not null)
+                        {
+                            <InputFile @key="selected.Id" OnChange="OnPdfPicked" accept="application/pdf" />
+                        }
+                        <i class="bi bi-upload pf-upload-icon" aria-hidden="true"></i>
+                        <span class="pf-upload-text">
+                            <span class="pf-upload-title">@(selected is null ? "Select a language first" : (selectedHas ? $"Replace the {selected.Name} PDF" : $"Upload the {selected.Name} PDF"))</span>
+                            <span class="pf-upload-hint">PDF up to 25 MB · drag and drop or click to browse</span>
+                        </span>
+                    </label>
+                </div>
+            </div>
+
+            @if (Draft.PdfVersions.Count > 0)
+            {
+                <span class="pf-label">Uploaded versions</span>
+                <div class="pf-versions">
+                    @foreach (var v in OrderedPdfVersions)
+                    {
+                        var version = v;
+                        <div class="pf-version" @key="version.LanguageId">
+                            <span class="pf-version-code">@ShortCode(version.LanguageCode)</span>
+                            <span class="pf-version-lang">
+                                @version.LanguageName
+                                @if (version.IsDefault) { <span class="pf-badge pf-badge-default">Default</span> }
+                                @if (version.PendingBytes is not null) { <span class="pf-badge pf-badge-pending">Uploads when you save</span> }
+                            </span>
+                            <span class="pf-version-file">
+                                <i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>
+                                <span class="pf-version-name">@version.FileName</span>
+                                <small>@FormatMb(version.Size)</small>
+                            </span>
+                            <span class="pf-version-actions">
+                                @if (!version.IsDefault)
+                                {
+                                    <button type="button" class="pf-btn pf-btn-ghost pf-btn-sm" @onclick="() => Draft.MakePdfDefault(version.LanguageId)">Make default</button>
+                                }
+                                <label class="pf-btn pf-btn-outline pf-btn-sm pf-version-replace">
+                                    <InputFile OnChange="e => OnPdfReplaced(e, version)" accept="application/pdf" />
+                                    Replace
+                                </label>
+                                <button type="button" class="pf-btn pf-btn-link-danger pf-btn-sm" @onclick="() => RemovePdf(version)">Remove</button>
+                            </span>
+                        </div>
+                    }
+                </div>
+                @if (!Draft.PdfVersions.Any(v => DefaultPdfLanguage is not null && v.LanguageId == DefaultPdfLanguage.Id))
+                {
+                    <p class="pf-warning"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i> No @(DefaultPdfLanguage?.Name ?? "English") version yet. Visitors whose language isn't available will see the default version.</p>
+                }
+            }
+        </section>
     };
 
     private RenderFragment MiniAddBox(string caption) => __builder =>
@@ -960,7 +1096,151 @@ else
             Toast.Success("Brochure uploaded.");
         }
 
+        if (Kind == DigitalLibraryType.Brochures && Draft.HasPdfChanges && !await ApplyPdfChanges(id)) return false;
+
         return true;
+    }
+
+    /// <summary>Sends the staged language versions: uploads, then the default, then removals (default last).</summary>
+    private async Task<bool> ApplyPdfChanges(int id)
+    {
+        List<LibraryDocumentVersionDto>? latest = null;
+
+        foreach (var v in Draft.PdfVersions.Where(v => v.PendingBytes is not null).ToList())
+        {
+            Toast.Info($"Uploading the {v.LanguageName} PDF...");
+            latest = await Api.UploadDocumentVersionAsync(id, v.LanguageId, v.PendingBytes!, v.FileName);
+            if (latest is null)
+            {
+                Toast.Error($"{Api.LastError ?? $"The {v.LanguageName} PDF could not be uploaded."} The brochure itself was saved.");
+                return false;
+            }
+            v.PendingBytes = null;
+            v.IsSaved = true;
+        }
+
+        var serverDefault = latest is not null ? latest.FirstOrDefault(x => x.IsDefault)?.LanguageId : Draft.SavedDefaultLanguageId;
+        var wanted = Draft.PdfVersions.FirstOrDefault(v => v.IsDefault);
+        if (wanted is not null && wanted.LanguageId != serverDefault)
+        {
+            latest = await Api.SetDefaultDocumentAsync(id, wanted.LanguageId);
+            if (latest is null)
+            {
+                Toast.Error($"{Api.LastError ?? "The default language could not be changed."} The brochure itself was saved.");
+                return false;
+            }
+            serverDefault = wanted.LanguageId;
+        }
+
+        foreach (var languageId in Draft.RemovedPdfLanguageIds.OrderBy(l => l == serverDefault ? 1 : 0).ToList())
+        {
+            latest = await Api.DeleteDocumentVersionAsync(id, languageId);
+            if (latest is null)
+            {
+                Toast.Error($"{Api.LastError ?? "A language version could not be removed."} The brochure itself was saved.");
+                return false;
+            }
+            Draft.RemovedPdfLanguageIds.Remove(languageId);
+        }
+
+        if (latest is not null) Draft.LoadPdfVersions(latest);
+        return true;
+    }
+
+    private LibraryLanguageDto? SelectedPdfLanguage => PdfLanguages.FirstOrDefault(l => l.Id == _pdfLanguageId);
+    private LibraryLanguageDto? DefaultPdfLanguage => PdfLanguages.FirstOrDefault(l => l.IsDefault);
+    private string PdfLanguageSelectValue => _addingLanguage ? NewOptionValue : _pdfLanguageId?.ToString() ?? "";
+
+    private IEnumerable<PdfVersion> OrderedPdfVersions => Draft.PdfVersions
+        .OrderByDescending(v => v.IsDefault)
+        .ThenBy(v => PdfLanguages.FirstOrDefault(l => l.Id == v.LanguageId)?.SortOrder ?? int.MaxValue)
+        .ThenBy(v => v.LanguageName);
+
+    private static string ShortCode(string code) => (code.Length > 3 ? code[..3] : code).ToUpperInvariant();
+    private static string FormatMb(long bytes) => $"{bytes / 1024.0 / 1024.0:0.0} MB";
+
+    private void OnPdfLanguageChanged(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+        if (value == NewOptionValue)
+        {
+            _addingLanguage = true;
+            _languageError = null;
+            return;
+        }
+        _addingLanguage = false;
+        _pdfLanguageId = int.TryParse(value, out var languageId) ? languageId : null;
+    }
+
+    private Task OnPdfPicked(InputFileChangeEventArgs e) => StagePdfAsync(e.File, SelectedPdfLanguage);
+
+    private Task OnPdfReplaced(InputFileChangeEventArgs e, PdfVersion version) =>
+        StagePdfAsync(e.File, PdfLanguages.FirstOrDefault(l => l.Id == version.LanguageId)
+            ?? new LibraryLanguageDto { Id = version.LanguageId, Code = version.LanguageCode, Name = version.LanguageName });
+
+    private async Task StagePdfAsync(IBrowserFile file, LibraryLanguageDto? language)
+    {
+        if (language is null) { Toast.Warning("Choose a language first."); return; }
+        if (!file.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) { Toast.Error("Only PDF files are allowed."); return; }
+        if (file.Size > DigitalLibraryApi.MaxDocumentBytes) { Toast.Error("The PDF must be 25 MB or smaller."); return; }
+
+        try
+        {
+            using var buffer = new MemoryStream();
+            await using (var stream = file.OpenReadStream(DigitalLibraryApi.MaxDocumentBytes))
+            {
+                await stream.CopyToAsync(buffer);
+            }
+            Draft.StagePdf(language, file.Name, buffer.ToArray());
+            Toast.Success($"{language.Name} PDF added. It is uploaded when you save.");
+        }
+        catch (Exception ex)
+        {
+            Toast.Error($"The PDF could not be read: {ex.Message}");
+        }
+    }
+
+    private void RemovePdf(PdfVersion version)
+    {
+        if (!Draft.RemovePdf(version.LanguageId))
+            Toast.Warning("This is the default version. Make another language the default first, then remove it.");
+    }
+
+    private async Task OnLanguageKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await SaveLanguageAsync();
+        else if (e.Key == "Escape") CancelLanguage();
+    }
+
+    private void CancelLanguage()
+    {
+        _addingLanguage = false;
+        _languageError = null;
+        _newLanguageName = "";
+        _newLanguageCode = "";
+    }
+
+    private async Task SaveLanguageAsync()
+    {
+        if (_languageBusy) return;
+        if (string.IsNullOrWhiteSpace(_newLanguageName)) { _languageError = "Enter the language name."; return; }
+        if (string.IsNullOrWhiteSpace(_newLanguageCode)) { _languageError = "Enter a short code, for example \"or\" for Odia."; return; }
+
+        _languageBusy = true;
+        _languageError = null;
+        var created = await Api.CreateLanguageAsync(new LibraryLanguageCreateDto { Name = _newLanguageName, Code = _newLanguageCode });
+        _languageBusy = false;
+
+        if (created is null)
+        {
+            _languageError = Api.LastError ?? "The language could not be added.";
+            return;
+        }
+
+        PdfLanguages.Add(created);
+        _pdfLanguageId = created.Id;
+        CancelLanguage();
+        Toast.Success($"\"{created.Name}\" was added and selected.");
     }
 
     private void BackToList() => Nav.NavigateTo(ListUrl);

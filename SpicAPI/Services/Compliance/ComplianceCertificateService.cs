@@ -61,7 +61,7 @@ public sealed class ComplianceCertificateService
     /// Update on Certificates. Used by PUT, by submit (with Entry on top) and by the detail's CanEdit flag.
     /// </summary>
     public static bool CanEdit(ComplianceCaller c, ComplianceCertificate cert, CmpRights r) =>
-        r.EditRight && ComplianceWorkflow.CanEdit(cert.Status) && (c.IsAdmin || cert.CreatedByUserId == c.UserId);
+        cert.DirectRenewalCompletedAt == null && r.EditRight && ComplianceWorkflow.CanEdit(cert.Status) && (c.IsAdmin || cert.CreatedByUserId == c.UserId);
 
     /// <summary>CanEdit plus Entry (submitting a certificate is a creation-side action).</summary>
     public static bool CanSubmit(ComplianceCaller c, ComplianceCertificate cert, CmpRights r) =>
@@ -103,13 +103,18 @@ public sealed class ComplianceCertificateService
     {
         row.CanEdit = CanEdit(c, cert, r);
         row.CanDelete = CanDelete(c, cert, r);
-        row.CanRenew = r.Entry && ComplianceWorkflow.CanRenew(cert.Status, cert.IsCurrent, hasOpenRenewal);
+        row.CanRenew = r.Entry && cert.IsCurrent && cert.DirectRenewalCompletedAt == null && !hasOpenRenewal
+            && (cert.Status is ComplianceStatus.Approved or ComplianceStatus.DirectPending or ComplianceStatus.DirectInProcess
+                || ComplianceWorkflow.StageOf(cert.Status) != null)
+            && ComplianceWorkflow.DaysLeft(cert.DateOfExpiry, Today()) is int days
+            && (cert.DirectRenewalReceiptDate != null || days <= (cert.ReminderDays ?? 0))
+            && (c.IsAdmin || cert.StateId is null || MyStates(c).Count == 0 || MyStates(c).Contains(cert.StateId.Value));
     }
 
     /// <summary>Ids of the given certificates that have an open renewal, in one query (for list rows).</summary>
     public async Task<HashSet<int>> OpenRenewalIdsAsync(IReadOnlyCollection<ComplianceCertificate> certs)
     {
-        var candidates = certs.Where(x => x.Status == ComplianceStatus.Approved && x.IsCurrent).ToList();
+        var candidates = certs.Where(x => x.IsCurrent && (x.Status == ComplianceStatus.Approved || x.Status == ComplianceStatus.DirectPending || x.Status == ComplianceStatus.DirectInProcess || ComplianceWorkflow.StageOf(x.Status) != null)).ToList();
         if (candidates.Count == 0) return new();
         var groups = candidates.Select(x => x.CertificateGroupId).Distinct().ToList();
         var open = await _db.ComplianceCertificates.AsNoTracking()
@@ -278,7 +283,7 @@ public sealed class ComplianceCertificateService
     /// file), expiry not before issue, and a designation set for every required stage.
     /// </summary>
     public static string? SubmitError(ComplianceCertificate cert, ComplianceDocumentType type, ComplianceSetting? settings,
-        int liveFiles, bool ignoreUpload = false)
+        int liveFiles, bool ignoreUpload = false, bool directSubmission = false)
     {
         bool HasValue(ComplianceFieldKey k) => k switch
         {
@@ -301,6 +306,7 @@ public sealed class ComplianceCertificateService
         if (cert.DateOfIssue is not null && cert.DateOfExpiry is not null && cert.DateOfExpiry < cert.DateOfIssue)
             return "Date of expiry cannot be before the date of issue.";
 
+        if (directSubmission) return null; // Required field and file checks still apply.
         var unset = new List<string>();
         if (type.RequiresStateApproval && settings?.StateApproverDesignationId is null) unset.Add("State");
         if (type.RequiresCentralApproval && settings?.CentralApproverDesignationId is null) unset.Add("Central");
@@ -322,9 +328,11 @@ public sealed class ComplianceCertificateService
     public async Task<ComplianceStage?> ApplySubmitAsync(ComplianceCertificate cert, ComplianceDocumentType type, ComplianceCaller c)
     {
         var resubmit = cert.Status == ComplianceStatus.Rejected;
-        cert.ReqState = type.RequiresStateApproval;
-        cert.ReqCentral = type.RequiresCentralApproval;
-        cert.ReqGovernment = type.RequiresGovernmentApproval;
+        // New initial certificates use direct tracking; existing legacy renewal drafts retain their workflow.
+        var direct = !cert.IsRenewal;
+        cert.ReqState = !direct && type.RequiresStateApproval;
+        cert.ReqCentral = !direct && type.RequiresCentralApproval;
+        cert.ReqGovernment = !direct && type.RequiresGovernmentApproval;
         cert.RejectedStage = null;
         cert.RejectionReason = null;
         cert.StateComments = cert.CentralComments = cert.GovernmentComments = null;
@@ -336,6 +344,13 @@ public sealed class ComplianceCertificateService
         cert.SubmittedAt = DateTime.Now;
         cert.UpdatedBy = c.UserId;
         cert.UpdatedAt = DateTime.Now;
+
+        if (direct)
+        {
+            cert.Status = ComplianceStatus.DirectPending;
+            AddHistory(cert, c, resubmit ? ComplianceHistoryAction.Resubmitted : ComplianceHistoryAction.Submitted, null, "Pending direct renewal tracking; no approval stage required.");
+            return null;
+        }
 
         var first = ComplianceWorkflow.FirstStage(cert.ReqState, cert.ReqCentral, cert.ReqGovernment);
         cert.Status = ComplianceWorkflow.StatusFor(first);
@@ -350,7 +365,7 @@ public sealed class ComplianceCertificateService
 
     /// <summary>Notifications after a submit: approval needed at the first stage, or completed.</summary>
     public Task NotifySubmittedAsync(ComplianceCertificate cert, ComplianceStage? first, ComplianceCaller actor) =>
-        first is null
+        cert.Status == ComplianceStatus.DirectPending ? Task.CompletedTask : first is null
             ? NotifyAsync(cert, ComplianceNotificationType.Completed, null, actor)
             : NotifyAsync(cert, ComplianceNotificationType.ApprovalNeeded, first, actor);
 
@@ -589,6 +604,12 @@ public sealed class ComplianceCertificateService
         r.ReminderDays = c.ReminderDays;
         r.Remarks = c.Remarks;
         r.Status = c.Status;
+        r.FlowStatus = c.DirectRenewalCompletedAt != null ? "Approved"
+            : c.DirectRenewalReceiptDate != null && c.IsCurrent ? "In Process"
+            : c.Status == ComplianceStatus.DirectPending || ComplianceWorkflow.StageOf(c.Status) != null ? "Pending"
+            : c.Status == ComplianceStatus.DirectInProcess ? "In Process"
+            : c.Status == ComplianceStatus.Approved ? "Approved"
+            : c.Status == ComplianceStatus.Draft ? "Draft" : "Rejected";
         r.PendingStage = ComplianceWorkflow.StageOf(c.Status);
         r.Validity = ComplianceWorkflow.ValidityOf(c.Status, c.IsCurrent, c.DateOfExpiry, c.ReminderDays, today);
         r.DaysLeft = ComplianceWorkflow.DaysLeft(c.DateOfExpiry, today);
@@ -712,7 +733,12 @@ public sealed class ComplianceCertificateService
 
         d.History = history.Select(h => new CmpHistoryDto
         {
-            Id = h.Id, Action = h.Action, Stage = h.Stage, Comments = h.Comments, ByName = h.ByName, At = h.At
+            Id = h.Id,
+            Action = h.Action,
+            Stage = h.Stage,
+            Comments = h.Comments,
+            ByName = h.ByName,
+            At = h.At
         }).ToList();
 
         d.Versions = await _access.VisibleCertificates(c, r.EditRight).AsNoTracking()
@@ -720,8 +746,14 @@ public sealed class ComplianceCertificateService
             .OrderByDescending(x => x.VersionNo)
             .Select(x => new CmpVersionDto
             {
-                Id = x.Id, VersionNo = x.VersionNo, IsRenewal = x.IsRenewal, IsCurrent = x.IsCurrent, Status = x.Status,
-                DateOfIssue = x.DateOfIssue, DateOfExpiry = x.DateOfExpiry, CreatedAt = x.CreatedAt
+                Id = x.Id,
+                VersionNo = x.VersionNo,
+                IsRenewal = x.IsRenewal,
+                IsCurrent = x.IsCurrent,
+                Status = x.Status,
+                DateOfIssue = x.DateOfIssue,
+                DateOfExpiry = x.DateOfExpiry,
+                CreatedAt = x.CreatedAt
             }).ToListAsync();
 
         ApplyRowFlags(d, cert, c, r, await HasOpenRenewalAsync(cert));

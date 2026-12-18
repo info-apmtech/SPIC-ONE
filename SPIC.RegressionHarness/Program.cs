@@ -188,6 +188,10 @@ internal static class Program
 		FarmerPortalYieldTests.Run();
 		FarmerPortalHardeningTests.Run();
 		FarmerPortalRecheckTests.Run();
+		Console.WriteLine();
+
+		// Brochure languages (V47): language master, one PDF per language, legacy single-PDF mirror.
+		LibraryBrochureLanguageTests.Run();
 		FarmerPortalSignupTests.Run();
 		FarmerOtpApmGatewayTests.Run();
 

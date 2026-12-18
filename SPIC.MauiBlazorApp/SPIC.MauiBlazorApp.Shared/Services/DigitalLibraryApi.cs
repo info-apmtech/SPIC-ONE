@@ -272,6 +272,48 @@ namespace SPIC.MauiBlazorApp.Shared.Services
             }
         }
 
+        // ------------------------------------------------- brochure languages (V47)
+
+        /// <summary>Active languages (default first by sort order). Never null: an empty list on failure.</summary>
+        public async Task<List<LibraryLanguageDto>> GetLanguagesAsync(CancellationToken ct = default)
+            => await GetAsync<List<LibraryLanguageDto>>($"{Root}/languages", ct) ?? new();
+
+        public Task<LibraryLanguageDto?> CreateLanguageAsync(LibraryLanguageCreateDto body, CancellationToken ct = default)
+            => SendAsync<LibraryLanguageDto>(HttpMethod.Post, $"{Root}/languages", body, ct);
+
+        /// <summary>Adds or replaces the PDF for one language; returns the brochure's versions.</summary>
+        public async Task<List<LibraryDocumentVersionDto>?> UploadDocumentVersionAsync(
+            int id, int languageId, byte[] bytes, string fileName, CancellationToken ct = default)
+        {
+            LastError = null;
+            try
+            {
+                using var content = new MultipartFormDataContent();
+                var part = new ByteArrayContent(bytes);
+                part.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+                content.Add(part, "file", fileName);
+
+                using var response = await _http.PostAsync($"{Root}/{id}/documents/{languageId}", content, ct);
+                if (!response.IsSuccessStatusCode)
+                {
+                    LastError = await DescribeAsync(response);
+                    return null;
+                }
+                return await response.Content.ReadFromJsonAsync<List<LibraryDocumentVersionDto>>(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                LastError = Describe(ex);
+                return null;
+            }
+        }
+
+        public Task<List<LibraryDocumentVersionDto>?> SetDefaultDocumentAsync(int id, int languageId, CancellationToken ct = default)
+            => SendAsync<List<LibraryDocumentVersionDto>>(HttpMethod.Patch, $"{Root}/{id}/documents/{languageId}/default", null, ct);
+
+        public Task<List<LibraryDocumentVersionDto>?> DeleteDocumentVersionAsync(int id, int languageId, CancellationToken ct = default)
+            => SendAsync<List<LibraryDocumentVersionDto>>(HttpMethod.Delete, $"{Root}/{id}/documents/{languageId}", null, ct);
+
         // ----------------------------------------------------------------- mapping
 
         /// <summary>Summary DTO to the card view model, with the cover resolved to a usable URL.</summary>

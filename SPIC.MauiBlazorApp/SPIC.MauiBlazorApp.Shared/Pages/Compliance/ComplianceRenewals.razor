@@ -1,0 +1,220 @@
+﻿@page "/Compliance/Renewals"
+@using System.Net.Http.Json
+@using System.Net.Http.Headers
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.JSInterop
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<PageTitle>Compliance Renewal Tracking</PageTitle>
+<div class="cmp-page">
+    <section class="renewal-list-card">
+        <div class="renewal-toolbar">
+            <h5 class="renewal-title">Compliance Renewal Tracking</h5>
+            <div class="renewal-search"><i class="bi bi-search" aria-hidden="true"></i><input aria-label="Search renewals" placeholder="Search document or state..." @bind="Search" @bind:event="oninput" /></div>
+            <select class="renewal-filter" aria-label="Status" @bind="Filter">
+                <option value="All">All statuses</option>
+                <option>Pending</option>
+                <option>In Process</option>
+                <option>Approved</option>
+            </select>
+            <select class="renewal-filter" aria-label="State" @bind="StateFilter">
+                <option value="">All States</option>
+                @foreach (var state in Rows.Select(r => r.StateName).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().OrderBy(x => x))
+                {
+                    <option value="@state">@state</option>
+                }
+            </select>
+            <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick="LoadAsync" title="Refresh"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+        </div>
+        <div class="renewal-exports">
+            @foreach (var action in ExportActions)
+            {
+                <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(Busy || !VisibleRows.Any())" @onclick="() => ExportAsync(action.Name)"><i class="bi @action.Icon" aria-hidden="true"></i> @action.Name</button>
+            }
+        </div>
+        @if (Error != null)
+        {
+            <div class="alert alert-danger" role="alert">@Error</div>
+        }
+        @if (Busy)
+        {
+            <p>Loading...</p>
+        }
+        <div class="table-responsive renewal-table-wrap">
+            <table class="table table-hover align-middle renewal-table">
+                <thead><tr><th>S:No</th><th>Document / Type</th><th>State</th><th>Expiry Date</th><th>Reminder Days</th><th>Reminder Date</th><th>Days Left</th><th>Receipt Amount</th><th>Receipt Date</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody>
+                    @{
+                        var serial = 0;
+                    }
+                    @foreach (var r in VisibleRows)
+                    {
+                        <tr @key="r.CertificateId" @onclick="() => { if (!Busy) Open(r); }" style="cursor:pointer">
+                            <td>@(++serial)</td>
+                            <td>@r.DocumentTypeName</td>
+                            <td>@r.StateName</td>
+                            <td>@Fmt(r.ExpiryDate)</td>
+                            <td>@r.ReminderDays</td>
+                            <td>@Fmt(r.ReminderDate)</td>
+                            <td>@r.DaysLeft</td>
+                            <td>@(r.ReceiptAmount?.ToString("N2") ?? "-")</td>
+                            <td>@Fmt(r.ReceiptDate)</td>
+                            <td><span class="badge @(r.Status == "Approved" ? "bg-success" : r.Status == "In Process" ? "bg-primary" : "bg-warning text-dark")">@r.Status</span></td>
+                            <td><button class="btn btn-sm btn-outline-success" @onclick:stopPropagation="true" @onclick="() => { if (!Busy) Open(r); }">@(r.CanUpdate && r.Status != "Approved" ? "Update" : "View")</button></td>
+                        </tr>
+                    }
+                    @if (!Busy && !VisibleRows.Any())
+                    {
+                        <tr><td colspan="11" class="text-center text-muted">No matching renewal records.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="renewal-count">Showing @VisibleRows.Count() of @Rows.Count records</div>
+    </section>
+    @if (Selected != null)
+    {
+        <section class="card mt-3">
+            <div class="card-body">
+                <div class="d-flex justify-content-between"><h5>@Selected.DocumentTypeName - @Selected.StateName</h5><button class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick="Close">Close</button></div>
+                <p>Current expiry: @Fmt(Selected.ExpiryDate) | Status: @Selected.Status</p>
+                <div class="row g-3">
+                    <div class="col-md-4"><label for="renew-amount">Receipt Amount (INR)</label><input id="renew-amount" class="form-control" type="number" min="0" step="0.01" @bind="Amount" disabled="@(Busy || !CanReceipt)" /></div>
+                    <div class="col-md-4"><label for="renew-date">Receipt Date</label><input id="renew-date" class="form-control" type="date" @bind="ReceiptDate" disabled="@(Busy || !CanReceipt)" /></div>
+                    <div class="col-12"><label for="renew-remarks">Remarks</label><textarea id="renew-remarks" class="form-control" maxlength="1000" @bind="Remarks" disabled="@(Busy || !CanReceipt)"></textarea></div>
+                </div>
+                @if (CanReceipt)
+                {
+                    <button class="btn btn-success mt-3" disabled="@Busy" @onclick="SaveReceiptAsync">Save Receipt - In Process</button>
+                }
+                @if (Selected.Status == "In Process" || Selected.Status == "Approved")
+                {
+                    <hr /><h6>Renewed Document</h6>
+                    <div class="row g-3">
+                        <div class="col-md-4"><label for="renew-start">Start Date</label><input id="renew-start" type="date" class="form-control" @bind="StartDate" disabled="@(Busy || !CanComplete)" /></div>
+                        <div class="col-md-4"><label for="renew-expiry">Expiry Date</label><input id="renew-expiry" type="date" class="form-control" @bind="NewExpiry" disabled="@(Busy || !CanComplete)" /></div>
+                        @if (CanComplete)
+                        {
+                            <div class="col-12"><label>Upload new file</label><InputFile OnChange="ChooseFile" class="form-control" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx" disabled="@Busy" /></div>
+                        }
+                        @if (Selected.Status == "Approved")
+                        {
+                            <div class="col-12">
+                                Renewed file: @(Selected.NewFileName ?? "-") @if (Selected.NewCertificateId is int newId) {
+                                <a class="cmp-link ms-2" href="@($"/Compliance/Certificates/{newId}")">View renewed certificate</a>
+                            }
+                        </div>
+                    }
+                </div>
+                @if (CanComplete)
+                {
+                    <button class="btn btn-success mt-3" disabled="@Busy" @onclick="CompleteAsync">Save Renewed Document - Approved</button>
+                }
+            }
+        </div>
+    </section>
+}
+</div>
+
+@code {
+    private const string Endpoint = "api/Compliance/certificates/renewal-tracking";
+    private const long MaxFile = 10 * 1024 * 1024;
+    private List<RenewalRow> Rows = new();
+    private RenewalRow? Selected;
+    private string Filter = "All", Search = "", Remarks = "", StateFilter = "";
+    private string? Error;
+    private bool Busy;
+    private decimal? Amount;
+    private DateTime? ReceiptDate, StartDate, NewExpiry;
+    private IBrowserFile? NewFile;
+    private bool CanReceipt => Selected?.CanUpdate == true && Selected.Status == "Pending";
+    private bool CanComplete => Selected?.CanUpdate == true && Selected.Status == "In Process";
+    private IEnumerable<RenewalRow> VisibleRows => Rows.Where(r => (Filter == "All" || r.Status == Filter) && (StateFilter == "" || r.StateName == StateFilter) && (string.IsNullOrWhiteSpace(Search) || (r.DocumentTypeName + " " + r.StateName).Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase))).OrderBy(r => r.Status == "Approved").ThenBy(r => r.ExpiryDate);
+    private static readonly (string Name, string Icon)[] ExportActions =
+    {
+        ("Copy", "bi-copy"), ("CSV", "bi-filetype-csv"), ("Excel", "bi-file-earmark-excel"),
+        ("PDF", "bi-filetype-pdf"), ("Print", "bi-printer")
+    };
+    private async Task ExportAsync(string action)
+    {
+        if (Busy) return;
+        Error = null;
+        var rows = VisibleRows.Select((r, i) => new string[] { (i + 1).ToString(), r.DocumentTypeName, r.StateName,
+            Fmt(r.ExpiryDate), r.ReminderDays.ToString(), Fmt(r.ReminderDate), r.DaysLeft?.ToString() ?? "-",
+            r.ReceiptAmount?.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) ?? "-", Fmt(r.ReceiptDate), r.Status }).ToArray();
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/SPIC.MauiBlazorApp.Shared/js/compliance-renewal-export.js");
+            await module.InvokeVoidAsync("exportRenewals", action, rows);
+        }
+        catch (Exception ex) { Error = "Export failed: " + ex.Message; }
+    }
+    private static string Fmt(DateTime? d) => d?.ToString("dd-MM-yyyy") ?? "-";
+    [SupplyParameterFromQuery(Name = "id")] public int? RequestedId { get; set; }
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        if (RequestedId is int id && Rows.FirstOrDefault(x => x.CertificateId == id) is { } row) Open(row);
+    }
+    private async Task LoadAsync()
+    {
+        if (Busy) return;
+        Busy = true; Error = null;
+        try { Rows = await Http.GetFromJsonAsync<List<RenewalRow>>(Endpoint) ?? new(); if (Selected != null) { var row = Rows.FirstOrDefault(x => x.CertificateId == Selected.CertificateId); if (row == null) Close(); else Open(row); } }
+        catch (Exception ex) { Error = "Unable to load renewal records: " + ex.Message; }
+        finally { Busy = false; }
+    }
+    private void Open(RenewalRow r) { Selected = r; Amount = r.ReceiptAmount; ReceiptDate = r.ReceiptDate; Remarks = r.Remarks ?? ""; StartDate = r.NewStartDate; NewExpiry = r.NewExpiryDate; NewFile = null; }
+    private void Close() { Selected = null; NewFile = null; }
+    private void ChooseFile(InputFileChangeEventArgs e) { NewFile = e.File; Error = NewFile.Size > MaxFile ? "Maximum file size is 10 MB." : null; }
+    private async Task SaveReceiptAsync()
+    {
+        if (Busy || !CanReceipt || Selected == null) return;
+        if (Amount == null || Amount < 0 || ReceiptDate == null || ReceiptDate.Value.Date > DateTime.Today || decimal.Round(Amount.Value, 2) != Amount.Value) { Error = "Enter a valid receipt amount and date."; return; }
+        Busy = true; Error = null;
+        try { using var response = await Http.PostAsJsonAsync($"{Endpoint}/{Selected.CertificateId}/receipt", new { ReceiptAmount = Amount, ReceiptDate = ReceiptDate.Value.Date, Remarks }); response.EnsureSuccessStatusCode(); }
+        catch (Exception ex) { Error = "Receipt not saved: " + ex.Message; return; }
+        finally { Busy = false; }
+        await LoadAsync();
+    }
+    private async Task CompleteAsync()
+    {
+        if (Busy || !CanComplete || Selected == null) return;
+        if (NewFile == null || NewFile.Size == 0 || NewFile.Size > MaxFile || StartDate == null || NewExpiry == null || NewExpiry.Value.Date <= StartDate.Value.Date || NewExpiry.Value.Date <= Selected.ExpiryDate?.Date) { Error = "Choose a valid file and enter start and expiry dates (expiry must extend the previous expiry)."; return; }
+        Busy = true; Error = null;
+        try
+        {
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent(StartDate.Value.ToString("yyyy-MM-dd")), "startDate");
+            form.Add(new StringContent(NewExpiry.Value.ToString("yyyy-MM-dd")), "expiryDate");
+            using var file = new StreamContent(NewFile.OpenReadStream(MaxFile));
+            file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            form.Add(file, "file", NewFile.Name);
+            using var response = await Http.PostAsync($"{Endpoint}/{Selected.CertificateId}/complete", form);
+            response.EnsureSuccessStatusCode();
+        }
+        catch (Exception ex) { Error = "Completion not confirmed: " + ex.Message + ". Refresh before retrying."; return; }
+        finally { Busy = false; }
+        await LoadAsync();
+    }
+    private sealed class RenewalRow
+    {
+        public int CertificateId { get; set; }
+        public string DocumentTypeName { get; set; } = "";
+        public string StateName { get; set; } = "";
+        public DateTime? ExpiryDate { get; set; }
+        public int ReminderDays { get; set; }
+        public DateTime? ReminderDate { get; set; }
+        public int? DaysLeft { get; set; }
+        public string Status { get; set; } = "Pending";
+        public bool CanUpdate { get; set; }
+        public decimal? ReceiptAmount { get; set; }
+        public DateTime? ReceiptDate { get; set; }
+        public string? Remarks { get; set; }
+        public DateTime? NewStartDate { get; set; }
+        public DateTime? NewExpiryDate { get; set; }
+        public string? NewFileName { get; set; }
+        public int? NewCertificateId { get; set; }
+    }
+}

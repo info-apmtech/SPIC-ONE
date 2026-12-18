@@ -6,18 +6,12 @@
 @using SPIC.MauiBlazorApp.Shared.Components.Compliance
 @implements IDisposable
 @inject ComplianceApi Api
-@inject ToastService Toast
-@inject NavigationManager Nav
+@using System.Net.Http.Json
+@inject HttpClient Http
 @inject IJSRuntime JS
 @inject LoginState Login
 
-@*
-    Compliance - Dashboard (spec "Pages" 6, owner's sample screen 12). One page, three views served by
-    GET api/Compliance/dashboard: "creator" (My documents), "approver" (Approvals) and "management".
-    The server decides which views the caller may open (AvailableViews, default first) and every number;
-    the page only lays them out. The chosen view is remembered for the browser session (sessionStorage).
-    Filter changes keep the old content on screen, dimmed, until the new numbers arrive.
-*@
+@* Dashboard: document validity and direct renewal tracking. *@
 
 <div class="cmp-page cmp-dash">
     <PageHeader Title="Compliance Dashboard" Subtitle="@Subtitle">
@@ -49,7 +43,10 @@
         <div aria-busy="true" class="cmp-stack">
             <section class="cmp-card cmp-dash-toolbar"><span class="cmp-skel" style="height:40px;width:100%"></span></section>
             <div class="cmp-kpis">
-                @for (var i = 0; i < 5; i++) { <span class="cmp-skel" style="height:118px;border-radius:14px"></span> }
+                @for (var i = 0; i < 5; i++)
+                {
+                    <span class="cmp-skel" style="height:118px;border-radius:14px"></span>
+                }
             </div>
             <div class="cmp-dash-grid">
                 <span class="cmp-skel" style="height:300px;border-radius:14px"></span>
@@ -83,37 +80,47 @@
                 <label class="cmp-label" for="cmp-d-state">State</label>
                 <select id="cmp-d-state" class="cmp-select" value="@(_stateId?.ToString() ?? "")" @onchange="e => SetFilterAsync(() => _stateId = ToInt(e))">
                     <option value="">All states</option>
-                    @foreach (var s in _states ?? new()) { <option value="@s.Id">@s.Name</option> }
+                    @foreach (var s in _states ?? new())
+                    {
+                        <option value="@s.Id">@s.Name</option>
+                    }
                 </select>
             </div>
             <div class="cmp-field">
                 <label class="cmp-label" for="cmp-d-type">Document type</label>
                 <select id="cmp-d-type" class="cmp-select" value="@(_typeId?.ToString() ?? "")" @onchange="e => SetFilterAsync(() => _typeId = ToInt(e))">
                     <option value="">All document types</option>
-                    @foreach (var t in _types ?? new()) { <option value="@t.Id">@t.Name</option> }
+                    @foreach (var t in _types ?? new())
+                    {
+                        <option value="@t.Id">@t.Name</option>
+                    }
                 </select>
             </div>
-            @if (d.View != ViewApprover)
-            {
-                <div class="cmp-field">
-                    <label class="cmp-label" for="cmp-d-validity">Validity</label>
-                    <select id="cmp-d-validity" class="cmp-select" value="@(((int?)_validity)?.ToString() ?? "")"
-                            @onchange="e => SetFilterAsync(() => _validity = ToInt(e) is int v ? (ComplianceValidity)v : null)">
-                        <option value="">All validity</option>
-                        <option value="@((int)ComplianceValidity.Valid)">Valid</option>
-                        <option value="@((int)ComplianceValidity.ExpiringSoon)">Expiring soon</option>
-                        <option value="@((int)ComplianceValidity.Expired)">Expired</option>
-                    </select>
-                </div>
-            }
+            <div class="cmp-field">
+                <label class="cmp-label" for="cmp-d-validity">Validity</label>
+                <select id="cmp-d-validity" class="cmp-select" value="@(((int?)_validity)?.ToString() ?? "")"
+                        @onchange="e => SetFilterAsync(() => _validity = ToInt(e) is int v ? (ComplianceValidity)v : null)">
+                    <option value="">All validity</option>
+                    <option value="@((int)ComplianceValidity.Valid)">Valid</option>
+                    <option value="@((int)ComplianceValidity.ExpiringSoon)">Expiring soon</option>
+                    <option value="@((int)ComplianceValidity.Expired)">Expired</option>
+                </select>
+            </div>
             <div class="cmp-dash-toolbar__end">
                 @if (FiltersOn)
                 {
                     <button type="button" class="cmp-btn cmp-btn--ghost cmp-btn--sm" @onclick="ClearFiltersAsync">Clear filters</button>
                 }
                 <span class="cmp-dash-updated" aria-live="polite">
-                    @if (_loading) { <span class="cmp-spinner" aria-hidden="true"></span> <span>Updating…</span> }
-                    else if (_updatedAt is not null) { <span>Updated @_updatedAt.Value.ToString("hh:mm tt", CultureInfo.InvariantCulture)</span> }
+                    @if (_loading)
+                    {
+                        <span class="cmp-spinner" aria-hidden="true"></span> <span>Updating…</span>
+                    }
+                    else if (_updatedAt is not null)
+                    {
+
+                        <span>Updated @_updatedAt.Value.ToString("hh:mm tt", CultureInfo.InvariantCulture)</span>
+                    }
                 </span>
                 <button type="button" class="cmp-icon-btn" title="Refresh" aria-label="Refresh the dashboard" disabled="@_loading" @onclick="ReloadAsync">
                     <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
@@ -131,80 +138,58 @@
 
         <div class="cmp-dash-body @(_loading ? "is-loading" : "")" aria-busy="@(_loading ? "true" : "false")">
             @* ------------------------------------------------------------ KPI cards *@
-            <div class="cmp-kpis @(d.Cards.Count == 6 ? "cmp-kpis--6" : "")" role="list" aria-label="Key figures" data-help="cmp-dash-kpis">
-                @foreach (var c in d.Cards)
+            <div class="cmp-kpis @(VisibleCards(d).Count() == 6 ? "cmp-kpis--6" : "")" role="list" aria-label="Key figures" data-help="cmp-dash-kpis">
+                @foreach (var c in VisibleCards(d))
                 {
                     @Kpi(c)
                 }
             </div>
 
-            @if (d.View == ViewApprover)
-            {
-                @ApproverView(d)
-            }
-            else
-            {
-                @if (d.View == ViewManagement)
-                {
-                    @Funnel(d)
-                }
-
-                <div class="cmp-dash-grid" data-help="cmp-dash-charts">
-                    <section class="cmp-card">
-                        <div class="cmp-card__head">
-                            <div>
-                                <h2 class="cmp-card__title">Certificate Health</h2>
-                                <p class="cmp-card__sub">@(d.View == ViewCreator ? "Your current approved certificates by validity" : "Current approved certificates by validity")</p>
-                            </div>
+            @RenewalSummary()
+            <div class="cmp-dash-grid" data-help="cmp-dash-charts">
+                <section class="cmp-card">
+                    <div class="cmp-card__head">
+                        <div>
+                            <h2 class="cmp-card__title">Certificate Health</h2>
+                            <p class="cmp-card__sub">@(d.View == ViewCreator ? "Your current approved certificates by validity" : "Current approved certificates by validity")</p>
                         </div>
-                        <div class="cmp-card__body">
-                            <CmpDonut Id="cmp-chart-health" Segments="HealthSegments(d.Health)" CenterValue="@HealthPct(d.Health)" CenterLabel="Valid"
-                                      AriaLabel="@HealthSummary(d.Health)" EmptyText="No current approved certificates yet" />
-                        </div>
-                    </section>
-                    <section class="cmp-card">
-                        <div class="cmp-card__head">
-                            <div>
-                                <h2 class="cmp-card__title">Validity Trend</h2>
-                                <p class="cmp-card__sub">Certificates expiring by month, next 6 months</p>
-                            </div>
-                            <span class="cmp-pill cmp-pill--neutral cmp-pill--sm" title="Certificates expiring in these 6 months">@d.ExpiryByMonth.Sum(m => m.Count) in 6 months</span>
-                        </div>
-                        <div class="cmp-card__body">
-                            <CmpLineChart Id="cmp-chart-expiry" Labels="MonthLabels(d)" Values="MonthValues(d)" SeriesLabel="Certificates expiring"
-                                          AriaLabel="@MonthSummary(d)" EmptyText="Nothing expires in the next 6 months" HideWhenAllZero="false" Height="230" />
-                        </div>
-                    </section>
-                </div>
-
-                @if (d.View == ViewManagement)
-                {
-                    @StateWise(d)
-                }
-
-                @Attention(d)
-
-                @if (d.View == ViewManagement)
-                {
-                    <div class="cmp-dash-grid">
-                        @ByType(d, "Pending by document type", "Certificates waiting for approval, by type")
-                        @Activity(d, "Recent activity", "Latest steps across the module")
                     </div>
-                }
-                else
-                {
-                    @Activity(d, "My recent activity", "Latest steps on your certificates")
-                }
+                    <div class="cmp-card__body">
+                        <CmpDonut Id="cmp-chart-health" Segments="HealthSegments(d.Health)" CenterValue="@HealthPct(d.Health)" CenterLabel="Valid"
+                                  AriaLabel="@HealthSummary(d.Health)" EmptyText="No current approved certificates yet" />
+                    </div>
+                </section>
+                <section class="cmp-card">
+                    <div class="cmp-card__head">
+                        <div>
+                            <h2 class="cmp-card__title">Validity Trend</h2>
+                            <p class="cmp-card__sub">Certificates expiring by month, next 6 months</p>
+                        </div>
+                        <span class="cmp-pill cmp-pill--neutral cmp-pill--sm" title="Certificates expiring in these 6 months">@d.ExpiryByMonth.Sum(m => m.Count) in 6 months</span>
+                    </div>
+                    <div class="cmp-card__body">
+                        <CmpLineChart Id="cmp-chart-expiry" Labels="MonthLabels(d)" Values="MonthValues(d)" SeriesLabel="Certificates expiring"
+                                      AriaLabel="@MonthSummary(d)" EmptyText="Nothing expires in the next 6 months" HideWhenAllZero="false" Height="230" />
+                    </div>
+                </section>
+            </div>
+
+            @if (d.View == ViewManagement)
+            {
+                @StateWise(d)
             }
+
+            @Attention(d)
+
+            @Activity(d, d.View == ViewCreator ? "My recent activity" : "Recent activity", "Latest document and renewal events")
         </div>
     }
 </div>
 
 @code {
     private const string ViewManagement = "management";
-    private const string ViewApprover = "approver";
     private const string ViewCreator = "creator";
-    private static readonly string[] ViewOrder = { ViewCreator, ViewApprover, ViewManagement };
+    private static readonly string[] ViewOrder = { ViewCreator, ViewManagement };
 
     private readonly CancellationTokenSource _cts = new();
     private bool _disposed;
@@ -216,7 +201,6 @@
     private bool _loading;
     private int _seq;
     private DateTime? _updatedAt;
-    private bool _renewing;
 
     private List<CmpLookupDto>? _states;
     private List<CmpDocumentTypeDto>? _types;
@@ -225,7 +209,7 @@
     private ComplianceValidity? _validity;
 
     // The Validity filter is hidden (and not sent) in the approver view, so it does not count there.
-    private bool FiltersOn => _stateId is not null || _typeId is not null || (_validity is not null && _view != ViewApprover);
+    private bool FiltersOn => _stateId is not null || _typeId is not null || _validity is not null;
     private string StorageKey => $"cmp.dashboard.view.{Login.UserId}";
 
     private List<string> Views => _dash is null ? new() : ViewOrder.Where(v => _dash.AvailableViews.Contains(v)).ToList();
@@ -233,13 +217,12 @@
     private string Subtitle => _dash?.View switch
     {
         ViewCreator => "Your certificates, what needs your action and what expires next.",
-        ViewApprover => "Certificates waiting for your approval and your recent decisions.",
-        ViewManagement => "Nationwide overview of certificates, approvals and validity alerts.",
-        _ => "Certificate health, expiries and approvals at a glance."
+        ViewManagement => "Nationwide overview of certificates, renewals and validity alerts.",
+        _ => "Certificate health, expiries and renewals at a glance."
     };
 
-    private static string ViewLabel(string v) => v switch { ViewCreator => "My documents", ViewApprover => "Approvals", _ => "Management" };
-    private static string ViewIcon(string v) => v switch { ViewCreator => "bi-person-badge", ViewApprover => "bi-check2-square", _ => "bi-bar-chart-line" };
+    private static string ViewLabel(string v) => v switch { ViewCreator => "My documents", _ => "Management" };
+    private static string ViewIcon(string v) => v switch { ViewCreator => "bi-person-badge", _ => "bi-bar-chart-line" };
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -248,7 +231,7 @@
         try { _view = await JS.InvokeAsync<string?>("sessionStorage.getItem", StorageKey); }
         catch (Exception) { _view = null; }
         if (_disposed) return;
-        if (_view is not (ViewManagement or ViewApprover or ViewCreator)) _view = null;
+        if (_view is not (ViewManagement or ViewCreator)) _view = null;
         _ = LoadLookupsAsync();
         await LoadAsync(allowFallback: true);
     }
@@ -269,22 +252,35 @@
         var seq = ++_seq;
         _loading = true;
         StateHasChanged();
-        var validity = _view == ViewApprover ? null : _validity;
-        var result = await Api.GetDashboardAsync(_view, _stateId, _typeId, validity, Ct);
+        var requestedView = _view ?? ViewCreator;
+        var result = await Api.GetDashboardAsync(requestedView, _stateId, _typeId, _validity, Ct);
+        if (Ct.IsCancellationRequested || seq != _seq) return;
+        if ((result is null || !ViewOrder.Contains(result.View)) && allowFallback)
+        {
+            var alternate = requestedView == ViewCreator ? ViewManagement : ViewCreator;
+            result = await Api.GetDashboardAsync(alternate, _stateId, _typeId, _validity, Ct);
+        }
+        if (result is not null && !ViewOrder.Contains(result.View)) result = null;
         if (Ct.IsCancellationRequested || seq != _seq) return;
 
-        if (result is null && allowFallback && _view is not null && _dash is null)
+        List<RenewalSummaryRow>? renewalRows = null;
+        string? renewalError = null;
+        if (result is not null)
         {
-            // The remembered view is no longer allowed (rights changed): fall back to the server's default.
-            _view = null;
-            await LoadAsync();
-            return;
+            try
+            {
+                renewalRows = await Http.GetFromJsonAsync<List<RenewalSummaryRow>>("api/Compliance/certificates/renewal-tracking", Ct);
+                if (renewalRows is null) renewalError = "No renewal response received.";
+            }
+            catch (Exception) { renewalError = "Could not load renewal tracking. Refresh to retry."; }
         }
-
+        if (Ct.IsCancellationRequested || seq != _seq) return;
+        _renewalRows = renewalRows;
+        _renewalError = renewalError;
         _loading = false;
         if (result is null)
         {
-            _error = Api.LastError ?? ComplianceApi.ConnectionText;
+            _error = Api.LastError ?? "No document dashboard is available for your current permissions.";
         }
         else
         {
@@ -324,12 +320,59 @@
 
     // ---------------------------------------------------------------- KPI cards
 
+    private sealed class RenewalSummaryRow
+    {
+        public int DocumentTypeId { get; set; }
+        public int? StateId { get; set; }
+        public string Status { get; set; } = "";
+    }
+    private List<RenewalSummaryRow>? _renewalRows;
+    private string? _renewalError;
+
+    private static IEnumerable<CmpCardDto> VisibleCards(CmpDashboardDto d) =>
+        d.Cards.Where(c => c.Key is "total" or "valid" or "expiringSoon" or "expired");
+
+    private RenderFragment RenewalSummary() => __builder =>
+    {
+        var rows = (_renewalRows ?? new()).Where(r =>
+            (_stateId is null || r.StateId == _stateId) && (_typeId is null || r.DocumentTypeId == _typeId)).ToList();
+        <section class="cmp-card" style="margin-bottom:16px">
+            <div class="cmp-card__head">
+                <div>
+                    <h2 class="cmp-card__title">Renewal Tracking</h2>
+                    <p class="cmp-card__sub">All renewal records visible to your login, filtered by state and document type. Includes completed cycles; independent of dashboard view and validity filter.</p>
+                </div>
+                @if (Api.CanView(PagePermission.ComplianceRenewals))
+                {
+                    <a class="cmp-link" href="/Compliance/Renewals">Open Renewal Tracking <i class="bi bi-arrow-right"></i></a>
+                }
+            </div>
+            @if (_renewalError is not null)
+            {
+                <p class="cmp-card__body cmp-muted" role="alert">@_renewalError</p>
+            }
+            else if (_renewalRows is not null)
+            {
+                <div class="cmp-card__body cmp-kpis" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
+                    @foreach (var item in new[] { (Label: "Pending", Tone: "pending", Icon: "bi-hourglass", Count: rows.Count(r => r.Status == "Pending")), (Label: "In Process", Tone: "total", Icon: "bi-arrow-repeat", Count: rows.Count(r => r.Status is "In Process" or "In Progress")), (Label: "Approved", Tone: "approved", Icon: "bi-check2-circle", Count: rows.Count(r => r.Status is "Approved" or "Completed")) })
+                    {
+                        <div class="cmp-kpi cmp-kpi--@item.Tone cmp-kpi--static">
+                            <span class="cmp-kpi__icon"><i class="bi @item.Icon"></i></span>
+                            <span class="cmp-kpi__label">@item.Label</span>
+                            <span class="cmp-kpi__value">@item.Count.ToString("N0", CultureInfo.InvariantCulture)</span>
+                        </div>
+                    }
+                </div>
+            }
+        </section>
+    };
+
     private sealed record CardLook(string Tone, string Icon, string? Sub, string? Href);
 
     private RenderFragment Kpi(CmpCardDto c) => __builder =>
     {
         var look = Look(c);
-        var value = c.Key == "oldestPendingDays" ? CmpText.Days(c.Value) : c.Value.ToString("N0", CultureInfo.InvariantCulture);
+        var value = c.Value.ToString("N0", CultureInfo.InvariantCulture);
         if (look.Href is not null)
         {
             <div class="cmp-kpi-item" role="listitem">
@@ -368,24 +411,12 @@
 
         return c.Key switch
         {
-            "total" => new("total", "bi-files", mine ? "Current approved versions" : StatesLine(d),
+            "total" => new("total", "bi-files", mine ? "Current approved certificates" : StatesLine(d),
                 List($"status={(int)ComplianceStatus.Approved}&current=true" + ValidityParam())),
             "valid" => new("valid", "bi-patch-check", $"{validShare} of total", ValidityList(ComplianceValidity.Valid)),
             "expiringSoon" => new("expiring", "bi-hourglass-split", c.Value > 0 ? "Inside the reminder window" : "Nothing due soon",
                 ValidityList(ComplianceValidity.ExpiringSoon)),
             "expired" => new("expired", "bi-exclamation-octagon", c.Value > 0 ? "Action required" : "All in date", ValidityList(ComplianceValidity.Expired)),
-            // Pending and rejected are counted without the Validity filter (the server ignores it for them), so
-            // their lists do not carry it either.
-            "pending" => new("pending", "bi-hourglass", "Awaiting review", List("status=pending&current=false")),
-            "rejected" => new("rejected", "bi-arrow-counterclockwise", c.Value > 0 ? "Needs my action" : "Nothing returned",
-                List($"status={(int)ComplianceStatus.Rejected}&current=false")),
-            "pendingState" => new("pending", "bi-geo-alt", "Waiting at State stage", "/Compliance/Approvals?stage=State"),
-            "pendingCentral" => new("pending", "bi-building", "Waiting at Central stage", "/Compliance/Approvals?stage=Central"),
-            "pendingGovernment" => new("pending", "bi-bank", "Waiting at Government stage", "/Compliance/Approvals?stage=Government"),
-            "approvedThisMonth" => new("approved", "bi-check2-circle", "Approved by me this month", "/Compliance/Approvals?bucket=approved"),
-            "rejectedThisMonth" => new("rejected", "bi-x-circle", "Rejected by me this month", "/Compliance/Approvals?bucket=rejected"),
-            "oldestPendingDays" => new(c.Value > 7 ? "expired" : c.Value >= 3 ? "expiring" : "approved", "bi-stopwatch",
-                c.Value == 0 ? "Nothing waiting" : "Oldest item in your queue", null),
             _ => new("total", "bi-circle", null, null)
         };
     }
@@ -405,14 +436,14 @@
     private static string StatesLine(CmpDashboardDto d)
     {
         var n = d.StateWise.Count(s => s.StateId is not null && s.Valid + s.ExpiringSoon + s.Expired > 0);
-        return n switch { 0 => "Current approved versions", 1 => "Across 1 state", _ => $"Across {n} states" };
+        return n switch { 0 => "Current approved certificates", 1 => "Across 1 state", _ => $"Across {n} states" };
     }
 
     // ---------------------------------------------------------------- health + months
 
     // One definition of "% valid" everywhere on this page (Valid card, donut centre and legend, state-wise
     // column and footer): Valid / (Valid + Expiring soon + Expired) of current approved certificates.
-    // Pending approvals are not part of it; they have their own card and the approval pipeline.
+    // Renewal counts are displayed separately from certificate validity.
     private static double? ValidShare(int valid, int expiringSoon, int expired)
     {
         var approved = valid + expiringSoon + expired;
@@ -443,47 +474,16 @@
 
     // ---------------------------------------------------------------- management parts
 
-    private RenderFragment Funnel(CmpDashboardDto d) => __builder =>
-    {
-        var approved = d.Cards.FirstOrDefault(x => x.Key == "total")?.Value ?? 0;
-        var steps = d.PendingByStage.OrderBy(s => s.Stage).Select(s => (Label: $"{CmpText.Stage(s.Stage)}", Sub: "pending", Count: s.Count, Tone: "pending")).ToList();
-        steps.Add(("Approved", "current", approved, "approved"));
-        var max = Math.Max(1, steps.Max(s => s.Count));
-        <section class="cmp-card">
-            <div class="cmp-card__head">
-                <div>
-                    <h2 class="cmp-card__title">Approval pipeline</h2>
-                    <p class="cmp-card__sub">Certificates waiting at each stage, and current approved ones</p>
-                </div>
-                <span class="cmp-pill cmp-pill--pending cmp-pill--sm">@d.PendingByStage.Sum(s => s.Count) in approval</span>
-            </div>
-            <div class="cmp-card__body">
-                <ol class="cmp-funnel" aria-label="Approval pipeline">
-                    @foreach (var s in steps)
-                    {
-                        <li class="cmp-funnel__step cmp-funnel__step--@s.Tone">
-                            <span class="cmp-funnel__count">@s.Count</span>
-                            <span class="cmp-funnel__label">@s.Label <small>@s.Sub</small></span>
-                            <span class="cmp-funnel__bar" aria-hidden="true"><span style="width:@(Width(s.Count, max))"></span></span>
-                        </li>
-                    }
-                </ol>
-            </div>
-        </section>
-    };
-
-    private static string Width(int value, int max) => (value == 0 ? 0 : Math.Max(4, value * 100.0 / max)).ToString("0.#", CultureInfo.InvariantCulture) + "%";
-
     private RenderFragment StateWise(CmpDashboardDto d) => __builder =>
     {
         // Total = current approved (Valid + Expiring + Expired), the same base as the Total card and "% valid".
         var rows = d.StateWise.Select(s => (Row: s, Total: s.Valid + s.ExpiringSoon + s.Expired))
-            .Where(x => x.Total + x.Row.Pending > 0).OrderByDescending(x => x.Total).ThenBy(x => x.Row.StateName).ToList();
+            .Where(x => x.Total > 0).OrderByDescending(x => x.Total).ThenBy(x => x.Row.StateName).ToList();
         <section class="cmp-card">
             <div class="cmp-card__head">
                 <div>
                     <h2 class="cmp-card__title">State-wise status</h2>
-                    <p class="cmp-card__sub">Current approved certificates by validity; pending ones in their own column</p>
+                    <p class="cmp-card__sub">Current approved certificates by validity</p>
                 </div>
             </div>
             @if (rows.Count == 0)
@@ -501,7 +501,6 @@
                                 <th scope="col" class="cmp-num">Valid</th>
                                 <th scope="col" class="cmp-num">Expiring</th>
                                 <th scope="col" class="cmp-num">Expired</th>
-                                <th scope="col" class="cmp-num">Pending</th>
                                 <th scope="col">% Valid</th>
                             </tr>
                         </thead>
@@ -516,7 +515,6 @@
                                     <td class="cmp-num">@s.Valid</td>
                                     <td class="cmp-num @(s.ExpiringSoon > 0 ? "cmp-num--amber" : "")">@s.ExpiringSoon</td>
                                     <td class="cmp-num @(s.Expired > 0 ? "cmp-num--red" : "")">@s.Expired</td>
-                                    <td class="cmp-num">@s.Pending</td>
                                     <td>
                                         <span class="cmp-pctbar" title="@($"{PctText(share)} valid")">
                                             <span class="cmp-pctbar__track" aria-hidden="true"><span class="cmp-pctbar__fill @(share is null ? "" : PctTone(pct))" style="width:@(pct.ToString("0.#", CultureInfo.InvariantCulture))%"></span></span>
@@ -528,7 +526,7 @@
                         </tbody>
                         @if (rows.Count > 1)
                         {
-                            var sum = (V: rows.Sum(r => r.Row.Valid), E: rows.Sum(r => r.Row.ExpiringSoon), X: rows.Sum(r => r.Row.Expired), P: rows.Sum(r => r.Row.Pending), T: rows.Sum(r => r.Total));
+                            var sum = (V: rows.Sum(r => r.Row.Valid), E: rows.Sum(r => r.Row.ExpiringSoon), X: rows.Sum(r => r.Row.Expired), T: rows.Sum(r => r.Total));
                             <tfoot>
                                 <tr>
                                     <th scope="row">All states</th>
@@ -536,7 +534,6 @@
                                     <td class="cmp-num">@sum.V</td>
                                     <td class="cmp-num">@sum.E</td>
                                     <td class="cmp-num">@sum.X</td>
-                                    <td class="cmp-num">@sum.P</td>
                                     <td class="cmp-num" style="text-align:left">@PctText(ValidShare(sum.V, sum.E, sum.X))</td>
                                 </tr>
                             </tfoot>
@@ -549,64 +546,26 @@
 
     private static string PctTone(double pct) => pct >= 75 ? "is-good" : pct >= 50 ? "is-warn" : "is-bad";
 
-    private RenderFragment ByType(CmpDashboardDto d, string title, string sub) => __builder =>
-    {
-        var rows = d.PendingByType.Where(t => t.Count > 0).OrderByDescending(t => t.Count).ThenBy(t => t.Name).ToList();
-        var max = Math.Max(1, rows.Count == 0 ? 1 : rows.Max(r => r.Count));
-        <section class="cmp-card">
-            <div class="cmp-card__head">
-                <div>
-                    <h2 class="cmp-card__title">@title</h2>
-                    <p class="cmp-card__sub">@sub</p>
-                </div>
-            </div>
-            <div class="cmp-card__body">
-                @if (rows.Count == 0)
-                {
-                    <div class="cmp-chart-empty"><i class="bi bi-check2-all" aria-hidden="true"></i><span>Nothing is waiting</span></div>
-                }
-                else
-                {
-                    <table class="cmp-hbars">
-                        <caption class="cmp-sr-only">@title</caption>
-                        <thead class="cmp-sr-only"><tr><th scope="col">Document type</th><th scope="col">Pending</th></tr></thead>
-                        <tbody>
-                            @foreach (var r in rows)
-                            {
-                                <tr class="cmp-hbars__row">
-                                    <th scope="row" class="cmp-hbars__label" title="@r.Name">@r.Name</th>
-                                    <td class="cmp-hbars__cell">
-                                        <span class="cmp-hbars__track" aria-hidden="true"><span class="cmp-hbars__fill" style="width:@(Width(r.Count, max))"></span></span>
-                                        <span class="cmp-hbars__value">@r.Count</span>
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                }
-            </div>
-        </section>
-    };
-
     // ---------------------------------------------------------------- attention
 
     private RenderFragment Attention(CmpDashboardDto d) => __builder =>
     {
         var creator = d.View == ViewCreator;
+        var attention = d.Attention.Where(a => a.Kind != "Rejected").ToList();
         <section class="cmp-card" data-help="cmp-dash-list">
             <div class="cmp-card__head">
                 <div>
                     <h2 class="cmp-card__title">@(creator ? "Needs my attention" : "Certificates requiring attention")</h2>
-                    <p class="cmp-card__sub">@(creator ? "Expired, expiring soon and returned to you" : "Expired and expiring soon, most urgent first")</p>
+                    <p class="cmp-card__sub">@(creator ? "Expired and expiring soon" : "Expired and expiring soon, most urgent first")</p>
                 </div>
                 <a class="cmp-link cmp-nowrap" href="@CertificatesUrl(creator ? "mine=true" : "")">View all <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
             </div>
-            @if (d.Attention.Count == 0)
+            @if (attention.Count == 0)
             {
                 <div class="cmp-empty">
                     <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-emoji-smile"></i></div>
                     <p class="cmp-empty__title">All clear</p>
-                    <p class="cmp-empty__msg">Nothing is expired, expiring soon or waiting for a fix.</p>
+                    <p class="cmp-empty__msg">Nothing is expired or expiring soon.</p>
                 </div>
             }
             else
@@ -625,7 +584,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach (var a in d.Attention)
+                            @foreach (var a in attention)
                             {
                                 <tr @key="a.CertificateId">
                                     <td class="cmp-name">@a.DocumentTypeName</td>
@@ -641,7 +600,7 @@
                     </table>
                 </div>
                 <div class="cmp-only-phone" style="padding:0 14px 14px">
-                    @foreach (var a in d.Attention)
+                    @foreach (var a in attention)
                     {
                         <article class="cmp-mcard" @key="a.CertificateId">
                             <div class="cmp-mcard__head">
@@ -665,11 +624,7 @@
 
     private static RenderFragment DuePill(CmpAttentionDto a) => __builder =>
     {
-        if (a.Kind == "Rejected")
-        {
-            <span class="cmp-pill cmp-pill--rejected cmp-pill--sm" title="@a.RejectionReason">Returned to you</span>
-        }
-        else if (a.DaysLeft is int days)
+        if (a.DaysLeft is int days)
         {
             var (text, tone) = days switch
             {
@@ -689,130 +644,19 @@
     private RenderFragment AttentionActions(CmpAttentionDto a, bool creator) => __builder =>
     {
         <div class="cmp-actions">
-            @if (creator && a.CanRenew)
+            @if (Api.CanView(PagePermission.ComplianceRenewals))
             {
-                <button type="button" class="cmp-btn cmp-btn--sm cmp-btn--primary" disabled="@_renewing" @onclick="() => RenewAsync(a)"
-                        aria-label="Renew @a.DocumentTypeName">Renew <i class="bi bi-arrow-right" aria-hidden="true"></i></button>
-            }
-            @if (creator && a.Kind == "Rejected")
-            {
-                <a class="cmp-btn cmp-btn--sm cmp-btn--ghost" href="@($"/Compliance/Certificates?edit={a.CertificateId}")" aria-label="Edit @a.DocumentTypeName">Edit</a>
+                <a class="cmp-btn cmp-btn--sm cmp-btn--primary" href="/Compliance/Renewals">Renewal Tracking</a>
             }
             <a class="cmp-btn cmp-btn--sm cmp-link" href="@($"/Compliance/Certificates/{a.CertificateId}")" aria-label="View @a.DocumentTypeName">View</a>
         </div>
-    };
-
-    private async Task RenewAsync(CmpAttentionDto a)
-    {
-        if (_renewing) return;
-        _renewing = true;
-        try
-        {
-            var created = await Api.RenewCertificateAsync(a.CertificateId);
-            if (created is null) return;
-            Toast.Success("Renewal started. Enter the new dates and upload the new file.");
-            Nav.NavigateTo($"/Compliance/Certificates?edit={created.Id}");
-        }
-        finally { _renewing = false; }
-    }
-
-    // ---------------------------------------------------------------- approver view
-
-    private RenderFragment ApproverView(CmpDashboardDto d) => __builder =>
-    {
-        var queue = d.Queue.OrderByDescending(q => q.AgeDays).ThenBy(q => q.SubmittedAt).ToList();
-        <div class="cmp-dash-grid cmp-dash-grid--wide">
-            <section class="cmp-card" id="cmp-queue" data-help="cmp-dash-list">
-                <div class="cmp-card__head">
-                    <div>
-                        <h2 class="cmp-card__title">Waiting for my approval</h2>
-                        <p class="cmp-card__sub">Oldest first · green under 3 days, amber 3–7, red over 7</p>
-                    </div>
-                    <a class="cmp-link cmp-nowrap" href="/Compliance/Approvals">Open approvals <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
-                </div>
-                @if (queue.Count == 0)
-                {
-                    <div class="cmp-empty">
-                        <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-check2-all"></i></div>
-                        <p class="cmp-empty__title">You are all caught up</p>
-                        <p class="cmp-empty__msg">No certificate is waiting at your stages.</p>
-                    </div>
-                }
-                else
-                {
-                    <div class="cmp-table-scroll cmp-only-desktop">
-                        <table class="cmp-table">
-                            <thead>
-                                <tr>
-                                    <th scope="col">Document</th>
-                                    <th scope="col">State</th>
-                                    <th scope="col">Stage</th>
-                                    <th scope="col">Submitted</th>
-                                    <th scope="col">Waiting</th>
-                                    <th scope="col">Created by</th>
-                                    <th scope="col"><span class="cmp-sr-only">Actions</span></th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var q in queue)
-                                {
-                                    <tr @key="q.CertificateId">
-                                        <td class="cmp-doc-cell">@q.DocumentTypeName @QueueSub(q)</td>
-                                        <td>@(q.StateName ?? "-")</td>
-                                        <td><span class="cmp-pill cmp-pill--info cmp-pill--sm">@CmpText.Stage(q.Stage)</span></td>
-                                        <td class="cmp-nowrap">@CmpText.Date(q.SubmittedAt)</td>
-                                        <td>@AgePill(q.AgeDays)</td>
-                                        <td>@(q.CreatedByName ?? "-")</td>
-                                        <td>
-                                            <a class="cmp-btn cmp-btn--sm cmp-btn--primary" href="@($"/Compliance/Approvals/{q.CertificateId}")" aria-label="Review @q.DocumentTypeName">Review</a>
-                                        </td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                    <div class="cmp-only-phone" style="padding:0 14px 14px">
-                        @foreach (var q in queue)
-                        {
-                            <article class="cmp-mcard" @key="q.CertificateId">
-                                <div class="cmp-mcard__head">
-                                    <p class="cmp-mcard__title">@q.DocumentTypeName @QueueSub(q)</p>
-                                    @AgePill(q.AgeDays)
-                                </div>
-                                <div class="cmp-mcard__row"><span class="cmp-mcard__label">State</span><span>@(q.StateName ?? "-")</span></div>
-                                <div class="cmp-mcard__row"><span class="cmp-mcard__label">Stage</span><span class="cmp-pill cmp-pill--info cmp-pill--sm">@CmpText.Stage(q.Stage)</span></div>
-                                <div class="cmp-mcard__row"><span class="cmp-mcard__label">Submitted</span><span>@CmpText.Date(q.SubmittedAt)</span></div>
-                                <div class="cmp-mcard__row"><span class="cmp-mcard__label">Created by</span><span>@(q.CreatedByName ?? "-")</span></div>
-                                <a class="cmp-btn cmp-btn--primary" href="@($"/Compliance/Approvals/{q.CertificateId}")" aria-label="Review @q.DocumentTypeName">Review</a>
-                            </article>
-                        }
-                    </div>
-                }
-            </section>
-            @ByType(d, "Pending by document type", "What is waiting with you, by type")
-        </div>
-        @Activity(d, "My recent decisions", "Your latest approvals and rejections")
-    };
-
-    private static RenderFragment QueueSub(CmpQueueItemDto q) => __builder =>
-    {
-        var bits = new List<string>();
-        if (q.EntityName is not null) bits.Add(q.EntityName);
-        if (q.IsRenewal) bits.Add($"Renewal · v{q.VersionNo}");
-        if (bits.Count > 0) { <small>@string.Join(" · ", bits)</small> }
-    };
-
-    private static RenderFragment AgePill(int days) => __builder =>
-    {
-        var tone = days > 7 ? "expired" : days >= 3 ? "expiring" : "valid";
-        var text = days == 0 ? "Today" : days == 1 ? "1 day" : $"{days} days";
-        <span class="cmp-pill cmp-pill--@tone cmp-pill--sm" title="Waiting for @text">@text</span>
     };
 
     // ---------------------------------------------------------------- activity
 
     private RenderFragment Activity(CmpDashboardDto d, string title, string sub) => __builder =>
     {
+        var activity = d.RecentActivity.Where(a => a.Stage is null && a.Action != ComplianceHistoryAction.Approved && a.Action != ComplianceHistoryAction.Rejected).ToList();
         <section class="cmp-card">
             <div class="cmp-card__head">
                 <div>
@@ -821,22 +665,25 @@
                 </div>
             </div>
             <div class="cmp-card__body">
-                @if (d.RecentActivity.Count == 0)
+                @if (activity.Count == 0)
                 {
                     <div class="cmp-chart-empty"><i class="bi bi-clock-history" aria-hidden="true"></i><span>No activity yet</span></div>
                 }
                 else
                 {
                     <ol class="cmp-timeline">
-                        @foreach (var a in d.RecentActivity)
+                        @foreach (var a in activity)
                         {
                             <li class="cmp-tl">
                                 <span class="cmp-tl__dot @DotTone(a.Action)" aria-hidden="true"></span>
                                 <span class="cmp-tl__body">
-                                    <b>@CmpText.History(a.Action)</b>@(a.Stage is { } st ? $" · {CmpText.Stage(st)}" : "")
+                                    <b>@CmpText.History(a.Action)</b>
                                     — <a class="cmp-link" href="@($"/Compliance/Certificates/{a.CertificateId}")">@a.DocumentTypeName@(a.StateName is null ? "" : $" ({a.StateName})")</a>
                                     <span class="cmp-tl__when">by @(a.ByName ?? "-") · <time title="@CmpText.DateAndTime(a.At)">@CmpText.Ago(a.At)</time></span>
-                                    @if (!string.IsNullOrWhiteSpace(a.Comments)) { <span class="cmp-tl__note">“@a.Comments”</span> }
+                                    @if (!string.IsNullOrWhiteSpace(a.Comments))
+                                    {
+                                        <span class="cmp-tl__note">“@a.Comments”</span>
+                                    }
                                 </span>
                             </li>
                         }
@@ -848,8 +695,7 @@
 
     private static string DotTone(ComplianceHistoryAction a) => a switch
     {
-        ComplianceHistoryAction.Approved or ComplianceHistoryAction.Completed => "cmp-tl__dot--green",
-        ComplianceHistoryAction.Rejected => "cmp-tl__dot--red",
+        ComplianceHistoryAction.Completed => "cmp-tl__dot--green",
         ComplianceHistoryAction.Submitted or ComplianceHistoryAction.Resubmitted or ComplianceHistoryAction.RenewalStarted => "cmp-tl__dot--amber",
         _ => ""
     };
