@@ -2463,6 +2463,30 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("ComplianceNotifications");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.ComplianceRenewalReceiptAttachment", b =>
+                {
+                    b.Property<int>("CertificateId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<byte[]>("FileData")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)");
+
+                    b.HasKey("CertificateId");
+
+                    b.ToTable("ComplianceRenewalReceiptAttachments");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.ComplianceSetting", b =>
                 {
                     b.Property<int>("Id")
@@ -18462,6 +18486,17 @@ namespace Spic.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("DocumentType");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.ComplianceRenewalReceiptAttachment", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.ComplianceCertificate", "Certificate")
+                        .WithMany()
+                        .HasForeignKey("CertificateId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Certificate");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.ComplianceSettingState", b =>

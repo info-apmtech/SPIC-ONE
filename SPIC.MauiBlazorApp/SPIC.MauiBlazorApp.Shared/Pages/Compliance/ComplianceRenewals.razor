@@ -52,7 +52,7 @@
                     {
                         <tr @key="r.CertificateId" @onclick="() => { if (!Busy) Open(r); }" style="cursor:pointer">
                             <td>@(++serial)</td>
-                            <td>@r.DocumentTypeName</td>
+                            <td>@DisplayDocument(r)</td>
                             <td>@r.StateName</td>
                             <td>@Fmt(r.ExpiryDate)</td>
                             <td>@r.ReminderDays</td>
@@ -77,11 +77,41 @@
     {
         <section class="card mt-3">
             <div class="card-body">
-                <div class="d-flex justify-content-between"><h5>@Selected.DocumentTypeName - @Selected.StateName</h5><button class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick="Close">Close</button></div>
-                <p>Current expiry: @Fmt(Selected.ExpiryDate) | Status: @Selected.Status</p>
+                <div class="d-flex justify-content-between"><h5>@DisplayDocument(Selected) - @Selected.StateName</h5><button class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick="Close">Close</button></div>
+                @if (Selected.IsInitialEndorsement)
+                {
+                    <p>Cut-off Days (Reminder Days): @Selected.ReminderDays | Status: @Selected.Status</p>
+                }
+                else
+                {
+                    <p>Current expiry: @Fmt(Selected.ExpiryDate) | Status: @Selected.Status</p>
+                }
                 <div class="row g-3">
                     <div class="col-md-4"><label for="renew-amount">Receipt Amount (INR)</label><input id="renew-amount" class="form-control" type="number" min="0" step="0.01" @bind="Amount" disabled="@(Busy || !CanReceipt)" /></div>
                     <div class="col-md-4"><label for="renew-date">Receipt Date</label><input id="renew-date" class="form-control" type="date" @bind="ReceiptDate" disabled="@(Busy || !CanReceipt)" /></div>
+                    @if (CanReceipt)
+                    {
+                        <div class="col-md-4" @key="ReceiptInputVersion">
+                            <label for="receipt-file">Upload Receipt (PDF / Image)</label>
+                            <InputFile id="receipt-file" OnChange="ChooseReceiptFile" class="form-control" accept=".pdf,.jpg,.jpeg,.png,.webp" disabled="@Busy" />
+                            <small class="text-muted">Optional, maximum 10 MB.</small>
+                        </div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(Selected.ReceiptFileName))
+                    {
+                        <div class="col-12">
+                            <h6>Receipt Files</h6>
+                            <div class="border rounded p-3 d-flex align-items-center gap-2">
+                                <i class="bi bi-file-earmark-text text-muted" aria-hidden="true"></i>
+                                <div class="flex-grow-1" style="min-width:0;overflow-wrap:anywhere">
+                                    <div class="text-success fw-semibold">@Selected.ReceiptFileName</div>
+                                    <small class="text-muted">@ReceiptMetadata(Selected)</small>
+                                </div>
+                                <button type="button" class="btn btn-sm btn-outline-success" title="View receipt" aria-label="View receipt" disabled="@Busy" @onclick="() => OpenReceiptAsync(false)"><i class="bi bi-eye"></i></button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" title="Download receipt" aria-label="Download receipt" disabled="@Busy" @onclick="() => OpenReceiptAsync(true)"><i class="bi bi-download"></i></button>
+                            </div>
+                        </div>
+                    }
                     <div class="col-12"><label for="renew-remarks">Remarks</label><textarea id="renew-remarks" class="form-control" maxlength="1000" @bind="Remarks" disabled="@(Busy || !CanReceipt)"></textarea></div>
                 </div>
                 @if (CanReceipt)
@@ -90,7 +120,7 @@
                 }
                 @if (Selected.Status == "In Process" || Selected.Status == "Approved")
                 {
-                    <hr /><h6>Renewed Document</h6>
+                    <hr /><h6>@(Selected.IsInitialEndorsement ? "Certificate Details" : "Renewed Document")</h6>
                     <div class="row g-3">
                         <div class="col-md-4"><label for="renew-start">Start Date</label><input id="renew-start" type="date" class="form-control" @bind="StartDate" disabled="@(Busy || !CanComplete)" /></div>
                         <div class="col-md-4"><label for="renew-expiry">Expiry Date</label><input id="renew-expiry" type="date" class="form-control" @bind="NewExpiry" disabled="@(Busy || !CanComplete)" /></div>
@@ -109,7 +139,7 @@
                 </div>
                 @if (CanComplete)
                 {
-                    <button class="btn btn-success mt-3" disabled="@Busy" @onclick="CompleteAsync">Save Renewed Document - Approved</button>
+                    <button class="btn btn-success mt-3" disabled="@Busy" @onclick="CompleteAsync">@(Selected.IsInitialEndorsement ? "Save Certificate - Approved" : "Save Renewed Document - Approved")</button>
                 }
             }
         </div>
@@ -128,9 +158,13 @@
     private decimal? Amount;
     private DateTime? ReceiptDate, StartDate, NewExpiry;
     private IBrowserFile? NewFile;
+    private IBrowserFile? ReceiptFile;
+    private bool InvalidReceiptFile;
+    private int ReceiptInputVersion;
+    private static readonly string[] ReceiptExtensions = { ".pdf", ".jpg", ".jpeg", ".png", ".webp" };
     private bool CanReceipt => Selected?.CanUpdate == true && Selected.Status == "Pending";
     private bool CanComplete => Selected?.CanUpdate == true && Selected.Status == "In Process";
-    private IEnumerable<RenewalRow> VisibleRows => Rows.Where(r => (Filter == "All" || r.Status == Filter) && (StateFilter == "" || r.StateName == StateFilter) && (string.IsNullOrWhiteSpace(Search) || (r.DocumentTypeName + " " + r.StateName).Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase))).OrderBy(r => r.Status == "Approved").ThenBy(r => r.ExpiryDate);
+    private IEnumerable<RenewalRow> VisibleRows => Rows.Where(r => (Filter == "All" || r.Status == Filter) && (StateFilter == "" || r.StateName == StateFilter) && (string.IsNullOrWhiteSpace(Search) || (DisplayDocument(r) + " " + r.StateName).Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase))).OrderBy(r => r.Status == "Approved").ThenBy(r => r.ExpiryDate);
     private static readonly (string Name, string Icon)[] ExportActions =
     {
         ("Copy", "bi-copy"), ("CSV", "bi-filetype-csv"), ("Excel", "bi-file-earmark-excel"),
@@ -140,7 +174,7 @@
     {
         if (Busy) return;
         Error = null;
-        var rows = VisibleRows.Select((r, i) => new string[] { (i + 1).ToString(), r.DocumentTypeName, r.StateName,
+        var rows = VisibleRows.Select((r, i) => new string[] { (i + 1).ToString(), DisplayDocument(r), r.StateName,
             Fmt(r.ExpiryDate), r.ReminderDays.ToString(), Fmt(r.ReminderDate), r.DaysLeft?.ToString() ?? "-",
             r.ReceiptAmount?.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) ?? "-", Fmt(r.ReceiptDate), r.Status }).ToArray();
         try
@@ -150,6 +184,9 @@
         }
         catch (Exception ex) { Error = "Export failed: " + ex.Message; }
     }
+    private static string DisplayDocument(RenewalRow row) =>
+        string.Equals(row.DocumentTypeName, "New Product Endorsement", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(row.EntityName)
+            ? $"{row.DocumentTypeName} - {row.EntityName}" : row.DocumentTypeName;
     private static string Fmt(DateTime? d) => d?.ToString("dd-MM-yyyy") ?? "-";
     [SupplyParameterFromQuery(Name = "id")] public int? RequestedId { get; set; }
     protected override async Task OnInitializedAsync()
@@ -165,18 +202,70 @@
         catch (Exception ex) { Error = "Unable to load renewal records: " + ex.Message; }
         finally { Busy = false; }
     }
-    private void Open(RenewalRow r) { Selected = r; Amount = r.ReceiptAmount; ReceiptDate = r.ReceiptDate; Remarks = r.Remarks ?? ""; StartDate = r.NewStartDate; NewExpiry = r.NewExpiryDate; NewFile = null; }
-    private void Close() { Selected = null; NewFile = null; }
+    private void Open(RenewalRow r) { ReceiptInputVersion++; Selected = r; Amount = r.ReceiptAmount; ReceiptDate = r.ReceiptDate; Remarks = r.Remarks ?? ""; StartDate = r.NewStartDate; NewExpiry = r.NewExpiryDate; NewFile = null; ReceiptFile = null; InvalidReceiptFile = false; }
+    private void Close() { Selected = null; NewFile = null; ReceiptFile = null; InvalidReceiptFile = false; }
     private void ChooseFile(InputFileChangeEventArgs e) { NewFile = e.File; Error = NewFile.Size > MaxFile ? "Maximum file size is 10 MB." : null; }
+    private void ChooseReceiptFile(InputFileChangeEventArgs e)
+    {
+        ReceiptFile = e.File;
+        InvalidReceiptFile = ReceiptFile.Size == 0 || ReceiptFile.Size > MaxFile ||
+            !ReceiptExtensions.Contains(System.IO.Path.GetExtension(ReceiptFile.Name), StringComparer.OrdinalIgnoreCase);
+        Error = InvalidReceiptFile ? "Choose a PDF or image file up to 10 MB." : null;
+    }
     private async Task SaveReceiptAsync()
     {
         if (Busy || !CanReceipt || Selected == null) return;
         if (Amount == null || Amount < 0 || ReceiptDate == null || ReceiptDate.Value.Date > DateTime.Today || decimal.Round(Amount.Value, 2) != Amount.Value) { Error = "Enter a valid receipt amount and date."; return; }
+        if (InvalidReceiptFile) { Error = "Choose a valid receipt attachment before saving."; return; }
         Busy = true; Error = null;
-        try { using var response = await Http.PostAsJsonAsync($"{Endpoint}/{Selected.CertificateId}/receipt", new { ReceiptAmount = Amount, ReceiptDate = ReceiptDate.Value.Date, Remarks }); response.EnsureSuccessStatusCode(); }
+        try
+        {
+            // Keep the existing JSON request for receipts without an attachment.
+            if (ReceiptFile == null)
+            {
+                using var response = await Http.PostAsJsonAsync($"{Endpoint}/{Selected.CertificateId}/receipt", new { ReceiptAmount = Amount, ReceiptDate = ReceiptDate.Value.Date, Remarks });
+                response.EnsureSuccessStatusCode();
+            }
+            else
+            {
+                using var form = new MultipartFormDataContent();
+                form.Add(new StringContent(Amount.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)), "ReceiptAmount");
+                form.Add(new StringContent(ReceiptDate.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)), "ReceiptDate");
+                form.Add(new StringContent(Remarks), "Remarks");
+                var file = new StreamContent(ReceiptFile.OpenReadStream(MaxFile));
+                file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                form.Add(file, "file", System.IO.Path.GetFileName(ReceiptFile.Name));
+                using var response = await Http.PostAsync($"{Endpoint}/{Selected.CertificateId}/receipt", form);
+                response.EnsureSuccessStatusCode();
+            }
+        }
         catch (Exception ex) { Error = "Receipt not saved: " + ex.Message; return; }
         finally { Busy = false; }
         await LoadAsync();
+    }
+    private static string ReceiptMetadata(RenewalRow row)
+    {
+        var ext = System.IO.Path.GetExtension(row.ReceiptFileName ?? "").TrimStart('.').ToUpperInvariant();
+        return row.ReceiptFileSize is int size ? $"{ext} · {size / 1024.0:N1} KB" : ext;
+    }
+    private async Task OpenReceiptAsync(bool download)
+    {
+        if (Busy || Selected == null || string.IsNullOrWhiteSpace(Selected.ReceiptFileName)) return;
+        var id = Selected.CertificateId;
+        var name = Selected.ReceiptFileName;
+        Busy = true; Error = null;
+        try
+        {
+            using var response = await Http.GetAsync($"{Endpoint}/{id}/receipt-file");
+            response.EnsureSuccessStatusCode();
+            var type = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
+            var bytes = await response.Content.ReadAsByteArrayAsync();
+            if (bytes.Length == 0 || bytes.Length > MaxFile) throw new InvalidOperationException("Invalid receipt size.");
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/SPIC.MauiBlazorApp.Shared/js/compliance-receipt-file.js");
+            await module.InvokeVoidAsync("showReceipt", bytes, type, name, download);
+        }
+        catch (Exception ex) { Error = "Unable to open receipt: " + ex.Message; }
+        finally { Busy = false; }
     }
     private async Task CompleteAsync()
     {
@@ -202,6 +291,8 @@
     {
         public int CertificateId { get; set; }
         public string DocumentTypeName { get; set; } = "";
+        public string? EntityName { get; set; }
+        public bool IsInitialEndorsement { get; set; }
         public string StateName { get; set; } = "";
         public DateTime? ExpiryDate { get; set; }
         public int ReminderDays { get; set; }
@@ -209,6 +300,8 @@
         public int? DaysLeft { get; set; }
         public string Status { get; set; } = "Pending";
         public bool CanUpdate { get; set; }
+        public string? ReceiptFileName { get; set; }
+        public int? ReceiptFileSize { get; set; }
         public decimal? ReceiptAmount { get; set; }
         public DateTime? ReceiptDate { get; set; }
         public string? Remarks { get; set; }

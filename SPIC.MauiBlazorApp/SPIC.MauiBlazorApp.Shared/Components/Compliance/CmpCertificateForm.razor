@@ -2,6 +2,8 @@
 @using SPIC.Core.DTOs
 @using SPIC.Core.Entities
 @using SPIC.MauiBlazorApp.Shared.Services
+@using System.Net.Http.Json
+@inject HttpClient Http
 @inject ComplianceApi Api
 @inject ToastService Toast
 
@@ -82,9 +84,13 @@
             <div class="cmp-field" data-help="cmp-cert-type">
                 <label class="cmp-section-title cmp-req" id="cmp-form-title" for="cmp-f-type">Document / Application Type</label>
                 <select id="cmp-f-type" class="cmp-select cmp-select--lg @(_errors.ContainsKey(TypeKey) ? "is-invalid" : "")"
-                        disabled="@(_busy || !TypeEditable)" value="@(_m.TypeId?.ToString() ?? "")" @onchange="OnTypeAsync">
+                        disabled="@(_busy || !TypeEditable)" value="@(IsEndorsement ? EndorsementOption : _m.TypeId?.ToString() ?? "")" @onchange="OnTypeAsync">
+                    @if (CanCreate && EditId is null && _cert is null)
+                    {
+                        <option value="@EndorsementOption">New Product Endorsement</option>
+                    }
                     <option value="">Select document type</option>
-                    @foreach (var t in Types)
+                    @foreach (var t in Types.Where(t => _cert is not null || EditId is not null || !string.Equals(t.Name, EndorsementName, StringComparison.OrdinalIgnoreCase)))
                     {
                         <option value="@t.Id">@t.Name</option>
                     }
@@ -96,7 +102,81 @@
                 @Error(TypeKey)
             </div>
 
-            @if (_type is not null)
+            @if (IsEndorsement)
+            {
+                <div class="cmp-stack" style="background:#f0faf5;border:1px solid #d6eee3;border-radius:10px;padding:16px">
+                    <div class="cmp-section-title" style="color:#087653">PRODUCT ENDORSEMENT REQUEST DETAILS</div>
+                    <div class="cmp-field">
+                        <label class="cmp-label cmp-req" for="cmp-endorsement-product">Product Name</label>
+                        <input id="cmp-endorsement-product" class="cmp-input" maxlength="150" placeholder="Enter product name" @bind="_productName" disabled="@_busy" />
+                    </div>
+                    <div class="cmp-field" style="position:relative;min-width:0" @onkeydown="OnStatePickerKey">
+                        <label class="cmp-label cmp-req" for="cmp-endorsement-state-toggle">Select Applicable States (Multi-select)</label>
+                        <div class="cmp-input" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;height:auto;min-height:42px;padding:6px;background:white">
+                            @foreach (var state in States.Where(x => _endorsementStates.Contains(x.Id)))
+                            {
+                                <span @key="state.Id" style="display:inline-flex;align-items:center;gap:5px;border:1px solid #d1dae4;background:#e8edf3;border-radius:5px;padding:3px 7px;font-size:12px;color:#26374b">
+                                    @state.Name
+                                    <button type="button" disabled="@_busy" class="btn btn-sm p-0 border-0" style="line-height:1;color:inherit" aria-label="Remove @state.Name" @onclick="() => SetEndorsementState(state.Id, false)"><i class="bi bi-x" aria-hidden="true"></i></button>
+                                </span>
+                            }
+                            @if (_endorsementStates.Count > 0)
+                            {
+                                <button type="button" class="btn btn-sm p-1 border-0" disabled="@_busy" title="Clear all states" aria-label="Clear all states" @onclick="ClearEndorsementStates"><i class="bi bi-x-circle-fill" aria-hidden="true"></i></button>
+                            }
+                            <button id="cmp-endorsement-state-toggle" type="button" class="btn btn-sm border-0 text-start" style="flex:1;min-width:36px;display:flex;align-items:center;justify-content:space-between;gap:6px;color:inherit" disabled="@_busy" aria-expanded="@(_statePickerOpen ? "true" : "false")" aria-controls="cmp-endorsement-state-options" @onclick="ToggleStatePicker">
+                                @if (_endorsementStates.Count == 0)
+                                {
+                                    <span class="cmp-muted">Select states</span>
+                                }
+                                else
+                                {
+
+                                    <span class="visually-hidden">Toggle state options</span>
+                                }
+                                <i class="bi @(_statePickerOpen ? "bi-chevron-up" : "bi-chevron-down")" aria-hidden="true" style="margin-left:auto"></i>
+                            </button>
+                        </div>
+                        @if (_statePickerOpen && !_busy)
+                        {
+                            <div id="cmp-endorsement-state-options" style="position:absolute;top:100%;left:0;right:0;z-index:20;background:white;border:1px solid #d7e0e5;border-radius:6px;box-shadow:0 6px 18px #0002;padding:6px;margin-top:4px">
+                                <div style="display:flex;align-items:center;gap:8px;padding:4px 6px"><i class="bi bi-search text-muted" aria-hidden="true"></i><input class="cmp-input" style="min-width:0;flex:1" aria-label="Search states" placeholder="Search states..." @bind="_stateSearch" @bind:event="oninput" /></div>
+                                <button type="button" class="btn btn-sm text-start w-100" style="color:#087653" disabled="@(States.Count == 0)" @onclick="ToggleAllEndorsementStates">@(AllEndorsementStatesSelected ? "Clear All States" : "Select All States")</button>
+                                <div style="max-height:220px;overflow-y:auto;display:grid;gap:3px" role="group" aria-label="Available states">
+                                    @foreach (var state in FilteredEndorsementStates)
+                                    {
+                                        var selected = _endorsementStates.Contains(state.Id);
+                                        <button @key="state.Id" type="button" class="btn btn-sm text-start w-100" style="background:@(selected ? "#e0e7ef" : "#f7f8fa");color:#26374b;white-space:normal;display:flex;justify-content:space-between;align-items:center" aria-pressed="@(selected ? "true" : "false")" @onclick="() => SetEndorsementState(state.Id, !selected)">
+                                            <span>@state.Name</span>
+                                            @if (selected)
+                                            {
+                                                <i class="bi bi-check-lg" aria-hidden="true"></i>
+                                            }
+                                        </button>
+                                    }
+                                    @if (!FilteredEndorsementStates.Any())
+                                    {
+                                        <span class="cmp-muted" style="padding:8px">No matching states.</span>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                    <div class="cmp-field">
+                        <label class="cmp-label cmp-req" for="cmp-endorsement-cutoff">Cut-off Days (Reminder Days)</label>
+                        <input id="cmp-endorsement-cutoff" type="number" min="0" max="3650" class="cmp-input" @bind="_cutoffDays" disabled="@_busy" />
+                    </div>
+                </div>
+                <div class="cmp-field">
+                    <label class="cmp-label" for="cmp-endorsement-remarks">Remarks / Notes</label>
+                    <textarea id="cmp-endorsement-remarks" class="cmp-textarea" maxlength="1000" rows="4" @bind="_endorsementRemarks" disabled="@_busy"></textarea>
+                </div>
+                @if (_endorsementError is not null)
+                {
+                    <div class="cmp-alert cmp-alert--error" role="alert">@_endorsementError</div>
+                }
+            }
+            else if (_type is not null)
             {
                 var loc = Visible(LocationKeys);
                 var dates = Visible(DateKeys);
@@ -190,7 +270,11 @@
                     <button type="button" class="cmp-btn cmp-btn--ghost" disabled="@_busy" @onclick="CloseEditAsync">Cancel</button>
                 }
                 <span class="cmp-spacer"></span>
-                @if (_type is not null && CanWrite)
+                @if (IsEndorsement && CanCreate)
+                {
+                    <button type="button" class="cmp-btn cmp-btn--primary" disabled="@_busy" @onclick="SaveEndorsementAsync">@(_busy ? "Saving..." : "Save Product Endorsement")</button>
+                }
+                else if (_type is not null && CanWrite)
                 {
                     <button type="button" class="cmp-btn cmp-btn--ghost" disabled="@_busy" @onclick="() => SaveAsync(submit: false)">
                         @if (_busyAction == "draft")
@@ -238,6 +322,94 @@
     [Parameter] public EventCallback Changed { get; set; }
     /// <summary>Raised when editing ends (submitted, cancelled); the page drops ?edit=.</summary>
     [Parameter] public EventCallback EditClosed { get; set; }
+
+    private const string EndorsementName = "New Product Endorsement";
+    private const string EndorsementOption = "product-endorsement";
+    private bool _endorsementSelected = true;
+    private bool IsEndorsement => _endorsementSelected && CanCreate && EditId is null && _cert is null;
+    private bool _parametersInitialized;
+    private string _productName = "", _endorsementRemarks = "";
+    private int? _cutoffDays;
+    private readonly HashSet<int> _endorsementStates = new();
+    private string? _endorsementError;
+    private bool _statePickerOpen;
+    private string _stateSearch = "";
+    private IEnumerable<CmpLookupDto> FilteredEndorsementStates => States
+        .Where(x => string.IsNullOrWhiteSpace(_stateSearch) || (x.Name ?? "").Contains(_stateSearch.Trim(), StringComparison.OrdinalIgnoreCase));
+    private bool AllEndorsementStatesSelected => States.Count > 0 && States.All(x => _endorsementStates.Contains(x.Id));
+
+    private void ToggleStatePicker()
+    {
+        if (_busy) return;
+        _statePickerOpen = !_statePickerOpen;
+        if (!_statePickerOpen) _stateSearch = "";
+    }
+
+    private void OnStatePickerKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") { _statePickerOpen = false; _stateSearch = ""; }
+    }
+
+    private void ClearEndorsementStates()
+    {
+        if (!_busy) _endorsementStates.Clear();
+    }
+
+    private void ToggleAllEndorsementStates()
+    {
+        if (_busy) return;
+        if (AllEndorsementStatesSelected) _endorsementStates.Clear();
+        else foreach (var state in States) _endorsementStates.Add(state.Id);
+    }
+
+
+    private void SetEndorsementState(int id, bool selected)
+    {
+        if (_busy) return;
+        if (selected) _endorsementStates.Add(id); else _endorsementStates.Remove(id);
+    }
+
+    private void ResetEndorsement()
+    {
+        _productName = ""; _endorsementRemarks = ""; _cutoffDays = null;
+        _endorsementStates.Clear(); _endorsementError = null;
+        _statePickerOpen = false; _stateSearch = "";
+    }
+
+    private async Task SaveEndorsementAsync()
+    {
+        if (_busy || !IsEndorsement) return;
+        _endorsementError = null;
+        if (string.IsNullOrWhiteSpace(_productName) || _productName.Trim().Length > 150 ||
+            _endorsementStates.Count == 0 || _cutoffDays is null or < 0 or > 3650 || _endorsementRemarks.Length > 1000)
+        {
+            _endorsementError = "Enter a product name, at least one state and valid cut-off days (0 to 3650).";
+            return;
+        }
+        _busy = true;
+        try
+        {
+            using var response = await Http.PostAsJsonAsync("api/Compliance/certificates/product-endorsement", new
+            {
+                ProductName = _productName.Trim(),
+                StateIds = _endorsementStates.OrderBy(x => x).ToArray(),
+                ReminderDays = _cutoffDays,
+                Remarks = _endorsementRemarks.Trim()
+            });
+            if (!response.IsSuccessStatusCode)
+            {
+                _endorsementError = response.StatusCode == System.Net.HttpStatusCode.Forbidden
+                    ? "You do not have permission to submit one or more selected states."
+                    : $"Request not saved (HTTP {(int)response.StatusCode}).";
+                return;
+            }
+            ResetEndorsement();
+            Toast.Success("Product endorsement saved. Open Compliance Renewal to record receipts.");
+            await Changed.InvokeAsync();
+        }
+        catch (Exception ex) { _endorsementError = "Save not confirmed. Refresh records before retrying. " + ex.Message; }
+        finally { _busy = false; }
+    }
 
     private const ComplianceFieldKey TypeKey = (ComplianceFieldKey)(-1);
     private static readonly ComplianceFieldKey[] LocationKeys =
@@ -287,7 +459,8 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (EditId == _loadedEditId) return;
+        if (_parametersInitialized && EditId == _loadedEditId) return;
+        _parametersInitialized = true;
         _loadedEditId = EditId;
         if (EditId is int id) await LoadEditAsync(id);
         else await ResetToNewAsync(keepType: false);
@@ -322,6 +495,7 @@
 
     private async Task ApplyCertificateAsync(CmpCertificateDetailDto cert)
     {
+        _endorsementSelected = false;
         _cert = cert;
         _type = Types.FirstOrDefault(t => t.Id == cert.DocumentTypeId) ?? FallbackType(cert);
         _m = new Model
@@ -366,6 +540,8 @@
     private async Task ResetToNewAsync(bool keepType)
     {
         var type = keepType ? _type : null;
+        if (!keepType) _endorsementSelected = true;
+        ResetEndorsement();
         _cert = null;
         _editError = null;
         _note = null;
@@ -376,7 +552,7 @@
         _type = type;
         _m = new Model { TypeId = type?.Id, Reminder = type?.DefaultReminderDays };
         _drop?.Reset();
-        await TypeNameChanged.InvokeAsync(type?.Name);
+        await TypeNameChanged.InvokeAsync(_endorsementSelected && CanCreate ? EndorsementName : type?.Name);
     }
 
     private async Task CloseEditAsync()
@@ -395,6 +571,13 @@
 
     private async Task OnTypeAsync(ChangeEventArgs e)
     {
+        if (e.Value?.ToString() == EndorsementOption && CanCreate && EditId is null && _cert is null)
+        {
+            await ResetToNewAsync(keepType: false);
+            return;
+        }
+        _endorsementSelected = false;
+        _statePickerOpen = false; _stateSearch = "";
         var id = int.TryParse(e.Value?.ToString(), out var v) ? v : (int?)null;
         _m.TypeId = id;
         _type = Types.FirstOrDefault(t => t.Id == id);
