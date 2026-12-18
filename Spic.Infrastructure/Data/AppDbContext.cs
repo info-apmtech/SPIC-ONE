@@ -173,6 +173,43 @@ namespace Spic.Infrastructure.Data
                     .OnDelete(DeleteBehavior.Restrict);
             });
 
+            // Brochure languages (V47): language master + one PDF per brochure per language.
+            builder.Entity<LibraryLanguage>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+                entity.Property(x => x.Code).IsRequired().HasMaxLength(10);
+                entity.Property(x => x.Name).IsRequired().HasMaxLength(60);
+                entity.HasIndex(x => x.Code).IsUnique();
+
+                var seededAt = new DateTime(2026, 12, 17);
+                entity.HasData(
+                    new LibraryLanguage { Id = 1, Code = "en", Name = "English", SortOrder = 1, IsActive = true, IsDefault = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 2, Code = "hi", Name = "Hindi", SortOrder = 2, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 3, Code = "ta", Name = "Tamil", SortOrder = 3, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 4, Code = "te", Name = "Telugu", SortOrder = 4, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 5, Code = "ml", Name = "Malayalam", SortOrder = 5, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 6, Code = "kn", Name = "Kannada", SortOrder = 6, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 7, Code = "mr", Name = "Marathi", SortOrder = 7, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt },
+                    new LibraryLanguage { Id = 8, Code = "bn", Name = "Bengali", SortOrder = 8, IsActive = true, CreatedBy = "system", CreatedAt = seededAt, UpdatedBy = "system", UpdatedAt = seededAt });
+            });
+
+            builder.Entity<LibraryContentDocument>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+                entity.Property(x => x.FilePath).IsRequired().HasMaxLength(500);
+                entity.Property(x => x.FileName).IsRequired().HasMaxLength(260);
+                entity.HasIndex(x => new { x.ContentId, x.LanguageId }).IsUnique();
+                entity.HasIndex(x => x.LanguageId);
+                entity.HasOne(x => x.Content)
+                    .WithMany()
+                    .HasForeignKey(x => x.ContentId)
+                    .OnDelete(DeleteBehavior.Cascade);
+                entity.HasOne(x => x.Language)
+                    .WithMany()
+                    .HasForeignKey(x => x.LanguageId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
             // ---------------------------------------------------------------- SAS sample collection
             builder.Entity<SasFarmer>(entity =>
             {
@@ -411,12 +448,22 @@ namespace Spic.Infrastructure.Data
                 entity.HasMany(x => x.Items).WithOne(i => i.Request).HasForeignKey(i => i.RequestId).OnDelete(DeleteBehavior.Cascade);
                 entity.HasMany(x => x.Dispatches).WithOne(d => d.Request).HasForeignKey(d => d.RequestId).OnDelete(DeleteBehavior.Cascade);
                 entity.HasMany(x => x.Events).WithOne(e => e.Request).HasForeignKey(e => e.RequestId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasMany(x => x.Locations).WithOne(l => l.Request).HasForeignKey(l => l.RequestId).OnDelete(DeleteBehavior.Cascade);
             });
             builder.Entity<PublicityRequestItem>(entity =>
             {
                 entity.HasKey(x => x.Id);
                 entity.HasIndex(x => x.RequestId);
                 entity.HasIndex(x => x.ProductId);
+            });
+            // Region/HQ "All" dropdown ticket (2026-12-16 redesign): every authorized Headquarter a
+            // multi-location request was raised for - one row per (RequestId, HeadquarterId), never a
+            // duplicate of the same HQ for the same request.
+            builder.Entity<PublicityRequestLocation>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+                entity.HasIndex(x => new { x.RequestId, x.HeadquarterId }).IsUnique();
+                entity.HasIndex(x => x.HeadquarterId);
             });
             builder.Entity<PublicityDispatch>(entity =>
             {
@@ -1482,6 +1529,8 @@ namespace Spic.Infrastructure.Data
         public DbSet<LibraryConversation> LibraryConversations { get; set; }
         public DbSet<LibraryMessage> LibraryMessages { get; set; }
         public DbSet<LibraryCategory> LibraryCategories { get; set; }
+        public DbSet<LibraryLanguage> LibraryLanguages { get; set; }
+        public DbSet<LibraryContentDocument> LibraryContentDocuments { get; set; }
 
         //// JMDO Attendance and Tracking
         public DbSet<JMDOAttendance> JMDOAttendances { get; set; }
@@ -1513,6 +1562,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<PublicityMaterialType> PublicityMaterialTypes { get; set; }
         public DbSet<PublicityRequest> PublicityRequests { get; set; }
         public DbSet<PublicityRequestItem> PublicityRequestItems { get; set; }
+        public DbSet<PublicityRequestLocation> PublicityRequestLocations { get; set; }
         public DbSet<PublicityDispatch> PublicityDispatches { get; set; }
         public DbSet<PublicityDispatchItem> PublicityDispatchItems { get; set; }
         public DbSet<PublicityAcknowledgement> PublicityAcknowledgements { get; set; }

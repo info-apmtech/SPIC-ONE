@@ -4,6 +4,7 @@ internal static class Program
 {
 	private static int Main()
 	{
+		AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 		Console.WriteLine("SPIC regression harness");
 		Console.WriteLine("========================");
 		Console.WriteLine();
@@ -187,6 +188,10 @@ internal static class Program
 		FarmerPortalYieldTests.Run();
 		FarmerPortalHardeningTests.Run();
 		FarmerPortalRecheckTests.Run();
+		Console.WriteLine();
+
+		// Brochure languages (V47): language master, one PDF per language, legacy single-PDF mirror.
+		LibraryBrochureLanguageTests.Run();
 		FarmerPortalSignupTests.Run();
 		FarmerOtpApmGatewayTests.Run();
 
@@ -196,6 +201,14 @@ internal static class Program
 
 		// Usage Summary + Developer Metrics (V45_MetricsAnalytics): percentiles, histograms, rollups, active users.
 		MetricsAnalyticsTests.Run();
+		Console.WriteLine();
+
+		// Publicity "Support All Locations in One Request" on isolated PostgreSQL.
+		PublicityMultiLocationTests.Run();
+		Console.WriteLine();
+
+		// Publicity Note Approval visibility & Conditional Damaged Condition proof upload.
+		PublicityTrackingSecurityTests.Run();
 
 		return Check.Report("Total");
 	}

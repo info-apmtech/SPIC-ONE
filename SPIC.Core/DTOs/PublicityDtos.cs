@@ -26,6 +26,27 @@ namespace SPIC.Core.DTOs
         public string Name { get; set; } = "";
     }
 
+    /// <summary>A Region/Headquarter option for the Publicity Request create form and list filter bar,
+    /// role-scoped server-side (PublicityController's request-regions/request-headquarters endpoints -
+    /// never the unrelated, unscoped api/RMDHQMapping lookups). <see cref="IsAll"/> marks the synthetic
+    /// "All Regions"/"All Headquarters" row, carrying <see cref="PublicityScope.AllSentinel"/> as its Id -
+    /// a value that is never a real Region/Headquarter row and is never persisted onto a request; it only
+    /// ever means "expand to every authorized id" at submission time, resolved and re-validated server-side.</summary>
+    public sealed class PubRequestLocationOption
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public bool IsAll { get; set; }
+    }
+
+    /// <summary>The one frontend-only sentinel used by the Region/Headquarter "All" dropdown option
+    /// everywhere in the Publicity Request module - never a real database id, never written to
+    /// PublicityRequest.RegionId/HeadquarterId (both remain plain, FK-validated, non-nullable ints).</summary>
+    public static class PublicityScope
+    {
+        public const int AllSentinel = -1;
+    }
+
     /// <summary>Materials lookup row - like PubOption, plus Category so PublicityForm can filter the
     /// one active-materials list into Specific Product / General Product (Gift Articles reuses the
     /// General bucket) without a second API call.</summary>
@@ -133,6 +154,7 @@ namespace SPIC.Core.DTOs
         public bool IsGiftArticle { get; set; }
         public string? ExceptionType { get; set; }
         public List<PubRequestItemDto> Items { get; set; } = new();
+        public List<PubLocationDto> Locations { get; set; } = new();
         // Who actually performed the RM-stage "Approved" action on this request - resolved from the
         // existing PublicityEvent audit trail (Action="Approved", Stage=RmReview), never from the
         // Region's CURRENT RM assignment (that could be a different person than whoever approved
@@ -180,6 +202,13 @@ namespace SPIC.Core.DTOs
         public string? Remarks { get; set; }
         public bool Submit { get; set; }
         public bool IsGiftArticle { get; set; }
+
+        /// <summary>Set only when the caller picked "All Regions" and/or "All Headquarters" and the
+        /// client has already resolved that to a concrete set of headquarter ids (PublicityController
+        /// re-validates every one of them against the caller's own authorized scope - this list is never
+        /// trusted as-is). Null/empty means the normal single-location path: StateId/RegionId/
+        /// HeadquarterId above are used exactly as before, byte-identical to existing behavior.</summary>
+        public List<int>? HeadquarterIds { get; set; }
     }
 
     /// <summary>One parsed, not-yet-saved row from a "Specific Product" Excel import - the client
@@ -211,6 +240,13 @@ namespace SPIC.Core.DTOs
         public string? Remarks { get; set; }
         public bool Submit { get; set; }
         public List<PubBulkItemDto> Items { get; set; } = new();
+
+        /// <summary>Same "All Regions"/"All Headquarters" resolved-ids signal as PubUpsertDto.
+        /// HeadquarterIds - null/empty means the normal single-location path (StateId/RegionId/
+        /// HeadquarterId above, exactly as before); set means every imported Excel row is associated
+        /// with every one of these Headquarters under the SAME one parent request, never a separate
+        /// request per HQ.</summary>
+        public List<int>? HeadquarterIds { get; set; }
     }
 
     public sealed class PubBulkCreatedItemDto
@@ -441,6 +477,7 @@ namespace SPIC.Core.DTOs
         public string State { get; set; } = "";
         public string Region { get; set; } = "";
         public string Hq { get; set; } = "";
+        public List<PubLocationDto> Locations { get; set; } = new();
         public string? Remarks { get; set; }
         public bool CanEdit { get; set; }
         public bool CanReview { get; set; }
@@ -466,6 +503,16 @@ namespace SPIC.Core.DTOs
         public List<PubDispatchDto> Dispatches { get; set; } = new();
         public List<PubDispatchDto> OutgoingTransfers { get; set; } = new();
         public PubSummaryDto Summary { get; set; } = new();
+    }
+
+    public sealed class PubLocationDto
+    {
+        public int StateId { get; set; }
+        public string State { get; set; } = "";
+        public int RegionId { get; set; }
+        public string Region { get; set; } = "";
+        public int HeadquarterId { get; set; }
+        public string Hq { get; set; } = "";
     }
 
     public sealed class PubExcessDto

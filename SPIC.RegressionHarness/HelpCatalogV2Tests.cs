@@ -152,7 +152,11 @@ internal static class HelpCatalogV2Tests
 	private static void BlocksVisibleWithOneScreen()
 	{
 		var m = Catalog(Rmdo()).Module("publicity", "en")!;
-		Check.Equal("one screen", "raise-request", string.Join(",", m.Screens.Select(s => s.Section.Id)));
+		// Changed 2026-12-16 (RMD Publicity Review view-only access): "review" (routes:
+		// /PublicityReview) has no for:/designations: restriction, so it's visible to RMD as soon
+		// as RouteAccess (LoginState.CanViewPublicityReview) lets them open that route - same as
+		// every other role-reachable, unrestricted screen.
+		Check.Equal("two screens", "raise-request,review", string.Join(",", m.Screens.Select(s => s.Section.Id)));
 		Check.That("flow block visible", m.Block("flow") is not null);
 		Check.That("faq block visible", m.Block("faq") is not null);
 		Check.Equal("lead from overview", "Ask for publicity material for your HQ.", m.Lead);
@@ -165,7 +169,10 @@ internal static class HelpCatalogV2Tests
 		var path = Catalog(Rmdo()).PathFor("ta");
 		Check.That("RMDO has a path", path is not null);
 		Check.Equal("title in Tamil", "RMDO பாதை", path!.Title);
-		Check.Equal("hidden steps dropped", "raise-request", string.Join(",", path.Steps.Select(s => s.Section.Section.Id)));
+		// "review" is no longer a hidden step for RMD (see BlocksVisibleWithOneScreen) - only a step
+		// for a module/section RMD genuinely cannot open (the "lab" step here, gated on
+		// LabConsignment.View, which this RMD login does not hold) is still dropped.
+		Check.Equal("only the lab step is dropped", "raise-request,review", string.Join(",", path.Steps.Select(s => s.Section.Section.Id)));
 		Check.That("tour flag kept", path.Steps[0].Step.Tour);
 
 		var rm = Catalog(TestLogin.As(AppRole.RM, "PublicityReview.View", "RM"));

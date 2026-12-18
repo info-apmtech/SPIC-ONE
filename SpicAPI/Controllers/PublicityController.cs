@@ -111,6 +111,57 @@ namespace SpicAPI.Controllers
             });
         }
 
+        // ================================================================ request-scoped Region/HQ lookups ("All" option)
+        // Deliberately separate from api/RMDHQMapping/regions|headquarters (RMDHQMappingController),
+        // which is shared with the unrelated RMDHQMapping admin screen and returns every Region/HQ with
+        // no role scoping at all. These two endpoints are Publicity Request-only, role-scoped per the
+        // Region/HQ matrix, and add the synthetic "All" row where the matrix allows it.
+
+        [HttpGet("request-states")]
+        public async Task<IActionResult> RequestStates()
+        {
+            var authorized = await AuthorizedStateIdsAsync();
+            if (authorized is null) return Ok(new List<PubRequestLocationOption>()); // not a scoped role - page falls back to the existing State/Region pickers
+            var states = await _db.States.AsNoTracking().Where(s => authorized.Contains(s.Id))
+                .OrderBy(s => s.StateName).Select(s => new PubRequestLocationOption { Id = s.Id, Name = s.StateName }).ToListAsync();
+            // No role in the Region/HQ matrix has more than one assigned State today, so "All States"
+            // is never offered - only ever the one (or, if a future role genuinely spans several,
+            // every one of its) authorized State(s).
+            return Ok(states);
+        }
+
+        [HttpGet("request-regions")]
+        public async Task<IActionResult> RequestRegions()
+        {
+            var authorized = await AuthorizedRegionIdsAsync();
+            if (authorized is null) return Ok(new List<PubRequestLocationOption>()); // not a scoped role - page falls back to the existing State/Region pickers
+            var regions = await _db.Regions.AsNoTracking().Where(r => authorized.Contains(r.Id))
+                .OrderBy(r => r.RegionName).Select(r => new PubRequestLocationOption { Id = r.Id, Name = r.RegionName }).ToListAsync();
+            // "All Regions" only makes a real difference for a multi-Region scope (SMD/SMM); a
+            // single-Region role (RM/RMD/MDO) has nothing to widen, so it is not offered one.
+            if (regions.Count > 1)
+                regions.Insert(0, new PubRequestLocationOption { Id = PublicityScope.AllSentinel, Name = "All Regions", IsAll = true });
+            return Ok(regions);
+        }
+
+        [HttpGet("request-headquarters/{regionId:int}")]
+        public async Task<IActionResult> RequestHeadquarters(int regionId)
+        {
+            var authorized = await AuthorizedHqIdsAsync(regionId);
+            if (authorized is null) return Ok(new List<PubRequestLocationOption>()); // not a scoped role - page falls back to the existing Region/HQ pickers
+            var hqs = await _db.Headquarters.AsNoTracking().Where(h => authorized.Contains(h.Id))
+                .OrderBy(h => h.HeadquarterName).Select(h => new PubRequestLocationOption { Id = h.Id, Name = h.HeadquarterName }).ToListAsync();
+            // Unlike Region above, "All Headquarters" is ALWAYS offered for a scoped role - even one
+            // authorized for exactly one Headquarter - per the explicit requirement that it must still
+            // appear and simply resolve to that one HQ. Suppressing it below a count threshold (the
+            // earlier bug) hid it for exactly the RMD/MDO users whose RMDHQMapping maps them to only
+            // their own single HQ, which is the common case, not the exception. Only a genuinely empty
+            // authorized set (nothing to widen to at all) skips it.
+            if (hqs.Count > 0)
+                hqs.Insert(0, new PubRequestLocationOption { Id = PublicityScope.AllSentinel, Name = "All Headquarters", IsAll = true });
+            return Ok(hqs);
+        }
+
         // ================================================================ material master
         // Every endpoint below is gated on CanManageMaterialMasterAsync() - the Designation-grid
         // PublicityMaterialMaster permission (plus the IsSuper()/AppRole.MDAdmin bypasses it itself
@@ -349,9 +400,13 @@ namespace SpicAPI.Controllers
             if (materialTypeId > 0) query = query.Where(r => r.MaterialTypeId == materialTypeId);
             if (status.HasValue) query = query.Where(r => (int)r.Status == status.Value);
             if (stage.HasValue) query = query.Where(r => (int)r.Stage == stage.Value);
-            if (stateId > 0) query = query.Where(r => r.StateId == stateId);
-            if (regionId > 0) query = query.Where(r => r.RegionId == regionId);
-            if (hqId > 0) query = query.Where(r => r.HeadquarterId == hqId);
+            // "All Regions/HQ" redesign: filters find a multi-location request by ANY of its
+            // associated locations (Locations), not only its representative StateId/RegionId/
+            // HeadquarterId - a request still matches the filter exactly once (Any() short-circuits),
+            // never duplicated in results/pagination even if several of its Locations match.
+            if (stateId > 0) query = query.Where(r => r.StateId == stateId || r.Locations.Any(l => l.StateId == stateId));
+            if (regionId > 0) query = query.Where(r => r.RegionId == regionId || r.Locations.Any(l => l.RegionId == regionId));
+            if (hqId > 0) query = query.Where(r => r.HeadquarterId == hqId || r.Locations.Any(l => l.HeadquarterId == hqId));
             if (submittedOnly) query = query.Where(r => r.Status != PublicityStatus.Draft);
             if (awaitingMe)
             {
@@ -686,6 +741,12 @@ namespace SpicAPI.Controllers
             // the usual testing bypass.
             var isChainRole = MyRole() is AppRole.RMD or AppRole.MDO or AppRole.MO or AppRole.JMDO or AppRole.RM or AppRole.SMD or AppRole.SMM;
             if (!isChainRole && !await IsAdminMdCsAsync() && !await IsDgmMdCsAsync() && !IsSuper()) return Forbid();
+
+            // "All Regions"/"All Headquarters" redesign (2026-12-16): ONE request, ONE IndentNo, for
+            // however many authorized locations were selected - never one request per Headquarter (see
+            // CreateLocationsAsync's own doc comment for why and how).
+            if (dto.HeadquarterIds is { Count: > 0 }) return await CreateWithLocationsAsync(dto);
+
             var error = await ValidateAsync(dto);
             if (error != null) return BadRequest(new { Success = false, Message = error });
             var name = await MyNameAsync();
@@ -707,10 +768,97 @@ namespace SpicAPI.Controllers
             return Ok(new { r.Id, r.IndentNo });
         }
 
+        /// <summary>Resolves dto.HeadquarterIds (every id the client already re-validated is never
+        /// trusted as-is - re-checked again below) to their real Headquarter rows, re-validates them
+        /// against the caller's own authorized scope, and returns them ordered by Id so the FIRST one is
+        /// a stable, deterministic "representative" location - never trusted from the client, never
+        /// re-validated twice for no reason. Shared by the single-product and bulk (Excel) create paths
+        /// below so both build a request's Locations the exact same way.</summary>
+        private async Task<(List<(int Id, int RegionId, int StateId)>? Rows, IActionResult? Error)> ResolveLocationsAsync(
+            List<int> headquarterIds, int? selectedRegionId)
+        {
+            var requestedHqIds = headquarterIds.Where(id => id > 0).Distinct().ToList();
+            if (requestedHqIds.Count == 0)
+                return (null, BadRequest(new { Success = false, Message = "Select at least one headquarter." }));
+
+            var authorizedHqs = await AuthorizedHqIdsAsync(selectedRegionId);
+            if (authorizedHqs != null && requestedHqIds.Except(authorizedHqs).Any())
+                return (null, Forbid());
+
+            var hqRows = await _db.Headquarters.AsNoTracking().Where(h => requestedHqIds.Contains(h.Id))
+                .Select(h => new { h.Id, h.RegionId, StateId = h.Region!.StateId }).ToListAsync();
+            if (hqRows.Count != requestedHqIds.Count)
+                return (null, BadRequest(new { Success = false, Message = "One or more selected headquarters could not be found." }));
+
+            return (hqRows.OrderBy(h => h.Id).Select(h => (h.Id, h.RegionId, h.StateId)).ToList(), null);
+        }
+
+        /// <summary>"All Regions"/"All Headquarters" resolved to a concrete set of HQ ids (dto.
+        /// HeadquarterIds) - creates exactly ONE PublicityRequest (one IndentNo, one Creator, one
+        /// Status, one approval history, one RM review) associated with every one of those
+        /// Headquarters, never one request per HQ. The request's own StateId/RegionId/HeadquarterId
+        /// scalar fields are set to the FIRST (lowest-id) resolved location - the "representative"
+        /// location every existing single-location consumer (dispatch destination, notifications,
+        /// excess/transfer matching, next-approver resolution, exports) already reads unmodified and
+        /// keeps working correctly against, because it is a genuine, real location this request was
+        /// actually raised for. The full authorized set - including that same representative HQ - is
+        /// additionally recorded in Locations (PublicityRequestLocation), the one new child table,
+        /// mirroring the exact same "one parent, many children" shape Items already uses for multi-
+        /// product Excel imports. Quantity is stored exactly once, exactly as entered - this is the
+        /// TOTAL requirement across every selected location, never multiplied per HQ.</summary>
+        private async Task<IActionResult> CreateWithLocationsAsync(PubUpsertDto dto)
+        {
+            var (rows, error) = await ResolveLocationsAsync(dto.HeadquarterIds!, dto.RegionId);
+            if (error != null) return error;
+            var hqRows = rows!;
+
+            var representative = hqRows[0];
+            var repDto = new PubUpsertDto
+            {
+                MaterialTypeId = dto.MaterialTypeId,
+                ProductId = dto.ProductId,
+                Quantity = dto.Quantity,
+                RequestedByUserId = dto.RequestedByUserId,
+                StateId = representative.StateId,
+                RegionId = representative.RegionId,
+                HeadquarterId = representative.Id,
+                Remarks = dto.Remarks,
+                Submit = dto.Submit,
+                IsGiftArticle = dto.IsGiftArticle
+            };
+            var validationError = await ValidateAsync(repDto);
+            if (validationError != null) return BadRequest(new { Success = false, Message = validationError });
+
+            var name = await MyNameAsync();
+            var r = new PublicityRequest
+            {
+                IndentNo = await NextNoAsync("IND"),
+                CreatedByUserId = Uid(),
+                CreatedByName = name,
+                Stage = PublicityStage.IndentCreation,
+                Status = PublicityStatus.Draft
+            };
+            await ApplyAsync(r, repDto);
+            r.OriginalQuantity = r.Quantity;
+            foreach (var hq in hqRows)
+                r.Locations.Add(new PublicityRequestLocation { StateId = hq.StateId, RegionId = hq.RegionId, HeadquarterId = hq.Id });
+
+            // One transaction: the parent request and every one of its Locations are added to the same
+            // change tracker and persisted by the SAME SaveChangesAsync call below - either all of it
+            // commits together or (on any failure) none of it does. No partially-created request is
+            // ever left behind, and no separate request is ever created per HQ.
+            _db.PublicityRequests.Add(r);
+            await _db.SaveChangesAsync();
+            await AddEvent(r, PublicityStage.IndentCreation, "Created", name, dto.Remarks);
+            if (dto.Submit) await Submit(r, name, dto.Remarks);
+            await _db.SaveChangesAsync();
+            return Ok(new { r.Id, r.IndentNo });
+        }
+
         [HttpPut("requests/{id:int}")]
         public async Task<IActionResult> Update(int id, [FromBody] PubUpsertDto dto)
         {
-            var r = await _db.PublicityRequests.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+            var r = await _db.PublicityRequests.Include(x => x.Locations).FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
             if (r is null) return NotFound(new { Success = false, Message = "Request not found." });
             // the approver whose turn it is may edit every field (RM / SMD / SMM / ADMIN-MD CS "Edit Request");
             // the request stays on its stage and the change list goes into the approval history.
@@ -718,10 +866,41 @@ namespace SpicAPI.Controllers
             var approverEdit = !CanEdit(r) && r.Status is PublicityStatus.PendingApproval or PublicityStatus.PendingFinalApproval
                 && r.Stage != PublicityStage.DgmMdCsReview && await IsMyTurnAsync(r.Stage) && await CanReadAsync(r);
             if (!CanEdit(r) && !approverEdit) return BadRequest(new { Success = false, Message = "Only your draft or returned request can be edited." });
-            var error = await ValidateAsync(dto, id);
+
+            var effectiveDto = dto;
+            List<(int Id, int RegionId, int StateId)>? resolvedLocations = null;
+            if (dto.HeadquarterIds is { Count: > 0 })
+            {
+                var (rows, locError) = await ResolveLocationsAsync(dto.HeadquarterIds, dto.RegionId);
+                if (locError != null) return locError;
+                resolvedLocations = rows!;
+                var rep = resolvedLocations[0];
+                effectiveDto = new PubUpsertDto
+                {
+                    MaterialTypeId = dto.MaterialTypeId,
+                    ProductId = dto.ProductId,
+                    Quantity = dto.Quantity,
+                    RequestedByUserId = dto.RequestedByUserId,
+                    StateId = rep.StateId,
+                    RegionId = rep.RegionId,
+                    HeadquarterId = rep.Id,
+                    Remarks = dto.Remarks,
+                    Submit = dto.Submit,
+                    IsGiftArticle = dto.IsGiftArticle
+                };
+            }
+
+            var error = await ValidateAsync(effectiveDto, id);
             if (error != null) return BadRequest(new { Success = false, Message = error });
             var before = new { r.MaterialTypeId, r.ProductId, r.Quantity, r.HeadquarterId, r.RequestedByUserId, r.Remarks };
-            await ApplyAsync(r, dto);
+            await ApplyAsync(r, effectiveDto);
+            if (resolvedLocations != null)
+            {
+                _db.PublicityRequestLocations.RemoveRange(r.Locations);
+                r.Locations.Clear();
+                foreach (var hq in resolvedLocations)
+                    r.Locations.Add(new PublicityRequestLocation { StateId = hq.StateId, RegionId = hq.RegionId, HeadquarterId = hq.Id });
+            }
             r.UpdatedAt = DateTime.UtcNow;
             if (approverEdit)
             {
@@ -861,11 +1040,28 @@ namespace SpicAPI.Controllers
             if (materialCategory != PublicityMaterialCategory.Specific)
                 return BadRequest(new { Success = false, Message = "Select a Specific Product material type for this import." });
 
+            // "All Regions"/"All Headquarters" redesign (2026-12-16): resolved exactly like the
+            // single-product path (ResolveLocationsAsync) - the first (lowest-id) resolved Headquarter
+            // becomes this request's representative StateId/RegionId/HeadquarterId, every uploaded
+            // product row is still imported exactly once (no duplication, no per-HQ quantity split -
+            // see the loop below), and every resolved Headquarter becomes a Locations child row on the
+            // SAME one parent request. Null/empty HeadquarterIds is the existing single-location path,
+            // completely unchanged.
+            List<(int Id, int RegionId, int StateId)>? hqRows = null;
+            int stateId = dto.StateId, regionId = dto.RegionId, headquarterId = dto.HeadquarterId;
+            if (dto.HeadquarterIds is { Count: > 0 })
+            {
+                var (rows, locError) = await ResolveLocationsAsync(dto.HeadquarterIds, dto.RegionId);
+                if (locError != null) return locError;
+                hqRows = rows!;
+                (headquarterId, regionId, stateId) = hqRows[0];
+            }
+
             PubUpsertDto RowDto(PubBulkItemDto item) => new()
             {
                 MaterialTypeId = dto.MaterialTypeId, ProductId = item.ProductId, Quantity = item.Quantity,
-                RequestedByUserId = dto.RequestedByUserId, StateId = dto.StateId, RegionId = dto.RegionId,
-                HeadquarterId = dto.HeadquarterId, Remarks = dto.Remarks, Submit = dto.Submit
+                RequestedByUserId = dto.RequestedByUserId, StateId = stateId, RegionId = regionId,
+                HeadquarterId = headquarterId, Remarks = dto.Remarks, Submit = dto.Submit
             };
 
             for (var i = 0; i < dto.Items.Count; i++)
@@ -887,9 +1083,9 @@ namespace SpicAPI.Controllers
                 Stage = PublicityStage.IndentCreation,
                 Status = PublicityStatus.Draft,
                 MaterialTypeId = dto.MaterialTypeId,
-                StateId = dto.StateId,
-                RegionId = dto.RegionId,
-                HeadquarterId = dto.HeadquarterId,
+                StateId = stateId,
+                RegionId = regionId,
+                HeadquarterId = headquarterId,
                 Remarks = Clean(dto.Remarks),
                 IsGiftArticle = false,
                 ProductId = dto.Items[0].ProductId,
@@ -908,6 +1104,9 @@ namespace SpicAPI.Controllers
                     OriginalQuantity = item.Quantity
                 });
             }
+            if (hqRows != null)
+                foreach (var hq in hqRows)
+                    r.Locations.Add(new PublicityRequestLocation { StateId = hq.StateId, RegionId = hq.RegionId, HeadquarterId = hq.Id });
 
             _db.PublicityRequests.Add(r);
             await _db.SaveChangesAsync();
@@ -2073,6 +2272,32 @@ namespace SpicAPI.Controllers
                 isDamaged = dto.IsDamaged;
             }
 
+            if (dto.Submit && isDamaged)
+            {
+                var ackPhotos = await _db.PublicityFiles.AsNoTracking()
+                    .Where(f => f.DispatchId == d.Id && f.Kind == PublicityFileKind.AckPhoto)
+                    .Select(f => new { f.FileName, f.RequestItemId })
+                    .ToListAsync();
+                static bool IsAckImage(string? name) => !string.IsNullOrWhiteSpace(name) &&
+                    (name.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                     name.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                     name.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                     name.EndsWith(".webp", StringComparison.OrdinalIgnoreCase));
+
+                if (hasItems)
+                {
+                    foreach (var it in dto.Items!.Where(x => x.IsDamaged))
+                    {
+                        if (!ackPhotos.Any(f => IsAckImage(f.FileName) && (f.RequestItemId == it.RequestItemId || f.RequestItemId == null)))
+                            return BadRequest(new { Success = false, Message = "Please upload at least one supporting image/photo as damage proof for every damaged product." });
+                    }
+                }
+                else if (!ackPhotos.Any(f => IsAckImage(f.FileName)))
+                {
+                    return BadRequest(new { Success = false, Message = "Please upload at least one supporting image/photo as damage proof." });
+                }
+            }
+
             var ack = d.Acknowledgement ?? new PublicityAcknowledgement { DispatchId = d.Id, RequestId = r.Id };
             if (d.Acknowledgement is null) _db.PublicityAcknowledgements.Add(ack);
             // These three fields are ALWAYS the aggregate (sum across products when hasItems, the
@@ -2264,6 +2489,7 @@ namespace SpicAPI.Controllers
         {
             var f = await _db.PublicityFiles.FirstOrDefaultAsync(x => x.Id == id);
             if (f is null) return NotFound(new { Success = false, Message = "File not found." });
+            if (f.Kind == PublicityFileKind.NoteApproval && !await CanViewNoteApprovalAsync()) return Forbid();
             var r = await LoadAsync(f.RequestId);
             if (r is null || !await CanReadAsync(r)) return NotFound(new { Success = false, Message = "File not found." });
             if (f.UploadedByName != await MyNameAsync() && !await IsDispatcherAsync()) return Forbid();
@@ -2273,11 +2499,18 @@ namespace SpicAPI.Controllers
         }
 
         [HttpGet("file/{*path}")]
-        public IActionResult ViewFile(string path, [FromQuery] bool download = false)
+        public async Task<IActionResult> ViewFile(string path, [FromQuery] bool download = false)
         {
             if (string.IsNullOrWhiteSpace(path) || path.Contains("..") || path.Contains(':') ||
                 !path.StartsWith("Publicity/", StringComparison.OrdinalIgnoreCase))
                 return NotFound();
+            var normalizedPath = path.Replace('\\', '/').TrimStart('/');
+            var fileKind = await _db.PublicityFiles.AsNoTracking()
+                .Where(f => f.Path == normalizedPath || f.Path == "/" + normalizedPath)
+                .Select(f => (PublicityFileKind?)f.Kind)
+                .FirstOrDefaultAsync();
+            if (fileKind == PublicityFileKind.NoteApproval && !await CanViewNoteApprovalAsync())
+                return Forbid();
             var root = UploadsRoot();
             var full = Path.GetFullPath(Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar)));
             if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !System.IO.File.Exists(full)) return NotFound();
@@ -3001,8 +3234,17 @@ namespace SpicAPI.Controllers
 
         private async Task<List<PubRowDto>> RowsAsync(List<PublicityRequest> items)
         {
-            var names = await NamesAsync(items.Select(r => r.StateId), items.Select(r => r.RegionId), items.Select(r => r.HeadquarterId));
             var requestIds = items.Select(r => r.Id).ToList();
+            var locsByReq = (await _db.PublicityRequestLocations.AsNoTracking()
+                    .Where(l => requestIds.Contains(l.RequestId))
+                    .ToListAsync())
+                .GroupBy(l => l.RequestId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+            var allLocs = locsByReq.Values.SelectMany(x => x).ToList();
+            var names = await NamesAsync(
+                items.Select(r => r.StateId).Concat(allLocs.Select(l => l.StateId)),
+                items.Select(r => r.RegionId).Concat(allLocs.Select(l => l.RegionId)),
+                items.Select(r => r.HeadquarterId).Concat(allLocs.Select(l => l.HeadquarterId)));
             var itemsByReq = await _db.PublicityRequestItems.AsNoTracking()
                 .Where(i => requestIds.Contains(i.RequestId))
                 .ToListAsync();
@@ -3113,12 +3355,32 @@ namespace SpicAPI.Controllers
                     else if (r.Status == PublicityStatus.ExceptionRaised && outstanding > 0)
                         statusNote = "Action Required";
                 }
+                var reqLocs = locsByReq.GetValueOrDefault(r.Id) ?? new();
+                var locDtos = reqLocs.Select(l => new PubLocationDto
+                {
+                    StateId = l.StateId,
+                    State = names.States.GetValueOrDefault(l.StateId, ""),
+                    RegionId = l.RegionId,
+                    Region = names.Regions.GetValueOrDefault(l.RegionId, ""),
+                    HeadquarterId = l.HeadquarterId,
+                    Hq = names.Hqs.GetValueOrDefault(l.HeadquarterId, "")
+                }).OrderBy(l => l.State).ThenBy(l => l.Region).ThenBy(l => l.Hq).ToList();
+                var hqDisplay = locDtos.Count > 1
+                    ? string.Join(", ", locDtos.Select(l => l.Hq).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct())
+                    : names.Hqs.GetValueOrDefault(r.HeadquarterId, "");
+                var stateDisplay = locDtos.Count > 1
+                    ? string.Join(", ", locDtos.Select(l => l.State).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct())
+                    : names.States.GetValueOrDefault(r.StateId, "");
+                var regionDisplay = locDtos.Count > 1
+                    ? string.Join(", ", locDtos.Select(l => l.Region).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct())
+                    : names.Regions.GetValueOrDefault(r.RegionId, "");
                 return new PubRowDto
                 {
                     Id = r.Id, IndentNo = r.IndentNo, Quantity = r.Quantity, OriginalQuantity = r.OriginalQuantity,
                     Product = products.GetValueOrDefault(r.ProductId, ""), Material = mat?.Name ?? "",
-                    Hq = names.Hqs.GetValueOrDefault(r.HeadquarterId, ""), State = names.States.GetValueOrDefault(r.StateId, ""),
-                    Region = names.Regions.GetValueOrDefault(r.RegionId, ""),
+                    Hq = hqDisplay, State = stateDisplay,
+                    Region = regionDisplay,
+                    Locations = locDtos,
                     Stage = r.Stage, Status = r.Status, CreatedAt = r.CreatedAt,
                     AwaitingMe = IsPendingAt(r.Status, r.Stage, mine),
                     StatusNote = statusNote,
@@ -3159,20 +3421,28 @@ namespace SpicAPI.Controllers
 
         private async Task<PubDetailDto> DetailAsync(PublicityRequest r)
         {
-            var names = await NamesAsync(new[] { r.StateId }, new[] { r.RegionId }, new[] { r.HeadquarterId });
+            var names = await NamesAsync(
+                new[] { r.StateId }.Concat(r.Locations.Select(l => l.StateId)),
+                new[] { r.RegionId }.Concat(r.Locations.Select(l => l.RegionId)),
+                new[] { r.HeadquarterId }.Concat(r.Locations.Select(l => l.HeadquarterId)));
             var pm = await ProductMaterialPartsAsync(r);
             var events = r.Events.OrderBy(e => e.At).ThenBy(e => e.Id).ToList();
             var incoming = await _db.PublicityDispatches.AsNoTracking().Include(d => d.Acknowledgement)
                 .Where(d => d.RequestId == r.Id).OrderBy(d => d.Id).ToListAsync();
             // an incoming transfer's courier proof is stored against the SOURCE request
             var incomingIds = incoming.Select(d => d.Id).ToList();
+            var canViewNoteApproval = await CanViewNoteApprovalAsync();
             var files = await _db.PublicityFiles.AsNoTracking()
                 .Where(f => f.RequestId == r.Id || (f.DispatchId != null && incomingIds.Contains(f.DispatchId.Value)))
                 .OrderBy(f => f.Id).ToListAsync();
+            if (!canViewNoteApproval)
+                files = files.Where(f => f.Kind != PublicityFileKind.NoteApproval).ToList();
             var outgoing = await _db.PublicityDispatches.AsNoTracking().Include(d => d.Acknowledgement)
                 .Where(d => d.SourceRequestId == r.Id).OrderBy(d => d.Id).ToListAsync();
             var transferFiles = await _db.PublicityFiles.AsNoTracking().Where(f => f.DispatchId != null &&
                 outgoing.Select(o => o.Id).Contains(f.DispatchId.Value)).ToListAsync();
+            if (!canViewNoteApproval)
+                transferFiles = transferFiles.Where(f => f.Kind != PublicityFileKind.NoteApproval).ToList();
             var requestedRole = r.RequestedByUserId is null ? null
                 : RoleLabel(await _db.Users.AsNoTracking().Where(u => u.Id == r.RequestedByUserId).Select(u => (AppRole?)u.Role).FirstOrDefaultAsync());
 
@@ -3184,6 +3454,15 @@ namespace SpicAPI.Controllers
             var itemFiles = files.Where(f => f.RequestItemId.HasValue).GroupBy(f => f.RequestItemId!.Value)
                 .ToDictionary(g => g.Key, g => g.OrderByDescending(f => f.Id).First());
 
+            var locDtos = r.Locations.Select(l => new PubLocationDto
+            {
+                StateId = l.StateId,
+                State = names.States.GetValueOrDefault(l.StateId, ""),
+                RegionId = l.RegionId,
+                Region = names.Regions.GetValueOrDefault(l.RegionId, ""),
+                HeadquarterId = l.HeadquarterId,
+                Hq = names.Hqs.GetValueOrDefault(l.HeadquarterId, "")
+            }).OrderBy(l => l.State).ThenBy(l => l.Region).ThenBy(l => l.Hq).ToList();
             var summary = await SummaryAsync(r);
             var dto = new PubDetailDto
             {
@@ -3192,8 +3471,10 @@ namespace SpicAPI.Controllers
                 Quantity = r.Quantity, RequestedByUserId = r.RequestedByUserId, RequestedByName = r.RequestedByName ?? r.CreatedByName,
                 RequestedByRole = requestedRole ?? "RMDO",
                 StateId = r.StateId, RegionId = r.RegionId, HeadquarterId = r.HeadquarterId,
-                State = names.States.GetValueOrDefault(r.StateId, ""), Region = names.Regions.GetValueOrDefault(r.RegionId, ""),
-                Hq = names.Hqs.GetValueOrDefault(r.HeadquarterId, ""), Remarks = r.Remarks,
+                State = locDtos.Count > 1 ? string.Join(", ", locDtos.Select(l => l.State).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct()) : names.States.GetValueOrDefault(r.StateId, ""),
+                Region = locDtos.Count > 1 ? string.Join(", ", locDtos.Select(l => l.Region).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct()) : names.Regions.GetValueOrDefault(r.RegionId, ""),
+                Hq = locDtos.Count > 1 ? string.Join(", ", locDtos.Select(l => l.Hq).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct()) : names.Hqs.GetValueOrDefault(r.HeadquarterId, ""),
+                Locations = locDtos, Remarks = r.Remarks,
                 MaterialCategory = r.MaterialType?.Category ?? PublicityMaterialCategory.General,
                 IsGiftArticle = r.IsGiftArticle,
                 Items = r.Items.Select(i =>
@@ -3728,13 +4009,18 @@ namespace SpicAPI.Controllers
             {
                 case AppRole.RM:
                     var region = ClaimInt("spic:region_id");
-                    return q.Where(r => r.RegionId == region || r.CreatedByUserId == me);
+                    // "All Regions/HQ" redesign: a multi-location request's OTHER selected Regions
+                    // live only in Locations (its own RegionId/HeadquarterId scalar stays the FIRST
+                    // selected one) - matching only r.RegionId would hide the request from an RM whose
+                    // Region was picked second/third, even though it's genuinely part of their scope.
+                    return q.Where(r => r.RegionId == region || r.Locations.Any(l => l.RegionId == region) || r.CreatedByUserId == me);
                 case AppRole.SMD or AppRole.SMM:
                     var state = ClaimInt("spic:state_id");
-                    return q.Where(r => r.StateId == state || r.CreatedByUserId == me);
+                    return q.Where(r => r.StateId == state || r.Locations.Any(l => l.StateId == state) || r.CreatedByUserId == me);
                 case AppRole.RMD or AppRole.MDO or AppRole.MO or AppRole.JMDO or AppRole.CommonRole:
                     var hqs = await MyHqIdsAsync();
-                    return q.Where(r => r.CreatedByUserId == me || r.RequestedByUserId == me || hqs.Contains(r.HeadquarterId));
+                    return q.Where(r => r.CreatedByUserId == me || r.RequestedByUserId == me
+                        || hqs.Contains(r.HeadquarterId) || r.Locations.Any(l => hqs.Contains(l.HeadquarterId)));
                 default:
                     return q;
             }
@@ -3756,6 +4042,17 @@ namespace SpicAPI.Controllers
             var set = new HashSet<int>();
             var hq = ClaimInt("spic:hq_id");
             if (hq > 0) set.Add(hq);
+
+            // Employee Registration's own multi-Headquarter assignment lives on the SAME
+            // Employeelogin row (HeadquartersIds, a Postgres integer[]) - not only in the separate
+            // RMDHQMappings table below. TokenIssuer.cs already carries it into every login's own
+            // JWT as "spic:hq_ids" (identical pattern to "spic:region_ids"), the same claim
+            // DealerRegistrationControllers.cs and others already read via ClaimIntList - this was
+            // the one source never read here, which is why an RMD/MDO assigned several
+            // Headquarters in Employee Registration only ever saw their single legacy
+            // HeadquartersId HQ in Publicity.
+            foreach (var id in ClaimIntList("spic:hq_ids") ?? new List<int>()) set.Add(id);
+
             var empId = await _db.Employeelogins.AsNoTracking().Where(e => e.UserId == Uid()).Select(e => e.EmployeeInformationID).FirstOrDefaultAsync();
             if (empId > 0)
             {
@@ -3763,7 +4060,90 @@ namespace SpicAPI.Controllers
                     foreach (var part in csv.Split(',', StringSplitOptions.RemoveEmptyEntries))
                         if (int.TryParse(part.Trim(), out var id)) set.Add(id);
             }
+
+            // Safety net: never trust either source blindly - if this caller has a real assigned
+            // Region claim (true for RM/RMD/MDO/MO/JMDO), only Headquarters that actually belong to
+            // that Region are kept, so a stale/incorrect assignment can never leak a different
+            // Region's Headquarter into this user's scope. Skipped only when there's no region
+            // claim to check against (e.g. a plain CommonRole user reaching this method), where the
+            // existing, unfiltered behavior is preserved exactly as before.
+            var myRegion = ClaimInt("spic:region_id");
+            if (myRegion > 0 && set.Count > 0)
+            {
+                var validIds = await _db.Headquarters.AsNoTracking()
+                    .Where(h => set.Contains(h.Id) && h.RegionId == myRegion)
+                    .Select(h => h.Id).ToListAsync();
+                return _hqs = validIds;
+            }
             return _hqs = set.ToList();
+        }
+
+        // ================================================================ Region/HQ "All" scope (Region/HQ dropdown ticket)
+
+        /// <summary>States the caller may raise/browse a Publicity Request against - SMD/SMM/RM/RMD/MDO
+        /// (and MO/JMDO) all have exactly one assigned State today (Employeelogin.StateId; no role in
+        /// this matrix has a multi-State assignment the way SpecialAdminLocations does for a different,
+        /// unrelated feature), so this always returns a single-item list for them. Written as a lookup
+        /// rather than a hardcoded single id so a role that genuinely gains multiple States later only
+        /// needs a new case here. Returns null for every role outside the matrix, same "no extra
+        /// restriction" convention as <see cref="AuthorizedRegionIdsAsync"/>.</summary>
+        private Task<List<int>?> AuthorizedStateIdsAsync()
+        {
+            switch (MyRole())
+            {
+                case AppRole.SMD or AppRole.SMM or AppRole.RM or AppRole.RMD or AppRole.MDO or AppRole.MO or AppRole.JMDO:
+                    var state = ClaimInt("spic:state_id");
+                    return Task.FromResult<List<int>?>(state > 0 ? new List<int> { state } : new List<int>());
+                default:
+                    return Task.FromResult<List<int>?>(null);
+            }
+        }
+
+        /// <summary>Regions the caller may raise/browse a Publicity Request against: SMD/SMM = every
+        /// Region in their own State; RM/RMD/MDO (and the field roles MO/JMDO, scoped the same way as
+        /// RMD/MDO elsewhere in this controller) = only their own assigned Region. Returns null for every
+        /// role outside this matrix (Admin/SuperAdmin/MDAdmin/MDHOD/CommonRole, etc.) - callers treat null
+        /// as "no extra scope restriction applies", preserving their existing unrestricted behavior.</summary>
+        private async Task<List<int>?> AuthorizedRegionIdsAsync()
+        {
+            switch (MyRole())
+            {
+                case AppRole.SMD or AppRole.SMM:
+                    var state = ClaimInt("spic:state_id");
+                    return await _db.Regions.AsNoTracking().Where(r => r.StateId == state).Select(r => r.Id).ToListAsync();
+                case AppRole.RM or AppRole.RMD or AppRole.MDO or AppRole.MO or AppRole.JMDO:
+                    var region = ClaimInt("spic:region_id");
+                    return region > 0 ? new List<int> { region } : new List<int>();
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>Headquarters the caller may raise/browse a Publicity Request against, given a
+        /// selected Region (null or <see cref="PublicityScope.AllSentinel"/> means "All Regions" was
+        /// picked - only meaningful for SMD/SMM, the only state-scoped roles here; every other scoped
+        /// role has exactly one Region, so "All Regions" is never offered to them in the first place -
+        /// selecting it is simply ignored and treated as their one Region). Returns null for every role
+        /// outside the matrix, same "no extra restriction" convention as <see cref="AuthorizedRegionIdsAsync"/>.</summary>
+        private async Task<List<int>?> AuthorizedHqIdsAsync(int? selectedRegionId)
+        {
+            switch (MyRole())
+            {
+                case AppRole.SMD or AppRole.SMM:
+                    var state = ClaimInt("spic:state_id");
+                    if (!selectedRegionId.HasValue || selectedRegionId.Value == PublicityScope.AllSentinel || selectedRegionId.Value <= 0)
+                        return await _db.Headquarters.AsNoTracking().Where(h => h.Region!.StateId == state).Select(h => h.Id).ToListAsync();
+                    var regionInState = await _db.Regions.AsNoTracking().AnyAsync(r => r.Id == selectedRegionId.Value && r.StateId == state);
+                    if (!regionInState) return new List<int>();
+                    return await _db.Headquarters.AsNoTracking().Where(h => h.RegionId == selectedRegionId.Value).Select(h => h.Id).ToListAsync();
+                case AppRole.RM:
+                    var myRegion = ClaimInt("spic:region_id");
+                    return await _db.Headquarters.AsNoTracking().Where(h => h.RegionId == myRegion).Select(h => h.Id).ToListAsync();
+                case AppRole.RMD or AppRole.MDO or AppRole.MO or AppRole.JMDO:
+                    return await MyHqIdsAsync();
+                default:
+                    return null;
+            }
         }
 
         private async Task<IQueryable<PublicityNotification>> MyNotificationsAsync()
@@ -3808,6 +4188,21 @@ namespace SpicAPI.Controllers
             if (!await _db.Products.AnyAsync(p => p.Id == dto.ProductId)) return "Select the product.";
             if (!await _db.Headquarters.AnyAsync(h => h.Id == dto.HeadquarterId && h.RegionId == dto.RegionId)) return "Select the headquarter.";
             if (!await _db.Regions.AnyAsync(x => x.Id == dto.RegionId && x.StateId == dto.StateId)) return "Select the region.";
+
+            // Region/HQ "All" dropdown ticket: re-validate the resolved scope on the backend rather than
+            // trusting the dropdown filtering alone - applies to every Create/Update, not only ones that
+            // went through the "All" path, so a scoped role (SMD/SMM/RM/RMD/MDO) can never raise or edit
+            // a request against a Region/HQ outside their own authorized scope by crafting the request
+            // body directly. AuthorizedHqIdsAsync returns null for every role outside this matrix
+            // (Admin/SuperAdmin/MDAdmin/MDHOD/CommonRole, etc.), which is treated as "unrestricted" -
+            // their existing, broader behavior is completely unchanged.
+            var authorizedStates = await AuthorizedStateIdsAsync();
+            if (authorizedStates != null && !authorizedStates.Contains(dto.StateId))
+                return "You are not authorized to raise a request for the selected state.";
+
+            var authorizedHqs = await AuthorizedHqIdsAsync(dto.RegionId);
+            if (authorizedHqs != null && !authorizedHqs.Contains(dto.HeadquarterId))
+                return "You are not authorized to raise a request for the selected region/headquarter.";
 
             if (!string.IsNullOrWhiteSpace(dto.RequestedByUserId) && dto.RequestedByUserId != Uid())
             {
@@ -3958,7 +4353,7 @@ namespace SpicAPI.Controllers
 
         private async Task<PublicityRequest?> LoadAsync(int id, bool tracking = false)
         {
-            var q = _db.PublicityRequests.Include(r => r.Events).Include(r => r.Items).Include(r => r.MaterialType).Where(r => r.Id == id && !r.IsDeleted);
+            var q = _db.PublicityRequests.Include(r => r.Events).Include(r => r.Items).Include(r => r.Locations).Include(r => r.MaterialType).Where(r => r.Id == id && !r.IsDeleted);
             return await (tracking ? q : q.AsNoTracking()).FirstOrDefaultAsync();
         }
 
@@ -4274,6 +4669,9 @@ namespace SpicAPI.Controllers
         private static readonly string[] AdminMdCsDesignations = { "ADMIN MD CS", "ADMIN-MD CS" };
         private static readonly string[] DgmMdCsDesignations = { "DGM MD CS", "DGM-MD CS" };
 
+        private async Task<bool> CanViewNoteApprovalAsync() =>
+            await IsAdminMdCsAsync() || await IsDgmMdCsAsync();
+
         private async Task<bool> IsAdminMdCsAsync()
         {
             if (MyRole() == AppRole.MDAdmin) return true;
@@ -4291,6 +4689,21 @@ namespace SpicAPI.Controllers
         }
 
         private int ClaimInt(string type) => int.TryParse(User.FindFirst(type)?.Value, out var v) ? v : 0;
+
+        // Same CSV-claim parsing already used by DealerRegistrationControllers.cs etc. for
+        // "spic:region_ids"/"spic:hq_ids" - null means the claim itself is absent, empty list means
+        // present but empty (both distinguishable from "a real list of ids" by callers if ever needed).
+        private List<int>? ClaimIntList(string type)
+        {
+            var claim = User.FindFirst(type);
+            if (claim is null) return null;
+            if (string.IsNullOrWhiteSpace(claim.Value)) return new List<int>();
+            return claim.Value.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => int.TryParse(s.Trim(), out var id) ? id : 0)
+                .Where(id => id > 0)
+                .Distinct()
+                .ToList();
+        }
 
         private string UploadsRoot() => Path.GetFullPath(Path.Combine(_env.ContentRootPath, "Uploads"));
 

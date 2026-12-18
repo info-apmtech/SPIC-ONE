@@ -244,6 +244,24 @@ namespace SPIC.MauiBlazorApp.Shared.Services
                     ? Allow
                     : Redirect(LoginState.LandingPage);
 
+            // Publicity Review: answers from the SAME LoginState.CanViewPublicityReview the menu
+            // uses (RMD view-only tracking access, independent of their Designation's own grant -
+            // see that property's comment) rather than falling through to the generic Designation
+            // check below, which would redirect RMD straight back to LandingPage the instant they
+            // navigated here even though the menu link was already visible to them.
+            //
+            // Scoped to exactly the list (/PublicityReview) and a single request's own detail page
+            // (/PublicityReview/{id}, PublicityDetails.razor - already safely view-only: its load
+            // path is a plain CanReadAsync-scoped GET, no unconditional approver-only call). Every
+            // OTHER sub-route - consolidation, dispatch, notifications, edit, done, transfer/review,
+            // resolve-exception - is an RM/SMD/SMM/ADMIN-MD CS/DGM-MD CS action screen and must keep
+            // falling through to the normal Designation-based check below, so RMD can never reach
+            // those by URL either (PublicityConsolidation.razor, for one, only bounces RM away and
+            // calls its approver-only API unconditionally for anyone else that reaches it).
+            if (firstSegment.Equals("PublicityReview", StringComparison.OrdinalIgnoreCase)
+                && (secondSegment.Length == 0 || int.TryParse(secondSegment, out _)))
+                return LoginState.CanViewPublicityReview ? Allow : Redirect(LoginState.LandingPage);
+
             if (AlwaysOpen.Contains(firstSegment)) return Allow;
             // Shell hubs and the read-only Digital Library are open to every signed-in user for the
             // default employee roles. That grant now lives in PageAuthorization.OpenAccessPages

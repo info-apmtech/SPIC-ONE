@@ -119,7 +119,10 @@ html, body {
 .login-card {
     background: #ffffff;
     border-radius: 12px;
-    padding: 35px;
+    /* Bottom padding kept smaller than the other sides: .store-icons (the last element in the
+       card) already carries its own top margin, so a full 35px here on top of that would leave
+       excessive empty space below the store icons. */
+    padding: 35px 35px 18px;
     width: 100%;
     max-width: 480px;
     box-shadow: 0 15px 30px rgba(0, 0, 0, 0.30);
@@ -259,18 +262,37 @@ html, body {
         color: #1e7045;
     }
 
-.register-text {
-    text-align: center;
-    font-size: 0.8rem;
-    color: #1f2937;
-    letter-spacing: 0.6px;
+.store-icons {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 15px;
+    margin-top: 25px;
+    margin-bottom: 0;
 }
 
-    .register-text a {
-        color: #0a58ca;
-        font-size: 0.8rem;
-        font-weight: 500;
-        text-decoration: none;
+.store-icon-btn {
+    width: 47px;
+    height: 47px;
+    border: 1px solid #22d2804a;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #1e7045;
+    font-size: 1.25rem;
+    background: transparent;
+    text-decoration: none;
+    transition: 0.2s;
+}
+
+    .store-icon-btn:hover,
+    .store-icon-btn:focus-visible {
+        background-color: #f0fdf4;
+        border-color: #1e7045;
+        color: #1e7045;
+        outline: 2px solid #1e7045;
+        outline-offset: 2px;
     }
 
 .footer {

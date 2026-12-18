@@ -1,0 +1,76 @@
+@inherits LayoutComponentBase
+@inject HttpClient Http
+@inject LoginState LoginState
+@inject ISessionStore SessionStore
+
+@* Route-aware layout for the one page (ContactUs) that is reachable both signed-in (the sidebar
+   link, via MainLayout) and anonymously (the Login page's button, via EmptyLayout). Deciding which
+   real layout to mount here - instead of wrapping both around the same @Body, or teaching
+   MainLayout's own _isReady gate about this one route again - keeps each layout's existing logic
+   completely untouched and confined to its own file; this component only ever picks one of them.
+
+   Same-circuit navigation (the sidebar click while already signed in): LoginState/Http already
+   carry the session from the earlier login, so the authenticated branch is known synchronously and
+   MainLayout mounts with no transition at all - identical to clicking into any other authenticated
+   page.
+
+   Fresh circuit (a direct /ContactUs open, or a browser refresh on it): neither branch is knowable
+   yet - MainLayout itself only learns this once its own OnAfterRenderAsync restores the stored
+   token (see its "PAGE REFRESH" region), and that restore cannot run before this component has
+   already picked a layout to mount. Defaulting to EmptyLayout here - rather than waiting on the
+   same SessionStore round trip, or showing a spinner first - is what satisfies the anonymous
+   requirement (page visible instantly, never a spinner, never a redirect): for a genuinely
+   anonymous visitor this *is* the final state, nothing ever swaps afterwards. The only tradeoff is
+   a signed-in visitor who opens this exact URL directly or refreshes on it: EmptyLayout renders for
+   one frame, then - once the quick peek below finds a live (non-expired) session - MainLayout takes
+   over and runs its own normal restore (the same spinner-then-shell sequence every other
+   authenticated page already shows on a hard refresh). This never grants or assumes access on its
+   own: MainLayout still independently restores and validates the session exactly as it always has;
+   this component only ever decides which shell wraps @@Body. *@
+@if (_authenticated)
+{
+    <LayoutView Layout="typeof(MainLayout)">@Body</LayoutView>
+}
+else
+{
+    <LayoutView Layout="typeof(EmptyLayout)">@Body</LayoutView>
+}
+
+@code {
+    private bool _authenticated;
+
+    protected override void OnInitialized()
+    {
+        // Same-circuit case: a real session already lives in memory from the earlier login.
+        // Checked against expiry too (not just presence) per the "verify the session, not just the
+        // token string" requirement - a stale in-memory Expiration from a session that has since
+        // timed out must not be treated as still authenticated.
+        _authenticated = Http.DefaultRequestHeaders.Authorization is not null
+            && !LoginState.IsTokenExpired;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _authenticated) return;
+
+        // Fresh-circuit case: peek at what was actually stored, including its expiry, rather than
+        // just asking "is there a token string" - an expired stored session must still land on
+        // EmptyLayout, not MainLayout (MainLayout would only bounce it straight back to /login
+        // anyway, which is exactly the flicker this page must never show).
+        var token = await SessionStore.GetAsync(SessionKeys.Token);
+        if (string.IsNullOrWhiteSpace(token)) return;
+
+        var expText = await SessionStore.GetAsync(SessionKeys.Expiration);
+        var stillValid = !DateTime.TryParse(
+                expText,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.RoundtripKind,
+                out var exp)
+            || DateTime.UtcNow < exp.ToUniversalTime();
+
+        if (!stillValid) return;
+
+        _authenticated = true;
+        StateHasChanged();
+    }
+}

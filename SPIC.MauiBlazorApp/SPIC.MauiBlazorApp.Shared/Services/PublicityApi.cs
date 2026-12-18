@@ -108,6 +108,32 @@ public sealed class PublicityApi : ApiClientBase, IDisposable
     public Task<List<PubOption>?> RegionsAsync(int stateId) => GetRawAsync($"api/RMDHQMapping/regions/{stateId}");
     public Task<List<PubOption>?> HqsAsync(int regionId) => GetRawAsync($"api/RMDHQMapping/headquarters/{regionId}");
 
+    /// <summary>The sentinel the "All Regions"/"All Headquarters" dropdown option carries (never a real
+    /// database id) - matches SPIC.Core.DTOs.PublicityScope.AllSentinel exactly, so the two stay in
+    /// lock-step at compile time rather than two independently-maintained magic numbers.</summary>
+    public const int AllScopeSentinel = PublicityScope.AllSentinel;
+
+    /// <summary>Role-scoped State option(s) for the Publicity Request create form only (SMD/SMM/RM/
+    /// RMD/MDO per the matrix) - always a single item today since no role in this matrix has a
+    /// multi-State assignment, but returned as a list (never a sentinel/"All States") so a role that
+    /// genuinely gains several only needs the backend case, not a new client shape. Empty for every
+    /// other role; callers fall back to the existing State picker (StatesAsync) in that case.</summary>
+    public async Task<List<PubRequestLocationOption>> RequestStatesAsync() =>
+        await GetAsync<List<PubRequestLocationOption>>("request-states", "the states") ?? new();
+
+    /// <summary>Role-scoped Region options for the Publicity Request create form / list filter bar only
+    /// (SMD/SMM/RM/RMD/MDO per the Region/HQ matrix) - includes a synthetic "All Regions" row where the
+    /// matrix allows it. Returns an empty list for every other role; callers fall back to the existing
+    /// State/Region pickers (StatesAsync/RegionsAsync) in that case.</summary>
+    public async Task<List<PubRequestLocationOption>> RequestRegionsAsync() =>
+        await GetAsync<List<PubRequestLocationOption>>("request-regions", "the regions") ?? new();
+
+    /// <summary>Role-scoped Headquarter options for a given Region (or AllScopeSentinel for "All
+    /// Regions") - includes a synthetic "All Headquarters" row where the matrix allows it. Same
+    /// empty-list-for-unscoped-roles convention as RequestRegionsAsync.</summary>
+    public async Task<List<PubRequestLocationOption>> RequestHeadquartersAsync(int regionId) =>
+        await GetAsync<List<PubRequestLocationOption>>($"request-headquarters/{regionId}", "the headquarters") ?? new();
+
     private async Task<List<PubOption>?> GetRawAsync(string url)
     {
         try { return await System.Net.Http.Json.HttpClientJsonExtensions.GetFromJsonAsync<List<PubOption>>(Http, url, Json); }
@@ -128,6 +154,14 @@ public sealed class PublicityApi : ApiClientBase, IDisposable
     public Task<PubSaved?> SaveAsync(int? id, PubUpsertDto dto) => id is > 0
         ? SendAsync<PubSaved>(HttpMethod.Put, $"requests/{id}", dto, "save the request")
         : SendAsync<PubSaved>(HttpMethod.Post, "requests", dto, "save the request");
+
+    /// <summary>Only for a brand-new request where dto.HeadquarterIds carries the resolved "All
+    /// Regions"/"All Headquarters" set (one request per Headquarter is created server-side) - never used
+    /// for Update, since editing always targets one already-existing request. Falls back to the normal
+    /// SaveAsync(null, dto) shape when dto.HeadquarterIds is empty, so a caller can use this single method
+    /// regardless of whether "All" was picked.</summary>
+    public Task<PubBulkSaved?> CreateAsync(PubUpsertDto dto) =>
+        SendAsync<PubBulkSaved>(HttpMethod.Post, "requests", dto, "save the request");
 
     public Task<bool> DeleteAsync(int id) => SendAsync(HttpMethod.Delete, $"requests/{id}", null, "delete the draft");
     public Task<bool> ReviewAsync(int id, PubReviewDto dto) => SendAsync(HttpMethod.Post, $"requests/{id}/review", dto, "update the request");
@@ -186,6 +220,18 @@ public sealed class PublicityApi : ApiClientBase, IDisposable
         public int Id { get; set; }
         public string? IndentNo { get; set; }
         public string? DispatchNo { get; set; }
+    }
+
+    /// <summary>Response shape of POST requests - deserializes either reply: the normal single-location
+    /// `{ Id, IndentNo }` (Requests stays null), or the "All" multi-Headquarter expansion's
+    /// `{ Count, Requests: [{ Id, IndentNo }, ...] }` (Id/IndentNo stay their default). Checking
+    /// Requests for a non-empty list is how a caller tells which one actually came back.</summary>
+    public sealed class PubBulkSaved
+    {
+        public int Id { get; set; }
+        public string? IndentNo { get; set; }
+        public int Count { get; set; }
+        public List<PubSaved>? Requests { get; set; }
     }
 }
 
