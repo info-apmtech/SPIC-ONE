@@ -159,7 +159,7 @@
                 <div class="cmp-empty__icon" aria-hidden="true"><i class="bi bi-exclamation-triangle"></i></div>
                 <p class="cmp-empty__title">Could not load the report</p>
                 <p class="cmp-empty__msg">@_error</p>
-                <button type="button" class="cmp-btn cmp-btn--primary" @onclick="LoadAsync"><i class="bi bi-arrow-clockwise"></i> Try again</button>
+                <button type="button" class="cmp-btn cmp-btn--primary" @onclick="RetryAsync"><i class="bi bi-arrow-clockwise"></i> Try again</button>
             </div>
         </section>
     }
@@ -224,151 +224,157 @@
                         <td>@(r.StateName ?? "-")</td>
                         <td class="cmp-nowrap">@CmpText.DateDash(r.DateOfIssue)</td>
                         <td class="cmp-nowrap">@CmpText.DateDash(r.DateOfExpiry)</td>
-                        <td>@if (r.Status is ComplianceStatus.DirectPending or ComplianceStatus.DirectInProcess) {
-                            <span class="cmp-pill cmp-pill--sm @(r.Status == ComplianceStatus.DirectPending ? "cmp-pill--expiring" : "cmp-pill--info")">@ReportStatus(r.Status)</span>
-                        } else
-                        {
+                        <td>
+                            @if (r.Status is ComplianceStatus.DirectPending or ComplianceStatus.DirectInProcess)
+                            {
+                                <span class="cmp-pill cmp-pill--sm @(r.Status == ComplianceStatus.DirectPending ? "cmp-pill--expiring" : "cmp-pill--info")">@ReportStatus(r.Status)</span>
+                            }
+                            else
+                            {
 
-                            <CmpStatusPill Status="r.Status" Small="true" />
-                        }
-                    </td>
-                    <td>
-                        @if (r.Validity != ComplianceValidity.NotApplicable)
-                        {
-                            <CmpStatusPill Validity="r.Validity" Small="true" Dot="false" />
-                        }
-                        else
-                        {
+                                <CmpStatusPill Status="r.Status" Small="true" />
+                            }
+                        </td>
+                        <td>
+                            @if (r.Validity != ComplianceValidity.NotApplicable)
+                            {
+                                <CmpStatusPill Validity="r.Validity" Small="true" Dot="false" />
+                            }
+                            else
+                            {
 
-                            <span class="cmp-muted">-</span>
-                        }
-                    </td>
-            </TableRow>
-        </SpicDataTable>
-        break;
+                                <span class="cmp-muted">-</span>
+                            }
+                        </td>
+                    </TableRow>
+            </SpicDataTable>
+            break;
 
                 case "expiry":
-            <SpicDataTable @key="@("expiry")" TItem="CmpReportRowDto" Items="RowsOf(_rowsView)" IsLoading="@(_rows is null)" Title="@ExpiryTitle"
-                           FileName="Compliance-Expiry" ExportColumns="ExpiryColumns" SearchText="@_search" InitialPageSize="25"
-                           PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
-                           EmptyTitle="@(_window == "expired" ? "Nothing has expired" : "Nothing expires in this window")" EmptyMessage="Try a longer window or clear the filters.">
-                <FilterControls>@SearchBox()</FilterControls>
-                <TableHeader>
-                    <th>Document type</th><th>State</th><th>Entity</th><th>Expiry</th><th>Due</th><th>Reminder</th><th>Created by</th>
-                </TableHeader>
-                <TableRow Context="r">
-                    <td class="cmp-doc-cell">@r.DocumentTypeName @VersionSub(r.VersionNo, r.IsRenewal, true, r.Status)</td>
-                    <td>@(r.StateName ?? "-")</td>
-                    <td>@(r.EntityName ?? "-")</td>
-                    <td class="cmp-nowrap">@CmpText.DateDash(r.DateOfExpiry)</td>
-                    <td>@DuePill(r.DaysLeft)</td>
-                    <td class="cmp-nowrap">@CmpText.Days(r.ReminderDays)</td>
-                    <td>@(r.CreatedByName ?? "-")</td>
-                </TableRow>
-            </SpicDataTable>
-            break;
+                <SpicDataTable @key="@("expiry")" TItem="CmpReportRowDto" Items="RowsOf(_rowsView)" IsLoading="@(_rows is null)" Title="@ExpiryTitle"
+                               FileName="Compliance-Expiry" ExportColumns="ExpiryColumns" SearchText="@_search" InitialPageSize="25"
+                               PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
+                               EmptyTitle="@(_window == "expired" ? "Nothing has expired" : "Nothing expires in this window")" EmptyMessage="Try a longer window or clear the filters.">
+                    <FilterControls>@SearchBox()</FilterControls>
+                    <TableHeader>
+                        <th>Document type</th><th>State</th><th>Entity</th><th>Expiry</th><th>Due</th><th>Reminder</th><th>Created by</th>
+                    </TableHeader>
+                    <TableRow Context="r">
+                        <td class="cmp-doc-cell">@r.DocumentTypeName @VersionSub(r.VersionNo, r.IsRenewal, true, r.Status)</td>
+                        <td>@(r.StateName ?? "-")</td>
+                        <td>@(r.EntityName ?? "-")</td>
+                        <td class="cmp-nowrap">@CmpText.DateDash(r.DateOfExpiry)</td>
+                        <td>@DuePill(r.DaysLeft)</td>
+                        <td class="cmp-nowrap">@CmpText.Days(r.ReminderDays)</td>
+                        <td>@(r.CreatedByName ?? "-")</td>
+                    </TableRow>
+                </SpicDataTable>
+                break;
 
-        case "pending":
-            <SpicDataTable @key="@("pending")" TItem="CmpReportRowDto" Items="RowsOf(_rowsView)" IsLoading="@(_rows is null)" Title="Pending approvals (oldest first)"
-                           FileName="Compliance-PendingApprovals" ExportColumns="PendingColumns" SearchText="@_search" InitialPageSize="25"
-                           PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
-                           EmptyTitle="Nothing is waiting for approval" EmptyMessage="Certificates in approval appear here with their age.">
-                <FilterControls>@SearchBox()</FilterControls>
-                <TableHeader>
-                    <th>Document type</th><th>State</th><th>Entity</th><th>Stage</th><th>Submitted</th><th>Waiting</th><th>Created by</th>
-                </TableHeader>
-                <TableRow Context="r">
-                    <td class="cmp-doc-cell">@r.DocumentTypeName @VersionSub(r.VersionNo, r.IsRenewal, true, r.Status)</td>
+            case "pending":
+                <SpicDataTable @key="@("pending")" TItem="CmpReportRowDto" Items="RowsOf(_rowsView)" IsLoading="@(_rows is null)" Title="Pending approvals (oldest first)"
+                               FileName="Compliance-PendingApprovals" ExportColumns="PendingColumns" SearchText="@_search" InitialPageSize="25"
+                               PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
+                               EmptyTitle="Nothing is waiting for approval" EmptyMessage="Certificates in approval appear here with their age.">
+                    <FilterControls>@SearchBox()</FilterControls>
+                    <TableHeader>
+                        <th>Document type</th><th>State</th><th>Entity</th><th>Stage</th><th>Submitted</th><th>Waiting</th><th>Created by</th>
+                    </TableHeader>
+                    <TableRow Context="r">
+                        <td class="cmp-doc-cell">@r.DocumentTypeName @VersionSub(r.VersionNo, r.IsRenewal, true, r.Status)</td>
+                        <td>@(r.StateName ?? "-")</td>
+                        <td>@(r.EntityName ?? "-")</td>
+                        <td><span class="cmp-pill cmp-pill--info cmp-pill--sm">@(r.PendingStage is { } st ? CmpText.Stage(st) : "-")</span></td>
+                        <td class="cmp-nowrap">@CmpText.DateDash(r.SubmittedAt)</td>
+                        <td>@AgePill(AgeDays(r.SubmittedAt))</td>
+                        <td>@(r.CreatedByName ?? "-")</td>
+                    </TableRow>
+                </SpicDataTable>
+                break;
+
+            case "turnaround":
+                <SpicDataTable @key="@("turnaround")" TItem="CmpTurnaroundRowDto" Items="RowsOf(_turn)" IsLoading="@(_turn is null)" Title="Approval turnaround (days)"
+                               FileName="Compliance-Turnaround" ExportColumns="TurnaroundColumns" SearchText="@_search" InitialPageSize="25"
+                               PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
+                               EmptyTitle="No completed approvals" EmptyMessage="Certificates appear here once their last required stage approves them.">
+                    <FilterControls>@SearchBox()</FilterControls>
+                    <TableHeader>
+                        <th>Document type</th><th>State</th><th>Submitted</th><th>Completed</th>
+                        <th class="cmp-num">State</th><th class="cmp-num">Central</th><th class="cmp-num">Government</th><th class="cmp-num">Total</th>
+                    </TableHeader>
+                    <TableRow Context="r">
+                        <td class="cmp-doc-cell">
+                            @r.DocumentTypeName @VersionSub(r.VersionNo, r.IsRenewal, true, ComplianceStatus.Approved)@if (r.EntityName is not null) {
+                            <small>@r.EntityName</small>
+                        }
+                    </td>
                     <td>@(r.StateName ?? "-")</td>
-                    <td>@(r.EntityName ?? "-")</td>
-                    <td><span class="cmp-pill cmp-pill--info cmp-pill--sm">@(r.PendingStage is { } st ? CmpText.Stage(st) : "-")</span></td>
                     <td class="cmp-nowrap">@CmpText.DateDash(r.SubmittedAt)</td>
-                    <td>@AgePill(AgeDays(r.SubmittedAt))</td>
-                    <td>@(r.CreatedByName ?? "-")</td>
+                    <td class="cmp-nowrap">@CmpText.DateDash(r.CompletedAt)</td>
+                    <td class="cmp-num">@Num(r.StateDays)</td>
+                    <td class="cmp-num">@Num(r.CentralDays)</td>
+                    <td class="cmp-num">@Num(r.GovernmentDays)</td>
+                    <td class="cmp-num"><b>@Num(r.TotalDays)</b></td>
                 </TableRow>
             </SpicDataTable>
             break;
-
-        case "turnaround":
-            <SpicDataTable @key="@("turnaround")" TItem="CmpTurnaroundRowDto" Items="RowsOf(_turn)" IsLoading="@(_turn is null)" Title="Approval turnaround (days)"
-                           FileName="Compliance-Turnaround" ExportColumns="TurnaroundColumns" SearchText="@_search" InitialPageSize="25"
-                           PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
-                           EmptyTitle="No completed approvals" EmptyMessage="Certificates appear here once their last required stage approves them.">
-                <FilterControls>@SearchBox()</FilterControls>
-                <TableHeader>
-                    <th>Document type</th><th>State</th><th>Submitted</th><th>Completed</th>
-                    <th class="cmp-num">State</th><th class="cmp-num">Central</th><th class="cmp-num">Government</th><th class="cmp-num">Total</th>
-                </TableHeader>
-                <TableRow Context="r">
-                    <td class="cmp-doc-cell">
-                        @r.DocumentTypeName @VersionSub(r.VersionNo, r.IsRenewal, true, ComplianceStatus.Approved)@if (r.EntityName is not null) {
-                        <small>@r.EntityName</small>
-                    }
-                </td>
-                <td>@(r.StateName ?? "-")</td>
-                <td class="cmp-nowrap">@CmpText.DateDash(r.SubmittedAt)</td>
-                <td class="cmp-nowrap">@CmpText.DateDash(r.CompletedAt)</td>
-                <td class="cmp-num">@Num(r.StateDays)</td>
-                <td class="cmp-num">@Num(r.CentralDays)</td>
-                <td class="cmp-num">@Num(r.GovernmentDays)</td>
-                <td class="cmp-num"><b>@Num(r.TotalDays)</b></td>
-            </TableRow>
-        </SpicDataTable>
-        break;
 
                 case "direct":
-            <SpicDataTable @key="@("direct")" TItem="DirectRenewalReportRow" Items="RowsOf(_directView)" IsLoading="@(_direct is null)" Title="Direct renewal tracking"
-                           FileName="Compliance-DirectRenewals" ExportColumns="DirectColumns" SearchText="@_search" InitialPageSize="25"
-                           PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
-                           EmptyTitle="No matching renewal records" EmptyMessage="Only due, in-progress and completed direct renewals are included.">
-                <FilterControls>@SearchBox()</FilterControls>
-                <TableHeader>
-                    <th>Document type</th><th>State</th><th>Expiry</th><th>Reminder date</th><th>Days left</th><th>Receipt amount (₹)</th><th>Receipt date</th><th>New expiry</th><th>Status</th>
-                </TableHeader>
-                <TableRow Context="r">
-                    <td class="cmp-doc-cell">
-                        @r.DocumentTypeName @if (!string.IsNullOrWhiteSpace(r.EntityName)) {
-                        <small>@r.EntityName</small>
-                    }
-                </td>
-                <td>@r.StateName</td><td>@D(r.ExpiryDate)</td><td>@D(r.ReminderDate)</td><td>@r.DaysLeft</td>
-                <td class="cmp-num">@AmountText(r.ReceiptAmount)</td><td>@D(r.ReceiptDate)</td><td>@D(r.NewExpiryDate)</td>
-                <td><span class="cmp-pill cmp-pill--sm @(r.Status == "Approved" ? "cmp-pill--valid" : r.Status == "In Process" ? "cmp-pill--info" : "cmp-pill--expiring")">@r.Status</span></td>
-            </TableRow>
-        </SpicDataTable>
-        break;
+                <SpicDataTable @key="@("direct")" TItem="DirectRenewalReportRow" Items="RowsOf(_directView)" IsLoading="@(_direct is null)" Title="Direct renewal tracking"
+                               FileName="Compliance-DirectRenewals" ExportColumns="DirectColumns" SearchText="@_search" InitialPageSize="25"
+                               PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
+                               EmptyTitle="No matching renewal records" EmptyMessage="Only due, in-progress and completed direct renewals are included.">
+                    <FilterControls>@SearchBox()</FilterControls>
+                    <TableHeader>
+                        <th>Document type</th><th>State</th><th>Expiry</th><th>Reminder date</th><th>Days left</th><th>Receipt amount (₹)</th><th>Receipt date</th><th>New expiry</th><th>Status</th>
+                    </TableHeader>
+                    <TableRow Context="r">
+                        <td class="cmp-doc-cell">
+                            @r.DocumentTypeName @if (!string.IsNullOrWhiteSpace(r.EntityName)) {
+                            <small>@r.EntityName</small>
+                        }
+                    </td>
+                    <td>@r.StateName</td><td>@D(r.ExpiryDate)</td><td>@D(r.ReminderDate)</td><td>@r.DaysLeft</td>
+                    <td class="cmp-num">@AmountText(r.ReceiptAmount)</td><td>@D(r.ReceiptDate)</td><td>@D(r.NewExpiryDate)</td>
+                    <td><span class="cmp-pill cmp-pill--sm @(r.Status == "Approved" ? "cmp-pill--valid" : r.Status == "In Process" ? "cmp-pill--info" : "cmp-pill--expiring")">@r.Status</span></td>
+                </TableRow>
+            </SpicDataTable>
+            break;
 
                 case "renewals":
-            <SpicDataTable @key="@("renewals")" TItem="CmpRenewalRowDto" Items="RowsOf(_renView)" IsLoading="@(_ren is null)" Title="Renewal history"
-                           FileName="Compliance-Renewals" ExportColumns="RenewalColumns" SearchText="@_search" InitialPageSize="25"
-                           PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
-                           EmptyTitle="No renewals yet" EmptyMessage="Renewals started from the certificate list appear here.">
-                <FilterControls>@SearchBox()</FilterControls>
-                <TableHeader>
-                    <th>Document type</th><th>State</th><th>Entity</th><th>Previous expiry</th><th>New expiry</th><th>Status</th><th>Completed</th><th>Created by</th>
-                </TableHeader>
-                <TableRow Context="r">
-                    <td class="cmp-doc-cell">@r.DocumentTypeName <small>v@(r.VersionNo)@(r.IsCurrent ? " · Current" : "")</small></td>
-                    <td>@(r.StateName ?? "-")</td>
-                    <td>@(r.EntityName ?? "-")</td>
-                    <td class="cmp-nowrap">@CmpText.DateDash(r.PreviousExpiry)</td>
-                    <td class="cmp-nowrap">@CmpText.DateDash(r.DateOfExpiry)</td>
-                    <td>@if (r.Status is ComplianceStatus.DirectPending or ComplianceStatus.DirectInProcess) {
-                        <span class="cmp-pill cmp-pill--sm @(r.Status == ComplianceStatus.DirectPending ? "cmp-pill--expiring" : "cmp-pill--info")">@ReportStatus(r.Status)</span>
-                    } else
-                    {
+                <SpicDataTable @key="@("renewals")" TItem="CmpRenewalRowDto" Items="RowsOf(_renView)" IsLoading="@(_ren is null)" Title="Renewal history"
+                               FileName="Compliance-Renewals" ExportColumns="RenewalColumns" SearchText="@_search" InitialPageSize="25"
+                               PageSizeOptions="new[] { 25, 50, 100 }" ShowEntriesText="true"
+                               EmptyTitle="No renewals yet" EmptyMessage="Renewals started from the certificate list appear here.">
+                    <FilterControls>@SearchBox()</FilterControls>
+                    <TableHeader>
+                        <th>Document type</th><th>State</th><th>Entity</th><th>Previous expiry</th><th>New expiry</th><th>Status</th><th>Completed</th><th>Created by</th>
+                    </TableHeader>
+                    <TableRow Context="r">
+                        <td class="cmp-doc-cell">@r.DocumentTypeName <small>v@(r.VersionNo)@(r.IsCurrent ? " · Current" : "")</small></td>
+                        <td>@(r.StateName ?? "-")</td>
+                        <td>@(r.EntityName ?? "-")</td>
+                        <td class="cmp-nowrap">@CmpText.DateDash(r.PreviousExpiry)</td>
+                        <td class="cmp-nowrap">@CmpText.DateDash(r.DateOfExpiry)</td>
+                        <td>
+                            @if (r.Status is ComplianceStatus.DirectPending or ComplianceStatus.DirectInProcess)
+                            {
+                                <span class="cmp-pill cmp-pill--sm @(r.Status == ComplianceStatus.DirectPending ? "cmp-pill--expiring" : "cmp-pill--info")">@ReportStatus(r.Status)</span>
+                            }
+                            else
+                            {
 
-                        <CmpStatusPill Status="r.Status" Small="true" />
-                    }
-                </td>
-                <td class="cmp-nowrap">@CmpText.DateDash(r.CompletedAt)</td>
-                <td>@(r.CreatedByName ?? "-")</td>
-            </TableRow>
-        </SpicDataTable>
-        break;
+                                <CmpStatusPill Status="r.Status" Small="true" />
+                            }
+                        </td>
+                        <td class="cmp-nowrap">@CmpText.DateDash(r.CompletedAt)</td>
+                        <td>@(r.CreatedByName ?? "-")</td>
+                    </TableRow>
+                </SpicDataTable>
+                break;
+            }
+        </div>
     }
-</div>
-}
 </div>
 
 @code {
@@ -429,12 +435,19 @@
     protected override async Task OnInitializedAsync()
     {
         var states = Api.GetStatesAsync(_cts.Token);
-        var types = Api.GetActiveDocumentTypesAsync(_cts.Token);
-        var load = LoadAsync();
+        var types = Api.GetSelectableDocumentTypesAsync(_cts.Token);
         await Task.WhenAll(states, types);
-        _states = states.Result ?? new();
-        _types = types.Result ?? new();
-        await load;
+        if (_cts.IsCancellationRequested) return;
+        if (states.Result is null || types.Result is null)
+        {
+            _states = null;
+            _types = null;
+            _error = Api.LastError ?? ComplianceApi.ConnectionText;
+            return;
+        }
+        _states = states.Result;
+        _types = types.Result;
+        await LoadAsync();
     }
 
     private static IEnumerable<T> RowsOf<T>(List<T>? rows) => rows ?? (IEnumerable<T>)Array.Empty<T>();
@@ -481,8 +494,14 @@
         DateTo = _to
     };
 
+    private Task RetryAsync() => _states is null || _types is null
+        ? OnInitializedAsync()
+        : LoadAsync();
+
     private async Task LoadAsync()
     {
+        // Do not load reports until the permitted-type lookup has succeeded.
+        if (_states is null || _types is null) return;
         _dateError = _from is not null && _to is not null && _to < _from ? "The end date must be on or after the start date." : null;
         if (_dateError is not null) return;
 

@@ -1017,6 +1017,16 @@
                             }
 
 
+                            @if (LoginState.CanSeeMenu(PagePermission.BudgetReallocations))
+                            {
+                                <li class="submenu-item">
+                                    <NavLink href="/BudgetReallocations" class="submenu-link" Match="NavLinkMatch.All">
+                                        <i class="bi bi-arrow-left-right SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                                        Budget Re-Allocations
+                                    </NavLink>
+                                </li>
+                            }
+
                             @if (LoginState.CanSeeMenu(PagePermission.RMApprovalStatus))
                             {
                                 <li class="submenu-item">
@@ -1076,24 +1086,24 @@
 
 
             @* ================= SETTINGS ================= *@
-@if (
-                                        LoginState.CanSeeMenu(PagePermission.LocationMaster)
-                                        || LoginState.CanSeeMenu(PagePermission.Agriculture)
-                                        || LoginState.CanSeeMenu(PagePermission.Logistics)
-                                        || LoginState.CanSeeMenu(PagePermission.Financial)
-                                        || LoginState.CanSeeMenu(PagePermission.Relationship)
-                                        || LoginState.CanSeeMenu(PagePermission.Designation)
-                                        || LoginState.CanSeeMenu(PagePermission.Metrics)
-                                        || LoginState.CanSeeMenu(PagePermission.NotificationAdmin)
-                                        || LoginState.CanSeeMenu(PagePermission.UsageSummary)
-                                        || LoginState.CanSeeMenu(PagePermission.DeveloperMetrics)
-                                        || LoginState.CanSeeMenu(PagePermission.PlantDealerNatureMaster)
-                                        || LoginState.CanSeeMenu(PagePermission.ExpenseInformation)
-                                        || LoginState.CanSeeMenu(PagePermission.CSRExceedingDaySetting)
-                                        || LoginState.CanSeeMenu(PagePermission.GpsSettings)
-                                        || LoginState.CanSeeMenu(PagePermission.UnavailabilityReasonMaster)
+            @if (
+                                                    LoginState.CanSeeMenu(PagePermission.LocationMaster)
+                                                    || LoginState.CanSeeMenu(PagePermission.Agriculture)
+                                                    || LoginState.CanSeeMenu(PagePermission.Logistics)
+                                                    || LoginState.CanSeeMenu(PagePermission.Financial)
+                                                    || LoginState.CanSeeMenu(PagePermission.Relationship)
+                                                    || LoginState.CanSeeMenu(PagePermission.Designation)
+                                                    || LoginState.CanSeeMenu(PagePermission.Metrics)
+                                                    || LoginState.CanSeeMenu(PagePermission.NotificationAdmin)
+                                                    || LoginState.CanSeeMenu(PagePermission.UsageSummary)
+                                                    || LoginState.CanSeeMenu(PagePermission.DeveloperMetrics)
+                                                    || LoginState.CanSeeMenu(PagePermission.PlantDealerNatureMaster)
+                                                    || LoginState.CanSeeMenu(PagePermission.ExpenseInformation)
+                                                    || LoginState.CanSeeMenu(PagePermission.CSRExceedingDaySetting)
+                                                    || LoginState.CanSeeMenu(PagePermission.GpsSettings)
+                                                    || LoginState.CanSeeMenu(PagePermission.UnavailabilityReasonMaster)
 
-                                    )
+                                                )
             {
 
                 <div class="settings-menu-wrapper">
@@ -1365,25 +1375,25 @@
 
 
             @* ================= SDWA ================= *@
-@if (
-                                        LoginState.CanSeeMenu(PagePermission.ReportDashboard)
-                                        || LoginState.CanSeeMenu(PagePermission.SDWADashboard)
-                                        || (LoginState.UserRole != AppRole.Dealer && LoginState.CanSeeMenu(PagePermission.SchemeApproval))
-                                        || LoginState.CanSeeMenu(PagePermission.SubDealerEmployeeMaster)
-                                        || LoginState.CanSeeMenu(PagePermission.WelfareSchemes)
-                                        // SDWA group: pure union of its children's CanSeeMenu. The
-                                        // former Dealer role fallback is gone - it existed only
-                                        // because SDWADashboard / WelfareSchemes used a Dealer
-                                        // bypass; those two now go through the PagePermission grant.
-                                        || LoginState.CanSeeMenu(PagePermission.GuestHouseBooking)
-                                        || LoginState.CanSeeMenu(PagePermission.MyBookings)
-                                        || LoginState.CanSeeMenu(PagePermission.GuestHouse)
-                                        || LoginState.CanSeeMenu(PagePermission.SdwaCompanyMaster)
-                                        || LoginState.CanSeeMenu(PagePermission.GuestHouseCancellations)
-                                        || LoginState.HasGuestHouseAdminPermission
-                                        || LoginState.CanSeeMenu(PagePermission.FrontOffice)
-                                        || LoginState.CanSeeMenu(PagePermission.GenerateBill)
-                                    )
+            @if (
+                                                    LoginState.CanSeeMenu(PagePermission.ReportDashboard)
+                                                    || LoginState.CanSeeMenu(PagePermission.SDWADashboard)
+                                                    || (LoginState.UserRole != AppRole.Dealer && LoginState.CanSeeMenu(PagePermission.SchemeApproval))
+                                                    || LoginState.CanSeeMenu(PagePermission.SubDealerEmployeeMaster)
+                                                    || LoginState.CanSeeMenu(PagePermission.WelfareSchemes)
+                                                    // SDWA group: pure union of its children's CanSeeMenu. The
+                                                    // former Dealer role fallback is gone - it existed only
+                                                    // because SDWADashboard / WelfareSchemes used a Dealer
+                                                    // bypass; those two now go through the PagePermission grant.
+                                                    || LoginState.CanSeeMenu(PagePermission.GuestHouseBooking)
+                                                    || LoginState.CanSeeMenu(PagePermission.MyBookings)
+                                                    || LoginState.CanSeeMenu(PagePermission.GuestHouse)
+                                                    || LoginState.CanSeeMenu(PagePermission.SdwaCompanyMaster)
+                                                    || LoginState.CanSeeMenu(PagePermission.GuestHouseCancellations)
+                                                    || LoginState.HasGuestHouseAdminPermission
+                                                    || LoginState.CanSeeMenu(PagePermission.FrontOffice)
+                                                    || LoginState.CanSeeMenu(PagePermission.GenerateBill)
+                                                )
             {
 
                 <div class="settings-menu-wrapper">
@@ -2560,7 +2570,8 @@
         || LoginState.CanSeeMenu(PagePermission.FinalReportCSRView)
         || LoginState.CanSeeMenu(PagePermission.RMDValidationQueue)
         || LoginState.CanSeeMenu(PagePermission.MOSubmissionValidation)
-        || LoginState.CanSeeMenu(PagePermission.RMApprovalStatus);
+        || LoginState.CanSeeMenu(PagePermission.RMApprovalStatus)
+        || LoginState.CanSeeMenu(PagePermission.BudgetReallocations);
 
 
     private bool IsMdPortalSectionActive()
@@ -2583,7 +2594,8 @@
             || uri == "rmdvalidationqueue"
             || uri == "mosubmissionvalidation"
             || uri == "rmapprovalstatus"
-            || uri == "programmaster";
+            || uri == "programmaster"
+            || uri == "budgetreallocations" || uri.StartsWith("budgetreallocations?");
     }
 
 

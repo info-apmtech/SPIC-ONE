@@ -217,7 +217,7 @@
     private string Subtitle => _dash?.View switch
     {
         ViewCreator => "Your certificates, what needs your action and what expires next.",
-        ViewManagement => "Nationwide overview of certificates, renewals and validity alerts.",
+        ViewManagement => "Overview of certificates, renewals and validity alerts within your access scope.",
         _ => "Certificate health, expiries and renewals at a glance."
     };
 
@@ -239,7 +239,7 @@
     private async Task LoadLookupsAsync()
     {
         var states = Api.GetStatesAsync(Ct);
-        var types = Api.GetActiveDocumentTypesAsync(Ct);
+        var types = Api.GetSelectableDocumentTypesAsync(Ct);
         await Task.WhenAll(states, types);
         if (Ct.IsCancellationRequested) return;
         _states = states.Result ?? new();
@@ -252,7 +252,8 @@
         var seq = ++_seq;
         _loading = true;
         StateHasChanged();
-        var requestedView = _view ?? ViewCreator;
+        var requestedView = _view ?? (Login.UserRole is AppRole.Admin or AppRole.SuperAdmin
+            ? ViewManagement : ViewCreator);
         var result = await Api.GetDashboardAsync(requestedView, _stateId, _typeId, _validity, Ct);
         if (Ct.IsCancellationRequested || seq != _seq) return;
         if ((result is null || !ViewOrder.Contains(result.View)) && allowFallback)
@@ -280,6 +281,8 @@
         _loading = false;
         if (result is null)
         {
+            _dash = null;
+            _updatedAt = null;
             _error = Api.LastError ?? "No document dashboard is available for your current permissions.";
         }
         else

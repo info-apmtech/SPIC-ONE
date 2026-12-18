@@ -1,6 +1,7 @@
 @page "/Compliance/DocumentTypes"
 @using SPIC.Core.DTOs
 @using SPIC.Core.Entities
+@using static SPIC.Core.Entities.EmployeeRegistration
 @using SPIC.MauiBlazorApp.Shared.Components.Compliance
 @implements IDisposable
 @inject ComplianceApi Api
@@ -29,12 +30,18 @@
         <button type="button" role="tab" class="cmp-tab @(_tab == Tab.Types ? "is-active" : "")" aria-selected="@(_tab == Tab.Types ? "true" : "false")"
                 @onclick="() => _tab = Tab.Types">
             <i class="bi bi-files" aria-hidden="true"></i> Document Types
-            @if (_types is not null) { <span class="cmp-count">@_types.Count</span> }
+            @if (_types is not null)
+            {
+                <span class="cmp-count">@_types.Count</span>
+            }
         </button>
         <button type="button" role="tab" class="cmp-tab @(_tab == Tab.Specialties ? "is-active" : "")" aria-selected="@(_tab == Tab.Specialties ? "true" : "false")"
                 @onclick="ShowSpecialtiesAsync">
             <i class="bi bi-tags" aria-hidden="true"></i> Specialties
-            @if (_specialties is not null) { <span class="cmp-count">@_specialties.Count</span> }
+            @if (_specialties is not null)
+            {
+                <span class="cmp-count">@_specialties.Count</span>
+            }
         </button>
     </div>
 
@@ -87,18 +94,29 @@
                 <TableHeader>
                     <th>Document Type</th>
                     <th>Visible Fields</th>
+                    <th>Roles</th>
                     <th class="cmp-nowrap">Reminder</th>
                     <th>Status</th>
-                    @if (CanUpdate || CanDelete) { <th class="cmp-cell-center">Actions</th> }
+                    @if (CanUpdate || CanDelete)
+                    {
+                        <th class="cmp-cell-center">Actions</th>
+                    }
                 </TableHeader>
 
                 <TableRow Context="t">
                     <td style="min-width:160px">
                         <div class="cmp-strong">@t.Name</div>
-                        @if (!string.IsNullOrWhiteSpace(t.Description)) { <div class="cmp-muted">@t.Description</div> }
-                        @if (t.CertificateCount > 0) { <div class="cmp-help">@t.CertificateCount certificate(s)</div> }
+                        @if (!string.IsNullOrWhiteSpace(t.Description))
+                        {
+                            <div class="cmp-muted">@t.Description</div>
+                        }
+                        @if (t.CertificateCount > 0)
+                        {
+                            <div class="cmp-help">@t.CertificateCount certificate(s)</div>
+                        }
                     </td>
                     <td><CmpFieldChips Type="t" /></td>
+                    <td>@RoleNames(t)</td>
                     <td class="cmp-nowrap">@CmpText.Days(t.DefaultReminderDays)</td>
                     <td><CmpStatusPill Active="t.IsActive" /></td>
                     @if (CanUpdate || CanDelete)
@@ -128,8 +146,12 @@
                         <p class="cmp-mcard__title">@t.Name</p>
                         <CmpStatusPill Active="t.IsActive" Small="true" />
                     </div>
-                    @if (!string.IsNullOrWhiteSpace(t.Description)) { <p class="cmp-muted">@t.Description</p> }
+                    @if (!string.IsNullOrWhiteSpace(t.Description))
+                    {
+                        <p class="cmp-muted">@t.Description</p>
+                    }
                     <CmpFieldChips Type="t" />
+                    <div class="cmp-mcard__row"><span class="cmp-mcard__label">Roles</span><span>@RoleNames(t)</span></div>
                     <div class="cmp-mcard__row"><span class="cmp-mcard__label">Default reminder</span><span>@CmpText.Days(t.DefaultReminderDays)</span></div>
                 </CardTemplate>
 
@@ -167,7 +189,15 @@
                             <input id="cmp-spec-new" class="cmp-input" maxlength="150" placeholder="e.g. Vehicle" @bind="_newSpecialty" @bind:event="oninput" disabled="@_specBusy" />
                         </div>
                         <button type="submit" class="cmp-btn cmp-btn--primary" style="align-self:flex-end" disabled="@(_specBusy || string.IsNullOrWhiteSpace(_newSpecialty))">
-                            @if (_specBusy && _specEditId is null) { <span class="cmp-spinner" aria-hidden="true"></span> } else { <i class="bi bi-plus-lg" aria-hidden="true"></i> }
+                            @if (_specBusy && _specEditId is null)
+                            {
+                                <span class="cmp-spinner" aria-hidden="true"></span>
+                            }
+                            else
+                            {
+
+                                <i class="bi bi-plus-lg" aria-hidden="true"></i>
+                            }
                             Add
                         </button>
                     </form>
@@ -207,7 +237,10 @@
                                 <tr>
                                     <th>Specialty</th>
                                     <th style="width:150px">Status</th>
-                                    @if (CanUpdate) { <th class="cmp-cell-center" style="width:120px">Actions</th> }
+                                    @if (CanUpdate)
+                                    {
+                                        <th class="cmp-cell-center" style="width:120px">Actions</th>
+                                    }
                                 </tr>
                             </thead>
                             <tbody>
@@ -241,7 +274,15 @@
                                                     @if (editing)
                                                     {
                                                         <button type="button" class="cmp-icon-btn cmp-icon-btn--solid" title="Save" aria-label="Save @s.Name" disabled="@(_specBusy || string.IsNullOrWhiteSpace(_specEditName))" @onclick="() => SaveSpecialtyAsync(s)">
-                                                            @if (_specBusy) { <span class="cmp-spinner" aria-hidden="true"></span> } else { <i class="bi bi-check-lg"></i> }
+                                                            @if (_specBusy)
+                                                            {
+                                                                <span class="cmp-spinner" aria-hidden="true"></span>
+                                                            }
+                                                            else
+                                                            {
+
+                                                                <i class="bi bi-check-lg"></i>
+                                                            }
                                                         </button>
                                                         <button type="button" class="cmp-icon-btn" title="Cancel" aria-label="Cancel editing" disabled="@_specBusy" @onclick="() => _specEditId = null"><i class="bi bi-x-lg"></i></button>
                                                     }
@@ -286,13 +327,47 @@
                         <label class="cmp-label cmp-req" for="cmp-dt-name">Name</label>
                         <input id="cmp-dt-name" class="cmp-input @(_tried && string.IsNullOrWhiteSpace(_form.Name) ? "is-invalid" : "")" maxlength="150"
                                placeholder="e.g. AV Van License" @bind="_form.Name" @bind:event="oninput" @ref="_nameInput" disabled="@_saving" />
-                        @if (_tried && string.IsNullOrWhiteSpace(_form.Name)) { <p class="cmp-error">Enter the document type name.</p> }
+                        @if (_tried && string.IsNullOrWhiteSpace(_form.Name))
+                        {
+                            <p class="cmp-error">Enter the document type name.</p>
+                        }
                     </div>
 
                     <div class="cmp-field">
                         <label class="cmp-label" for="cmp-dt-desc">Description</label>
                         <textarea id="cmp-dt-desc" class="cmp-textarea" rows="2" maxlength="500" placeholder="Optional - what this certificate is for"
                                   @bind="_form.Description" @bind:event="oninput" disabled="@_saving"></textarea>
+                    </div>
+
+                    <div class="cmp-field">
+                        <label class="cmp-label" for="cmp-role-search">Role</label>
+                        @if (_roleOptions is null)
+                        {
+                            <p class="cmp-error">Unable to load roles. Retry before saving.</p>
+                            <button type="button" class="cmp-btn cmp-btn--ghost cmp-btn--sm" @onclick="LoadRolesAsync" disabled="@_saving">Retry</button>
+                        }
+                        else
+                        {
+                            <input id="cmp-role-search" class="cmp-input" placeholder="Search roles..." @bind="_roleSearch" @bind:event="oninput" disabled="@_saving" />
+                            <div class="cmp-fieldlist" style="max-height:200px;overflow-y:auto;padding:10px">
+                                <label style="display:block;margin-bottom:8px">
+                                    <input type="checkbox" checked="@AllRolesSelected" disabled="@(_saving || _roleOptions.Count == 0)" @onchange="e => SelectAllRoles(e.Value is true)" /> Select All
+                                </label>
+                                @foreach (var role in FilteredRoles)
+                                {
+                                    <label style="display:block;margin-bottom:6px" @key="role.Id">
+                                        <input type="checkbox" checked="@_selectedRoleIds.Contains(role.Id)" disabled="@_saving" @onchange="e => SetRole(role.Id, e.Value is true)" /> @role.Name
+                                    </label>
+                                }
+                                @foreach (var id in _selectedRoleIds.Where(id => !_roleOptions.Any(r => r.Id == id)).ToList())
+                                {
+                                    <label style="display:block;margin-bottom:6px" @key="id">
+                                        <input type="checkbox" checked="true" disabled="@_saving" @onchange="e => SetRole(id, e.Value is true)" /> @($"Previously assigned role #{id} (not in allowed roles)")
+                                    </label>
+                                }
+                            </div>
+                            <p class="cmp-help">@_selectedRoleIds.Count role(s) selected. Select All applies to the entire role list.</p>
+                        }
                     </div>
 
                     <div class="cmp-field">
@@ -323,7 +398,10 @@
                                 <div class="cmp-fieldlist__row" role="row" @key="f.Key">
                                     <span role="cell">
                                         @CmpText.Field(f.Key)
-                                        @if (FieldNote(f.Key) is { } note) { <span class="cmp-fieldlist__note"> - @note</span> }
+                                        @if (FieldNote(f.Key) is { } note)
+                                        {
+                                            <span class="cmp-fieldlist__note"> - @note</span>
+                                        }
                                     </span>
                                     <span role="cell">
                                         <label class="cmp-switch cmp-switch--neutral">
@@ -360,18 +438,28 @@
 
                     @if (_editing is null)
                     {
-                        <div class="cmp-alert cmp-alert--info"><i class="bi bi-diagram-3"></i>
-                            <span>Which approvals a type needs (State, Central, Government) is set on the
-                            <a href="/Compliance/Configuration">Certificate Configuration</a> page after saving.</span>
+                        <div class="cmp-alert cmp-alert--info">
+                            <i class="bi bi-diagram-3"></i>
+                            <span>
+                                Which approvals a type needs (State, Central, Government) is set on the
+                                <a href="/Compliance/Configuration">Certificate Configuration</a> page after saving.
+                            </span>
                         </div>
                     }
                 </div>
 
                 <div class="cmp-drawer__foot">
                     <button type="button" class="cmp-btn cmp-btn--ghost" disabled="@_saving" @onclick="CloseDrawer">Cancel</button>
-                    <button type="button" class="cmp-btn cmp-btn--primary" disabled="@_saving" @onclick="SaveTypeAsync">
-                        @if (_saving) { <span class="cmp-spinner" aria-hidden="true"></span> <span>Saving...</span> }
-                        else { <i class="bi bi-check-lg" aria-hidden="true"></i> <span>@(_editing is null ? "Save Document Type" : "Save Changes")</span> }
+                    <button type="button" class="cmp-btn cmp-btn--primary" disabled="@(_saving || _roleOptions is null)" @onclick="SaveTypeAsync">
+                        @if (_saving)
+                        {
+                            <span class="cmp-spinner" aria-hidden="true"></span> <span>Saving...</span>
+                        }
+                        else
+                        {
+
+                            <i class="bi bi-check-lg" aria-hidden="true"></i> <span>@(_editing is null ? "Save Document Type" : "Save Changes")</span>
+                        }
                     </button>
                 </div>
             </div>
@@ -409,6 +497,7 @@
         new() { Header = "Visible Fields", ValueSelector = t => string.Join(", ", VisibleFields(t).Select(f => CmpText.Field(f.FieldKey) + (f.IsRequired ? " *" : ""))) },
         new() { Header = "Default Reminder Days", ValueSelector = t => t.DefaultReminderDays.ToString() },
         new() { Header = "Approvals", ValueSelector = t => Approvals(t) },
+        new() { Header = "Roles", ValueSelector = t => RoleNames(t) },
         new() { Header = "Status", ValueSelector = t => t.IsActive ? "Active" : "Inactive" },
         new() { Header = "Certificates", ValueSelector = t => t.CertificateCount.ToString() }
     };
@@ -444,6 +533,50 @@
     private bool _tried;
     private string? _formError;
     private ElementReference _nameInput;
+
+    private List<CmpLookupDto>? _roleOptions;
+    private HashSet<int> _selectedRoleIds = new();
+    private string _roleSearch = "";
+
+    private IEnumerable<CmpLookupDto> FilteredRoles => (_roleOptions ?? new())
+        .Where(r => string.IsNullOrWhiteSpace(_roleSearch) || r.Name.Contains(_roleSearch.Trim(), StringComparison.OrdinalIgnoreCase));
+    private bool AllRolesSelected => _roleOptions is { Count: > 0 } && _roleOptions.All(r => _selectedRoleIds.Contains(r.Id));
+    private static string RoleNames(CmpDocumentTypeDto t) => t.Roles.Count == 0 ? "-" : string.Join(", ", t.Roles.Select(r => r.Name));
+    private void SetRole(int id, bool selected)
+    {
+        if (selected) _selectedRoleIds.Add(id); else _selectedRoleIds.Remove(id);
+    }
+    private void SelectAllRoles(bool selected)
+    {
+        foreach (var role in _roleOptions ?? new()) SetRole(role.Id, selected);
+    }
+    private static readonly AppRole[] AllowedRoles = new[]
+    {
+        AppRole.CorporateAdmin,
+        AppRole.Director,
+        AppRole.AVP,
+        AppRole.SMD,
+        AppRole.SMM,
+        AppRole.RM,
+        AppRole.RMD,
+        AppRole.MDO,
+        AppRole.MO,
+        AppRole.JMDO,
+        AppRole.SpecialAdmin,
+        AppRole.CommonRole,
+        AppRole.MDAdmin,
+        AppRole.MDHOD
+    };
+
+    private Task LoadRolesAsync()
+    {
+        _roleOptions = AllowedRoles.Select(role => new CmpLookupDto
+        {
+            Id = (int)role,
+            Name = role.ToString()
+        }).GroupBy(r => r.Id).Select(g => g.First()).ToList();
+        return Task.CompletedTask;
+    }
 
     private bool ReminderInvalid => _form.DefaultReminderDays is < 0 or > 3650;
 
@@ -532,10 +665,11 @@
 
     // ---------------------------------------------------------------- types: drawer
 
-    private void OpenAdd()
+    private async Task OpenAdd()
     {
         if (!CanEntry) return;
         _editing = null;
+        _selectedRoleIds = new();
         _form = new CmpDocumentTypeSaveDto { DefaultReminderDays = 30, IsActive = true };
         // Same defaults as the server: State, both dates, reminder and upload required; remarks optional.
         _fields = CmpText.FieldOrder.Select(k => new FieldRow
@@ -547,12 +681,14 @@
                 or ComplianceFieldKey.ReminderDays or ComplianceFieldKey.UploadDoc
         }).ToList();
         OpenDrawer();
+        await LoadRolesAsync();
     }
 
-    private void OpenEdit(CmpDocumentTypeDto t)
+    private async Task OpenEdit(CmpDocumentTypeDto t)
     {
         if (!CanUpdate) return;
         _editing = t;
+        _selectedRoleIds = t.Roles.Select(r => r.Id).ToHashSet();
         _form = new CmpDocumentTypeSaveDto
         {
             Name = t.Name,
@@ -570,11 +706,14 @@
             return new FieldRow { Key = k, Show = f?.IsVisible ?? false, Required = f is { IsVisible: true, IsRequired: true } };
         }).ToList();
         OpenDrawer();
+        await LoadRolesAsync();
     }
 
     private void OpenDrawer()
     {
         _tried = false;
+        _roleSearch = "";
+        _roleOptions = null;
         _formError = null;
         _drawerOpen = true;
         _focusName = true;
@@ -641,11 +780,20 @@
             return;
         }
 
+        if (_roleOptions is null)
+        {
+            _formError = "Load the roles before saving.";
+            return;
+        }
+        _form.RoleIds = _selectedRoleIds.OrderBy(id => id).ToList();
         _form.Name = _form.Name.Trim();
         _form.Description = string.IsNullOrWhiteSpace(_form.Description) ? null : _form.Description.Trim();
         _form.Fields = _fields.Select((f, i) => new CmpDocumentTypeFieldDto
         {
-            FieldKey = f.Key, IsVisible = f.Show, IsRequired = f.Show && f.Required, SortOrder = i
+            FieldKey = f.Key,
+            IsVisible = f.Show,
+            IsRequired = f.Show && f.Required,
+            SortOrder = i
         }).ToList();
 
         _saving = true;

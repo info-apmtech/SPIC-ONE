@@ -1273,6 +1273,8 @@ namespace Spic.Infrastructure.Data
                 entity.HasIndex(x => new { x.TargetUserId, x.ReadAt });
             });
 
+            builder.Entity<CmpDocumentTypeRole>().HasKey(x => new { x.DocumentTypeId, x.RoleId });
+
             ConfigureNotifications(builder);
         }
 
@@ -1651,6 +1653,8 @@ namespace Spic.Infrastructure.Data
         public DbSet<ComplianceCertificateFile> ComplianceCertificateFiles => Set<ComplianceCertificateFile>();
         public DbSet<ComplianceCertificateHistory> ComplianceCertificateHistories => Set<ComplianceCertificateHistory>();
         public DbSet<ComplianceNotification> ComplianceNotifications => Set<ComplianceNotification>();
+
+        public DbSet<CmpDocumentTypeRole> CmpDocumentTypeRoles => Set<CmpDocumentTypeRole>();
 
         //// Notifications
         public DbSet<NotificationMessage> NotificationMessages => Set<NotificationMessage>();

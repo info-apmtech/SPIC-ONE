@@ -11,10 +11,10 @@ namespace SPIC.MauiBlazorApp.Shared.Services;
 /// <param name="Label">Full label as shown in the sidebar / More sheet.</param>
 /// <param name="Icon">bootstrap-icons class, e.g. <c>bi-speedometer2</c>.</param>
 /// <param name="Href">Absolute app path, e.g. <c>/Dashboard</c>.</param>
-    /// <param name="PermissionKey">Key passed to <see cref="LoginState.CanSeeMenu(string)"/>. PageGuard gates a
-    /// route by its first URL segment, so this is normally the same as <paramref name="Key"/>; it differs
-    /// only where NavMenu.razor historically uses another key (e.g. StockReport → SalesReport).</param>
-    public sealed record ShellTab(string Key, string Label, string Icon, string Href, string PermissionKey)
+/// <param name="PermissionKey">Key passed to <see cref="LoginState.CanSeeMenu(string)"/>. PageGuard gates a
+/// route by its first URL segment, so this is normally the same as <paramref name="Key"/>; it differs
+/// only where NavMenu.razor historically uses another key (e.g. StockReport → SalesReport).</param>
+public sealed record ShellTab(string Key, string Label, string Icon, string Href, string PermissionKey)
 {
     /// <summary>
     /// Optional extra visibility rule that REPLACES the plain <c>CanSeeMenu(PermissionKey)</c> check.
@@ -478,6 +478,7 @@ public static class ShellNavigation
         new("FinalReportCSRView", "Final Report CSR", "bi-file-earmark-text", "/FinalReportCSRView", nameof(PagePermission.FinalReportCSRView)) { Group = GroupMdPortal },
         new("MOSubmissionValidation", "MO Submission Validation", "bi-ui-checks-grid", "/MOSubmissionValidation", nameof(PagePermission.MOSubmissionValidation)) { Group = GroupMdPortal },
         new("RMApprovalStatus", "RM Approval Status", "bi-diagram-3", "/RMApprovalStatus", nameof(PagePermission.RMApprovalStatus)) { Group = GroupMdPortal },
+        new("BudgetReallocations", "Budget Re-Allocations", "bi-arrow-left-right", "/BudgetReallocations", nameof(PagePermission.BudgetReallocations)) { Group = GroupMdPortal, MoreOnly = true },
         new("RMDHQMapping", "RMD HQ Mapping", "bi-geo-alt-fill", "/RMDHQMapping", nameof(PagePermission.RMDHQMapping)) { Group = GroupMdPortal, MoreOnly = true },
         new("SanctionNumberSequence", "Sanction Number Sequence", "bi-123", "/SanctionNumberSequence", nameof(PagePermission.SanctionNumberSequence)) { Group = GroupMdPortal, MoreOnly = true },
 

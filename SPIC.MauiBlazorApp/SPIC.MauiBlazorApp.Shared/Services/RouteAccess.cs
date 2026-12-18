@@ -327,6 +327,12 @@ namespace SPIC.MauiBlazorApp.Shared.Services
                     if (ShellNavigation.ComplianceKeys.Any(k => LoginState.CanAccess(k))) return Allow;
                     return Redirect(LoginState.LandingPage);
                 }
+                // Renewal uses the existing Compliance Certificates page permission.
+                // Keep the API responsible for State/Role visibility and write permissions.
+                if (segments.Length == 2 && secondSegment.Equals("Renewals", StringComparison.OrdinalIgnoreCase))
+                    return LoginState.CanAccess(PagePermission.ComplianceCertificates)
+                        ? Allow : Redirect(LoginState.LandingPage);
+
                 firstSegment = ShellNavigation.ComplianceKeyFor(secondSegment);
             }
 

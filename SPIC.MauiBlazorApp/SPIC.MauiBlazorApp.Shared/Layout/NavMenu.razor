@@ -1928,6 +1928,7 @@
         || loginState.CanSeeMenu(PagePermission.RMDValidationQueue)
         || loginState.CanSeeMenu(PagePermission.MOSubmissionValidation)
         || loginState.CanSeeMenu(PagePermission.RMApprovalStatus)
+        || loginState.CanSeeMenu(PagePermission.BudgetReallocations)
         || loginState.CanSeeMenu(PagePermission.CSRReport);
 
     private bool AnyMdPortalItemMatches =>
@@ -1943,6 +1944,8 @@
         || SearchState.Matches("RMD Validation Queue")
         || SearchState.Matches("MO Submission Validation")
         || SearchState.Matches("RM Approval Status")
+        || SearchState.Matches("Budget Re-Allocations")
+        || SearchState.Matches("Budget Reallocation")
         || SearchState.Matches("CSR Report")
         || SearchState.Matches("MD Portal");
 
@@ -1963,6 +1966,7 @@
             || uri == "finalreportcsrview" || uri == "rmdvalidationqueue"
             || uri == "mosubmissionvalidation" || uri == "rmapprovalstatus"
             || uri == "programmaster"
+            || uri == "budgetreallocations" || uri.StartsWith("budgetreallocations?")
             || uri == "csrreport" || uri.StartsWith("csrreport?");
     }
 
