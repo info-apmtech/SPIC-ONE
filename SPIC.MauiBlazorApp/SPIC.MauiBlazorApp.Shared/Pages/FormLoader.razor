@@ -1,6 +1,7 @@
 @implements IDisposable
 @using System.Net.Http.Json
 @using SPIC.MauiBlazorApp.Shared.FormFlow
+@using SPIC.MauiBlazorApp.Shared.Pages.DealerReview
 @using SPIC.Core.Entities
 @inject NavigationManager Nav
 @inject LoadingService Loading
@@ -11,12 +12,13 @@
 {
     var steps = StepsList;
     var currentIndex = CurrentIndex;
+    var statusLabel = ResolveApprovalBadgeText(_dealer, _approvalHistory);
 
     <div class="mb-4">
         <div class="d-flex justify-content-between align-items-center">
             <div class="step-text">Step @(currentIndex + 1) of @TotalSteps</div>
 
-            @if (currentIndex + 1 == TotalSteps)
+            @if (statusLabel == "Completed")
             {
                 <span class="status-badge">
                     Completed
@@ -26,7 +28,7 @@
             }
             else
             {
-                <span class="status-badge">Registration In Progress</span>
+                <span class="status-badge">@statusLabel</span>
             }
         </div>
 
@@ -48,6 +50,8 @@
 
 @code {
     private FormStepModel? CurrentStep;
+    private DealerRegistration? _dealer;
+    private List<DealerApprovalHistory> _approvalHistory = new();
     private List<FormStepModel> _visibleSteps = FormStepData.GetVisibleSteps(false);
     private bool _isRestrictedFlow;
     private bool _hasGreenStar;
@@ -118,8 +122,14 @@
         if (dealerId > 0)
         {
             var dealer = await GetDealer(dealerId);
+            _dealer = dealer;
             _hasGreenStar = dealer?.InGreenStar ?? false;
             _hasConsent = dealer?.IsCreditLimitConsentGiven ?? false;
+
+            if (NeedsApprovalHistory(dealer))
+                _approvalHistory = await GetApprovalHistory(dealerId);
+            else
+                _approvalHistory = new();
 
             if (dealer != null)
             {
@@ -146,6 +156,8 @@
         }
         else
         {
+            _dealer = null;
+            _approvalHistory = new();
             _hasGreenStar = false;
             _hasConsent = false;
         }
@@ -174,6 +186,212 @@
         {
             return null;
         }
+    }
+
+    private async Task<List<DealerApprovalHistory>> GetApprovalHistory(int dealerId)
+    {
+        try
+        {
+            return await Http.GetFromJsonAsync<List<DealerApprovalHistory>>($"api/DealerApprovalHistory/byDealer/{dealerId}")
+                   ?? new List<DealerApprovalHistory>();
+        }
+        catch
+        {
+            return new List<DealerApprovalHistory>();
+        }
+    }
+
+    private static bool NeedsApprovalHistory(DealerRegistration? dealer) =>
+        dealer != null &&
+        dealer.IsSubmittedForReview == true &&
+        dealer.AVPApproved != true &&
+        IsEffectiveNewDealer(dealer) &&
+        (dealer.SMApproved == false || (dealer.RMApproved == true && dealer.SMApproved == true));
+
+    /// <summary>
+    /// Computes the header status badge directly from the persisted approval workflow state
+    /// using the same precedence and stage rules as Dashboard.GetApprovalStatus.
+    /// </summary>
+    public static string ResolveApprovalBadgeText(
+        DealerRegistration? dealer,
+        IReadOnlyList<DealerApprovalHistory>? history = null)
+    {
+        if (dealer == null || dealer.IsSubmittedForReview != true)
+            return "Registration In Progress";
+
+        if (dealer.RMApproved == false)
+            return "Rejected by RM";
+
+        if (IsAvpOfficeReturned(dealer, history))
+            return "Returned by AVP Office";
+
+        if (dealer.SMApproved == false)
+            return "Rejected by SMM";
+
+        if (dealer.AVPApproved == false)
+            return "Rejected by AVP";
+
+        if (dealer.AVPApproved == true)
+            return "Completed";
+
+        if (dealer.RMApproved == null)
+            return "In RM";
+
+        if (dealer.RMApproved == true && dealer.SMApproved == null)
+            return "In SMM";
+
+        if (dealer.RMApproved == true && dealer.SMApproved == true && dealer.AVPApproved == null)
+        {
+            if (IsEffectiveNewDealer(dealer) && !IsAvpOfficeSubmittedCurrently(dealer, history))
+                return "In AVP Office";
+
+            return "In AVP";
+        }
+
+        return "Submitted";
+    }
+
+    private static bool IsEffectiveNewDealer(DealerRegistration dealer) =>
+        dealer.IsNewDealerRegistration || DealerReviewFormat.HasNewDealerRegistrationEvidence(dealer);
+
+    private static bool IsAvpOfficeRoleName(string? role) =>
+        string.Equals(role, "AVP Office", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsFinalAvpRoleName(string? role) =>
+        string.Equals(role, "Final AVP", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAvpStageRoleName(string? role) =>
+        IsFinalAvpRoleName(role) ||
+        string.Equals(role, "AVP", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, "Director", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, "CorporateAdmin", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, "Admin", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsRmStageRoleName(string? role) =>
+        string.Equals(role, "RM", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, "RMD", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsSmStageRoleName(string? role) =>
+        string.Equals(role, "SM", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, "SMM", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, "SMD", StringComparison.OrdinalIgnoreCase);
+
+    private static List<DealerApprovalHistory> OrderStageHistoryChronologically(
+        IEnumerable<DealerApprovalHistory>? history)
+    {
+        if (history == null) return new List<DealerApprovalHistory>();
+
+        var stageRows = history
+            .Where(h => IsAvpOfficeRoleName(h.Role)
+                     || IsAvpStageRoleName(h.Role)
+                     || IsRmStageRoleName(h.Role)
+                     || IsSmStageRoleName(h.Role))
+            .ToList();
+
+        var allTimestamped = stageRows.All(h => h.ApprovedAt.Year > 2000);
+        return (allTimestamped
+                ? stageRows.OrderBy(h => h.ApprovedAt).ThenBy(h => h.Id)
+                : stageRows.OrderBy(h => h.Id))
+            .ToList();
+    }
+
+    private static bool HasInitialFinalAvpAnchor(IEnumerable<DealerApprovalHistory>? history)
+    {
+        var ordered = OrderStageHistoryChronologically(history);
+        var seenAvpOfficeApproved = false;
+
+        foreach (var h in ordered)
+        {
+            if (IsAvpOfficeRoleName(h.Role))
+            {
+                seenAvpOfficeApproved = h.IsApproved;
+                continue;
+            }
+
+            if (h.IsApproved &&
+                (IsFinalAvpRoleName(h.Role) || (IsAvpStageRoleName(h.Role) && seenAvpOfficeApproved)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsPreviouslyFinalApprovedNewDealer(
+        DealerRegistration dealer,
+        IReadOnlyList<DealerApprovalHistory>? history)
+    {
+        if (!IsEffectiveNewDealer(dealer) || string.IsNullOrWhiteSpace(dealer.DealerCode))
+            return false;
+
+        return dealer.AVPApproved == true
+            || dealer.FinalApprovalDate.HasValue
+            || HasInitialFinalAvpAnchor(history);
+    }
+
+    private static bool IsAvpOfficeReturned(
+        DealerRegistration dealer,
+        IReadOnlyList<DealerApprovalHistory>? history)
+    {
+        if (!IsEffectiveNewDealer(dealer) ||
+            dealer.RMApproved != true ||
+            dealer.SMApproved != false ||
+            IsPreviouslyFinalApprovedNewDealer(dealer, history) ||
+            history == null || history.Count == 0)
+        {
+            return false;
+        }
+
+        var relevant = history
+            .Where(h => IsAvpOfficeRoleName(h.Role) || IsSmStageRoleName(h.Role))
+            .ToList();
+        if (relevant.Count == 0) return false;
+
+        var allTimestamped = relevant.All(h => h.ApprovedAt.Year > 2000);
+        var latest = (allTimestamped
+                ? relevant.OrderByDescending(h => h.ApprovedAt).ThenByDescending(h => h.Id)
+                : relevant.OrderByDescending(h => h.Id))
+            .FirstOrDefault();
+
+        return latest != null && IsAvpOfficeRoleName(latest.Role) && !latest.IsApproved;
+    }
+
+    private static bool IsAvpOfficeSubmittedCurrently(
+        DealerRegistration dealer,
+        IReadOnlyList<DealerApprovalHistory>? history)
+    {
+        if (IsPreviouslyFinalApprovedNewDealer(dealer, history))
+            return true;
+
+        if (history != null && history.Count > 0)
+        {
+            var relevant = history
+                .Where(h => IsAvpOfficeRoleName(h.Role) || IsAvpStageRoleName(h.Role) || IsSmStageRoleName(h.Role))
+                .ToList();
+
+            var allTimestamped = relevant.All(h => h.ApprovedAt.Year > 2000);
+            var smRows = relevant.Where(h => IsSmStageRoleName(h.Role) && h.IsApproved);
+            var lastSmApproval = (allTimestamped
+                    ? smRows.OrderByDescending(h => h.ApprovedAt).ThenByDescending(h => h.Id)
+                    : smRows.OrderByDescending(h => h.Id))
+                .FirstOrDefault();
+
+            var avpRows = relevant
+                .Where(h => (lastSmApproval == null || (allTimestamped ? h.ApprovedAt >= lastSmApproval.ApprovedAt : h.Id >= lastSmApproval.Id))
+                         && (IsAvpOfficeRoleName(h.Role) || (IsAvpStageRoleName(h.Role) && !h.IsApproved)));
+            var latestAvpStage = (allTimestamped
+                    ? avpRows.OrderByDescending(h => h.ApprovedAt).ThenByDescending(h => h.Id)
+                    : avpRows.OrderByDescending(h => h.Id))
+                .FirstOrDefault();
+
+            if (latestAvpStage != null)
+                return IsAvpOfficeRoleName(latestAvpStage.Role) && latestAvpStage.IsApproved;
+        }
+
+        return dealer.IsNewDealerRegistration
+            && dealer.AVPApproved == true
+            && !string.IsNullOrWhiteSpace(dealer.DealerCode);
     }
 
     private int GetDealerIdFromQuery()
