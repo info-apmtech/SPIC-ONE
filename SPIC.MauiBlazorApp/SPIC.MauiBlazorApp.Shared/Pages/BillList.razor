@@ -266,28 +266,37 @@
 
                             <table class="inv-table inv-lines" style="margin-top:10px;">
                                 <colgroup>
-                                    <col />
-                                    <col style="width:52px;" />
-                                    <col style="width:60px;" />
-                                    <col style="width:66px;" />
-                                    <col style="width:56px;" />
-                                    <col style="width:64px;" />
+                                    <col style="width:26%;" />
+                                    <col style="width:16%;" />
+                                    <col style="width:10%;" />
+                                    <col style="width:8%;" />
+                                    <col style="width:13%;" />
+                                    <col style="width:12%;" />
+                                    <col style="width:15%;" />
                                 </colgroup>
                                 <tr>
-                                    <th class="inv-head">Description<br/>(Room/ Food/ Other)</th>
+                                    <th class="inv-head">Description</th>
+                                    <th class="inv-head inv-r">Charges<br/>(in Rs.)</th>
                                     <th class="inv-head">SAC<br/>Code</th>
-                                    <th class="inv-head">Days (Nos.)/<br/>Voucher</th>
-                                    <th class="inv-head">Charges/day<br/>(in Rs.)</th>
-                                    <th class="inv-head">Tax<br/>(in Rs.)</th>
-                                    <th class="inv-head">Total<br/>(in Rs.)</th>
+                                    <th class="inv-head inv-r">Days</th>
+                                    <th class="inv-head inv-r">Amount<br/>(in Rs.)</th>
+                                    <th class="inv-head inv-r">Tax<br/>(in Rs.)</th>
+                                    <th class="inv-head inv-r">Total<br/>(in Rs.)</th>
                                 </tr>
                                 @foreach (var line in _viewBill.LineItems)
                                 {
                                     <tr>
                                         <td>@(string.IsNullOrWhiteSpace(line.Description) ? "-" : line.Description)</td>
+                                        <td class="inv-r">
+                                            @InvAmt(line.Rate)
+                                            @if (!string.IsNullOrWhiteSpace(line.RateNote))
+                                            {
+                                                <div style="font-size:10px;color:#666;">@line.RateNote</div>
+                                            }
+                                        </td>
                                         <td class="inv-c">@SACode(line.Description)</td>
-                                        <td class="inv-c">@InvQty(line.Quantity)</td>
-                                        <td class="inv-r">@InvAmt(line.Rate)</td>
+                                        <td class="inv-r">@InvQty(line.Quantity)</td>
+                                        <td class="inv-r">@InvAmt(line.Amount)</td>
                                         <td class="inv-r">@InvAmt(line.CgstAmount + line.SgstAmount)</td>
                                         <td class="inv-r">@InvAmt(line.LineTotal)</td>
                                     </tr>
@@ -303,7 +312,7 @@
                                     <td class="inv-lbl">Total Amount (in Rs.)</td>
                                     <td class="inv-r inv-strong">@InvAmt(_viewBill.TotalAmount)</td>
                                 </tr>
-                                @if (_viewBill.Discount != 0) { <tr><td class="inv-lbl">Discount (in Rs.)</td><td class="inv-r">@InvAmt(_viewBill.Discount)</td></tr> }
+                                @if (_viewBill.Discount != 0) { <tr><td class="inv-lbl">Discount</td><td class="inv-r">@("-₹" + InvAmt(_viewBill.Discount))</td></tr> }
                                 @if (_viewBill.AdvancePayment != 0) { <tr><td class="inv-lbl">Advance Payment (in Rs.)</td><td class="inv-r">@InvAmt(_viewBill.AdvancePayment)</td></tr> }
                                 @if (_viewBill.RoundOff != 0) { <tr><td class="inv-lbl">Round Off (in Rs.)</td><td class="inv-r">@InvAmt(_viewBill.RoundOff)</td></tr> }
                                 <tr>
@@ -569,6 +578,7 @@
         public string? Description { get; set; }
         public decimal Quantity { get; set; }
         public decimal Rate { get; set; }
+        public string? RateNote { get; set; }
         public decimal Amount { get; set; }
         public decimal CgstPercent { get; set; }
         public decimal SgstPercent { get; set; }

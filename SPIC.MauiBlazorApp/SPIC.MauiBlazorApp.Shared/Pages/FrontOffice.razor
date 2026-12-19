@@ -14,6 +14,22 @@
     <div class="fo-header">
         <PageHeader Title="Front Office" Subtitle="Room availability, check-in and check-out management" ShowBack="false">
             <Actions>
+                @* Compact, Id-based Guest House selector - drives the summary cards, Room Inventory
+                   and Booking Details below from one shared state (_selectedGuestHouseId). Options
+                   come from _houses (already loaded from GET rooms, already scoped server-side to
+                   whatever Guest Houses this user is authorized for), not from the booking list - so
+                   a Guest House with zero active bookings still appears, using its real database Id
+                   rather than matching on name. *@
+                <div class="fo-gh-select-wrap" data-help="gh-fo-house-filter">
+                    <i class="bi bi-building fo-gh-select-icon" aria-hidden="true"></i>
+                    <select id="fo-gh-select" class="fo-gh-select" @bind="_selectedGuestHouseId" aria-label="Guest House">
+                        <option value="0">All Guest Houses</option>
+                        @foreach (var h in _houses.OrderBy(h => h.GuestHouseName))
+                        {
+                            <option value="@h.GuestHouseId">@h.GuestHouseName</option>
+                        }
+                    </select>
+                </div>
                 <button class="fo-btn fo-btn-secondary" @onclick="GoToGenerateBill" data-help="gh-fo-bill"><i class="bi bi-receipt"></i> Generate Bill</button>
                 <button class="fo-btn fo-btn-secondary" @onclick="LoadAllAsync" aria-label="Refresh"><i class="bi bi-arrow-clockwise"></i> <span class="fo-btn-text">Refresh</span></button>
             </Actions>
@@ -60,6 +76,106 @@
             </div>
         </div>
 
+        @* ---------------------- ROOM AVAILABILITY (individual rooms, not just counts) ----------------------
+           Replaces the old aggregate-only Room Inventory: every Available/Reserved/Checked-In room
+           number is shown individually, grouped by room type, inside one card per Guest House still
+           in scope after the header selector. All data comes straight from _houses[].Rooms (GET rooms
+           already enumerates one row per physical room with its current booking) - no extra API call.
+           Clicking a tile opens the read-only Room Detail modal above; existing Check-In/Check-Out/
+           Cancel stay exactly where they are in Booking Details below. *@
+        <div class="fo-roomdetails-section" data-help="gh-fo-roomavailability">
+            <h4 class="fo-section-title">Room Availability</h4>
+            <p class="fo-section-subtitle">Individual room status for today</p>
+
+            <div class="fo-avail-filterbar" role="group" aria-label="Filter rooms by status">
+                @foreach (var (key, label) in new[] { ("All", "All Rooms"), ("Available", "Available"), ("Reserved", "Reserved"), ("CheckedIn", "Checked-In"), ("CheckoutToday", "Checkout Today"), ("Overdue", "Overdue") })
+                {
+                    <button type="button" class="fo-avail-chip @(_roomStatusFilter == key ? "active" : "")" @onclick="() => _roomStatusFilter = key">@label</button>
+                }
+            </div>
+
+            <div class="fo-roomdetails-grid @(_selectedGuestHouseId != 0 ? "fo-roomdetails-grid-single" : "")">
+                @foreach (var house in SelectedHouses)
+                {
+                    var checkoutTodayCount = HouseCheckoutTodayCount(house);
+                    var overdueCount = HouseOverdueCount(house);
+                    var typeGroups = RoomTilesByType(house).ToList();
+                    <div class="fo-roomdetails-card">
+                        <div class="fo-roomdetails-card-head">
+                            <div class="fo-roomdetails-card-title">
+                                <i class="bi bi-building" aria-hidden="true"></i>
+                                <span>@house.GuestHouseName</span>
+                            </div>
+                            <span class="fo-roomdetails-badge">@house.Rooms.Count @(house.Rooms.Count == 1 ? "Room" : "Rooms")</span>
+                        </div>
+                        <div class="fo-avail-summary">
+                            <span>@house.Rooms.Count(r => r.StatusKey == "Available") Available</span>
+                            <span>@house.Rooms.Count(r => r.StatusKey == "Reserved") Reserved</span>
+                            <span>@house.Rooms.Count(r => r.StatusKey == "CheckedIn") Checked-In</span>
+                            @if (checkoutTodayCount > 0)
+                            {
+                                <span class="fo-avail-summary-alert">@checkoutTodayCount Checkout Today</span>
+                            }
+                            @if (overdueCount > 0)
+                            {
+                                <span class="fo-avail-summary-alert fo-avail-summary-alert-overdue">@overdueCount Overdue</span>
+                            }
+                        </div>
+
+                        @if (typeGroups.Count == 0)
+                        {
+                            <p class="fo-muted" style="margin:8px 0 0;">No rooms match this filter.</p>
+                        }
+                        @foreach (var group in typeGroups)
+                        {
+                            <div class="fo-avail-typegroup">
+                                <div class="fo-avail-typegroup-title">@group.Key</div>
+                                <div class="fo-avail-tiles">
+                                    @foreach (var room in group)
+                                    {
+                                        <button type="button" class="fo-room-tile fo-room-tile-@room.StatusKey.ToLowerInvariant()" @onclick="() => OpenRoomDetail(room)">
+                                            <span class="fo-room-tile-number">@room.RoomNumber</span>
+                                            <span class="fo-room-tile-status">@room.StatusText</span>
+                                            @if (IsCheckoutToday(room))
+                                            {
+                                                <span class="fo-room-tile-alert">Checkout Today</span>
+                                            }
+                                            else if (IsOverdue(room))
+                                            {
+                                                <span class="fo-room-tile-alert fo-room-tile-alert-overdue">Overdue</span>
+                                            }
+                                            else if (IsArrivalToday(room))
+                                            {
+                                                <span class="fo-room-tile-alert">Arrival Today</span>
+                                            }
+                                        </button>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+
+            @if (UnassignedReservations.Any())
+            {
+                <div class="fo-avail-unassigned">
+                    <div class="fo-avail-unassigned-title">Unassigned Reservations</div>
+                    <p class="fo-section-subtitle" style="margin:0 0 10px;">Confirmed bookings for today with no specific room assigned yet.</p>
+                    @foreach (var ur in UnassignedReservations)
+                    {
+                        <div class="fo-avail-unassigned-row">
+                            <span class="fo-guest-strong">@ur.BookingReference</span>
+                            <span>@ur.RoomType</span>
+                            <span>@(string.IsNullOrEmpty(ur.GuestName) ? "-" : ur.GuestName)</span>
+                            <span>@(ur.CheckInDate?.ToString("dd MMM") ?? "-") → @(ur.CheckOutDate?.ToString("dd MMM") ?? "-")</span>
+                            <span>@ur.NumberOfRooms room(s)</span>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+
         @* ---------------------- BOOKING DETAILS (one row per booking) ----------------------
            Current and future Confirmed / Checked-In bookings from GET bookings/active - intentionally
            ACTIVE BOOKINGS ONLY (never Completed/Cancelled/Draft/PendingPayment), matching exactly what
@@ -71,7 +187,7 @@
             <p class="fo-section-subtitle">Active bookings only (current &amp; upcoming Confirmed, and Checked-In) - not a full historical record.</p>
 
             <div class="fo-tabs-container" data-help="gh-fo-tabs">
-                <button class="fo-tab @(_bookingPeriod == "All" ? "active" : "")" @onclick='() => SetBookingPeriod("All")'>All (@_bookings.Count)</button>
+                <button class="fo-tab @(_bookingPeriod == "All" ? "active" : "")" @onclick='() => SetBookingPeriod("All")'>All (@GuestHouseFilteredBookings.Count)</button>
                 <button class="fo-tab @(_bookingPeriod == "Today" ? "active" : "")" @onclick='() => SetBookingPeriod("Today")'>Today (@TodayBookingCount)</button>
                 <button class="fo-tab @(_bookingPeriod == "Upcoming" ? "active" : "")" @onclick='() => SetBookingPeriod("Upcoming")'>Upcoming (@UpcomingBookingCount)</button>
             </div>
@@ -95,13 +211,6 @@
                         <input type="text" placeholder="Search bookings..."
                                @bind="_bookingSearchText" @bind:event="oninput" @bind:after="StateHasChanged" />
                     </div>
-                    <select class="filter-select" @bind="_bookingGuestHouseFilter">
-                        <option value="All">All Guest Houses</option>
-                        @foreach (var gh in _bookings.Select(b => b.GuestHouseName).Distinct())
-                        {
-                            <option value="@gh">@gh</option>
-                        }
-                    </select>
                 </FilterControls>
 
                 <TableHeader>
@@ -313,18 +422,7 @@
                         <div class="fo-divider"></div>
                         <div class="fo-kv"><span class="fo-kv-label">Scheduled Check-out</span><span class="fo-kv-value">@FormatDateTime(_checkOutBooking.ScheduledCheckOutAt)</span></div>
                         <div class="fo-kv"><span class="fo-kv-label">Actual Check-out</span><span class="fo-kv-value">@FormatDateTime(_checkOutBooking.ActualCheckOutAt)</span></div>
-                        <div class="fo-kv"><span class="fo-kv-label">Grace Period</span><span class="fo-kv-value">@_checkOutBooking.GracePeriodMinutes minutes</span></div>
                         <div class="fo-kv"><span class="fo-kv-label">Late Duration</span><span class="fo-kv-value">@FormatLateDuration(_checkOutBooking.LateDurationMinutes)</span></div>
-                        @if (_checkOutBooking.AdditionalDaysCharged > 0)
-                        {
-                            <div class="fo-alert-warning fo-modal-message">
-                                Grace period exceeded – @_checkOutBooking.AdditionalDaysCharged additional day(s) charged at @_money(_checkOutBooking.DailyRoomRate) per day.
-                            </div>
-                        }
-                        else
-                        {
-                            <div class="fo-alert-success fo-modal-message">Within Grace Period – No Additional Charge.</div>
-                        }
                         <div class="fo-kv"><span class="fo-kv-label">Additional Days Charged</span><span class="fo-kv-value">@_checkOutBooking.AdditionalDaysCharged</span></div>
                         <div class="fo-divider"></div>
                         <div class="fo-kv"><span class="fo-kv-label">Original Booking Amount</span><span class="fo-kv-value">@_money(_checkOutBooking.TotalAmount)</span></div>
@@ -409,6 +507,59 @@
     </div>
 }
 
+@* ---------------------- ROOM DETAIL (read-only - no new operational actions) ----------------------
+   Opened by clicking any room tile in Room Availability below. Shows exactly the fields GetRooms
+   already returns for that room, plus the room-type-level next reservation for an Available room.
+   Existing Check-In/Check-Out/Cancel stay on Booking Details - this modal never duplicates them. *@
+@if (_showRoomDetail && _roomDetailRoom != null)
+{
+    <div class="modal d-block fo-modal" tabindex="-1" style="background: rgba(0,0,0,0.5);">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content" style="border-radius: 14px; border: none; box-shadow: 0 20px 60px rgba(0,0,0,0.2);">
+                <div class="modal-header" style="border-bottom: 1px solid #e5e7eb;">
+                    <h5 class="modal-title" style="font-weight:700;">Room @_roomDetailRoom.RoomNumber</h5>
+                    <button type="button" class="btn-close" @onclick="CloseRoomDetail"></button>
+                </div>
+                <div class="modal-body" style="padding: 24px;">
+                    <div class="fo-roomdetail-kv"><span>Guest House</span><strong>@_roomDetailRoom.GuestHouseName</strong></div>
+                    <div class="fo-roomdetail-kv"><span>Room Type</span><strong>@_roomDetailRoom.RoomType</strong></div>
+                    <div class="fo-roomdetail-kv"><span>Status</span><strong>@_roomDetailRoom.StatusText</strong></div>
+                    @if (_roomDetailRoom.StatusKey != "Available")
+                    {
+                        <div class="fo-roomdetail-kv"><span>Booking Reference</span><strong>@_roomDetailRoom.BookingReference</strong></div>
+                        <div class="fo-roomdetail-kv"><span>Guest Name</span><strong>@(string.IsNullOrEmpty(_roomDetailRoom.GuestName) ? "-" : _roomDetailRoom.GuestName)</strong></div>
+                        <div class="fo-roomdetail-kv"><span>@(_roomDetailRoom.StatusKey == "CheckedIn" ? "Actual Check-In" : "Expected Check-In")</span><strong>@(_roomDetailRoom.CheckInDate?.ToString("dd MMM yyyy") ?? "-")</strong></div>
+                        <div class="fo-roomdetail-kv"><span>Expected Check-Out</span><strong>@(_roomDetailRoom.CheckOutDate?.ToString("dd MMM yyyy") ?? "-")</strong></div>
+                        @if (IsCheckoutToday(_roomDetailRoom))
+                        {
+                            <div class="fo-roomdetail-alert">Checkout Today</div>
+                        }
+                        else if (IsOverdue(_roomDetailRoom))
+                        {
+                            <div class="fo-roomdetail-alert fo-roomdetail-alert-overdue">Overdue checkout</div>
+                        }
+                        @if (_roomDetailRoom.StatusKey == "Reserved" && !_roomDetailRoom.IsRoomAllocated)
+                        {
+                            <p class="fo-muted" style="margin-top:10px;">This room number is a system placeholder for an unallocated reservation - the confirmed room assignment is normally made at check-in.</p>
+                        }
+                    }
+                    else
+                    {
+                        var next = NextReservationForType(_roomDetailRoom);
+                        <div class="fo-roomdetail-kv">
+                            <span>Next Reservation</span>
+                            <strong>@(next == null ? "None scheduled" : $"{next.CheckInDate:dd MMM yyyy} ({next.RoomType})")</strong>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer" style="border-top: 1px solid #e5e7eb;">
+                    <button class="fo-btn fo-btn-secondary" @onclick="CloseRoomDetail">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     private List<FrontOfficeHouseDto> _houses = new();
     private bool _isLoading = true;
@@ -417,7 +568,11 @@
     private List<FrontOfficeActiveBookingDto> _bookings = new();
     private string? _bookingsError;
     private string _bookingPeriod = "All";
-    private string _bookingGuestHouseFilter = "All";
+    // 0 = "All Guest Houses"; any other value is a real GuestHouses.Id (never a hardcoded name) -
+    // shared by the summary cards, Room Details and Booking Details below (see the single
+    // fo-gh-toolbar select in the markup - there used to be a second, independent dropdown inside
+    // Booking Details alone, which could never affect the cards and risked drifting out of sync).
+    private int _selectedGuestHouseId = 0;
     private string _bookingSearchText = "";
 
     // Check-in modal state
@@ -438,24 +593,133 @@
     private bool _isSubmitting;
     private bool _isDocumentBusy;
 
-    // Summary counts derived purely from the loaded room data (no hardcoding, no extra API calls)
-    private int TotalRoomsCount => _houses.SelectMany(h => h.Rooms).Count();
-    private int AvailableCount => _houses.SelectMany(h => h.Rooms).Count(r => r.StatusKey == "Available");
-    private int ReservedCount => _houses.SelectMany(h => h.Rooms).Count(r => r.StatusKey == "Reserved");
-    private int CheckedInCount => _houses.SelectMany(h => h.Rooms).Count(r => r.StatusKey == "CheckedIn");
+    // Guest-House-scoped view of the loaded room data - "All Guest Houses" (0) is every house the
+    // server already scoped to this user; otherwise exactly the one house the selector picked.
+    private IEnumerable<FrontOfficeHouseDto> SelectedHouses =>
+        _houses.Where(h => _selectedGuestHouseId == 0 || h.GuestHouseId == _selectedGuestHouseId);
+
+    // Summary counts derived purely from the loaded room data (no hardcoding, no extra API calls),
+    // now scoped to the selected Guest House instead of always being a grand total across all of them.
+    private int TotalRoomsCount => SelectedHouses.SelectMany(h => h.Rooms).Count();
+    private int AvailableCount => SelectedHouses.SelectMany(h => h.Rooms).Count(r => r.StatusKey == "Available");
+    private int ReservedCount => SelectedHouses.SelectMany(h => h.Rooms).Count(r => r.StatusKey == "Reserved");
+    private int CheckedInCount => SelectedHouses.SelectMany(h => h.Rooms).Count(r => r.StatusKey == "CheckedIn");
+
+    // Room Details: room-TYPE inventory (physical rooms per type), not a count of bookings - each
+    // FrontOfficeRoomDto in h.Rooms is already one row per physical room (GET rooms enumerates them),
+    // so grouping by RoomType and counting rows is exactly the configured inventory count.
+    private static IEnumerable<(string RoomType, int Count)> RoomTypeBreakdown(FrontOfficeHouseDto house) =>
+        house.Rooms
+            .GroupBy(r => string.IsNullOrWhiteSpace(r.RoomType) ? "Unspecified" : r.RoomType)
+            .Select(g => (RoomType: g.Key, Count: g.Count()))
+            .OrderBy(x => x.RoomType);
+
+    // ------------------------------------------------------------------
+    // Room Availability: individual rooms grouped by room type, with operational indicators
+    // (Checkout Today / Overdue / Arrival Today) computed from the same CheckInDate/CheckOutDate
+    // GetRooms already returns - no new occupancy logic, only date-comparison labels layered on
+    // top of the existing Available/Reserved/CheckedIn status. Reuses _countdownNowIst (the same
+    // IST clock the Check-Out countdown feature already keeps ticking) as "today", instead of a
+    // second, separately-computed date.
+    // ------------------------------------------------------------------
+    private string _roomStatusFilter = "All";
+    private bool _showRoomDetail;
+    private FrontOfficeRoomDto? _roomDetailRoom;
+
+    private DateTime Today => _countdownNowIst.Date;
+
+    private bool IsCheckoutToday(FrontOfficeRoomDto r) =>
+        r.StatusKey == "CheckedIn" && r.CheckOutDate.HasValue && r.CheckOutDate.Value.Date == Today;
+
+    private bool IsOverdue(FrontOfficeRoomDto r) =>
+        r.StatusKey == "CheckedIn" && r.CheckOutDate.HasValue && r.CheckOutDate.Value.Date < Today;
+
+    private bool IsArrivalToday(FrontOfficeRoomDto r) =>
+        r.StatusKey == "Reserved" && r.CheckInDate.HasValue && r.CheckInDate.Value.Date == Today;
+
+    private bool RoomMatchesFilter(FrontOfficeRoomDto r) => _roomStatusFilter switch
+    {
+        "Available" => r.StatusKey == "Available",
+        "Reserved" => r.StatusKey == "Reserved",
+        "CheckedIn" => r.StatusKey == "CheckedIn",
+        "CheckoutToday" => IsCheckoutToday(r),
+        "Overdue" => IsOverdue(r),
+        _ => true
+    };
+
+    private List<FrontOfficeRoomDto> FilteredRooms(FrontOfficeHouseDto house) =>
+        house.Rooms.Where(RoomMatchesFilter).ToList();
+
+    private IEnumerable<IGrouping<string, FrontOfficeRoomDto>> RoomTilesByType(FrontOfficeHouseDto house) =>
+        FilteredRooms(house)
+            .GroupBy(r => string.IsNullOrWhiteSpace(r.RoomType) ? "Unspecified" : r.RoomType)
+            .OrderBy(g => g.Key);
+
+    private int HouseCheckoutTodayCount(FrontOfficeHouseDto house) => house.Rooms.Count(IsCheckoutToday);
+    private int HouseOverdueCount(FrontOfficeHouseDto house) => house.Rooms.Count(IsOverdue);
+
+    // "Next reservation" for an Available room is a room-TYPE-level fact, not a claim about this
+    // literal room number - GetRooms only assigns a specific physical room for TODAY's occupancy;
+    // it never predicts which exact room a future booking will land on, so showing anything more
+    // specific here would be fabricating a room assignment the system itself doesn't make yet.
+    private FrontOfficeActiveBookingDto? NextReservationForType(FrontOfficeRoomDto room) =>
+        _bookings
+            .Where(b => b.GuestHouseId == room.GuestHouseId
+                && string.Equals(b.RoomType, room.RoomType, StringComparison.OrdinalIgnoreCase)
+                && b.CheckInDate.HasValue && b.CheckInDate.Value.Date > Today)
+            .OrderBy(b => b.CheckInDate)
+            .FirstOrDefault();
+
+    // Unassigned Reservations: bookings active TODAY that never appear as the occupant of any
+    // physical room tile. GetRooms only has as many physical room numbers as are actually
+    // configured, so a Confirmed booking beyond that capacity (or otherwise unallocated with no
+    // free display slot left) never gets a tile at all - exactly "a confirmed booking with no
+    // room assigned", shown separately instead of invented onto an arbitrary room. Scoped to
+    // today only: an Upcoming (future check-in) booking is correctly absent from today's room
+    // grid simply because it hasn't arrived yet, not because anything is wrong.
+    private List<FrontOfficeActiveBookingDto> UnassignedReservations
+    {
+        get
+        {
+            var assignedBookingIds = _houses
+                .SelectMany(h => h.Rooms)
+                .Where(r => r.CurrentBookingId.HasValue)
+                .Select(r => r.CurrentBookingId!.Value)
+                .ToHashSet();
+
+            return GuestHouseFilteredBookings
+                .Where(b => b.Period == PeriodToday && !assignedBookingIds.Contains(b.BookingId))
+                .ToList();
+        }
+    }
+
+    private void OpenRoomDetail(FrontOfficeRoomDto room)
+    {
+        _roomDetailRoom = room;
+        _showRoomDetail = true;
+    }
+
+    private void CloseRoomDetail()
+    {
+        _showRoomDetail = false;
+        _roomDetailRoom = null;
+    }
 
     // Booking Details: Period 0 = Today, 1 = Upcoming (computed server-side on the IST business date).
     private const int PeriodToday = 0;
     private const int PeriodUpcoming = 1;
 
-    private int TodayBookingCount => _bookings.Count(b => b.Period == PeriodToday);
-    private int UpcomingBookingCount => _bookings.Count(b => b.Period == PeriodUpcoming);
+    private List<FrontOfficeActiveBookingDto> GuestHouseFilteredBookings => _bookings
+        .Where(b => _selectedGuestHouseId == 0 || b.GuestHouseId == _selectedGuestHouseId)
+        .ToList();
 
-    private List<FrontOfficeActiveBookingDto> FilteredBookings => _bookings
+    private int TodayBookingCount => GuestHouseFilteredBookings.Count(b => b.Period == PeriodToday);
+    private int UpcomingBookingCount => GuestHouseFilteredBookings.Count(b => b.Period == PeriodUpcoming);
+
+    private List<FrontOfficeActiveBookingDto> FilteredBookings => GuestHouseFilteredBookings
         .Where(b => _bookingPeriod == "All"
             || (_bookingPeriod == "Today" && b.Period == PeriodToday)
             || (_bookingPeriod == "Upcoming" && b.Period == PeriodUpcoming))
-        .Where(b => _bookingGuestHouseFilter == "All" || b.GuestHouseName == _bookingGuestHouseFilter)
         .ToList();
 
     // ------------------------------------------------------------------
@@ -1163,6 +1427,11 @@
         public string? GuestName { get; set; }
         public DateTime? CheckInDate { get; set; }
         public DateTime? CheckOutDate { get; set; }
+        // True = a real GuestHouseRoomAllocation row (confirmed specific-room assignment).
+        // False = GetRooms' own deterministic lowest-free-number display placeholder for a
+        // Confirmed booking with no room allocated yet - still counts as Reserved, just not a
+        // confirmed room number yet (typically resolved at check-in).
+        public bool IsRoomAllocated { get; set; }
     }
 
     public class FrontOfficeActiveBookingDto

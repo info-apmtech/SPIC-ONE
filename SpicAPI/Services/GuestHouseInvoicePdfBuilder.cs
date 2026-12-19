@@ -160,22 +160,24 @@ namespace SpicAPI.Services
             {
                 table.ColumnsDefinition(columns =>
                 {
-                    columns.RelativeColumn(3f);
-                    columns.ConstantColumn(58);
+                    columns.RelativeColumn(2.2f);
+                    columns.RelativeColumn(1.4f);
+                    columns.ConstantColumn(52);
+                    columns.ConstantColumn(42);
                     columns.ConstantColumn(68);
-                    columns.ConstantColumn(72);
-                    columns.ConstantColumn(58);
+                    columns.ConstantColumn(60);
                     columns.ConstantColumn(72);
                 });
 
                 table.Header(header =>
                 {
-                    header.Cell().Element(LineHeadCell).AlignCenter().Text("Description\n(Room/ Food/ Other)").Bold().FontSize(8.5f);
+                    header.Cell().Element(LineHeadCell).AlignLeft().Text("Description").Bold().FontSize(8.5f);
+                    header.Cell().Element(LineHeadCell).AlignRight().Text("Charges\n(in Rs.)").Bold().FontSize(8.5f);
                     header.Cell().Element(LineHeadCell).AlignCenter().Text("SAC\nCode").Bold().FontSize(8.5f);
-                    header.Cell().Element(LineHeadCell).AlignCenter().Text("Days (Nos.)/\nVoucher").Bold().FontSize(8.5f);
-                    header.Cell().Element(LineHeadCell).AlignCenter().Text("Charges/day\n(in Rs.)").Bold().FontSize(8.5f);
-                    header.Cell().Element(LineHeadCell).AlignCenter().Text("Tax\n(in Rs.)").Bold().FontSize(8.5f);
-                    header.Cell().Element(LineHeadCell).AlignCenter().Text("Total\n(in Rs.)").Bold().FontSize(8.5f);
+                    header.Cell().Element(LineHeadCell).AlignRight().Text("Days").Bold().FontSize(8.5f);
+                    header.Cell().Element(LineHeadCell).AlignRight().Text("Amount\n(in Rs.)").Bold().FontSize(8.5f);
+                    header.Cell().Element(LineHeadCell).AlignRight().Text("Tax\n(in Rs.)").Bold().FontSize(8.5f);
+                    header.Cell().Element(LineHeadCell).AlignRight().Text("Total\n(in Rs.)").Bold().FontSize(8.5f);
                 });
 
                 foreach (var line in bill.LineItems)
@@ -184,9 +186,15 @@ namespace SpicAPI.Services
                     var tax = line.CgstAmount + line.SgstAmount;
 
                     table.Cell().Element(LineBodyCell).Text(string.IsNullOrWhiteSpace(line.Description) ? "-" : line.Description);
+                    table.Cell().Element(LineBodyCell).AlignRight().Column(col =>
+                    {
+                        col.Item().AlignRight().Text(line.Rate.ToString("0.00"));
+                        if (!string.IsNullOrWhiteSpace(line.RateNote))
+                            col.Item().AlignRight().Text(line.RateNote).FontSize(7f).FontColor(Colors.Grey.Darken2);
+                    });
                     table.Cell().Element(LineBodyCell).AlignCenter().Text(sac);
-                    table.Cell().Element(LineBodyCell).AlignCenter().Text(line.Quantity.ToString("0.##"));
-                    table.Cell().Element(LineBodyCell).AlignRight().Text(line.Rate.ToString("0.00"));
+                    table.Cell().Element(LineBodyCell).AlignRight().Text(line.Quantity.ToString("0.##"));
+                    table.Cell().Element(LineBodyCell).AlignRight().Text(line.Amount.ToString("0.00"));
                     table.Cell().Element(LineBodyCell).AlignRight().Text(tax.ToString("0.00"));
                     table.Cell().Element(LineBodyCell).AlignRight().Text(line.LineTotal.ToString("0.00"));
                 }
@@ -210,8 +218,8 @@ namespace SpicAPI.Services
 
                 if (bill.Discount != 0)
                 {
-                    table.Cell().Element(InfoLabelCell).Text("Discount (in Rs.)");
-                    table.Cell().Element(InfoValueCell).AlignRight().Text(bill.Discount.ToString("0.00"));
+                    table.Cell().Element(InfoLabelCell).Text("Discount");
+                    table.Cell().Element(InfoValueCell).AlignRight().Text("-₹" + bill.Discount.ToString("0.00"));
                 }
 
                 if (bill.RoundOff != 0)

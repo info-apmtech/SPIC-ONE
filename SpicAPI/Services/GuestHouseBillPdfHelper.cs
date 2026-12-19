@@ -19,20 +19,7 @@ namespace SpicAPI.Services
             string? gstNumber = null,
             IReadOnlyList<GuestHouseBookingPayment>? payments = null)
         {
-            var lines = bill.LineItems
-                .OrderBy(i => i.Id)
-                .Select(i => new BillViewLineItemDto
-                {
-                    Description = i.Description,
-                    Quantity = i.Quantity,
-                    Rate = i.Rate,
-                    Amount = i.Amount,
-                    CgstPercent = i.CgstPercent,
-                    SgstPercent = i.SgstPercent,
-                    CgstAmount = i.CgstAmount,
-                    SgstAmount = i.SgstAmount,
-                    LineTotal = i.LineTotal
-                }).ToList();
+            var lines = BuildDisplayLines(bill);
 
             var settlements = (payments ?? Array.Empty<GuestHouseBookingPayment>())
                 .Where(p => GuestHouseCreditSettlement.IsSettlementForBill(p, bill.Id)
@@ -162,6 +149,119 @@ namespace SpicAPI.Services
             }
 
             return (guest.CompanyName, gstNumber);
+        }
+
+        /// <summary>
+        /// Builds the display-only invoice lines from immutable persisted bill line items:
+        /// 1. Simplifies room descriptions ("Domentry - Room Charge" -> "Domentry").
+        /// 2. Merges Late Check-Out Charge lines into the single matching room line when
+        ///    there is one room line with matching GST rates, preserving exact persisted
+        ///    tax-exclusive Amount, Tax, and LineTotal without recalculating or modifying DB rows.
+        ///    When rates differ, sets a compact RateNote breakdown instead of a misleading blended rate.
+        /// </summary>
+        internal static List<BillViewLineItemDto> BuildDisplayLines(GuestHouseBill bill)
+        {
+            var ordered = bill.LineItems.OrderBy(i => i.Id).ToList();
+
+            static bool IsRoomChargeLine(GuestHouseBillLineItem item, string? billRoomType)
+            {
+                var desc = item.Description ?? string.Empty;
+                if (desc.Contains("Room Charge", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                return !string.IsNullOrWhiteSpace(billRoomType)
+                    && string.Equals(desc.Trim(), billRoomType.Trim(), StringComparison.OrdinalIgnoreCase);
+            }
+
+            static bool IsLateCheckOutLine(GuestHouseBillLineItem item) =>
+                (item.Description ?? string.Empty).Contains("Late Check-Out", StringComparison.OrdinalIgnoreCase);
+
+            var roomLines = ordered.Where(i => IsRoomChargeLine(i, bill.RoomType)).ToList();
+            var lateLines = ordered.Where(IsLateCheckOutLine).ToList();
+
+            var canMergeLate = roomLines.Count == 1 && lateLines.Count > 0 &&
+                lateLines.All(l => l.CgstPercent == roomLines[0].CgstPercent && l.SgstPercent == roomLines[0].SgstPercent);
+
+            var result = new List<BillViewLineItemDto>(ordered.Count);
+            foreach (var item in ordered)
+            {
+                if (canMergeLate && IsLateCheckOutLine(item))
+                    continue;
+
+                if (canMergeLate && ReferenceEquals(item, roomLines[0]))
+                {
+                    var totalQty = item.Quantity + lateLines.Sum(l => l.Quantity);
+                    var totalAmount = item.Amount + lateLines.Sum(l => l.Amount);
+                    var totalCgst = item.CgstAmount + lateLines.Sum(l => l.CgstAmount);
+                    var totalSgst = item.SgstAmount + lateLines.Sum(l => l.SgstAmount);
+                    var totalLine = item.LineTotal + lateLines.Sum(l => l.LineTotal);
+
+                    var hasDifferentRate = lateLines.Any(l => l.Rate != item.Rate);
+                    string? rateNote = null;
+                    if (hasDifferentRate)
+                    {
+                        var parts = new List<string> { $"{item.Rate:0.00} x {item.Quantity:0.##}d" };
+                        foreach (var l in lateLines)
+                            parts.Add($"{l.Rate:0.00} x {l.Quantity:0.##}d");
+                        rateNote = string.Join(" + ", parts);
+                    }
+
+                    result.Add(new BillViewLineItemDto
+                    {
+                        Description = SimplifyRoomDescription(item.Description, bill.RoomType),
+                        Quantity = totalQty,
+                        Rate = item.Rate,
+                        RateNote = rateNote,
+                        Amount = totalAmount,
+                        CgstPercent = item.CgstPercent,
+                        SgstPercent = item.SgstPercent,
+                        CgstAmount = totalCgst,
+                        SgstAmount = totalSgst,
+                        LineTotal = totalLine
+                    });
+                    continue;
+                }
+
+                var desc = IsRoomChargeLine(item, bill.RoomType)
+                    ? SimplifyRoomDescription(item.Description, bill.RoomType)
+                    : item.Description;
+
+                result.Add(new BillViewLineItemDto
+                {
+                    Description = desc,
+                    Quantity = item.Quantity,
+                    Rate = item.Rate,
+                    Amount = item.Amount,
+                    CgstPercent = item.CgstPercent,
+                    SgstPercent = item.SgstPercent,
+                    CgstAmount = item.CgstAmount,
+                    SgstAmount = item.SgstAmount,
+                    LineTotal = item.LineTotal
+                });
+            }
+
+            return result;
+        }
+
+        internal static string SimplifyRoomDescription(string? description, string? fallbackRoomType = null)
+        {
+            var raw = (description ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(raw))
+                return string.IsNullOrWhiteSpace(fallbackRoomType) ? "Room" : fallbackRoomType.Trim();
+
+            const string suffix = "- Room Charge";
+            var idx = raw.IndexOf(suffix, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+            {
+                var trimmed = raw.Remove(idx, suffix.Length).Trim();
+                return string.IsNullOrWhiteSpace(trimmed)
+                    ? (string.IsNullOrWhiteSpace(fallbackRoomType) ? "Room" : fallbackRoomType.Trim())
+                    : trimmed;
+            }
+
+            if (string.Equals(raw, "Room Charge", StringComparison.OrdinalIgnoreCase))
+                return string.IsNullOrWhiteSpace(fallbackRoomType) ? "Room" : fallbackRoomType.Trim();
+
+            return raw;
         }
     }
 }

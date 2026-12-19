@@ -209,6 +209,10 @@ internal static class Program
 
 		// Publicity Note Approval visibility & Conditional Damaged Condition proof upload.
 		PublicityTrackingSecurityTests.Run();
+		Console.WriteLine();
+
+		// SDWA Generate Bill invoice column order, room description cleanup, late checkout merge, discount display.
+		GuestHouseInvoiceConsolidationTests.Run();
 
 		return Check.Report("Total");
 	}

@@ -358,14 +358,11 @@
                     {
                         <div class="col-md-6">
                             <label class="form-label">Company Name</label>
-                            <select class="form-select-custom" @bind="_form.CompanyName" @bind:after="OnCompanyChanged">
+                            <select class="form-select-custom" @bind="_selectedCompanyId" @bind:after="OnCompanyChanged">
                                 <option value="">-- Select Company --</option>
                                 @foreach (var company in _companies)
                                 {
-                                    var label = string.IsNullOrWhiteSpace(company.ShortCode)
-                                        ? company.CompanyName
-                                        : company.ShortCode;
-                                    <option value="@company.CompanyName">@label</option>
+                                    <option value="@company.Id">@CompanyDisplayLabel(company)</option>
                                 }
                             </select>
                         </div>
@@ -929,19 +926,44 @@
             // Graceful: an empty list leaves Company Name optional, existing validation is untouched.
             _companies = new();
         }
+
+        // Restore the selected-Id dropdown from a pre-existing _form.CompanyName (e.g. navigating
+        // back to this step) - matches either the displayed label or the raw master CompanyName, so
+        // a selection made before this fix still resolves correctly.
+        if (!string.IsNullOrWhiteSpace(_form.CompanyName))
+        {
+            var restored = _companies.FirstOrDefault(c =>
+                CompanyDisplayLabel(c) == _form.CompanyName || c.CompanyName == _form.CompanyName);
+            _selectedCompanyId = restored?.Id;
+        }
     }
 
-    // Captures the selected company's master id + GSTIN for the booking/billing flow.
+    // The CompanyName master field is not reliably the "friendly" name for every row (one existing
+    // master entry has a placeholder string "SDWA Company Details" in CompanyName with the real
+    // short name "GFL" only in ShortCode) - ShortCode is what the dropdown has always shown the user,
+    // so it must also be exactly what gets selected/saved. Centralized here so the <option> label and
+    // the saved BookingState.CompanyName can never drift apart from what the user actually saw.
+    private static string CompanyDisplayLabel(CompanyLookupDto c) =>
+        string.IsNullOrWhiteSpace(c.ShortCode) ? c.CompanyName : c.ShortCode;
+
+    private int? _selectedCompanyId;
+
+    // Captures the selected company's master id + GSTIN for the booking/billing flow, and sets
+    // _form.CompanyName to the exact same label the dropdown displayed - selecting by Id (not by
+    // matching on the CompanyName string) means this is correct even when CompanyName and ShortCode
+    // disagree for a given master row.
     private void OnCompanyChanged()
     {
-        var selected = _companies.FirstOrDefault(c => c.CompanyName == _form.CompanyName);
+        var selected = _companies.FirstOrDefault(c => c.Id == _selectedCompanyId);
         if (selected != null)
         {
+            _form.CompanyName = CompanyDisplayLabel(selected);
             _selectedSdwaCompanyId = selected.Id;
             _selectedGstin = selected.GSTIN;
         }
         else
         {
+            _form.CompanyName = null;
             _selectedSdwaCompanyId = null;
             _selectedGstin = null;
         }

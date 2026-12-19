@@ -250,6 +250,16 @@ namespace SpicAPI.Services
 			// scheduled check-out date: such an overdue stay still holds today (in IST / Asia/Kolkata),
 			// so it blocks any requested window that includes today. (Scheduled-date overlap is
 			// unchanged for everyone else.)
+			//
+			// Date-based protection (both boundaries inclusive, not clock-time based): the scheduled
+			// check-out calendar date stays fully protected until the stay is actually Completed -
+			// a Confirmed/CheckedIn booking checking out on day X still blocks a new booking checking
+			// in on day X, regardless of what time either checkout/check-in is scheduled for. This is
+			// why both comparisons below are <= / >= rather than the half-open-interval < / > a normal
+			// "same-day turnover is fine" hotel model would use. Once a stay's status becomes Completed
+			// (actual check-out performed), it drops out of this query entirely via the BookingStatus
+			// filter above - so a room genuinely vacated early is available the same day, same as always;
+			// only a still-Confirmed/CheckedIn booking keeps its scheduled check-out date blocked.
 			var today = (asOfDate ?? IndiaToday()).Date;
 			var query = db.GuestHouseBookings
 				.AsNoTracking()
@@ -259,8 +269,8 @@ namespace SpicAPI.Services
 					&& b.BookingStatus != GuestHouseBookingStatus.Completed
 					&& (b.BookingStatus != GuestHouseBookingStatus.PendingPayment || b.CreatedAt >= pendingPaymentHoldCutoff)
 					&& b.CheckInDate.HasValue && b.CheckOutDate.HasValue
-					&& b.CheckInDate.Value.Date < checkOutDate.Date
-					&& (b.CheckOutDate.Value.Date > checkInDate.Date
+					&& b.CheckInDate.Value.Date <= checkOutDate.Date
+					&& (b.CheckOutDate.Value.Date >= checkInDate.Date
 						|| (b.BookingStatus == GuestHouseBookingStatus.CheckedIn && checkInDate.Date <= today)));
 
 			if (excludeBookingId.HasValue)
@@ -550,8 +560,11 @@ namespace SpicAPI.Services
 					&& a.GuestHouseBooking != null
 					&& a.GuestHouseBooking.BookingStatus != GuestHouseBookingStatus.Cancelled
 					&& a.GuestHouseBooking.BookingStatus != GuestHouseBookingStatus.Completed
-					&& a.CheckInDate.Date < checkOutDate.Date
-					&& (a.CheckOutDate.Date > checkInDate.Date
+					// Same date-based, both-boundaries-inclusive protection as GetHoldingsAsync above -
+					// a still-Confirmed/CheckedIn allocation's scheduled check-out date stays blocked
+					// until actual check-out (Completed), not released early by clock time.
+					&& a.CheckInDate.Date <= checkOutDate.Date
+					&& (a.CheckOutDate.Date >= checkInDate.Date
 						|| (a.GuestHouseBooking.BookingStatus == GuestHouseBookingStatus.CheckedIn && a.CheckInDate.Date <= today)))
 				.Select(a => a.RoomNumber)
 				.ToListAsync();
