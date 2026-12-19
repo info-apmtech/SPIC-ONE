@@ -1,0 +1,172 @@
+/* PannaiSeithiLabels - label grid on screen and the PROVISIONAL print sheet (no approved label spec). */
+.psl-provisional {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.psl-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+}
+
+.psl-filter {
+    width: auto;
+    min-width: 150px;
+}
+
+.psl-selectbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin: 14px 0 10px;
+}
+
+.psl-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    cursor: pointer;
+}
+
+.psl-check input,
+.psl-card__check {
+    width: 16px;
+    height: 16px;
+    accent-color: #0b6b3a;
+}
+
+.psl-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 12px;
+}
+
+.psl-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px 12px 40px;
+    border: 1px dashed #9fb3a8;
+    border-radius: 8px;
+    background: #fff;
+    cursor: pointer;
+}
+
+.psl-card.is-selected {
+    border-style: solid;
+    border-color: #0b6b3a;
+    background: #f1faf4;
+}
+
+.psl-card__check {
+    position: absolute;
+    left: 14px;
+    top: 14px;
+}
+
+.psl-card__status {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.psl-label__body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 13px;
+    line-height: 1.35;
+    color: #1f2a30;
+}
+
+.psl-label__name {
+    font-size: 14.5px;
+}
+
+.psl-label__foot {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid #e5e9ec;
+    font-size: 11px;
+    color: #4b5a62;
+}
+
+.psl-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 18px;
+    background: #fff;
+    border: 1px solid var(--pub-line);
+    border-radius: 12px;
+    box-shadow: 0 -6px 20px rgba(16, 24, 40, .08);
+}
+
+.psl-footer__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+/* Print sheet: never shown on screen. */
+.psl-print-root {
+    display: none;
+}
+
+.psl-sheet {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4mm;
+}
+
+.psl-label {
+    padding: 3mm 4mm;
+    border: 1px dashed #777;
+    border-radius: 2mm;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    min-height: 36mm;
+}
+
+.psl-label .psl-label__body {
+    font-size: 10.5pt;
+    color: #000;
+}
+
+.psl-label .psl-label__name {
+    font-size: 11.5pt;
+}
+
+.psl-label .psl-label__foot {
+    font-size: 8pt;
+    color: #000;
+    border-top-color: #999;
+}
+
+@media print {
+    .psl-screen {
+        display: none !important;
+    }
+    .psl-print-root {
+        display: block;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .psl-footer__actions,
+    .psl-footer__actions .pub-btn {
+        width: 100%;
+        justify-content: center;
+    }
+}

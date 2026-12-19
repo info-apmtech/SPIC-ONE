@@ -77,6 +77,36 @@
         </NavLink>
     }
 
+    @* Pannai Seithi (2026-12-19): one collapsible group; items come from PannaiSeithiAccess.Menu, the
+       same rule table RouteAccess uses for direct URLs, so menu and route guard never disagree. *@
+    @if (PannaiMenu.Count > 0)
+    {
+        <div class="settings-menu-wrapper">
+            <a href="javascript:void(0);"
+               class="nav-link mt-2 @(ShowPannaiExpanded ? "active" : "") @MatchClass("Pannai Seithi")"
+               @onclick="() => ShowPannaiExpanded = !ShowPannaiExpanded">
+                <i class="bi bi-newspaper SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                Pannai Seithi
+                <i class="bi @(ShowPannaiExpanded ? "bi-chevron-up" : "bi-chevron-down") chevron-icon"></i>
+            </a>
+
+            @if (ShowPannaiExpanded)
+            {
+                <ul class="submenu-list">
+                    @foreach (var item in PannaiMenu)
+                    {
+                        <li class="submenu-item">
+                            <NavLink href="@item.Href" class="@SubmenuLinkClass(item.Label)" Match="NavLinkMatch.Prefix">
+                                <i class="bi @item.Icon SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                                @item.Label
+                            </NavLink>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    }
+
     @* Publicity Material Tracking: RMDO requests and the reviewer / MD CS side, grouped under one
        collapsible "Publicity" parent (page-permission gated per child, pure union like DemoDocumentation). *@
     @if (AnyPublicityAccessible)
@@ -1386,6 +1416,8 @@
     private bool isSalesAuditOpen = false;
     private bool ShowDemoDocumentationExpanded { get; set; }
     private bool ShowPublicityExpanded { get; set; }
+    private bool ShowPannaiExpanded { get; set; }
+    private List<PannaiSeithiAccess.MenuItem> PannaiMenu => PannaiSeithiAccess.Menu(loginState);
     protected override void OnInitialized()
     {
         isJmdoOpen = IsJmdoSectionActive();

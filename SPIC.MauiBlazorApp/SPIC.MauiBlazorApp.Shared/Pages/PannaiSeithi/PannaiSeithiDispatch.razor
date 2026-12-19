@@ -1,0 +1,463 @@
+@page "/PannaiSeithiDispatch"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Components.DataDisplay
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiApi Api
+@inject ToastService Toast
+@inject NavigationManager Nav
+
+@*
+    Office ID - Process for Dispatch -> Subscription Review, for one batch = (issue, region).
+    "Select to Exclude" leaves subscribers out of THIS batch only (never removed or deleted: they stay in
+    every report and history and are reviewed again for the next issue). Generating labels creates one
+    unique label per subscriber per issue; regenerating never duplicates. The review window note comes
+    from the server verbatim (the "last 3 years" basis is a server setting, not decided here).
+*@
+
+<div class="pub-page psd-page">
+    <PageHeader Title="Process for Dispatch - Subscription Review" Subtitle="Review the subscribers of a region for an issue, select any to exclude from this batch, then generate the dispatch labels." BackHref="/PannaiSeithiDashboard">
+        <Actions>
+            @if (_review is not null && _review.AlreadyLabelled > 0)
+            {
+                <a class="pub-btn pub-btn--line" href="@LabelsHref"><i class="bi bi-printer"></i> Dispatch Labels</a>
+            }
+        </Actions>
+    </PageHeader>
+
+    @if (_loading)
+    {
+        <Skeleton Variant="table" Rows="6" />
+    }
+    else if (!_me.IsOffice)
+    {
+        <EmptyState Icon="bi-shield-lock" Title="Office ID only" Message="Process for Dispatch is handled by the Office ID." />
+    }
+    else
+    {
+        <section class="pub-card">
+            <div class="pub-form pub-form--3">
+                <div class="pub-field">
+                    <label class="pub-label" for="psd-issue">Issue <span class="pub-req"></span></label>
+                    <select id="psd-issue" class="pub-input" @bind="_issueId" @bind:after="OnBatchChanged">
+                        <option value="">Choose the issue</option>
+                        @foreach (var i in _issues)
+                        {
+                            <option value="@i.Id">@i.Label</option>
+                        }
+                    </select>
+                </div>
+                <div class="pub-field">
+                    <label class="pub-label" for="psd-region">Region <span class="pub-req"></span></label>
+                    <select id="psd-region" class="pub-input" @bind="_regionId" @bind:after="OnBatchChanged">
+                        <option value="">Choose the region</option>
+                        @foreach (var r in _regions)
+                        {
+                            <option value="@r.Id">@r.Name@(string.IsNullOrWhiteSpace(r.Code) ? "" : $" ({r.Code})")</option>
+                        }
+                    </select>
+                </div>
+                <div class="pub-field pub-field--actions">
+                    <button type="button" class="pub-btn pub-btn--line" disabled="@(_issueId is null || _regionId is null || _reviewLoading)" @onclick="LoadReviewAsync"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+                </div>
+            </div>
+            @if (_issues.Count == 0)
+            {
+                <p class="pub-hint"><i class="bi bi-info-circle"></i> No issue has been added to the issue calendar yet (ADMIN SAS).</p>
+            }
+        </section>
+
+        @if (_issueId is null || _regionId is null)
+        {
+            <EmptyState Icon="bi-truck" Title="Choose an issue and a region" Message="The subscription review is prepared per issue and region (one dispatch batch)." />
+        }
+        else if (_reviewLoading)
+        {
+            <Skeleton Variant="table" Rows="6" />
+        }
+        else if (_review is { } rv)
+        {
+            @if (rv.BatchDispatched)
+            {
+                <div class="pub-banner pub-banner--green">
+                    <span class="pub-banner__icon"><i class="bi bi-check2-circle"></i></span>
+                    <div class="pub-banner__text">
+                        <b class="pub-banner__heading">Batch dispatched</b>
+                        <span class="pub-banner__sub">@(rv.Issue?.Label) for @rv.RegionName has been marked dispatched. The review is read-only; labels can still be reprinted.</span>
+                    </div>
+                </div>
+            }
+
+            <div class="pub-kpis pub-kpis--5">
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Total Subscriptions</span>
+                    <span class="pub-kpi__value">@rv.Total.ToString("N0")</span>
+                    <span class="pub-kpi__hint psd-window">@rv.WindowNote</span>
+                    <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-people"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Active</span>
+                    <span class="pub-kpi__value">@rv.Active.ToString("N0")</span>
+                    <span class="pub-kpi__hint">Active Plan</span>
+                    <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-person-check"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Expired</span>
+                    <span class="pub-kpi__value">@rv.Expired0To30.ToString("N0")</span>
+                    <span class="pub-kpi__hint">0-30 Days</span>
+                    <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-bottom"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Expired</span>
+                    <span class="pub-kpi__value">@rv.Expired31Plus.ToString("N0")</span>
+                    <span class="pub-kpi__hint">31+ Days</span>
+                    <span class="pub-kpi__icon pub-tint--red"><i class="bi bi-calendar-x"></i></span>
+                </div>
+                @if (rv.BatchDispatched)
+                {
+                    @* After Mark Dispatched the batch is closed: show what went out, not a pending figure. *@
+                    <div class="pub-kpi">
+                        <span class="pub-kpi__label">Dispatched</span>
+                        <span class="pub-kpi__value">@rv.AlreadyLabelled.ToString("N0")</span>
+                        <span class="pub-kpi__hint">Batch dispatched · Excluded @rv.Excluded.ToString("N0")</span>
+                        <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-truck"></i></span>
+                    </div>
+                }
+                else
+                {
+                    <div class="pub-kpi">
+                        <span class="pub-kpi__label">Ready for Dispatch</span>
+                        <span class="pub-kpi__value">@rv.ReadyForDispatch.ToString("N0")</span>
+                        <span class="pub-kpi__hint">Excluded @rv.Excluded.ToString("N0") · Already Labelled @rv.AlreadyLabelled.ToString("N0")</span>
+                        <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-box-seam"></i></span>
+                    </div>
+                }
+            </div>
+
+            <div class="pub-segment psd-segment" role="tablist" aria-label="Subscription status">
+                <button type="button" role="tab" class="pub-segment__btn @(_tab == "all" ? "is-selected" : "")" aria-selected="@(_tab == "all")" @onclick='() => _tab = "all"'>All</button>
+                <button type="button" role="tab" class="pub-segment__btn @(_tab == "active" ? "is-selected" : "")" aria-selected="@(_tab == "active")" @onclick='() => _tab = "active"'>Active</button>
+                <button type="button" role="tab" class="pub-segment__btn @(_tab == "exp30" ? "is-selected" : "")" aria-selected="@(_tab == "exp30")" @onclick='() => _tab = "exp30"'>Expired 0-30 Days</button>
+                <button type="button" role="tab" class="pub-segment__btn @(_tab == "exp31" ? "is-selected" : "")" aria-selected="@(_tab == "exp31")" @onclick='() => _tab = "exp31"'>Expired 31+ Days</button>
+                <button type="button" role="tab" class="pub-segment__btn @(_tab == "custom" ? "is-selected" : "")" aria-selected="@(_tab == "custom")" @onclick='() => _tab = "custom"'>Custom Date</button>
+            </div>
+
+            @if (_tab == "custom")
+            {
+                <section class="pub-card">
+                    <div class="pub-form pub-form--3">
+                        <div class="pub-field">
+                            <label class="pub-label" for="psd-from">Expiry Date - From</label>
+                            <input id="psd-from" class="pub-input" type="date" @bind="_from" />
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="psd-to">Expiry Date - To</label>
+                            <input id="psd-to" class="pub-input" type="date" @bind="_to" />
+                        </div>
+                        <div class="pub-field pub-field--actions">
+                            <button type="button" class="pub-btn pub-btn--line" @onclick="() => { _from = null; _to = null; }"><i class="bi bi-x-lg"></i> Clear Dates</button>
+                        </div>
+                    </div>
+                </section>
+            }
+
+            <section class="pub-card">
+                <SpicDataTable TItem="PsDispatchRowDto"
+                               Items="Visible"
+                               Title="@($"Subscription Review ({Visible.Count:N0} Records)")"
+                               FileName="@($"PannaiSeithiDispatchReview_{rv.RegionName}")"
+                               ExportColumns="ExportColumns()"
+                               SearchText="@_q"
+                               InitialPageSize="16"
+                               PageSizeOptions="new[] { 16, 32, 50, 100 }"
+                               ShowEntriesText="true"
+                               EmptyTitle="No subscribers"
+                               EmptyMessage="No subscriber of this region matches this tab.">
+                    <FilterControls>
+                        <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search Registration No. / Subscriber Name / Mobile No." @bind="_q" @bind:event="oninput" aria-label="Search subscribers" /></div>
+                    </FilterControls>
+                    <TableHeader>
+                        <th>Subscriber Name</th>
+                        <th>Register No.</th>
+                        <th>Receipt No.</th>
+                        <th>Mobile Number</th>
+                        <th>Subscription Plan</th>
+                        <th>Expiry Date</th>
+                        <th>Status</th>
+                        <th class="psd-check-col">
+                            <label class="psd-head-check">
+                                <input type="checkbox" title="Select all selectable rows in this tab to exclude" aria-label="Select all selectable rows in this tab to exclude"
+                                       disabled="@(rv.BatchDispatched || !Visible.Any(Selectable))" checked="@AllVisibleExcluded" @onchange="ToggleAll" />
+                                Select to Exclude
+                            </label>
+                        </th>
+                    </TableHeader>
+                    <TableRow Context="r">
+                        <td>@r.Name</td>
+                        <td><b>@r.RegistrationNo</b></td>
+                        <td>@r.ReceiptNo</td>
+                        <td>@r.Mobile</td>
+                        <td>@r.PlanLabel</td>
+                        <td>@(r.ValidTill?.ToString("dd MMM yyyy") ?? "-")</td>
+                        <td>@Status(r)</td>
+                        <td class="psd-check-col">
+                            <input type="checkbox" aria-label="Select @r.RegistrationNo to exclude" disabled="@(!Selectable(r))" checked="@WantExcluded(r)" @onchange="e => Toggle(r, e)" />
+                        </td>
+                    </TableRow>
+                    <CardActions Context="r">
+                        <label class="psd-card-check">
+                            <input type="checkbox" disabled="@(!Selectable(r))" checked="@WantExcluded(r)" @onchange="e => Toggle(r, e)" />
+                            Select to Exclude
+                        </label>
+                    </CardActions>
+                </SpicDataTable>
+                <p class="pub-hint"><i class="bi bi-info-circle"></i> Select to Exclude leaves a subscriber out of this issue's batch for @rv.RegionName only. Nothing is deleted: the subscriber stays in every report and history and is reviewed again for the next issue. Only subscribers eligible for this issue can be excluded; those whose label is already generated cannot be.</p>
+            </section>
+
+            <div class="psd-footer" role="region" aria-label="Dispatch actions">
+                <span class="psd-footer__count">
+                    Selected to Exclude: <b>@SelectedToExclude.ToString("N0")</b>
+                    @if (_want.Count > 0)
+                    {
+                        <small class="pub-muted"> · @_want.Count change(s) not saved yet</small>
+                    }
+                </span>
+                <div class="psd-footer__actions">
+                    @if (_want.Count > 0)
+                    {
+                        <button type="button" class="pub-btn pub-btn--line" disabled="@_busy" @onclick="() => _want.Clear()">Undo Changes</button>
+                        <button type="button" class="pub-btn pub-btn--line" disabled="@(_busy || rv.BatchDispatched)" @onclick="SaveSelectionAsync"><i class="bi bi-check2"></i> Save Selection</button>
+                    }
+                    <button type="button" class="pub-btn pub-btn--primary" disabled="@(_busy || rv.BatchDispatched || ReadyAfterChanges == 0)" @onclick="GenerateAsync"><i class="bi bi-download"></i> Generate Dispatch Labels</button>
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "issueId")] public int? IssueId { get; set; }
+    [SupplyParameterFromQuery(Name = "regionId")] public int? RegionId { get; set; }
+
+    private PsMeDto _me = new();
+    private bool _loading = true;
+    private bool _reviewLoading;
+    private bool _busy;
+
+    private List<PsIssueDto> _issues = new();
+    private List<PsOption> _regions = new();
+    private int? _issueId;
+    private int? _regionId;
+    private PsDispatchReviewDto? _review;
+    /// <summary>The (issue, region) batch last requested, so a URL update does not reload it twice.</summary>
+    private (int? Issue, int? Region)? _requested;
+
+    private string _tab = "all";
+    private string _q = "";
+    private DateOnly? _from;
+    private DateOnly? _to;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _me = await Api.MeAsync();
+        if (_me.IsOffice)
+        {
+            var issues = Api.IssuesAsync();
+            var regions = Api.RegionsAsync();
+            _issues = (await issues ?? new()).OrderByDescending(i => i.IssueMonth).ToList();
+            _regions = await regions ?? new();
+        }
+        _loading = false;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!_me.IsOffice) return;
+        var issue = IssueId is int i && _issues.Any(x => x.Id == i) ? i
+            : _issueId ?? PannaiSeithiApi.CurrentIssue(_issues, DateOnly.FromDateTime(DateTime.Today))?.Id;
+        var region = RegionId is int r && _regions.Any(x => x.Id == r) ? r : _regionId ?? (_regions.Count == 1 ? _regions[0].Id : (int?)null);
+        if (_requested is { } req && req.Issue == issue && req.Region == region) return;
+        _issueId = issue;
+        _regionId = region;
+        await LoadReviewAsync();
+    }
+
+    private async Task OnBatchChanged()
+    {
+        _requested = (_issueId, _regionId);
+        Nav.NavigateTo(Nav.GetUriWithQueryParameters(new Dictionary<string, object?> { ["issueId"] = _issueId, ["regionId"] = _regionId }), replace: true);
+        await LoadReviewAsync();
+    }
+
+    private async Task LoadReviewAsync()
+    {
+        _requested = (_issueId, _regionId);
+        _want.Clear();
+        _review = null;
+        if (_issueId is not int issue || _regionId is not int region) return;
+        _reviewLoading = true;
+        StateHasChanged();
+        _review = await Api.DispatchReviewAsync(issue, region);
+        _reviewLoading = false;
+    }
+
+    private string LabelsHref => $"/PannaiSeithiLabels?issueId={_issueId}&regionId={_regionId}";
+
+    // ---- tabs + rows ----
+
+    private List<PsDispatchRowDto> Visible
+    {
+        get
+        {
+            if (_review is null) return new();
+            IEnumerable<PsDispatchRowDto> rows = _review.Rows;
+            rows = _tab switch
+            {
+                "active" => rows.Where(r => r.ValidityStatus == "Active"),
+                "exp30" => rows.Where(r => r.ValidityStatus == "Expired" && r.DaysSinceExpiry is <= 30),
+                "exp31" => rows.Where(r => r.ValidityStatus == "Expired" && r.DaysSinceExpiry is > 30),
+                "custom" => rows.Where(r => r.ValidTill is DateOnly v && (_from is null || v >= _from) && (_to is null || v <= _to)),
+                _ => rows
+            };
+            return rows.ToList();
+        }
+    }
+
+    /// <summary>Validity pill, with this issue's eligibility / label state under it.</summary>
+    private static RenderFragment Status(PsDispatchRowDto r) => builder =>
+    {
+        var (label, tone) = PannaiSeithiApi.ValidityBadge(r.ValidityStatus, r.DaysSinceExpiry);
+        builder.OpenElement(0, "span");
+        builder.AddAttribute(1, "class", "pub-pill " + tone);
+        builder.AddContent(2, label);
+        builder.CloseElement();
+        builder.OpenElement(3, "small");
+        builder.AddAttribute(4, "class", "psd-sub");
+        builder.AddContent(5, r.Labelled ? $"Label: {r.LabelStatus}"
+            : r.Excluded ? "Excluded (this batch)"
+            : r.EligibleForIssue ? "Eligible for this issue"
+            : r.IneligibleReason ?? "Not eligible for this issue");
+        builder.CloseElement();
+    };
+
+    // ---- Select to Exclude ----
+    // The checkbox shows the wanted state: ticked = left out of this batch. Changes are kept in _want
+    // (subscription id -> wanted Excluded) until Save Selection or Generate Dispatch Labels applies them.
+
+    private readonly Dictionary<int, bool> _want = new();
+
+    /// <summary>Rows that can be selected: not when the batch is dispatched, nor once a label exists for this
+    /// issue, and only rows eligible for this issue (expired before it, starting after it or with every plan
+    /// issue used up are never in the batch, so there is nothing to exclude). A row already excluded stays
+    /// selectable so the exclusion can be undone.</summary>
+    private bool Selectable(PsDispatchRowDto r) => _review is { BatchDispatched: false } && !r.Labelled && (r.EligibleForIssue || r.Excluded);
+
+    private bool WantExcluded(PsDispatchRowDto r) => _want.TryGetValue(r.SubscriptionId, out var w) ? w : r.Excluded;
+
+    private void SetWant(PsDispatchRowDto r, bool exclude)
+    {
+        if (!Selectable(r)) return;
+        if (exclude == r.Excluded) _want.Remove(r.SubscriptionId);
+        else _want[r.SubscriptionId] = exclude;
+    }
+
+    private void Toggle(PsDispatchRowDto r, ChangeEventArgs e) => SetWant(r, e.Value is bool b && b);
+
+    private bool AllVisibleExcluded
+    {
+        get
+        {
+            var selectable = Visible.Where(Selectable).ToList();
+            return selectable.Count > 0 && selectable.All(WantExcluded);
+        }
+    }
+
+    private void ToggleAll(ChangeEventArgs e)
+    {
+        var on = e.Value is bool b && b;
+        foreach (var r in Visible.Where(Selectable)) SetWant(r, on);
+    }
+
+    /// <summary>Subscribers left out of this batch once the pending changes are saved.</summary>
+    private int SelectedToExclude => _review?.Rows.Count(WantExcluded) ?? 0;
+
+    /// <summary>Ready for dispatch after the pending changes: eligible, not labelled, not (to be) excluded.</summary>
+    private int ReadyAfterChanges
+    {
+        get
+        {
+            if (_review is null) return 0;
+            if (_want.Count == 0) return _review.ReadyForDispatch;
+            var delta = _review.Rows.Where(r => _want.ContainsKey(r.SubscriptionId) && r.EligibleForIssue && !r.Labelled)
+                .Sum(r => _want[r.SubscriptionId] ? -1 : 1);
+            return Math.Max(0, _review.ReadyForDispatch + delta);
+        }
+    }
+
+    // ---- actions ----
+
+    /// <summary>Sends the pending Select to Exclude changes (exclude and include) for this batch. False when a call failed.</summary>
+    private async Task<bool> ApplyChangesAsync(int issue, int region)
+    {
+        if (_review is null || _want.Count == 0) return true;
+        var rows = _review.Rows.Where(r => _want.ContainsKey(r.SubscriptionId) && !r.Labelled).ToList();
+        var exclude = rows.Where(r => _want[r.SubscriptionId] && !r.Excluded).Select(r => r.SubscriptionId).ToList();
+        var include = rows.Where(r => !_want[r.SubscriptionId] && r.Excluded).Select(r => r.SubscriptionId).ToList();
+        if (exclude.Count > 0 && !await Api.ExcludeAsync(new PsExcludeDto { IssueId = issue, RegionId = region, SubscriptionIds = exclude, Exclude = true })) return false;
+        if (include.Count > 0 && !await Api.ExcludeAsync(new PsExcludeDto { IssueId = issue, RegionId = region, SubscriptionIds = include, Exclude = false })) return false;
+        _want.Clear();
+        return true;
+    }
+
+    private async Task SaveSelectionAsync()
+    {
+        if (_review is null || _issueId is not int issue || _regionId is not int region) return;
+        _busy = true;
+        var ok = await ApplyChangesAsync(issue, region);
+        _busy = false;
+        if (!ok) return;
+        Toast.Success("Selection saved for this batch.");
+        await LoadReviewAsync();
+    }
+
+    private async Task GenerateAsync()
+    {
+        if (_review is null || _issueId is not int issue || _regionId is not int region) return;
+        var go = await Toast.ConfirmAsync("Generate dispatch labels",
+            $"Generate labels for {ReadyAfterChanges:N0} subscriber(s) of {_review.RegionName} for {_review.Issue?.Label}? {SelectedToExclude:N0} subscriber(s) selected to exclude are left out of this batch only.",
+            "Generate Dispatch Labels");
+        if (!go) return;
+        _busy = true;
+        if (!await ApplyChangesAsync(issue, region))
+        {
+            _busy = false;
+            await LoadReviewAsync();
+            return;
+        }
+        var result = await Api.GenerateLabelsAsync(issue, region);
+        _busy = false;
+        if (result is null)
+        {
+            await LoadReviewAsync();
+            return;
+        }
+        Toast.Success($"{result.Created:N0} label(s) created, {result.AlreadyExisting:N0} already generated, {result.Excluded:N0} excluded.", "Dispatch labels");
+        Nav.NavigateTo(LabelsHref);
+    }
+
+    private List<ExportColumn<PsDispatchRowDto>> ExportColumns() => new()
+    {
+        new() { Header = "Subscriber Name", ValueSelector = r => r.Name },
+        new() { Header = "Register No.", ValueSelector = r => r.RegistrationNo },
+        new() { Header = "Receipt No.", ValueSelector = r => r.ReceiptNo.ToString() },
+        new() { Header = "Mobile Number", ValueSelector = r => r.Mobile },
+        new() { Header = "Subscription Plan", ValueSelector = r => r.PlanLabel },
+        new() { Header = "Subscription Start", ValueSelector = r => r.StartMonth?.ToString("dd MMM yyyy") ?? "" },
+        new() { Header = "Expiry Date", ValueSelector = r => r.ValidTill?.ToString("dd MMM yyyy") ?? "" },
+        new() { Header = "Status", ValueSelector = r => PannaiSeithiApi.ValidityBadge(r.ValidityStatus, r.DaysSinceExpiry).Label },
+        new() { Header = "Eligible for this Issue", ValueSelector = r => r.EligibleForIssue ? "Eligible" : r.IneligibleReason ?? "Not eligible" },
+        new() { Header = "Excluded (this batch)", ValueSelector = r => r.Excluded ? "Excluded" : "" },
+        new() { Header = "Label", ValueSelector = r => r.LabelStatus ?? "Not generated" },
+    };
+}

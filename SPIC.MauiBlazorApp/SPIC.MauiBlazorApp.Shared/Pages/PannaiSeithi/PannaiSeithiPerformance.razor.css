@@ -1,0 +1,122 @@
+/* Collection Performance Report - page-only styling on top of the shared pub-* classes (Publicity.css). */
+
+.ppf-fy {
+    min-width: 200px;
+}
+
+.ppf-dates {
+    display: flex;
+    gap: 6px;
+}
+
+.ppf-dates .pub-input {
+    min-width: 0;
+}
+
+.ppf-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: 16px;
+}
+
+.ppf-donut-wrap {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    margin-top: 12px;
+    flex-wrap: wrap;
+}
+
+.ppf-donut {
+    --ppf-pct: 0%;
+    position: relative;
+    flex: 0 0 auto;
+    width: 180px;
+    height: 180px;
+    border-radius: 50%;
+    background: conic-gradient(#0b6b3a 0 var(--ppf-pct), #f2b84b var(--ppf-pct) 100%);
+}
+
+.ppf-donut__hole {
+    position: absolute;
+    inset: 32px;
+    border-radius: 50%;
+    background: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+.ppf-donut__hole b {
+    font-size: 26px;
+    color: #1f2a30;
+}
+
+.ppf-donut__hole span {
+    font-size: 13px;
+    color: #55626a;
+}
+
+.ppf-legend {
+    flex: 1 1 180px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 0;
+}
+
+.ppf-legend > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13.5px;
+}
+
+.ppf-legend dt {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 500;
+}
+
+.ppf-legend dd {
+    margin: 0;
+    color: #55626a;
+}
+
+.ppf-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.ppf-dot--alloc { background: #2457c5; }
+.ppf-dot--coll { background: #0b6b3a; }
+.ppf-dot--bal { background: #f2b84b; }
+
+.ppf-bar {
+    height: 6px;
+    border-radius: 6px;
+    background: #e5e9ec;
+    overflow: hidden;
+    min-width: 80px;
+    margin-bottom: 2px;
+}
+
+.ppf-bar span {
+    display: block;
+    height: 100%;
+    background: #0b6b3a;
+}
+
+.ppf-regions {
+    flex-wrap: wrap;
+}
+
+@media (max-width: 991.98px) {
+    .ppf-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

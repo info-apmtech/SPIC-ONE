@@ -1,0 +1,685 @@
+@page "/PannaiSeithiDashboard"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Components.DataDisplay
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiApi Api
+@inject NavigationManager Nav
+
+@*
+    Pannai Seithi role dashboard (/PannaiSeithiDashboard[?view=admin|hod|state|smm|rm|field|office]).
+    Every figure comes from GET api/PannaiSeithi/dashboard (PsDashboardDto) - nothing is computed from
+    guesses here, so KPI totals always reconcile with the records. A user holding several Pannai Seithi
+    roles gets a view switcher; the API refuses a view the caller does not hold.
+    Layout follows the approved Office ID / RM / SMM dashboard designs (app shell version). The second
+    SMM design is kept too: its Receipt Code (FY) / State selectors are in the header, its RM Summary
+    (with Submission %) is the breakdown table, its Recent Submissions add the RM and Books columns, and
+    its Quick Actions are the action panel.
+*@
+
+<div class="pub-page psd">
+    @if (_loading && _dash is null)
+    {
+        <section class="pub-card"><p class="pub-hint">Loading the dashboard...</p></section>
+    }
+    else if (_views.Count == 0)
+    {
+        <EmptyState Icon="bi-shield-lock" Title="No Pannai Seithi access" Message="Your account does not hold a Pannai Seithi role yet. Ask your administrator for access." />
+    }
+    else if (_dash is null)
+    {
+        <EmptyState Icon="bi-exclamation-circle" Title="Dashboard unavailable" Message="The dashboard could not be loaded. Please try again.">
+            <button type="button" class="pub-btn pub-btn--primary" @onclick="Reload"><i class="bi bi-arrow-clockwise"></i> Retry</button>
+        </EmptyState>
+    }
+    else
+    {
+        var d = _dash;
+        <div class="psd-head">
+            <span class="psd-head__avatar" aria-hidden="true"><i class="bi bi-person-circle"></i></span>
+            <div class="psd-head__text">
+                <PageHeader Title="@d.Title" Subtitle="@d.Subtitle" />
+            </div>
+            @if (ShowHeaderFilters)
+            {
+                @* SMM dashboard designs: Receipt Code (FY) and State selectors. Options are only what the
+                   API says the caller may see; the server re-applies its own scope. *@
+                <div class="psd-head__filters">
+                    <label class="psd-select">
+                        <span>Receipt Code</span>
+                        <select class="pub-input" value="@(_receiptCode ?? "")" disabled="@_loading" @onchange="OnReceiptCodeChanged" aria-label="Receipt Code (FY)">
+                            <option value="">All</option>
+                            @foreach (var o in d.ReceiptCodes)
+                            {
+                                <option value="@o.Value">@o.Label</option>
+                            }
+                        </select>
+                    </label>
+                    <label class="psd-select">
+                        <span>State</span>
+                        <select class="pub-input" value="@(_stateId?.ToString() ?? "")" disabled="@(_loading || d.States.Count <= 1)" @onchange="OnStateChanged" aria-label="State">
+                            @if (d.States.Count != 1)
+                            {
+                                <option value="">All</option>
+                            }
+                            @foreach (var o in d.States)
+                            {
+                                <option value="@o.Value">@o.Label</option>
+                            }
+                        </select>
+                    </label>
+                </div>
+            }
+        </div>
+
+        @if (_views.Count > 1)
+        {
+            <nav class="pub-tabs psd-views" role="tablist" aria-label="Dashboard view">
+                @foreach (var (view, label) in _views)
+                {
+                    <button type="button" role="tab" class="pub-tab @(view == _view ? "is-active" : "")" aria-selected="@(view == _view)" disabled="@_loading" @onclick="() => SwitchView(view)">@label</button>
+                }
+            </nav>
+        }
+
+        @if (IsOffice)
+        {
+            <section class="pub-banner pub-banner--red psd-alert" role="alert">
+                <span class="pub-banner__icon"><i class="bi bi-exclamation-triangle"></i></span>
+                <div>
+                    <h3>Subscription Expiry Alert</h3>
+                    <p><b class="psd-alert__count">@d.ExpiredSubscribers.ToString("N0")</b> @(d.ExpiredSubscribers == 1 ? "Subscriber has" : "Subscribers have") expired.</p>
+                </div>
+                <button type="button" class="pub-btn pub-btn--line-red" @onclick="@(() => Nav.NavigateTo("/PannaiSeithiSubscribers?tab=expired"))">View All Expired</button>
+            </section>
+        }
+
+        <div class="pub-kpis @(IsOffice ? "" : IsStockView ? "pub-kpis--5" : "pub-kpis--3")">
+            @foreach (var k in PrimaryKpis)
+            {
+                <div class="pub-kpi @(k.Books is null ? "" : "psd-kpi--books")">
+                    <span class="pub-kpi__label">@k.Label</span>
+                    <span class="pub-kpi__value">@(k.Key == "value" ? PannaiSeithiApi.Money(k.Value) : k.Value.ToString("N0"))</span>
+                    @if (!string.IsNullOrWhiteSpace(k.Hint))
+                    {
+                        <span class="pub-kpi__hint">@k.Hint</span>
+                    }
+                    <span class="pub-kpi__icon @TintFor(k.Tone)"><i class="bi @IconFor(k.Key)"></i></span>
+                    @if (k.Books is not null)
+                    {
+                        <span class="psd-kpi__books @TintFor(k.Tone)"><i class="bi bi-book"></i> <b>@k.Books</b></span>
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="psd-row">
+            <section class="pub-card psd-chart">
+                <div class="pub-section-head">
+                    <h3 class="pub-h3">@ChartTitle</h3>
+                    <span class="psd-legend">
+                        <span><i class="psd-sw psd-sw--allocated"></i> Allocated</span>
+                        <span><i class="psd-sw psd-sw--collected"></i> @(IsOffice ? "Submitted" : "Collected")</span>
+                        <span><i class="psd-sw psd-sw--pending"></i> Pending</span>
+                    </span>
+                </div>
+                @if (ChartRows.Count == 0)
+                {
+                    <p class="pub-hint psd-empty">Nothing to chart yet.</p>
+                }
+                else
+                {
+                    var max = Math.Max(1, ChartRows.Max(r => Math.Max(r.Allocated, Math.Max(r.Collected, r.Pending))));
+                    <div class="psd-bars" role="img" aria-label="@ChartTitle">
+                        @foreach (var r in ChartRows)
+                        {
+                            <div class="psd-bars__group">
+                                <div class="psd-bars__cols">
+                                    @Bar(r.Allocated, max, "allocated")
+                                    @Bar(r.Collected, max, "collected")
+                                    @Bar(r.Pending, max, "pending")
+                                </div>
+                                <span class="psd-bars__label" title="@r.Label">@r.Label</span>
+                            </div>
+                        }
+                    </div>
+                    @if (ChartOverflow > 0)
+                    {
+                        <p class="pub-hint">+ @ChartOverflow more in the table below.</p>
+                    }
+                }
+            </section>
+
+            <section class="pub-card psd-overall">
+                <h3 class="pub-h3">@(IsOffice || IsStockView ? "Overall Submission" : "Overall Collection")</h3>
+                <div class="psd-overall__body">
+                    <div class="psd-donut" style="--psd-pct:@(OverallPercent)%;" role="img" aria-label="@OverallPercent percent @(IsOffice || IsStockView ? "submitted" : "collected")">
+                        <div class="psd-donut__hole">
+                            <b>@OverallPercent%</b>
+                            <span>@(IsOffice || IsStockView ? "Submitted" : "Collected")</span>
+                        </div>
+                    </div>
+                    <dl class="psd-overall__legend">
+                        <div><dt><i class="psd-sw psd-sw--done"></i> @(IsOffice ? "Submitted" : "Collected & Submitted")</dt><dd><b>@OverallDone.ToString("N0")</b> Receipts</dd></div>
+                        <div><dt><i class="psd-sw psd-sw--rest"></i> @(IsOffice ? "Pending" : "Pending Forms")</dt><dd><b>@OverallPending.ToString("N0")</b> Receipts</dd></div>
+                        <div class="psd-overall__total"><dt>Total Allocated</dt><dd><b>@OverallWhole.ToString("N0")</b> Receipts</dd></div>
+                        @* SMM / RM: the design's five stock cards fill the KPI row, so the verification and
+                           value figures the dashboard already had are kept here instead of dropped. *@
+                        @foreach (var k in SecondaryKpis)
+                        {
+                            <div><dt>@k.Label</dt><dd><b>@(k.Key == "value" ? PannaiSeithiApi.Money(k.Value) : k.Value.ToString("N0"))</b>@(k.Key == "value" ? "" : " Receipts")</dd></div>
+                        }
+                    </dl>
+                </div>
+                <div class="psd-progress-block">
+                    <div class="psd-progress-block__head">
+                        <span>@(IsOffice ? "Submission Progress" : "Collection Progress")</span>
+                        <b>@OverallPercent%</b>
+                    </div>
+                    <div class="psd-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@OverallPercent" aria-label="@(IsOffice ? "Submission progress" : "Collection progress")">
+                        <span class="psd-progress__bar" style="width:@(OverallPercent)%"></span>
+                    </div>
+                    <span class="pub-hint">@OverallDone.ToString("N0") of @OverallWhole.ToString("N0") receipt forms @(IsOffice ? "submitted" : "collected")</span>
+                </div>
+            </section>
+        </div>
+
+        @if (_view == "rm" && d.ByRole.Count > 0)
+        {
+            <section class="pub-card">
+                <h3 class="pub-h3">Collection by Role (MO / RMDO / JMDO)</h3>
+                <div class="pub-kpis pub-kpis--3 psd-roles">
+                    @foreach (var r in d.ByRole)
+                    {
+                        <div class="pub-kpi">
+                            <span class="pub-kpi__label">@r.Label</span>
+                            <span class="pub-kpi__value pub-kpi__value--text">@r.Allocated.ToString("N0") Receipts</span>
+                            <span class="pub-kpi__hint">@r.AllocationCount allocation(s) · @r.Collected.ToString("N0") collected · @r.Pending.ToString("N0") pending · @PannaiSeithiApi.Percent(r.Collected, r.Allocated)%</span>
+                            <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-people"></i></span>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+
+        <section class="pub-card">
+            <div class="pub-section-head">
+                <h3 class="pub-h3">@(string.IsNullOrWhiteSpace(d.BreakdownTitle) ? "Summary" : d.BreakdownTitle)</h3>
+                @if (BreakdownViewAll is { } href)
+                {
+                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => Nav.NavigateTo(href))">View All <i class="bi bi-arrow-right"></i></button>
+                }
+            </div>
+            @if (d.Breakdown.Count == 0)
+            {
+                <p class="pub-hint psd-empty">No records yet.</p>
+            }
+            else if (IsOffice)
+            {
+                @* Office ID Dashboard design: one row per field employee and region. The design's third
+                   column is headed "Allocated" but shows a place name, so it is shown as Region. *@
+                <div class="pub-table-wrap">
+                    <table class="pub-table psd-table">
+                        <thead>
+                            <tr>
+                                <th>S.No</th>
+                                <th>Employee Name</th>
+                                <th>Role</th>
+                                <th>Region</th>
+                                <th>Allocated</th>
+                                <th>Submitted</th>
+                                <th>Pending</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var (r, i) in d.Breakdown.Select((x, n) => (x, n)))
+                            {
+                                <tr>
+                                    <td>@(i + 1)</td>
+                                    <td><b>@r.Label</b></td>
+                                    <td>@(r.Role ?? "-")</td>
+                                    <td>@(r.Sub ?? "-")</td>
+                                    <td>@r.Allocated.ToString("N0")</td>
+                                    <td>@r.Collected.ToString("N0")</td>
+                                    <td>@r.Pending.ToString("N0")</td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr class="pub-tfoot-total">
+                                <td></td>
+                                <td>Total</td>
+                                <td></td>
+                                <td></td>
+                                <td>@(d.Breakdown.Sum(r => r.Allocated).ToString("N0"))</td>
+                                <td>@(d.Breakdown.Sum(r => r.Collected).ToString("N0"))</td>
+                                <td>@(d.Breakdown.Sum(r => r.Pending).ToString("N0"))</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            }
+            else
+            {
+                <div class="pub-table-wrap">
+                    <table class="pub-table psd-table">
+                        <thead>
+                            <tr>
+                                <th>S.No</th>
+                                <th>@BreakdownLabelHeader</th>
+                                @if (BreakdownSubHeader is not null) { <th>@BreakdownSubHeader</th> }
+                                <th>@(IsOffice ? "Submissions" : "Allocations")</th>
+                                @if (!IsOffice) { <th>Allocated</th> }
+                                <th>Collected</th>
+                                <th>Verified</th>
+                                <th>@(IsOffice ? "Pending Verification" : "Pending Forms")</th>
+                                @if (IsOffice) { <th>Collection Value</th> }
+                                <th>@(IsOffice ? "Verification %" : "Collection %")</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var (r, i) in d.Breakdown.Select((x, n) => (x, n)))
+                            {
+                                var pct = RowPercent(r);
+                                <tr>
+                                    <td>@(i + 1)</td>
+                                    <td><b>@r.Label</b></td>
+                                    @if (BreakdownSubHeader is not null) { <td>@(r.Sub ?? "-")</td> }
+                                    <td>@r.AllocationCount</td>
+                                    @if (!IsOffice) { <td>@r.Allocated.ToString("N0")</td> }
+                                    <td>@r.Collected.ToString("N0")</td>
+                                    <td>@r.Verified.ToString("N0")</td>
+                                    <td><span class="pub-pill @(r.Pending > 0 ? "pub-pill--amber" : "pub-pill--green")">@r.Pending.ToString("N0")</span></td>
+                                    @if (IsOffice) { <td>@PannaiSeithiApi.Money(r.CollectionValue)</td> }
+                                    <td>
+                                        <span class="psd-cellbar">
+                                            <span class="psd-progress psd-progress--sm"><span class="psd-progress__bar" style="width:@(pct)%"></span></span>
+                                            <b>@pct%</b>
+                                        </span>
+                                    </td>
+                                </tr>
+                            }
+                            @if (!IsOffice && BreakdownUnallocated > 0)
+                            {
+                                @* Forms still with the viewer (not yet allocated onward): shown so the Total row
+                                   uses the same base as the Overall figure - forms received at this level. *@
+                                <tr>
+                                    <td></td>
+                                    <td><b>Not yet allocated (balance)</b></td>
+                                    @if (BreakdownSubHeader is not null) { <td>-</td> }
+                                    <td>-</td>
+                                    <td>@BreakdownUnallocated.ToString("N0")</td>
+                                    <td>0</td>
+                                    <td>0</td>
+                                    <td><span class="pub-pill pub-pill--amber">@BreakdownUnallocated.ToString("N0")</span></td>
+                                    <td>-</td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr class="pub-tfoot-total">
+                                <td></td>
+                                <td>Total</td>
+                                @if (BreakdownSubHeader is not null) { <td></td> }
+                                <td>@(d.Breakdown.Sum(r => r.AllocationCount))</td>
+                                @if (!IsOffice) { <td>@((d.Breakdown.Sum(r => r.Allocated) + BreakdownUnallocated).ToString("N0"))</td> }
+                                <td>@(d.Breakdown.Sum(r => r.Collected).ToString("N0"))</td>
+                                <td>@(d.Breakdown.Sum(r => r.Verified).ToString("N0"))</td>
+                                <td>@((d.Breakdown.Sum(r => r.Pending) + (IsOffice ? 0 : BreakdownUnallocated)).ToString("N0"))</td>
+                                @if (IsOffice) { <td>@(PannaiSeithiApi.Money(d.Breakdown.Sum(r => r.CollectionValue)))</td> }
+                                <td>@(IsOffice ? PannaiSeithiApi.Percent(d.Breakdown.Sum(r => r.Verified), d.Breakdown.Sum(r => r.Collected)) : PannaiSeithiApi.Percent(d.Breakdown.Sum(r => r.Collected), d.Breakdown.Sum(r => r.Allocated) + BreakdownUnallocated))%</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            }
+        </section>
+
+        <div class="psd-row psd-row--wide-left">
+            <section class="pub-card">
+                <div class="pub-section-head">
+                    <h3 class="pub-h3">Recent Submissions</h3>
+                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => Nav.NavigateTo(SubmissionsViewAll))">View All <i class="bi bi-arrow-right"></i></button>
+                </div>
+                @if (d.RecentSubmissions.Count == 0)
+                {
+                    <p class="pub-hint psd-empty">No submissions yet.</p>
+                }
+                else
+                {
+                    <div class="pub-table-wrap">
+                        <table class="pub-table psd-table">
+                            <thead>
+                                <tr>
+                                    <th>Submission No.</th>
+                                    @if (ShowRmColumn) { <th>RM</th> }
+                                    @if (_view != "field") { <th>Employee</th> <th>Role</th> }
+                                    @if (!IsOffice) { <th>Region</th> }
+                                    <th>Date</th>
+                                    <th>@(IsOffice ? "Receipt Range" : "Collected Receipt Range")</th>
+                                    @if (!IsOffice) { <th>Qty</th> }
+                                    @if (ShowRmColumn) { <th>Books</th> }
+                                    @if (!IsOffice) { <th>Amount</th> }
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var s in d.RecentSubmissions)
+                                {
+                                    <tr>
+                                        <td><a class="pub-link" href="@($"/PannaiSeithiSubmissionDetails?id={s.Id}")">@s.SubmissionNo</a></td>
+                                        @if (ShowRmColumn) { <td>@(s.RmName ?? "-")</td> }
+                                        @if (_view != "field") { <td>@s.SubmittedByName</td> <td>@(s.SubmittedByRole ?? "-")</td> }
+                                        @if (!IsOffice) { <td>@(s.RegionName ?? "-")</td> }
+                                        <td>@s.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy")</td>
+                                        <td>@s.CollectedRange</td>
+                                        @if (!IsOffice) { <td>@s.CollectedQty</td> }
+                                        @if (ShowRmColumn) { <td>@s.BooksCollected</td> }
+                                        @if (!IsOffice) { <td>@PannaiSeithiApi.Money(s.CollectionAmount)</td> }
+                                        <td><span class="pub-pill @PannaiSeithiApi.StatusTone(s.Status)">@PannaiSeithiApi.StatusLabel(s.Status)</span></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
+
+            <section class="pub-card psd-actions">
+                <h3 class="pub-h3"><i class="bi bi-lightning-charge pub-tint--green"></i> Quick Actions</h3>
+                @foreach (var a in QuickActions)
+                {
+                    <button type="button" class="psd-action psd-action--@a.Tone" @onclick="@(() => Nav.NavigateTo(a.Href))">
+                        <i class="bi @a.Icon"></i>
+                        <span>@a.Label</span>
+                        <i class="bi bi-arrow-right"></i>
+                    </button>
+                }
+            </section>
+        </div>
+
+        @if (IsOffice && OfficeExtraKpis.Any())
+        {
+            @* Office ID figures the dashboard already had (not in the design): kept, in one compact row. *@
+            <section class="pub-card psd-compact">
+                <h3 class="pub-h3">Verification &amp; Subscribers</h3>
+                <div class="psd-compact__row">
+                    @foreach (var k in OfficeExtraKpis)
+                    {
+                        <div class="psd-compact__item" title="@k.Hint">
+                            <span class="psd-compact__icon @TintFor(k.Tone)"><i class="bi @IconFor(k.Key)"></i></span>
+                            <div>
+                                <span class="psd-compact__label">@k.Label</span>
+                                <b class="psd-compact__value">@k.Value.ToString("N0")</b>
+                                @if (!string.IsNullOrWhiteSpace(k.Hint))
+                                {
+                                    <span class="psd-compact__hint">@k.Hint</span>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "view")] public string? View { get; set; }
+
+    private const int MaxChartGroups = 8;
+
+    private bool _loading = true;
+    private string? _loadedFor = "\0";
+    private PsMeDto? _me;
+    private List<(string View, string Label)> _views = new();
+    private string? _view;
+    private PsDashboardDto? _dash;
+    private string? _receiptCode;
+    private int? _stateId;
+
+    private bool IsOffice => _view == "office";
+
+    /// <summary>SMM / RM: the stock dashboards of the approved designs (five stock cards with book
+    /// footers, "Overall Submission" donut on the receipts allocated onward).</summary>
+    private bool IsStockView => _view is "smm" or "rm";
+
+    /// <summary>Receipt Code (FY) and State selectors are in both SMM dashboard designs.</summary>
+    private bool ShowHeaderFilters => _view == "smm" && _dash is not null && (_dash.ReceiptCodes.Count > 0 || _dash.States.Count > 0);
+
+    /// <summary>RM column of Recent Submissions (second SMM dashboard design).</summary>
+    private bool ShowRmColumn => _view == "smm";
+
+    private static readonly string[] SecondaryKeys = { "verified", "value" };
+    /// <summary>Office ID Dashboard design: the four stock cards; every other office figure goes to the
+    /// compact "Verification &amp; Subscribers" row.</summary>
+    private static readonly string[] OfficeDesignKeys = { "allocatedStock", "stockReceived", "submitted", "pendingSubmission" };
+    private IEnumerable<PsKpiDto> PrimaryKpis => _dash is null ? Enumerable.Empty<PsKpiDto>()
+        : IsOffice ? _dash.Kpis.Where(k => OfficeDesignKeys.Contains(k.Key))
+        : IsStockView ? _dash.Kpis.Where(k => !SecondaryKeys.Contains(k.Key)) : _dash.Kpis;
+    private IEnumerable<PsKpiDto> OfficeExtraKpis => _dash is null || !IsOffice ? Enumerable.Empty<PsKpiDto>()
+        : _dash.Kpis.Where(k => !OfficeDesignKeys.Contains(k.Key));
+    private IEnumerable<PsKpiDto> SecondaryKpis => _dash is null || !IsStockView ? Enumerable.Empty<PsKpiDto>()
+        : _dash.Kpis.Where(k => SecondaryKeys.Contains(k.Key));
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedFor == View) return;
+        _loadedFor = View;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _me ??= await Api.MeAsync();
+        _views = PannaiSeithiApi.Views(_me);
+        var requested = View?.Trim().ToLowerInvariant();
+        _view = _views.Any(v => v.View == requested) ? requested : PannaiSeithiApi.DefaultView(_me);
+        if (_view is null || _views.Count == 0)
+        {
+            _dash = null;
+            _loading = false;
+            return;
+        }
+        if (_view != "smm") { _receiptCode = null; _stateId = null; }
+        _dash = _receiptCode is null && _stateId is null
+            ? await Api.DashboardAsync(_view)
+            : await Api.DashboardAsync(_view, _receiptCode, _stateId);
+        _loading = false;
+    }
+
+    private async Task OnReceiptCodeChanged(ChangeEventArgs e)
+    {
+        var v = e.Value?.ToString();
+        _receiptCode = string.IsNullOrWhiteSpace(v) ? null : v;
+        await LoadAsync();
+    }
+
+    private async Task OnStateChanged(ChangeEventArgs e)
+    {
+        _stateId = int.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        await LoadAsync();
+    }
+
+    private async Task Reload()
+    {
+        _me = null;
+        await LoadAsync();
+    }
+
+    private void SwitchView(string view)
+    {
+        if (view == _view) return;
+        Nav.NavigateTo($"/PannaiSeithiDashboard?view={view}");
+    }
+
+    // ---- chart / overall ------------------------------------------------------------------------
+
+    /// <summary>RM / Office ID: the MO / RMDO / JMDO split (design "Submission Status by Role"); others: the breakdown.</summary>
+    private List<PsBreakdownRowDto> ChartSource => _dash is null ? new()
+        : (_view == "rm" || IsOffice) && _dash.ByRole.Count > 0 ? _dash.ByRole : _dash.Breakdown;
+
+    private List<PsBreakdownRowDto> ChartRows => ChartSource.Take(MaxChartGroups).ToList();
+    private int ChartOverflow => Math.Max(0, ChartSource.Count - MaxChartGroups);
+
+    private string ChartTitle => _view switch
+    {
+        "rm" when _dash?.ByRole.Count > 0 => "Submission Status by Role",
+        "smm" => "RM-wise Allocation & Submission",
+        "office" => "Submission Status by Role",
+        _ => $"{(string.IsNullOrWhiteSpace(_dash?.BreakdownTitle) ? "Allocation" : _dash!.BreakdownTitle)} - Collection Status"
+    };
+
+    private long OverallWhole => _dash is null ? 0 : IsStockView ? _dash.AllocatedOnward : _dash.Allocated;
+    private long OverallDone => _dash is null ? 0 : _dash.Collected;
+    private long OverallPending => Math.Max(0, OverallWhole - OverallDone);
+    private int OverallPercent => PannaiSeithiApi.Percent(OverallDone, OverallWhole);
+
+    private int RowPercent(PsBreakdownRowDto r) => PannaiSeithiApi.Percent(r.Collected, r.Allocated);
+
+    /// <summary>Forms counted in the Overall base but not in any breakdown row (received at this level and
+    /// not yet allocated onward), so the table Total uses the same base as the Overall figure.</summary>
+    private int BreakdownUnallocated => _dash is null || IsOffice ? 0
+        : (int)Math.Max(0, OverallWhole - _dash.Breakdown.Sum(r => (long)r.Allocated));
+
+    private RenderFragment Bar(int value, int max, string kind) => __builder =>
+    {
+        var h = Math.Round(Math.Clamp(value * 100.0 / max, 0, 100), 1);
+        <span class="psd-bar psd-bar--@kind" style="height:@(h.ToString(System.Globalization.CultureInfo.InvariantCulture))%" title="@(value.ToString("N0"))">
+            <em>@value.ToString("N0")</em>
+        </span>
+    };
+
+    // ---- tables -----------------------------------------------------------------------------------
+
+    private string BreakdownLabelHeader => _view switch
+    {
+        "admin" => "HOD MD&CS",
+        "hod" => "State",
+        "state" => "Region",
+        "smm" => "RM Name",
+        "rm" => "Employee Name",
+        "field" => "Receipt Range",
+        "office" => "Employee Name",
+        _ => "Name"
+    };
+
+    private string? BreakdownSubHeader => _view switch
+    {
+        "hod" => "State MDO",
+        "state" => "Allocated To",
+        "smm" => "Region",
+        "rm" => "Role",
+        "field" => "Allocation No.",
+        "office" => "Region",
+        _ => null
+    };
+
+    private string? BreakdownViewAll => _view switch
+    {
+        "field" => "/PannaiSeithiReceipts",
+        "office" => "/PannaiSeithiVerification",
+        "admin" or "hod" or "smm" or "rm" => "/PannaiSeithiAllocations",
+        "state" => "/PannaiSeithiProposal",
+        _ => null
+    };
+
+    private string SubmissionsViewAll => _view switch
+    {
+        "field" => "/PannaiSeithiSubmissions",
+        "office" => "/PannaiSeithiVerification",
+        _ => "/PannaiSeithiAllocations"
+    };
+
+    // ---- quick actions ----------------------------------------------------------------------------
+
+    private sealed record QuickAction(string Label, string Href, string Icon, string Tone);
+
+    private List<QuickAction> QuickActions => _view switch
+    {
+        "admin" => new()
+        {
+            new("Plans, Issues & Receipt Stock", "/PannaiSeithiSetup", "bi-sliders", "green"),
+            new("Allocate Receipts to HOD MD&CS", "/PannaiSeithiAllocations", "bi-diagram-3", "blue"),
+        },
+        "hod" => new()
+        {
+            new("Allocate Receipts to State MDO", "/PannaiSeithiAllocations", "bi-diagram-3", "green"),
+        },
+        "state" => new()
+        {
+            new("Region-wise Proposal", "/PannaiSeithiProposal", "bi-pie-chart", "green"),
+        },
+        "smm" => new()
+        {
+            new("Allocate Receipts to RM", "/PannaiSeithiAllocations", "bi-diagram-3", "green"),
+            new("View RM Submissions", "/PannaiSeithiAllocations", "bi-upload", "blue"),
+            new("Review Region-wise Proposal", "/PannaiSeithiProposal", "bi-pie-chart", "blue"),
+            new("Download Reports", "/PannaiSeithiPaymentReport", "bi-file-earmark-text", "violet"),
+        },
+        "rm" => new()
+        {
+            new("Allocate Receipts to Employees", "/PannaiSeithiAllocations", "bi-diagram-3", "green"),
+        },
+        "field" => new()
+        {
+            new("My Receipts", "/PannaiSeithiReceipts", "bi-journal-bookmark", "green"),
+            new("Submit Collection & Courier Details", FieldSubmitHref, "bi-send", "blue"),
+            new("My Report", "/PannaiSeithiMyReport", "bi-bar-chart-line", "violet"),
+        },
+        "office" => new()
+        {
+            new("Verify Collections", "/PannaiSeithiVerification", "bi-patch-check", "green"),
+            new("Subscriber Data Entry", "/PannaiSeithiDataEntryReport", "bi-person-lines-fill", "blue"),
+            new("Process for Dispatch", "/PannaiSeithiDispatch", "bi-truck", "violet"),
+        },
+        _ => new()
+    };
+
+    /// <summary>The field breakdown is one row per allocation (Key "a{id}"): open the form on the first
+    /// one with pending forms; with none, /PannaiSeithiSubmit asks the user to pick from My Receipts.</summary>
+    private string FieldSubmitHref
+    {
+        get
+        {
+            var row = _dash?.Breakdown.FirstOrDefault(r => r.Pending > 0 && r.Key.StartsWith('a'));
+            return row is not null && int.TryParse(row.Key[1..], out var id) ? $"/PannaiSeithiSubmit?allocationId={id}" : "/PannaiSeithiSubmit";
+        }
+    }
+
+    // ---- presentation -----------------------------------------------------------------------------
+
+    private static string TintFor(string? tone) => tone switch
+    {
+        "green" => "pub-tint--green",
+        "amber" => "pub-tint--amber",
+        "red" => "pub-tint--red",
+        "purple" or "violet" => "pub-tint--violet",
+        "cyan" => "pub-tint--cyan",
+        _ => "pub-tint--blue"
+    };
+
+    private static string IconFor(string key) => key switch
+    {
+        "stock" => "bi-box-seam",
+        "stockAvailable" => "bi-archive",
+        "received" => "bi-journal-bookmark",
+        "onward" => "bi-diagram-3",
+        "balance" => "bi-archive",
+        "allocatedStock" => "bi-journal-bookmark",
+        "stockReceived" => "bi-box-arrow-in-down",
+        "submitted" => "bi-check2-circle",
+        "pendingSubmission" => "bi-hourglass-split",
+        "collected" => "bi-check2-circle",
+        "pending" => "bi-hourglass-split",
+        "verified" => "bi-patch-check",
+        "value" => "bi-cash-coin",
+        "entries" => "bi-person-lines-fill",
+        "active" => "bi-people",
+        "expired" => "bi-calendar-x",
+        "labels" => "bi-tags",
+        _ => "bi-bar-chart"
+    };
+}

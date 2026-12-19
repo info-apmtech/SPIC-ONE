@@ -1,0 +1,832 @@
+@page "/PannaiSeithiMyReport"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Components.DataDisplay
+@using SPIC.MauiBlazorApp.Shared.Components.Publicity
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiApi Api
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+@*
+    My Report (field staff: MO / RMDO / JMDO) - /PannaiSeithiMyReport[?tab=receipt|payment|courier].
+    Three tabs from the approved design: Receipt & Collection Report, Payment Collection Report (with
+    the Payment Details drawer) and Courier & Verification Report. Every figure comes from the caller's
+    own allocations (allocations?level=Field&mine=true) and own submissions (submissions?mine=true) -
+    the same records My Receipts and Collection Submissions show, so the totals always agree.
+    The Courier & Verification tab has no approved screenshot of its body: it lists the courier and
+    Office ID verification fields the submissions already hold, in the same table style.
+*@
+
+<div class="pub-page">
+    <PageHeader Title="My Report" Subtitle="View your receipt collection, payment and office verification records." BackHref="/PannaiSeithiDashboard">
+        <Actions>
+            <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => Nav.NavigateTo("/PannaiSeithiDashboard"))"><i class="bi bi-arrow-left"></i> Back to Dashboard</button>
+        </Actions>
+    </PageHeader>
+
+    <nav class="pub-tabs psm-tabs" role="tablist" aria-label="My Report">
+        <button type="button" role="tab" class="pub-tab @(_tab == "receipt" ? "is-active" : "")" aria-selected="@(_tab == "receipt")" @onclick='() => SwitchTab("receipt")'>Receipt & Collection Report</button>
+        <button type="button" role="tab" class="pub-tab @(_tab == "payment" ? "is-active" : "")" aria-selected="@(_tab == "payment")" @onclick='() => SwitchTab("payment")'>Payment Collection Report</button>
+        <button type="button" role="tab" class="pub-tab @(_tab == "courier" ? "is-active" : "")" aria-selected="@(_tab == "courier")" @onclick='() => SwitchTab("courier")'>Courier & Verification Report</button>
+    </nav>
+
+    @if (_loading)
+    {
+        <section class="pub-card"><p class="pub-hint">Loading your report...</p></section>
+    }
+    else if (_allocations is null || _submissions is null)
+    {
+        <EmptyState Icon="bi-exclamation-circle" Title="Report unavailable" Message="Your receipt allocations or submissions could not be loaded. Please try again.">
+            <button type="button" class="pub-btn pub-btn--primary" @onclick="LoadAsync"><i class="bi bi-arrow-clockwise"></i> Retry</button>
+        </EmptyState>
+    }
+    else if (_tab == "receipt")
+    {
+        @* ------------------------------------------------------------ Receipt & Collection Report *@
+        <section class="pub-card pub-card--flush pub-filters">
+            <button type="button" class="pub-card__band pub-band--green pub-collapse" aria-expanded="@_filtersOpen" @onclick="() => _filtersOpen = !_filtersOpen">
+                <span class="pub-h3"><i class="bi bi-funnel"></i> Filters</span>
+                <i class="bi bi-chevron-@(_filtersOpen ? "up" : "down")"></i>
+            </button>
+            @if (_filtersOpen)
+            {
+                <div class="pub-card__body">
+                    <div class="pub-form pub-form--3">
+                        <div class="pub-field">
+                            <label class="pub-label" for="psm-r-from">Allocation Date Range</label>
+                            <div class="psm-daterange">
+                                <input id="psm-r-from" class="pub-input" type="date" aria-label="Allocated from" @bind="_rFrom" />
+                                <span aria-hidden="true">-</span>
+                                <input class="pub-input" type="date" aria-label="Allocated to" @bind="_rTo" />
+                            </div>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="psm-r-range">Receipt Progress</label>
+                            <select id="psm-r-range" class="pub-input" @bind="_rAllocation">
+                                <option value="">All Ranges</option>
+                                @foreach (var a in _allocations.OrderBy(x => x.ReceiptFrom))
+                                {
+                                    <option value="@a.Id">@a.ReceiptFrom - @a.ReceiptTo (@a.ProgressStatus)</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="pub-field pub-field--actions">
+                            <button type="button" class="pub-btn pub-btn--line" @onclick="ClearReceiptFilters"><i class="bi bi-x-lg"></i> Clear All</button>
+                            <button type="button" class="pub-btn pub-btn--primary" @onclick="ApplyReceiptFilters"><i class="bi bi-funnel"></i> Apply Filters</button>
+                        </div>
+                    </div>
+                </div>
+            }
+        </section>
+
+        var allocated = _receiptRows.Sum(r => r.A.TotalReceipts);
+        var collected = _receiptRows.Sum(r => r.A.Collected);
+        var balance = _receiptRows.Sum(r => r.A.Pending);
+        var amount = _receiptRows.Sum(r => r.Amount);
+        var pct = PannaiSeithiApi.Percent(collected, allocated);
+
+        <div class="pub-kpis">
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Allocated Receipts</span>
+                <span class="pub-kpi__value">@allocated.ToString("N0")</span>
+                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-journal-bookmark"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Collected Receipts</span>
+                <span class="pub-kpi__value">@collected.ToString("N0")</span>
+                <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-check2-circle"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Balance Receipts</span>
+                <span class="pub-kpi__value">@balance.ToString("N0")</span>
+                <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-split"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Total Collection</span>
+                <span class="pub-kpi__value">@PannaiSeithiApi.Money(amount)</span>
+                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-cash-coin"></i></span>
+            </div>
+        </div>
+
+        <div class="psm-row">
+            <section class="pub-card">
+                <h3 class="pub-h3">Collection Progress</h3>
+                <div class="psm-donut-wrap">
+                    <div class="psm-donut" style="background:conic-gradient(#2fb77f 0 @(pct)%, #dcdfe1 @(pct)% 100%);" role="img" aria-label="@pct percent collected">
+                        <div class="psm-donut__hole"><b>@pct%</b></div>
+                    </div>
+                    <dl class="psm-legend">
+                        <div><dt><i class="psm-sw" style="background:#2fb77f"></i> Collection</dt><dd><b>@collected.ToString("N0")</b> (@pct%)</dd></div>
+                        <div><dt><i class="psm-sw" style="background:#dcdfe1"></i> Balance</dt><dd><b>@balance.ToString("N0")</b> (@PannaiSeithiApi.Percent(balance, allocated)%)</dd></div>
+                    </dl>
+                </div>
+            </section>
+
+            <section class="pub-card">
+                <div class="pub-section-head">
+                    <h3 class="pub-h3">Collection vs Balance by Receipt Range</h3>
+                    <span class="psm-legend-inline">
+                        <span><i class="psm-sw" style="background:#2fb77f"></i> Collected</span>
+                        <span><i class="psm-sw" style="background:#f2b872"></i> Balance</span>
+                    </span>
+                </div>
+                @if (_receiptRows.Count == 0)
+                {
+                    <p class="pub-hint psm-empty">Nothing to chart yet.</p>
+                }
+                else
+                {
+                    var max = Math.Max(1, _receiptRows.Max(r => r.A.TotalReceipts));
+                    <div class="psm-bars" role="img" aria-label="Collected and balance receipts by receipt range">
+                        @foreach (var r in _receiptRows.Take(MaxBars))
+                        {
+                            <div class="psm-bars__group">
+                                <div class="psm-bars__col" title="@r.A.ReceiptFrom - @r.A.ReceiptTo: @r.A.Collected collected, @r.A.Pending balance">
+                                    <em>@r.A.TotalReceipts</em>
+                                    <span class="psm-bar psm-bar--balance" style="height:@Pct(r.A.Pending, max)"></span>
+                                    <span class="psm-bar psm-bar--done" style="height:@Pct(r.A.Collected, max)"></span>
+                                </div>
+                                <span class="psm-bars__label">@r.A.ReceiptFrom - @r.A.ReceiptTo</span>
+                            </div>
+                        }
+                    </div>
+                    @if (_receiptRows.Count > MaxBars)
+                    {
+                        <p class="pub-hint">+ @(_receiptRows.Count - MaxBars) more in the table below.</p>
+                    }
+                }
+            </section>
+        </div>
+
+        <section class="pub-card">
+            <SpicDataTable TItem="ReceiptRow"
+                           Items="_receiptRows"
+                           Title="Receipt-wise Collection Details"
+                           FileName="PannaiSeithiMyReport_Receipts"
+                           ExportColumns="ReceiptExport()"
+                           InitialPageSize="10"
+                           PageSizeOptions="new[] { 10, 25, 50 }"
+                           ShowEntriesText="true"
+                           EmptyTitle="No receipt allocations"
+                           EmptyMessage="@(_allocations.Count == 0 ? "No receipt books have been allocated to you yet." : "Nothing matches these filters.")">
+                @* SpicDataTable adds its own S:No column. *@
+                <TableHeader>
+                    <th>Receipt Range</th>
+                    <th>Allocated</th>
+                    <th>Collected</th>
+                    <th>Balance</th>
+                    <th>Collection Amount (₹)</th>
+                </TableHeader>
+                <TableRow Context="r">
+                    <td><b>@r.A.ReceiptFrom - @r.A.ReceiptTo</b><br /><span class="pub-muted">@r.A.AllocationNo · @r.A.PlanLabel</span></td>
+                    <td>@r.A.TotalReceipts</td>
+                    <td>@r.A.Collected</td>
+                    <td>@r.A.Pending</td>
+                    <td>@(r.Amount > 0 ? r.Amount.ToString("N0") : "-")</td>
+                </TableRow>
+            </SpicDataTable>
+            @if (_receiptRows.Count > 0)
+            {
+                <div class="psm-total" role="row">
+                    <span>Total</span>
+                    <span>Allocated <b>@allocated.ToString("N0")</b></span>
+                    <span>Collected <b>@collected.ToString("N0")</b></span>
+                    <span>Balance <b>@balance.ToString("N0")</b></span>
+                    <span>Collection Amount <b>@PannaiSeithiApi.Money(amount)</b></span>
+                </div>
+            }
+        </section>
+    }
+    else if (_tab == "payment")
+    {
+        @* ------------------------------------------------------------ Payment Collection Report *@
+        <section class="pub-card pub-card--flush pub-filters">
+            <button type="button" class="pub-card__band pub-band--green pub-collapse" aria-expanded="@_filtersOpen" @onclick="() => _filtersOpen = !_filtersOpen">
+                <span class="pub-h3"><i class="bi bi-funnel"></i> Filters</span>
+                <i class="bi bi-chevron-@(_filtersOpen ? "up" : "down")"></i>
+            </button>
+            @if (_filtersOpen)
+            {
+                <div class="pub-card__body">
+                    <div class="pub-form pub-form--4">
+                        <div class="pub-field">
+                            <label class="pub-label" for="psm-p-from">Payment Date Range</label>
+                            <div class="psm-daterange">
+                                <input id="psm-p-from" class="pub-input" type="date" aria-label="Payment date from" @bind="_pFrom" />
+                                <span aria-hidden="true">-</span>
+                                <input class="pub-input" type="date" aria-label="Payment date to" @bind="_pTo" />
+                            </div>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="psm-p-method">Payment Method</label>
+                            <select id="psm-p-method" class="pub-input" @bind="_pMethod">
+                                <option value="">All</option>
+                                <option value="@PannaiPaymentMethod.OnlineTransfer">Online Transfer</option>
+                                <option value="@PannaiPaymentMethod.Cheque">Cheque</option>
+                                <option value="@PannaiPaymentMethod.DemandDraft">Demand Draft (DD)</option>
+                            </select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="psm-p-bank">Bank</label>
+                            <select id="psm-p-bank" class="pub-input" @bind="_pBank">
+                                <option value="">All Banks</option>
+                                @foreach (var b in _submissions.Select(s => s.BankName?.Trim()).Where(b => !string.IsNullOrEmpty(b)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(b => b))
+                                {
+                                    <option value="@b">@b</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="pub-field pub-field--actions">
+                            <button type="button" class="pub-btn pub-btn--line" @onclick="ClearPaymentFilters"><i class="bi bi-x-lg"></i> Clear All</button>
+                            <button type="button" class="pub-btn pub-btn--primary" @onclick="ApplyPaymentFilters"><i class="bi bi-funnel"></i> Apply Filters</button>
+                        </div>
+                    </div>
+                </div>
+            }
+        </section>
+
+        var total = _paymentRows.Sum(s => s.CollectionAmount);
+        var online = MethodTotal(PannaiPaymentMethod.OnlineTransfer);
+        var cheque = MethodTotal(PannaiPaymentMethod.Cheque);
+        var dd = MethodTotal(PannaiPaymentMethod.DemandDraft);
+        var onlinePct = MoneyPercent(online, total);
+        var chequePct = MoneyPercent(cheque, total);
+
+        <div class="pub-kpis">
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Total Collection</span>
+                <span class="pub-kpi__value">@PannaiSeithiApi.Money(total)</span>
+                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-cash-coin"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Online Collection</span>
+                <span class="pub-kpi__value">@PannaiSeithiApi.Money(online)</span>
+                <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-phone"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Cheque Collection</span>
+                <span class="pub-kpi__value">@PannaiSeithiApi.Money(cheque)</span>
+                <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-journal-text"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">DD Collection</span>
+                <span class="pub-kpi__value">@PannaiSeithiApi.Money(dd)</span>
+                <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-bank"></i></span>
+            </div>
+        </div>
+
+        <div class="psm-row">
+            <section class="pub-card">
+                <h3 class="pub-h3">Collection by Payment Method</h3>
+                <div class="psm-donut-wrap">
+                    <div class="psm-donut" role="img" aria-label="Collection by payment method"
+                         style="@MethodDonutStyle(total, onlinePct, chequePct)">
+                        <div class="psm-donut__hole"><b>@PannaiSeithiApi.Money(total)</b><span>Collection</span></div>
+                    </div>
+                    <dl class="psm-legend">
+                        <div><dt><i class="psm-sw" style="background:#b79be6"></i> Online</dt><dd><b>@PannaiSeithiApi.Money(online)</b> (@onlinePct%)</dd></div>
+                        <div><dt><i class="psm-sw" style="background:#5b8def"></i> Cheque</dt><dd><b>@PannaiSeithiApi.Money(cheque)</b> (@chequePct%)</dd></div>
+                        <div><dt><i class="psm-sw" style="background:#2fb77f"></i> DD</dt><dd><b>@PannaiSeithiApi.Money(dd)</b> (@MoneyPercent(dd, total)%)</dd></div>
+                    </dl>
+                </div>
+            </section>
+
+            <section class="pub-card">
+                <h3 class="pub-h3">Collection Amount by Receipt Range</h3>
+                @{ var byRange = _paymentRows.GroupBy(s => s.AllocationId).Select(g => (Label: $"{g.First().AllocationFrom} - {g.First().AllocationTo}", Amount: g.Sum(s => s.CollectionAmount))).OrderBy(x => x.Label).ToList(); }
+                @if (byRange.Count == 0)
+                {
+                    <p class="pub-hint psm-empty">Nothing to chart yet.</p>
+                }
+                else
+                {
+                    var maxAmount = Math.Max(1m, byRange.Max(x => x.Amount));
+                    <div class="psm-bars" role="img" aria-label="Collection amount by receipt range">
+                        @foreach (var x in byRange.Take(MaxBars))
+                        {
+                            <div class="psm-bars__group">
+                                <div class="psm-bars__col" title="@x.Label: @PannaiSeithiApi.Money(x.Amount)">
+                                    <em>@PannaiSeithiApi.Money(x.Amount)</em>
+                                    <span class="psm-bar psm-bar--done" style="height:@PctMoney(x.Amount, maxAmount)"></span>
+                                </div>
+                                <span class="psm-bars__label">@x.Label</span>
+                            </div>
+                        }
+                    </div>
+                }
+            </section>
+        </div>
+
+        <section class="pub-card">
+            <SpicDataTable TItem="PsSubmissionDto"
+                           Items="_paymentRows"
+                           Title="Receipt-wise Collection Details"
+                           FileName="PannaiSeithiMyReport_Payments"
+                           ExportColumns="PaymentExport()"
+                           InitialPageSize="10"
+                           PageSizeOptions="new[] { 10, 25, 50 }"
+                           ShowEntriesText="true"
+                           EmptyTitle="No payments"
+                           EmptyMessage="@(_submissions.Count == 0 ? "No collection details have been submitted yet." : "Nothing matches these filters.")">
+                @* SpicDataTable adds its own S:No column. *@
+                <TableHeader>
+                    <th>Payment Date</th>
+                    <th>Receipt Range</th>
+                    <th>Collected Qty</th>
+                    <th>Payment Method</th>
+                    <th>Transaction / Cheque / DD No.</th>
+                    <th>Bank</th>
+                    <th>Amount (₹)</th>
+                    <th>Action</th>
+                </TableHeader>
+                <TableRow Context="s">
+                    <td>@s.PaymentDate.ToString("dd MMM yyyy")</td>
+                    <td>@s.CollectedRange</td>
+                    <td>@s.CollectedQty</td>
+                    <td><PubPill Text="@PaymentShort(s.PaymentMethod)" Tone="@PaymentTone(s.PaymentMethod)" /></td>
+                    <td>@(s.PaymentReference ?? "-")</td>
+                    <td>@(s.BankName ?? "-")</td>
+                    <td>@s.CollectionAmount.ToString("N0")</td>
+                    <td class="pub-row-actions">
+                        <button type="button" class="pub-icon-btn" aria-label="View payment details of @s.SubmissionNo" title="Payment Details" @onclick="() => OpenPayment(s)"><i class="bi bi-eye"></i></button>
+                    </td>
+                </TableRow>
+                <CardActions Context="s">
+                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => OpenPayment(s)"><i class="bi bi-eye"></i> Payment Details</button>
+                </CardActions>
+            </SpicDataTable>
+            @if (_paymentRows.Count > 0)
+            {
+                <div class="psm-total" role="row">
+                    <span>Total</span>
+                    <span>Collected Qty <b>@(_paymentRows.Sum(s => s.CollectedQty).ToString("N0"))</b></span>
+                    <span>Amount <b>@PannaiSeithiApi.Money(total)</b></span>
+                </div>
+            }
+        </section>
+    }
+    else
+    {
+        @* ------------------------------------------------------------ Courier & Verification Report *@
+        <section class="pub-card pub-card--flush pub-filters">
+            <button type="button" class="pub-card__band pub-band--green pub-collapse" aria-expanded="@_filtersOpen" @onclick="() => _filtersOpen = !_filtersOpen">
+                <span class="pub-h3"><i class="bi bi-funnel"></i> Filters</span>
+                <i class="bi bi-chevron-@(_filtersOpen ? "up" : "down")"></i>
+            </button>
+            @if (_filtersOpen)
+            {
+                <div class="pub-card__body">
+                    <div class="pub-form pub-form--3">
+                        <div class="pub-field">
+                            <label class="pub-label" for="psm-c-from">Submission Date Range</label>
+                            <div class="psm-daterange">
+                                <input id="psm-c-from" class="pub-input" type="date" aria-label="Submitted from" @bind="_cFrom" />
+                                <span aria-hidden="true">-</span>
+                                <input class="pub-input" type="date" aria-label="Submitted to" @bind="_cTo" />
+                            </div>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="psm-c-status">Office Status</label>
+                            <select id="psm-c-status" class="pub-input" @bind="_cStatus">
+                                <option value="">All</option>
+                                <option value="@PannaiSubmissionStatus.Pending">@PannaiSeithiApi.StatusLabel(PannaiSubmissionStatus.Pending)</option>
+                                <option value="@PannaiSubmissionStatus.Clarification">@PannaiSeithiApi.StatusLabel(PannaiSubmissionStatus.Clarification)</option>
+                                <option value="@PannaiSubmissionStatus.Verified">@PannaiSeithiApi.StatusLabel(PannaiSubmissionStatus.Verified)</option>
+                            </select>
+                        </div>
+                        <div class="pub-field pub-field--actions">
+                            <button type="button" class="pub-btn pub-btn--line" @onclick="ClearCourierFilters"><i class="bi bi-x-lg"></i> Clear All</button>
+                            <button type="button" class="pub-btn pub-btn--primary" @onclick="ApplyCourierFilters"><i class="bi bi-funnel"></i> Apply Filters</button>
+                        </div>
+                    </div>
+                </div>
+            }
+        </section>
+
+        <div class="pub-kpis">
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Courier Submissions</span>
+                <span class="pub-kpi__value">@_courierRows.Count</span>
+                <span class="pub-kpi__hint">@(_courierRows.Sum(s => s.CollectedQty).ToString("N0")) collected receipts sent</span>
+                <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-truck"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Pending Verification</span>
+                <span class="pub-kpi__value">@(_courierRows.Count(s => s.Status == PannaiSubmissionStatus.Pending))</span>
+                <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-split"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Clarification Needed</span>
+                <span class="pub-kpi__value">@(_courierRows.Count(s => s.Status == PannaiSubmissionStatus.Clarification))</span>
+                <span class="pub-kpi__icon pub-tint--red"><i class="bi bi-exclamation-octagon"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Verified by Office ID</span>
+                <span class="pub-kpi__value">@(_courierRows.Count(s => s.Status == PannaiSubmissionStatus.Verified))</span>
+                <span class="pub-kpi__hint">@(_courierRows.Where(s => s.Status == PannaiSubmissionStatus.Verified).Sum(s => s.ReceivedQty ?? 0).ToString("N0")) receipts received</span>
+                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-patch-check"></i></span>
+            </div>
+        </div>
+
+        <section class="pub-card">
+            <SpicDataTable TItem="PsSubmissionDto"
+                           Items="_courierRows"
+                           Title="Courier & Verification Details"
+                           FileName="PannaiSeithiMyReport_Courier"
+                           ExportColumns="CourierExport()"
+                           InitialPageSize="10"
+                           PageSizeOptions="new[] { 10, 25, 50 }"
+                           ShowEntriesText="true"
+                           EmptyTitle="No courier submissions"
+                           EmptyMessage="@(_submissions.Count == 0 ? "No collection details have been submitted yet." : "Nothing matches these filters.")">
+                <TableHeader>
+                    <th>Submission No.</th>
+                    <th>Submitted On</th>
+                    <th>Collected Receipt Range</th>
+                    <th>Qty</th>
+                    <th>Courier Service</th>
+                    <th>Courier No.</th>
+                    <th>Courier Date</th>
+                    <th>Office Received Date</th>
+                    <th>Received Range</th>
+                    <th>Office Status</th>
+                    <th>Registration Nos.</th>
+                    <th>Action</th>
+                </TableHeader>
+                <TableRow Context="s">
+                    <td><b>@s.SubmissionNo</b></td>
+                    <td>@s.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy")</td>
+                    <td>@s.CollectedRange</td>
+                    <td>@s.CollectedQty</td>
+                    <td>@s.CourierService</td>
+                    <td>@s.CourierNumber</td>
+                    <td>@(s.CourierDate?.ToString("dd MMM yyyy") ?? "-")</td>
+                    <td>@(s.ReceivedDate?.ToString("dd MMM yyyy") ?? "-")</td>
+                    <td>@ReceivedRange(s)</td>
+                    <td><span class="pub-pill @PannaiSeithiApi.StatusTone(s.Status)">@PannaiSeithiApi.StatusLabel(s.Status)</span></td>
+                    <td>@RegistrationLabel(s)</td>
+                    <td class="pub-row-actions">
+                        <button type="button" class="pub-icon-btn" aria-label="View submission @s.SubmissionNo" title="View" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiSubmissionDetails?id={s.Id}"))"><i class="bi bi-eye"></i></button>
+                    </td>
+                </TableRow>
+                <CardActions Context="s">
+                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiSubmissionDetails?id={s.Id}"))"><i class="bi bi-eye"></i> View</button>
+                </CardActions>
+            </SpicDataTable>
+        </section>
+    }
+
+    @* ------------------------------------------------------------ Payment Details drawer *@
+    @if (_payment is not null)
+    {
+        var p = _payment;
+        <div class="psm-drawer" @onkeydown="@(e => { if (e.Key == "Escape") ClosePayment(); })">
+            <div class="psm-drawer__backdrop" @onclick="ClosePayment"></div>
+            <aside class="psm-drawer__panel" role="dialog" aria-modal="true" aria-labelledby="psm-pay-title">
+                <header class="psm-drawer__head">
+                    <button type="button" class="pub-icon-btn" aria-label="Close payment details" @onclick="ClosePayment"><i class="bi bi-arrow-left"></i></button>
+                    <div>
+                        <h2 class="pub-h2" id="psm-pay-title">Payment Details</h2>
+                        <p class="pub-hint">View the selected payment transaction details.</p>
+                    </div>
+                </header>
+                <div class="psm-drawer__body">
+                    <section class="pub-card">
+                        <div class="psm-pay-head">
+                            <span class="pub-kpi__icon pub-tint--green psm-pay-head__icon"><i class="bi bi-receipt"></i></span>
+                            <div>
+                                <span class="pub-strip__cap">Receipt Range</span>
+                                <b class="psm-pay-head__value">@p.CollectedRange</b>
+                            </div>
+                            <PubPill Text="@PaymentShort(p.PaymentMethod)" Tone="@PaymentTone(p.PaymentMethod)" />
+                        </div>
+                        <div class="psm-pay-amount">
+                            <div>
+                                <span class="pub-strip__cap">Collection Amount</span>
+                                <b class="psm-pay-head__value">@PannaiSeithiApi.Money(p.CollectionAmount)</b>
+                                @if (p.PlanPrice > 0)
+                                {
+                                    <span class="pub-hint">(@p.CollectedQty receipts × @PannaiSeithiApi.Money(p.PlanPrice))@ExpectedNote(p)</span>
+                                }
+                                else
+                                {
+                                    <span class="pub-hint">Plan price: Not configured yet</span>
+                                }
+                            </div>
+                            <div>
+                                <span class="pub-strip__cap">Collected Receipts</span>
+                                <b class="psm-pay-head__value">@p.CollectedQty</b>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="pub-card">
+                        <h3 class="pub-h3">Payment Information</h3>
+                        <div class="pub-kv-table">
+                            <div><span>Payment Date</span><b>@p.PaymentDate.ToString("dd MMM yyyy")</b></div>
+                            <div><span>Payment Method</span><b>@PannaiSeithiApi.PaymentLabel(p.PaymentMethod)</b></div>
+                            <div><span>@ReferenceLabel(p.PaymentMethod)</span><b>@(p.PaymentReference ?? "-")</b></div>
+                            <div><span>Bank Name</span><b>@(p.BankName ?? "-")</b></div>
+                            <div><span>Payment By</span><b>@(p.PaymentBy ?? "-")</b></div>
+                            <div><span>Accounted In Favour Of</span><b>@(p.AccountedInFavourOf ?? "-")</b></div>
+                        </div>
+                    </section>
+
+                    <section class="pub-card">
+                        <h3 class="pub-h3">Payment Proof</h3>
+                        @if (_paymentLoading)
+                        {
+                            <p class="pub-hint">Loading the proof files...</p>
+                        }
+                        else if (_paymentFiles.Count == 0)
+                        {
+                            <p class="pub-hint">No payment proof on file.</p>
+                        }
+                        else
+                        {
+                            @foreach (var f in _paymentFiles)
+                            {
+                                <div class="psm-proof">
+                                    <i class="bi @(IsImage(f.FileName) ? "bi-file-earmark-image" : "bi-file-earmark-pdf")"></i>
+                                    <div>
+                                        <b>@f.FileName</b>
+                                        <span class="pub-hint">Uploaded on: @f.UploadedAt.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt") · Size: @SizeLabel(f.SizeBytes)</span>
+                                    </div>
+                                    <button type="button" class="pub-btn pub-btn--primary pub-btn--sm" @onclick="() => Api.OpenFileAsync(JS, f.Path)"><i class="bi bi-eye"></i> View</button>
+                                </div>
+                            }
+                        }
+                    </section>
+
+                    <div class="pub-note pub-note--blue psm-pay-foot">
+                        <i class="bi bi-info-circle"></i>
+                        <div>
+                            <b>Submission Details</b><br />
+                            Submission No.: @p.SubmissionNo · Submission Date: @p.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy") ·
+                            <a class="pub-link" href="@($"/PannaiSeithiSubmissionDetails?id={p.Id}")">View Submission</a>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+        </div>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
+
+    private const int MaxBars = 8;
+
+    private sealed record ReceiptRow(int No, PsAllocationDto A, decimal Amount);
+
+    private bool _loading = true;
+    private string _tab = "receipt";
+    private List<PsAllocationDto>? _allocations;
+    private List<PsSubmissionDto>? _submissions;
+    private bool _filtersOpen;
+
+    // Receipt & Collection
+    private DateTime? _rFrom;
+    private DateTime? _rTo;
+    private string _rAllocation = "";
+    private List<ReceiptRow> _receiptRows = new();
+
+    // Payment Collection
+    private DateTime? _pFrom;
+    private DateTime? _pTo;
+    private string _pMethod = "";
+    private string _pBank = "";
+    private List<PsSubmissionDto> _paymentRows = new();
+    private Dictionary<int, int> _paymentNo = new();
+
+    // Courier & Verification
+    private DateTime? _cFrom;
+    private DateTime? _cTo;
+    private string _cStatus = "";
+    private List<PsSubmissionDto> _courierRows = new();
+
+    // Payment Details drawer
+    private PsSubmissionDto? _payment;
+    private List<PsFileDto> _paymentFiles = new();
+    private bool _paymentLoading;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ReadTab();
+        await LoadAsync();
+    }
+
+    protected override void OnParametersSet() => ReadTab();
+
+    private void ReadTab()
+    {
+        var t = Tab?.Trim().ToLowerInvariant();
+        _tab = t is "payment" or "courier" ? t : "receipt";
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        var allocationsTask = Api.AllocationsAsync(PannaiLevel.Field, mine: true);
+        var submissionsTask = Api.SubmissionsAsync(mine: true);
+        await Task.WhenAll(allocationsTask, submissionsTask);
+        _allocations = allocationsTask.Result;
+        _submissions = submissionsTask.Result;
+        _loading = false;
+        ApplyReceiptFilters();
+        ApplyPaymentFilters();
+        ApplyCourierFilters();
+    }
+
+    private void SwitchTab(string tab)
+    {
+        if (tab == _tab) return;
+        _tab = tab;
+        _filtersOpen = false;
+        Nav.NavigateTo(Nav.GetUriWithQueryParameter("tab", tab), replace: true);
+    }
+
+    // ---- Receipt & Collection ---------------------------------------------------------------------
+
+    private void ApplyReceiptFilters()
+    {
+        IEnumerable<PsAllocationDto> items = _allocations ?? new();
+        if (_rFrom is DateTime from) items = items.Where(a => a.AllocatedAt.ToLocalTime().Date >= from.Date);
+        if (_rTo is DateTime to) items = items.Where(a => a.AllocatedAt.ToLocalTime().Date <= to.Date);
+        if (int.TryParse(_rAllocation, out var id)) items = items.Where(a => a.Id == id);
+        var amounts = (_submissions ?? new()).GroupBy(s => s.AllocationId).ToDictionary(g => g.Key, g => g.Sum(s => s.CollectionAmount));
+        _receiptRows = items.OrderBy(a => a.ReceiptFrom)
+            .Select((a, i) => new ReceiptRow(i + 1, a, amounts.GetValueOrDefault(a.Id)))
+            .ToList();
+    }
+
+    private void ClearReceiptFilters()
+    {
+        _rFrom = null;
+        _rTo = null;
+        _rAllocation = "";
+        ApplyReceiptFilters();
+    }
+
+    // ---- Payment Collection ---------------------------------------------------------------------
+
+    private void ApplyPaymentFilters()
+    {
+        IEnumerable<PsSubmissionDto> items = _submissions ?? new();
+        if (_pFrom is DateTime from) items = items.Where(s => s.PaymentDate >= DateOnly.FromDateTime(from));
+        if (_pTo is DateTime to) items = items.Where(s => s.PaymentDate <= DateOnly.FromDateTime(to));
+        if (Enum.TryParse<PannaiPaymentMethod>(_pMethod, out var method)) items = items.Where(s => s.PaymentMethod == method);
+        if (!string.IsNullOrEmpty(_pBank)) items = items.Where(s => string.Equals(s.BankName?.Trim(), _pBank, StringComparison.OrdinalIgnoreCase));
+        _paymentRows = items.OrderByDescending(s => s.PaymentDate).ThenByDescending(s => s.Id).ToList();
+        _paymentNo = _paymentRows.Select((s, i) => (s.Id, i + 1)).ToDictionary(x => x.Id, x => x.Item2);
+    }
+
+    private void ClearPaymentFilters()
+    {
+        _pFrom = null;
+        _pTo = null;
+        _pMethod = "";
+        _pBank = "";
+        ApplyPaymentFilters();
+    }
+
+    private int RowNo(PsSubmissionDto s) => _paymentNo.GetValueOrDefault(s.Id);
+
+    private decimal MethodTotal(PannaiPaymentMethod m) => _paymentRows.Where(s => s.PaymentMethod == m).Sum(s => s.CollectionAmount);
+
+    private static string MethodDonutStyle(decimal total, int onlinePct, int chequePct) => total <= 0
+        ? "background:#dcdfe1;"
+        : $"background:conic-gradient(#b79be6 0 {onlinePct}%, #5b8def {onlinePct}% {onlinePct + chequePct}%, #2fb77f {onlinePct + chequePct}% 100%);";
+
+    private static int MoneyPercent(decimal part, decimal whole) => whole <= 0 ? 0 : (int)Math.Clamp(Math.Round(part * 100m / whole), 0, 100);
+
+    private async Task OpenPayment(PsSubmissionDto s)
+    {
+        _payment = s;
+        _paymentFiles = s.Files.Where(f => f.Kind == PannaiFileKind.PaymentProof).ToList();
+        if (_paymentFiles.Count > 0) return;
+        // The list may come without files; the single-submission read carries them.
+        _paymentLoading = true;
+        var full = await Api.SubmissionAsync(s.Id);
+        if (_payment?.Id == s.Id && full is not null)
+            _paymentFiles = full.Files.Where(f => f.Kind == PannaiFileKind.PaymentProof).ToList();
+        _paymentLoading = false;
+    }
+
+    private void ClosePayment()
+    {
+        _payment = null;
+        _paymentFiles = new();
+        _paymentLoading = false;
+    }
+
+    // ---- Courier & Verification -------------------------------------------------------------------
+
+    private void ApplyCourierFilters()
+    {
+        IEnumerable<PsSubmissionDto> items = _submissions ?? new();
+        if (_cFrom is DateTime from) items = items.Where(s => s.SubmittedAt.ToLocalTime().Date >= from.Date);
+        if (_cTo is DateTime to) items = items.Where(s => s.SubmittedAt.ToLocalTime().Date <= to.Date);
+        if (Enum.TryParse<PannaiSubmissionStatus>(_cStatus, out var status)) items = items.Where(s => s.Status == status);
+        _courierRows = items.OrderByDescending(s => s.SubmittedAt).ToList();
+    }
+
+    private void ClearCourierFilters()
+    {
+        _cFrom = null;
+        _cTo = null;
+        _cStatus = "";
+        ApplyCourierFilters();
+    }
+
+    // ---- presentation -----------------------------------------------------------------------------
+
+    private static string Pct(int value, int max) =>
+        Math.Round(Math.Clamp(value * 100.0 / Math.Max(1, max), 0, 100), 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
+
+    private static string PctMoney(decimal value, decimal max) =>
+        Math.Round(Math.Clamp(value * 100m / Math.Max(1m, max), 0m, 100m), 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
+
+    private static string PaymentShort(PannaiPaymentMethod m) => m switch
+    {
+        PannaiPaymentMethod.Cheque => "Cheque",
+        PannaiPaymentMethod.DemandDraft => "DD",
+        _ => "Online"
+    };
+
+    private static string PaymentTone(PannaiPaymentMethod m) => m switch
+    {
+        PannaiPaymentMethod.Cheque => "blue",
+        PannaiPaymentMethod.DemandDraft => "violet",
+        _ => "green"
+    };
+
+    private static string ReferenceLabel(PannaiPaymentMethod m) => m switch
+    {
+        PannaiPaymentMethod.Cheque => "Cheque Number",
+        PannaiPaymentMethod.DemandDraft => "DD Number",
+        _ => "Transaction / UTR No."
+    };
+
+    private static string ExpectedNote(PsSubmissionDto p) =>
+        p.ExpectedAmount > 0 && p.ExpectedAmount != p.CollectionAmount ? " · expected " + PannaiSeithiApi.Money(p.ExpectedAmount) : "";
+
+    private static string ReceivedRange(PsSubmissionDto s) =>
+        s.ReceivedFrom is int f && s.ReceivedTo is int t ? $"{f} - {t}" : "-";
+
+    private static string RegistrationLabel(PsSubmissionDto s) =>
+        s.Status == PannaiSubmissionStatus.Verified && !string.IsNullOrWhiteSpace(s.RegistrationFrom)
+            ? (s.RegistrationFrom == s.RegistrationTo || string.IsNullOrWhiteSpace(s.RegistrationTo) ? s.RegistrationFrom! : $"{s.RegistrationFrom} - {s.RegistrationTo}")
+            : "-";
+
+    private static bool IsImage(string fileName) =>
+        Path.GetExtension(fileName).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp";
+
+    private static string SizeLabel(long bytes) =>
+        bytes >= 1024 * 1024 ? $"{bytes / (1024.0 * 1024.0):0.0} MB" : bytes >= 1024 ? $"{bytes / 1024} KB" : $"{bytes} B";
+
+    private List<ExportColumn<ReceiptRow>> ReceiptExport() => new()
+    {
+        new() { Header = "S:No", ValueSelector = r => r.No.ToString() },
+        new() { Header = "Allocation No.", ValueSelector = r => r.A.AllocationNo },
+        new() { Header = "Receipt Range", ValueSelector = r => $"{r.A.ReceiptFrom} - {r.A.ReceiptTo}" },
+        new() { Header = "Plan", ValueSelector = r => r.A.PlanLabel },
+        new() { Header = "Allocated", ValueSelector = r => r.A.TotalReceipts.ToString() },
+        new() { Header = "Collected", ValueSelector = r => r.A.Collected.ToString() },
+        new() { Header = "Balance", ValueSelector = r => r.A.Pending.ToString() },
+        new() { Header = "Collection Amount", ValueSelector = r => r.Amount.ToString("N0") },
+    };
+
+    private List<ExportColumn<PsSubmissionDto>> PaymentExport() => new()
+    {
+        new() { Header = "S:No", ValueSelector = s => RowNo(s).ToString() },
+        new() { Header = "Submission No.", ValueSelector = s => s.SubmissionNo },
+        new() { Header = "Payment Date", ValueSelector = s => s.PaymentDate.ToString("dd MMM yyyy") },
+        new() { Header = "Receipt Range", ValueSelector = s => s.CollectedRange },
+        new() { Header = "Collected Qty", ValueSelector = s => s.CollectedQty.ToString() },
+        new() { Header = "Payment Method", ValueSelector = s => PannaiSeithiApi.PaymentLabel(s.PaymentMethod) },
+        new() { Header = "Transaction / Cheque / DD No.", ValueSelector = s => s.PaymentReference ?? "" },
+        new() { Header = "Bank", ValueSelector = s => s.BankName ?? "" },
+        new() { Header = "Payment By", ValueSelector = s => s.PaymentBy ?? "" },
+        new() { Header = "Accounted In Favour Of", ValueSelector = s => s.AccountedInFavourOf ?? "" },
+        new() { Header = "Amount", ValueSelector = s => s.CollectionAmount.ToString("N0") },
+    };
+
+    private List<ExportColumn<PsSubmissionDto>> CourierExport() => new()
+    {
+        new() { Header = "Submission No.", ValueSelector = s => s.SubmissionNo },
+        new() { Header = "Submitted On", ValueSelector = s => s.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy") },
+        new() { Header = "Collected Receipt Range", ValueSelector = s => s.CollectedRange },
+        new() { Header = "Qty", ValueSelector = s => s.CollectedQty.ToString() },
+        new() { Header = "Courier Service", ValueSelector = s => s.CourierService },
+        new() { Header = "Courier No.", ValueSelector = s => s.CourierNumber },
+        new() { Header = "Courier Date", ValueSelector = s => s.CourierDate?.ToString("dd MMM yyyy") ?? "" },
+        new() { Header = "Office Received Date", ValueSelector = s => s.ReceivedDate?.ToString("dd MMM yyyy") ?? "" },
+        new() { Header = "Received Range", ValueSelector = s => ReceivedRange(s) },
+        new() { Header = "Office Status", ValueSelector = s => PannaiSeithiApi.StatusLabel(s.Status) },
+        new() { Header = "Registration Nos.", ValueSelector = s => RegistrationLabel(s) },
+        new() { Header = "Office Remarks", ValueSelector = s => s.OfficeRemarks ?? "" },
+    };
+}

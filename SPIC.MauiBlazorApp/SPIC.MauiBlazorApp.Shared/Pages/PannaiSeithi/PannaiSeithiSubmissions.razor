@@ -1,19 +1,35 @@
 @page "/PannaiSeithiSubmissions"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
 @using SPIC.MauiBlazorApp.Shared.Components.Shell
 @using SPIC.MauiBlazorApp.Shared.Components.Publicity
 @using SPIC.MauiBlazorApp.Shared.Components.DataDisplay
 @using SPIC.MauiBlazorApp.Shared.Services
-@inject PannaiSeithiMockState State
+@inject PannaiSeithiApi Api
 @inject NavigationManager Nav
 
 @*
-    Page 2: Pannai Seithi Courier Submissions. UI PROTOTYPE (see PannaiSeithiMockState.cs header) -
-    reads the one allocation selected on Page 1 (by AllocationId, never by matching range text) and
-    every submission recorded against it.
+    Pannai Seithi Collection & Courier Submissions (field staff). /PannaiSeithiSubmissions lists every
+    submission of the signed-in user; ?allocationId=N narrows it to one receipt allocation (by id, never
+    by matching range text) and shows that allocation's figures on top.
 *@
 
 <div class="pub-page">
-    @if (_allocation is null)
+    <PageHeader Title="Pannai Seithi Collection & Courier Submissions" Subtitle="Collection, payment and courier details submitted to Office ID." BackHref="/PannaiSeithiReceipts">
+        <Actions>
+            <button type="button" class="pub-btn pub-btn--line" @onclick="GoBackToReceipts"><i class="bi bi-arrow-left"></i> Back to My Receipts</button>
+            @if (_allocation is not null && _allocation.Pending > 0)
+            {
+                <button type="button" class="pub-btn pub-btn--primary" @onclick="GoSubmit"><i class="bi bi-send"></i> Submit Collection & Courier Details</button>
+            }
+        </Actions>
+    </PageHeader>
+
+    @if (_loading)
+    {
+        <section class="pub-card"><p class="pub-hint">Loading submissions...</p></section>
+    }
+    else if (AllocationId is not null && _allocation is null)
     {
         <EmptyState Icon="bi-exclamation-circle" Title="Allocation not found" Message="This receipt allocation could not be found. Go back and pick one from the list.">
             <button type="button" class="pub-btn pub-btn--primary" @onclick="GoBackToReceipts">Back to My Receipts</button>
@@ -21,38 +37,62 @@
     }
     else
     {
-        <PageHeader Title="Pannai Seithi Courier Submissions" Subtitle="Sales, payment and courier details submitted to Office ID for the selected receipt range." BackHref="/PannaiSeithiReceipts">
-            <Actions>
-                <button type="button" class="pub-btn pub-btn--line" @onclick="GoBackToReceipts"><i class="bi bi-arrow-left"></i> Back to My Receipts</button>
-                <button type="button" class="pub-btn pub-btn--primary" @onclick="GoSubmit"><i class="bi bi-send"></i> Submit Sales & Courier Details</button>
-            </Actions>
-        </PageHeader>
-
-        <div class="pub-kpis pub-kpis--4">
-            <div class="pub-kpi">
-                <span class="pub-kpi__label">Receipt Range</span>
-                <span class="pub-kpi__value pub-kpi__value--text">@_allocation.RangeLabel</span>
-                <span class="pub-kpi__hint">Allocated by @_allocation.AllocatedByName on @_allocation.AllocatedOn.ToString("dd MMM yyyy")</span>
-                <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-journal-bookmark"></i></span>
+        @if (_allocation is not null)
+        {
+            <div class="pub-kpis">
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Receipt Range</span>
+                    <span class="pub-kpi__value pub-kpi__value--text">@_allocation.ReceiptFrom - @_allocation.ReceiptTo</span>
+                    <span class="pub-kpi__hint">Allocated by: @_allocation.AllocatedByName · On: @_allocation.AllocatedAt.ToLocalTime().ToString("dd MMM yyyy")</span>
+                    <span class="pub-kpi__hint">@_allocation.AllocationNo · @_allocation.PlanLabel</span>
+                    <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-journal-bookmark"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Allocated</span>
+                    <span class="pub-kpi__value">@_allocation.TotalReceipts</span>
+                    <span class="pub-kpi__hint">(@_allocation.Books Book@(_allocation.Books == 1 ? "" : "s"))</span>
+                    <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-stack"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Collected & Submitted</span>
+                    <span class="pub-kpi__value">@_allocation.Collected</span>
+                    <span class="pub-kpi__hint">(@PannaiSeithiApi.Percent(_allocation.Collected, _allocation.TotalReceipts)% of allocated · @_allocation.Verified verified)</span>
+                    <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Pending Forms</span>
+                    <span class="pub-kpi__value">@_allocation.Pending</span>
+                    <span class="pub-kpi__hint">(@BooksLabel(_allocation.Pending, _allocation.ReceiptsPerBook)) · @(_allocation.TargetDate is DateOnly td ? $"Target {td:dd MMM yyyy}" : "No target date set")</span>
+                    <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-split"></i></span>
+                </div>
             </div>
-            <div class="pub-kpi">
-                <span class="pub-kpi__label">Allocated</span>
-                <span class="pub-kpi__value">@_allocation.TotalReceipts</span>
-                <span class="pub-kpi__hint">(@_allocation.Books Books)</span>
-                <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-stack"></i></span>
+        }
+        else
+        {
+            <div class="pub-kpis">
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Total Submissions</span>
+                    <span class="pub-kpi__value">@_all.Count</span>
+                    <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-send-check"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Collected & Submitted</span>
+                    <span class="pub-kpi__value">@(_all.Sum(s => s.CollectedQty))</span>
+                    <span class="pub-kpi__hint">Receipt forms</span>
+                    <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Pending Verification</span>
+                    <span class="pub-kpi__value">@(_all.Count(s => s.Status == PannaiSubmissionStatus.Pending))</span>
+                    <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-split"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Clarification Needed</span>
+                    <span class="pub-kpi__value">@(_all.Count(s => s.Status == PannaiSubmissionStatus.Clarification))</span>
+                    <span class="pub-kpi__icon pub-tint--red"><i class="bi bi-exclamation-octagon"></i></span>
+                </div>
             </div>
-            <div class="pub-kpi">
-                <span class="pub-kpi__label">Submitted</span>
-                <span class="pub-kpi__value">@_submittedQty</span>
-                <span class="pub-kpi__hint">(@_submittedPercent% of allocated)</span>
-                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span>
-            </div>
-            <div class="pub-kpi">
-                <span class="pub-kpi__label">Available Balance</span>
-                <span class="pub-kpi__value">@_availableBalance</span>
-                <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-split"></i></span>
-            </div>
-        </div>
+        }
 
         <section class="pub-card pub-card--flush pub-filters">
             <button type="button" class="pub-card__band pub-band--green pub-collapse" aria-expanded="@_filtersOpen" @onclick="() => _filtersOpen = !_filtersOpen">
@@ -74,15 +114,20 @@
                         </div>
                         <div class="pub-field">
                             <label class="pub-label">Office Status</label>
-                            <select class="pub-input" @bind="_officeStatusFilter">
+                            <select class="pub-input" @bind="_statusFilter">
                                 <option value="">All</option>
-                                <option value="@PannaiOfficeStatus.Pending">Pending</option>
-                                <option value="@PannaiOfficeStatus.Verified">Verified</option>
+                                <option value="@PannaiSubmissionStatus.Pending">@PannaiSeithiApi.StatusLabel(PannaiSubmissionStatus.Pending)</option>
+                                <option value="@PannaiSubmissionStatus.Clarification">@PannaiSeithiApi.StatusLabel(PannaiSubmissionStatus.Clarification)</option>
+                                <option value="@PannaiSubmissionStatus.Verified">@PannaiSeithiApi.StatusLabel(PannaiSubmissionStatus.Verified)</option>
                             </select>
                         </div>
                         <div class="pub-field">
-                            <label class="pub-label">Submission Period</label>
-                            <input class="pub-input" type="text" placeholder="From - To" @bind="_periodText" />
+                            <label class="pub-label" for="pss-period-from">Submission Period</label>
+                            <div class="pss-daterange">
+                                <input id="pss-period-from" class="pub-input" type="date" aria-label="Submission period from" @bind="_fromFilter" />
+                                <span aria-hidden="true">-</span>
+                                <input class="pub-input" type="date" aria-label="Submission period to" @bind="_toFilter" />
+                            </div>
                         </div>
                         <div class="pub-field pub-field--actions">
                             <button type="button" class="pub-btn pub-btn--line" @onclick="ClearFilters"><i class="bi bi-x-lg"></i> Clear All</button>
@@ -94,7 +139,7 @@
         </section>
 
         <section class="pub-card">
-            <SpicDataTable TItem="PannaiSeithiSubmission"
+            <SpicDataTable TItem="PsSubmissionDto"
                            Items="_filtered"
                            Title="Submitted Request"
                            FileName="PannaiSeithiSubmissions"
@@ -104,15 +149,17 @@
                            PageSizeOptions="new[] { 10, 25, 50 }"
                            ShowEntriesText="true"
                            EmptyTitle="No submissions found"
-                           EmptyMessage="Nothing matches these filters.">
+                           EmptyMessage="@(_all.Count == 0 ? "No collection details have been submitted yet." : "Nothing matches these filters.")">
                 <FilterControls>
-                    <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search zones..." @bind="_q" @bind:event="oninput" aria-label="Search submissions" /></div>
+                    <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search submissions..." @bind="_q" @bind:event="oninput" aria-label="Search submissions" /></div>
                 </FilterControls>
 
                 <TableHeader>
-                    <th>Submission Date</th>
-                    <th>Receipt Range</th>
-                    <th>Sold Qty</th>
+                    <th>Submission No.</th>
+                    <th>Submitted On</th>
+                    @if (_allocation is null) { <th>Allocation</th> }
+                    <th>Collected Receipt Range</th>
+                    <th>Qty</th>
                     <th>Collection Amount (₹)</th>
                     <th>Payment Method</th>
                     <th>Payment Date</th>
@@ -121,28 +168,40 @@
                     <th>Courier No.</th>
                     <th>Courier Date</th>
                     <th>Office Status</th>
+                    <th>Registration Nos.</th>
                     <th>Action</th>
                 </TableHeader>
 
                 <TableRow Context="s">
-                    <td>@s.SubmissionDate.ToString("dd MMM yyyy")</td>
-                    <td>@s.SoldRangeLabel</td>
-                    <td>@s.SoldQty</td>
+                    <td><b>@s.SubmissionNo</b></td>
+                    <td>@s.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy")</td>
+                    @if (_allocation is null) { <td>@s.AllocationNo<br /><span class="pub-muted">@s.AllocationFrom - @s.AllocationTo</span></td> }
+                    <td>@s.CollectedRange</td>
+                    <td>@s.CollectedQty</td>
                     <td>@s.CollectionAmount.ToString("N0")</td>
-                    <td><PubPill Text="@PaymentLabel(s.PaymentMethod)" Tone="@PaymentTone(s.PaymentMethod)" /></td>
+                    <td><PubPill Text="@PaymentShort(s.PaymentMethod)" Tone="@PaymentTone(s.PaymentMethod)" /></td>
                     <td>@s.PaymentDate.ToString("dd MMM yyyy")</td>
-                    <td>@s.TransactionOrChequeOrDdNumber</td>
-                    <td>@s.BankName</td>
+                    <td>@s.PaymentReference</td>
+                    <td>@(s.BankName ?? "-")</td>
                     <td>@s.CourierNumber</td>
-                    <td>@s.CourierDate.ToString("dd MMM yyyy")</td>
-                    <td><PubPill Text="@s.OfficeStatus.ToString()" Tone="@(s.OfficeStatus == PannaiOfficeStatus.Verified ? "green" : "amber")" /></td>
+                    <td>@(s.CourierDate?.ToString("dd MMM yyyy") ?? "-")</td>
+                    <td><span class="pub-pill @PannaiSeithiApi.StatusTone(s.Status)">@PannaiSeithiApi.StatusLabel(s.Status)</span></td>
+                    <td>@RegistrationLabel(s)</td>
                     <td class="pub-row-actions">
-                        <button type="button" class="pub-icon-btn" aria-label="View submission" title="View" @onclick="() => ViewSubmission(s)"><i class="bi bi-eye"></i></button>
+                        <button type="button" class="pub-icon-btn" aria-label="View submission @s.SubmissionNo" title="View" @onclick="() => ViewSubmission(s)"><i class="bi bi-eye"></i></button>
+                        @if (CanEdit(s))
+                        {
+                            <button type="button" class="pub-icon-btn pub-icon-btn--violet" aria-label="Edit submission @s.SubmissionNo" title="Edit Collection Details" @onclick="() => EditSubmission(s)"><i class="bi bi-pencil"></i></button>
+                        }
                     </td>
                 </TableRow>
 
                 <CardActions Context="s">
                     <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => ViewSubmission(s)"><i class="bi bi-eye"></i> View</button>
+                    @if (CanEdit(s))
+                    {
+                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => EditSubmission(s)"><i class="bi bi-pencil"></i> Edit</button>
+                    }
                 </CardActions>
             </SpicDataTable>
         </section>
@@ -152,55 +211,84 @@
 @code {
     [SupplyParameterFromQuery] public int? AllocationId { get; set; }
 
-    private PannaiSeithiAllocation? _allocation;
-    private int _submittedQty;
-    private int _availableBalance;
-    private int _submittedPercent;
+    private bool _loading = true;
+    private int? _loadedFor = -1;
+    private PsAllocationDto? _allocation;
+    private List<PsSubmissionDto> _all = new();
+    private List<PsSubmissionDto> _filtered = new();
 
     private bool _filtersOpen;
     private string _q = "";
     private string _paymentMethodFilter = "";
-    private string _officeStatusFilter = "";
-    private string _periodText = "";
-    private List<PannaiSeithiSubmission> _filtered = new();
+    private string _statusFilter = "";
+    private DateTime? _fromFilter;
+    private DateTime? _toFilter;
 
-    protected override void OnParametersSet()
+    protected override async Task OnParametersSetAsync()
     {
-        var id = AllocationId ?? State.SelectedAllocationId;
-        _allocation = id is int i ? State.GetAllocation(i) : null;
-        if (_allocation is null) return;
+        if (_loadedFor == AllocationId) return;
+        _loadedFor = AllocationId;
+        _loading = true;
+        _allocation = null;
 
-        State.SelectedAllocationId = _allocation.Id;
-        _submittedQty = State.SubmittedQty(_allocation.Id);
-        _availableBalance = State.AvailableBalance(_allocation.Id);
-        _submittedPercent = _allocation.TotalReceipts == 0 ? 0 : (int)Math.Round(_submittedQty * 100.0 / _allocation.TotalReceipts);
+        if (AllocationId is int id)
+        {
+            // The allocation detail carries its own figures; the list itself still comes from the
+            // caller's own submissions (mine=true) so it never shows anyone else's.
+            var detailTask = Api.AllocationAsync(id);
+            var listTask = Api.SubmissionsAsync(allocationId: id, mine: true);
+            await Task.WhenAll(detailTask, listTask);
+            _allocation = detailTask.Result?.Allocation;
+            _all = listTask.Result ?? new();
+        }
+        else
+        {
+            _all = await Api.SubmissionsAsync(mine: true) ?? new();
+        }
+        _loading = false;
         ApplyFilters();
     }
 
     private void ApplyFilters()
     {
-        if (_allocation is null) { _filtered = new(); return; }
-
-        IEnumerable<PannaiSeithiSubmission> items = State.SubmissionsFor(_allocation.Id);
-
-        if (Enum.TryParse<PannaiPaymentMethod>(_paymentMethodFilter, out var method))
-            items = items.Where(s => s.PaymentMethod == method);
-
-        if (Enum.TryParse<PannaiOfficeStatus>(_officeStatusFilter, out var status))
-            items = items.Where(s => s.OfficeStatus == status);
-
-        _filtered = items.ToList();
+        IEnumerable<PsSubmissionDto> items = _all;
+        if (Enum.TryParse<PannaiPaymentMethod>(_paymentMethodFilter, out var method)) items = items.Where(s => s.PaymentMethod == method);
+        if (Enum.TryParse<PannaiSubmissionStatus>(_statusFilter, out var status)) items = items.Where(s => s.Status == status);
+        if (_fromFilter is DateTime from) items = items.Where(s => s.SubmittedAt.ToLocalTime().Date >= from.Date);
+        if (_toFilter is DateTime to) items = items.Where(s => s.SubmittedAt.ToLocalTime().Date <= to.Date);
+        _filtered = items.OrderByDescending(s => s.SubmittedAt).ToList();
     }
 
     private void ClearFilters()
     {
         _paymentMethodFilter = "";
-        _officeStatusFilter = "";
-        _periodText = "";
+        _statusFilter = "";
+        _fromFilter = null;
+        _toFilter = null;
         ApplyFilters();
     }
 
-    private void ViewSubmission(PannaiSeithiSubmission s) => Nav.NavigateTo($"/PannaiSeithiSubmissionDetails?submissionId={s.Id}");
+    /// <summary>"1 Book + 10 Receipts" - receipt forms as whole receipt books plus loose forms.</summary>
+    internal static string BooksLabel(int receipts, int perBook)
+    {
+        if (perBook <= 0) return $"{receipts} Receipts";
+        var books = receipts / perBook;
+        var rest = receipts % perBook;
+        var b = $"{books} Book{(books == 1 ? "" : "s")}";
+        return rest == 0 ? b : $"{b} + {rest} Receipt{(rest == 1 ? "" : "s")}";
+    }
+
+    private static bool CanEdit(PsSubmissionDto s) =>
+        s.CanEdit && s.Status is PannaiSubmissionStatus.Clarification or PannaiSubmissionStatus.Pending;
+
+    private static string RegistrationLabel(PsSubmissionDto s) =>
+        s.Status == PannaiSubmissionStatus.Verified && !string.IsNullOrWhiteSpace(s.RegistrationFrom)
+            ? (s.RegistrationFrom == s.RegistrationTo || string.IsNullOrWhiteSpace(s.RegistrationTo) ? s.RegistrationFrom! : $"{s.RegistrationFrom} - {s.RegistrationTo}")
+            : "-";
+
+    private void ViewSubmission(PsSubmissionDto s) => Nav.NavigateTo($"/PannaiSeithiSubmissionDetails?id={s.Id}");
+
+    private void EditSubmission(PsSubmissionDto s) => Nav.NavigateTo($"/PannaiSeithiSubmit?allocationId={s.AllocationId}&submissionId={s.Id}");
 
     private void GoBackToReceipts() => Nav.NavigateTo("/PannaiSeithiReceipts");
 
@@ -209,34 +297,35 @@
         if (_allocation is not null) Nav.NavigateTo($"/PannaiSeithiSubmit?allocationId={_allocation.Id}");
     }
 
-    private static string PaymentLabel(PannaiPaymentMethod m) => m switch
+    private static string PaymentShort(PannaiPaymentMethod m) => m switch
     {
-        PannaiPaymentMethod.OnlineTransfer => "Online",
         PannaiPaymentMethod.Cheque => "Cheque",
         PannaiPaymentMethod.DemandDraft => "DD",
-        _ => m.ToString()
+        _ => "Online"
     };
 
     private static string PaymentTone(PannaiPaymentMethod m) => m switch
     {
-        PannaiPaymentMethod.OnlineTransfer => "green",
         PannaiPaymentMethod.Cheque => "blue",
         PannaiPaymentMethod.DemandDraft => "violet",
-        _ => "grey"
+        _ => "green"
     };
 
-    private List<ExportColumn<PannaiSeithiSubmission>> GetExportColumns() => new()
+    private List<ExportColumn<PsSubmissionDto>> GetExportColumns() => new()
     {
-        new() { Header = "Submission Date", ValueSelector = s => s.SubmissionDate.ToString("dd MMM yyyy") },
-        new() { Header = "Receipt Range", ValueSelector = s => s.SoldRangeLabel },
-        new() { Header = "Sold Qty", ValueSelector = s => s.SoldQty.ToString() },
+        new() { Header = "Submission No.", ValueSelector = s => s.SubmissionNo },
+        new() { Header = "Submitted On", ValueSelector = s => s.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy") },
+        new() { Header = "Allocation No.", ValueSelector = s => s.AllocationNo },
+        new() { Header = "Collected Receipt Range", ValueSelector = s => s.CollectedRange },
+        new() { Header = "Qty", ValueSelector = s => s.CollectedQty.ToString() },
         new() { Header = "Collection Amount", ValueSelector = s => s.CollectionAmount.ToString("N0") },
-        new() { Header = "Payment Method", ValueSelector = s => PaymentLabel(s.PaymentMethod) },
+        new() { Header = "Payment Method", ValueSelector = s => PannaiSeithiApi.PaymentLabel(s.PaymentMethod) },
         new() { Header = "Payment Date", ValueSelector = s => s.PaymentDate.ToString("dd MMM yyyy") },
-        new() { Header = "Transaction / Reference No.", ValueSelector = s => s.TransactionOrChequeOrDdNumber ?? "" },
+        new() { Header = "Transaction / Reference No.", ValueSelector = s => s.PaymentReference ?? "" },
         new() { Header = "Bank", ValueSelector = s => s.BankName ?? "" },
         new() { Header = "Courier No.", ValueSelector = s => s.CourierNumber },
-        new() { Header = "Courier Date", ValueSelector = s => s.CourierDate.ToString("dd MMM yyyy") },
-        new() { Header = "Office Status", ValueSelector = s => s.OfficeStatus.ToString() },
+        new() { Header = "Courier Date", ValueSelector = s => s.CourierDate?.ToString("dd MMM yyyy") ?? "" },
+        new() { Header = "Office Status", ValueSelector = s => PannaiSeithiApi.StatusLabel(s.Status) },
+        new() { Header = "Registration Nos.", ValueSelector = s => RegistrationLabel(s) },
     };
 }

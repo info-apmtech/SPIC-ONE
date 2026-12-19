@@ -149,7 +149,15 @@ namespace SPIC.Core.Entities
         // row on the Designation screen and can be granted separately from the "Metrics" key.
         UsageSummary,
         DeveloperMetrics,
-        CSRReport
+        CSRReport,
+        // Pannai Seithi (2026-12-19, docs/pannai-seithi-audit.md). Appended at the END; no [PageModule]
+        // so each is its own grantable row on the Designation screen. These identify the three
+        // Pannai Seithi roles that have no AppRole of their own (ADMIN SAS, Office ID) plus an explicit
+        // HOD MD&CS grant (AppRole.MDHOD is honoured as HOD too). SMD (State MDO), SMM, RM and the
+        // field roles are identified by their AppRole, as in the Publicity module.
+        PannaiSeithiAdmin,
+        PannaiSeithiHod,
+        PannaiSeithiOffice
     }
 }
                                                                                                                                                                                                                                                                                                                                                                                                                             

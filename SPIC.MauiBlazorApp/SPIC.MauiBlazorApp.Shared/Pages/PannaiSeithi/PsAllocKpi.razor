@@ -1,0 +1,38 @@
+@*
+    Receipt Management KPI card (RM / SMM designs): caption, big value with unit, tinted icon and a
+    coloured footer band ("100 Books (50 Receipts / Book)"). Styled by PannaiSeithiAllocations.razor.css
+    (::deep), so it is only used inside that page.
+*@
+<div class="psa-kpi">
+    <div class="psa-kpi__top">
+        <span class="psa-kpi__label">@Label</span>
+        <b class="psa-kpi__value">@Value</b>
+        @if (!string.IsNullOrWhiteSpace(Unit))
+        {
+            <span class="psa-kpi__unit">@Unit</span>
+        }
+        <span class="psa-kpi__icon pub-tint--@Tone"><i class="bi @Icon"></i></span>
+    </div>
+    @if (!string.IsNullOrWhiteSpace(Foot))
+    {
+        <div class="psa-kpi__foot psa-kpi__foot--@Tone">
+            <i class="bi @FootIcon"></i> <b>@Foot</b>
+            @if (!string.IsNullOrWhiteSpace(FootNote))
+            {
+                <small>@FootNote</small>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string Label { get; set; } = "";
+    [Parameter] public string Value { get; set; } = "";
+    [Parameter] public string? Unit { get; set; }
+    [Parameter] public string? Foot { get; set; }
+    [Parameter] public string? FootNote { get; set; }
+    [Parameter] public string FootIcon { get; set; } = "bi-journals";
+    /// <summary>green / blue / violet / amber - the design's four card colours.</summary>
+    [Parameter] public string Tone { get; set; } = "green";
+    [Parameter] public string Icon { get; set; } = "bi-receipt";
+}

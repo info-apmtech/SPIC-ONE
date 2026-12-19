@@ -1,0 +1,345 @@
+@page "/PannaiSeithiLabels"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Components.DataDisplay
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiApi Api
+@inject ToastService Toast
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+@*
+    Office ID - Dispatch Labels Preview & Print for one batch (issue + region). One unique label per
+    subscriber per issue. Printing records a print first (only PrintCount changes - a reprint never
+    changes any count), then opens the browser print dialog. The batch can be marked dispatched only
+    after every label has been printed (server rule). The label LAYOUT is provisional: no approved label
+    size / sheet / field spec exists yet.
+    Print isolation: this page's scoped CSS hides its own screen content when printing; the app shell
+    (sidebar, top bar) lives outside this component, which scoped CSS cannot reach, so a small print-only
+    <style> below hides everything except the label sheet while this page is open.
+*@
+
+<style>
+    @@media print {
+        body * { visibility: hidden !important; }
+        .psl-print-root, .psl-print-root * { visibility: visible !important; }
+        .sidebar, .topbar { display: none !important; }
+        *:has(.psl-print-root) { position: static !important; overflow: visible !important; transform: none !important; margin: 0 !important; padding: 0 !important; height: auto !important; min-height: 0 !important; }
+        .psl-print-root { display: block !important; position: absolute !important; left: 0; top: 0; width: 100%; }
+        @@page { margin: 8mm; }
+    }
+</style>
+
+<div class="pub-page">
+    <div class="psl-screen">
+        <PageHeader Title="Dispatch Labels Preview & Print" Subtitle="@SubtitleText" BackHref="@ReviewHref">
+            <Actions>
+                <a class="pub-btn pub-btn--line" href="@ReviewHref"><i class="bi bi-arrow-left"></i> Back to Subscription Review</a>
+            </Actions>
+        </PageHeader>
+
+        @if (_loading)
+        {
+            <Skeleton Variant="table" Rows="6" />
+        }
+        else if (!_me.IsOffice)
+        {
+            <EmptyState Icon="bi-shield-lock" Title="Office ID only" Message="Dispatch labels are printed by the Office ID." />
+        }
+        else if (IssueId is null || RegionId is null)
+        {
+            <EmptyState Icon="bi-printer" Title="Choose a batch first" Message="Open the labels from Process for Dispatch after choosing an issue and a region.">
+                <a class="pub-btn pub-btn--primary" href="/PannaiSeithiDispatch">Go to Process for Dispatch</a>
+            </EmptyState>
+        }
+        else
+        {
+            <div class="pub-note pub-note--amber psl-provisional">
+                <i class="bi bi-exclamation-triangle"></i>
+                <span><b>Provisional label layout.</b> The label size, sheet and field order have not been approved yet; this layout will change once the specification is confirmed.</span>
+            </div>
+
+            @if (Dispatched)
+            {
+                <div class="pub-banner pub-banner--green">
+                    <span class="pub-banner__icon"><i class="bi bi-check2-circle"></i></span>
+                    <div class="pub-banner__text">
+                        <b class="pub-banner__heading">Batch dispatched</b>
+                        <span class="pub-banner__sub">This batch is marked dispatched. Labels can still be reprinted; a reprint never changes any count.</span>
+                    </div>
+                </div>
+            }
+
+            <div class="pub-kpis">
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Labels</span>
+                    <span class="pub-kpi__value">@_labels.Count.ToString("N0")</span>
+                    <span class="pub-kpi__hint">One per subscriber for this issue</span>
+                    <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-tags"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Printed</span>
+                    <span class="pub-kpi__value">@Printed.ToString("N0")</span>
+                    <span class="pub-kpi__hint">@PannaiSeithiApi.Percent(Printed, _labels.Count)% of labels</span>
+                    <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-printer"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Reprinted</span>
+                    <span class="pub-kpi__value">@Reprinted.ToString("N0")</span>
+                    <span class="pub-kpi__hint">Printed more than once</span>
+                    <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-arrow-repeat"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Not Printed</span>
+                    <span class="pub-kpi__value">@((_labels.Count - Printed).ToString("N0"))</span>
+                    <span class="pub-kpi__hint">Must be printed before dispatch</span>
+                    <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-split"></i></span>
+                </div>
+            </div>
+
+            <section class="pub-card">
+                <div class="pub-section-head">
+                    <h3 class="pub-h3">Labels (@_labels.Count)</h3>
+                    <div class="psl-tools">
+                        <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search name / registration no / pincode" @bind="_q" @bind:event="oninput" aria-label="Search labels" /></div>
+                        <select class="pub-input psl-filter" @bind="_filter" aria-label="Filter labels">
+                            <option value="all">All labels</option>
+                            <option value="unprinted">Not printed</option>
+                            <option value="printed">Printed</option>
+                        </select>
+                    </div>
+                </div>
+
+                @if (_labels.Count == 0)
+                {
+                    <EmptyState Icon="bi-tags" Title="No labels yet" Message="Generate the dispatch labels from the Subscription Review first." Compact="true">
+                        <a class="pub-btn pub-btn--primary" href="@ReviewHref">Back to Subscription Review</a>
+                    </EmptyState>
+                }
+                else
+                {
+                    <div class="psl-selectbar">
+                        <label class="psl-check">
+                            <input type="checkbox" checked="@AllVisibleSelected" @onchange="ToggleAll" />
+                            Select all shown (@Visible.Count)
+                        </label>
+                        <span class="pub-muted">@_selected.Count selected</span>
+                    </div>
+
+                    <div class="psl-grid">
+                        @foreach (var l in Visible)
+                        {
+                            var isSel = _selected.Contains(l.Id);
+                            <label class="psl-card @(isSel ? "is-selected" : "")">
+                                <input type="checkbox" class="psl-card__check" checked="@isSel" @onchange="e => Toggle(l.Id, e)" aria-label="Select label @l.RegistrationNo" />
+                                <span class="psl-card__status">
+                                    @if (l.Status == PannaiLabelStatus.Dispatched)
+                                    {
+                                        <span class="pub-pill pub-pill--green">Dispatched</span>
+                                    }
+                                    @if (l.PrintCount == 0)
+                                    {
+                                        <span class="pub-pill pub-pill--amber">Not printed</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="pub-pill pub-pill--blue" title="@(l.LastPrintedAt is DateTime lp ? "Last printed " + lp.ToLocalTime().ToString("dd MMM yyyy HH:mm") : "")">Printed ×@l.PrintCount</span>
+                                    }
+                                </span>
+                                @LabelBody(l)
+                            </label>
+                        }
+                    </div>
+                }
+            </section>
+
+            @if (_labels.Count > 0)
+            {
+                <div class="psl-footer" role="region" aria-label="Print actions">
+                    <span>@_selected.Count selected · @Printed of @_labels.Count printed</span>
+                    <div class="psl-footer__actions">
+                        <button type="button" class="pub-btn pub-btn--line" disabled="@(_busy || _selected.Count == 0)" @onclick="PrintSelectedAsync"><i class="bi bi-printer"></i> Print Selected</button>
+                        <button type="button" class="pub-btn pub-btn--line" disabled="@_busy" @onclick="PrintAllAsync"><i class="bi bi-printer-fill"></i> Print All</button>
+                        <button type="button" class="pub-btn pub-btn--primary" disabled="@(_busy || Dispatched || Printed < _labels.Count)" title="@(Printed < _labels.Count ? "Print every label first" : "")" @onclick="MarkDispatchedAsync"><i class="bi bi-truck"></i> Mark Batch Dispatched</button>
+                    </div>
+                </div>
+            }
+        }
+    </div>
+
+    @* Print-only sheet: the labels sent to the printer (hidden on screen). *@
+    <div class="psl-print-root" aria-hidden="true">
+        <div class="psl-sheet">
+            @foreach (var l in _printSet)
+            {
+                <div class="psl-label">@LabelBody(l)</div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "issueId")] public int? IssueId { get; set; }
+    [SupplyParameterFromQuery(Name = "regionId")] public int? RegionId { get; set; }
+
+    private PsMeDto _me = new();
+    private bool _loading = true;
+    private bool _busy;
+    private (int? Issue, int? Region)? _loadedKey;
+
+    private PsIssueDto? _issue;
+    private string? _regionName;
+    private List<PsLabelDto> _labels = new();
+    private List<PsLabelDto> _printSet = new();
+    private readonly HashSet<int> _selected = new();
+    private string _q = "";
+    private string _filter = "all";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _me = await Api.MeAsync();
+        _loading = false;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!_me.IsOffice || IssueId is not int issueId || RegionId is not int regionId) return;
+        if (_loadedKey is { } k && k.Issue == issueId && k.Region == regionId) return;
+        _loadedKey = (issueId, regionId);
+        _loading = true;
+        var issues = Api.IssuesAsync();
+        var regions = Api.RegionsAsync();
+        _issue = (await issues)?.FirstOrDefault(i => i.Id == issueId);
+        _regionName = (await regions)?.FirstOrDefault(r => r.Id == regionId)?.Name;
+        await LoadLabelsAsync();
+        _loading = false;
+    }
+
+    private async Task LoadLabelsAsync()
+    {
+        if (IssueId is not int issueId || RegionId is not int regionId) return;
+        _labels = await Api.LabelsAsync(issueId, regionId) ?? new();
+        _selected.IntersectWith(_labels.Select(l => l.Id));
+    }
+
+    private string ReviewHref => IssueId is int i && RegionId is int r ? $"/PannaiSeithiDispatch?issueId={i}&regionId={r}" : "/PannaiSeithiDispatch";
+
+    private string SubtitleText => (_issue?.Label ?? "Issue") + " · " + (_regionName ?? "Region") + " - one label per subscriber for this issue.";
+
+    private int Printed => _labels.Count(l => l.PrintCount > 0);
+    private int Reprinted => _labels.Count(l => l.PrintCount > 1);
+    private bool Dispatched => _labels.Count > 0 && _labels.All(l => l.Status == PannaiLabelStatus.Dispatched);
+
+    private List<PsLabelDto> Visible
+    {
+        get
+        {
+            IEnumerable<PsLabelDto> rows = _labels;
+            rows = _filter switch
+            {
+                "unprinted" => rows.Where(l => l.PrintCount == 0),
+                "printed" => rows.Where(l => l.PrintCount > 0),
+                _ => rows
+            };
+            var q = _q.Trim();
+            if (q.Length > 0)
+                rows = rows.Where(l => l.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || l.RegistrationNo.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || (l.Pincode ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || (l.Mobile ?? "").Contains(q, StringComparison.OrdinalIgnoreCase));
+            return rows.ToList();
+        }
+    }
+
+    private bool AllVisibleSelected => Visible.Count > 0 && Visible.All(l => _selected.Contains(l.Id));
+
+    private void ToggleAll(ChangeEventArgs e)
+    {
+        var on = e.Value is bool b && b;
+        foreach (var l in Visible)
+        {
+            if (on) _selected.Add(l.Id);
+            else _selected.Remove(l.Id);
+        }
+    }
+
+    private void Toggle(int id, ChangeEventArgs e)
+    {
+        if (e.Value is bool b && b) _selected.Add(id);
+        else _selected.Remove(id);
+    }
+
+    /// <summary>Provisional label content: name, father name, address lines, district - pincode, mobile, registration no, issue line.</summary>
+    private RenderFragment LabelBody(PsLabelDto l) => __builder =>
+    {
+        <div class="psl-label__body">
+            <b class="psl-label__name">@l.Name</b>
+            @if (!string.IsNullOrWhiteSpace(l.FatherName))
+            {
+                <span>@l.FatherName</span>
+            }
+            @if (!string.IsNullOrWhiteSpace(l.DoorStreet))
+            {
+                <span>@l.DoorStreet</span>
+            }
+            @if (!string.IsNullOrWhiteSpace(l.VillagePost))
+            {
+                <span>@l.VillagePost</span>
+            }
+            <span>@(string.Join(" - ", new[] { l.District, l.Pincode }.Where(s => !string.IsNullOrWhiteSpace(s))))</span>
+            @if (!string.IsNullOrWhiteSpace(l.Mobile))
+            {
+                <span>Mobile: @l.Mobile</span>
+            }
+            <span class="psl-label__foot"><b>@l.RegistrationNo</b> · Pannai Seithi · @(_issue?.Label ?? "")</span>
+        </div>
+    };
+
+    // ---- print ----
+
+    private Task PrintSelectedAsync() => PrintAsync(_labels.Where(l => _selected.Contains(l.Id)).Select(l => l.Id).ToList());
+
+    private Task PrintAllAsync() => PrintAsync(_labels.Select(l => l.Id).ToList());
+
+    private async Task PrintAsync(List<int> ids)
+    {
+        if (ids.Count == 0) return;
+        _busy = true;
+        // Record the print first: only PrintCount changes, never any label / subscriber / dispatch count.
+        var updated = await Api.RecordPrintAsync(ids);
+        if (updated is null)
+        {
+            _busy = false;
+            return;
+        }
+        var byId = updated.ToDictionary(l => l.Id);
+        _labels = _labels.Select(l => byId.TryGetValue(l.Id, out var u) ? u : l).ToList();
+        _printSet = _labels.Where(l => ids.Contains(l.Id)).ToList();
+        _busy = false;
+        StateHasChanged();
+        await Task.Delay(60); // let the print sheet render before the dialog opens
+        try
+        {
+            await JS.InvokeVoidAsync("print");
+        }
+        catch (JSException)
+        {
+            Toast.Warning("The print dialog could not be opened on this device. The print has been recorded; print from a desktop browser.");
+        }
+    }
+
+    private async Task MarkDispatchedAsync()
+    {
+        if (IssueId is not int issueId || RegionId is not int regionId) return;
+        var ok = await Toast.ConfirmAsync("Mark batch dispatched",
+            $"Mark all {_labels.Count:N0} labels of {_issue?.Label} for {_regionName} as dispatched? The subscription review of this batch becomes read-only.", "Mark Dispatched");
+        if (!ok) return;
+        _busy = true;
+        var done = await Api.MarkDispatchedAsync(issueId, regionId);
+        _busy = false;
+        if (!done) return;
+        Toast.Success("Batch marked dispatched.");
+        await LoadLabelsAsync();
+    }
+}
