@@ -2979,6 +2979,205 @@ namespace SpicAPI.Controllers
             return Ok(dashboardDealers);
         }
 
+        /// <summary>
+        /// Single-call read-only export payload for Dashboard -&gt; Dealer Master Excel export.
+        /// Mirrors GET submitted scope and projection while including full Dealer Master fields,
+        /// first saved Proprietor/Authorized Person contact details, appointment dates, and
+        /// matched dealer credentials in batched queries instead of per-dealer N+1 calls.
+        /// </summary>
+        [HttpGet("dealer-master-export")]
+        public async Task<IActionResult> GetDealerMasterExport()
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            var role = User.FindFirst(ClaimTypes.Role)?.Value;
+            if (string.IsNullOrWhiteSpace(userId) ||
+                !Enum.TryParse<AppRole>(role, ignoreCase: true, out var appRole) ||
+                appRole is AppRole.Dealer or AppRole.Farmer)
+            {
+                return Forbid();
+            }
+
+            var permissions = await GetCurrentEffectivePermissionsAsync();
+            if (permissions == null || !permissions.CanReach(nameof(PagePermission.Dashboard)))
+            {
+                return Forbid();
+            }
+
+            var query = _repo.GetAllWithInactive().Where(SubmittedDashboardPredicate);
+            query = await ApplySubmittedRoleScopeAsync(query);
+            if (appRole is AppRole.SMD or AppRole.SMM && ClaimInt("spic:state_id") <= 0)
+            {
+                query = query.Where(x => false);
+            }
+
+            var avpOfficeSubmittedDealerIds = await GetAvpOfficeSubmittedDealerIdsAsync();
+
+            var dealers = await query
+                .Select(x => new
+                {
+                    x.Id,
+                    x.UserTableId,
+                    x.IsDealer,
+                    x.InSpic,
+                    x.InGreenStar,
+                    IsNewDealerRegistration =
+                        x.IsNewDealerRegistration ||
+                        x.DealershipApplicationFeeBankId != null ||
+                        x.DealershipApplicationFeeDDNumber != null ||
+                        x.DealershipApplicationFeeDDDate != null ||
+                        x.DealershipApplicationFeeAmount != null ||
+                        x.DealershipApplicationFeeFilePath != null ||
+                        x.SpicTradeDepositDDBankId != null ||
+                        x.SpicTradeDepositDDNumber != null ||
+                        x.SpicTradeDepositDDDate != null ||
+                        x.SpicTradeDepositDDAmount != null ||
+                        x.SpicTradeDepositFilePath != null ||
+                        x.GflTradeDepositDDBankId != null ||
+                        x.GflTradeDepositDDNumber != null ||
+                        x.GflTradeDepositDDDate != null ||
+                        x.GflTradeDepositDDAmount != null ||
+                        x.GflTradeDepositFilePath != null,
+                    IsAvpOfficeSubmitted = avpOfficeSubmittedDealerIds.Contains(x.Id),
+                    x.IsCreditLimitConsentGiven,
+                    x.DealerCode,
+                    x.CreatedBy,
+                    x.SPICCode,
+                    GreenStarCode = x.GreenStarCode ?? x.NCode ?? x.TnCode,
+                    x.StateId,
+                    x.Region,
+                    x.HQ,
+                    Status = (int)x.Status,
+                    x.InactiveProposal,
+                    x.FirmName,
+                    x.BusinessEntityType,
+                    EntityType = (int?)x.EntityType,
+                    x.WholeSaleFertilizerLicenseNumber,
+                    x.WholesalemFMSCode,
+                    x.RetailFertilizerLicenseNumber,
+                    x.RetailmFMSCode,
+                    x.PinCode,
+                    x.ShopNoORRoomNoOrBlockNo,
+                    x.Street,
+                    x.SubVillage,
+                    x.Village,
+                    x.Block,
+                    x.Taluk,
+                    x.Latitude,
+                    x.Longitude,
+                    x.GSTNumber,
+                    x.AadhaarNumber,
+                    x.PANNumber,
+                    x.IsSDWA,
+                    x.RMApproved,
+                    x.SMApproved,
+                    x.AVPApproved,
+                    x.IsSubmittedForReview,
+                    x.IsFinalAmountSettled,
+                    x.UpdatedAt,
+                    x.DateOfAppointment,
+                    x.GreenstarDateOfAppointment
+                })
+                .ToListAsync();
+
+            var dealerIds = dealers.Select(d => d.Id).ToList();
+            var ownershipByDealer = dealerIds.Count == 0
+                ? new Dictionary<int, (string Name, string? Email, string PhoneNumber)>()
+                : (await _db.DealerOwnershipInfos
+                    .AsNoTracking()
+                    .Where(o => dealerIds.Contains(o.DealerId))
+                    .Select(o => new { o.DealerId, o.Id, o.Name, o.Email, o.PhoneNumber })
+                    .ToListAsync())
+                    .GroupBy(o => o.DealerId)
+                    .ToDictionary(
+                        g => g.Key,
+                        g =>
+                        {
+                            var first = g.OrderBy(o => o.Id).First();
+                            return (first.Name, first.Email, first.PhoneNumber);
+                        });
+
+            var users = await _userManager.Users
+                .AsNoTracking()
+                .Select(u => new { u.Id, u.UserName })
+                .ToListAsync();
+
+            var userByGuid = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            var userByCode = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var u in users)
+            {
+                if (!string.IsNullOrWhiteSpace(u.Id))
+                    userByGuid.TryAdd(u.Id, u.UserName);
+
+                if (!string.IsNullOrWhiteSpace(u.UserName))
+                    userByCode.TryAdd(u.UserName, u.UserName);
+            }
+
+            var exportRows = dealers.Select(x =>
+            {
+                var hasOwner = ownershipByDealer.TryGetValue(x.Id, out var owner);
+
+                string? matchedUsername = null;
+                var hasUser =
+                    (!string.IsNullOrWhiteSpace(x.UserTableId) && userByGuid.TryGetValue(x.UserTableId, out matchedUsername)) ||
+                    (!string.IsNullOrWhiteSpace(x.DealerCode) && userByCode.TryGetValue(x.DealerCode, out matchedUsername));
+
+                return new
+                {
+                    x.Id,
+                    x.UserTableId,
+                    x.IsDealer,
+                    x.InSpic,
+                    x.InGreenStar,
+                    x.IsNewDealerRegistration,
+                    x.IsAvpOfficeSubmitted,
+                    x.IsCreditLimitConsentGiven,
+                    x.DealerCode,
+                    x.CreatedBy,
+                    x.SPICCode,
+                    x.GreenStarCode,
+                    x.StateId,
+                    x.Region,
+                    x.HQ,
+                    x.Status,
+                    x.InactiveProposal,
+                    x.FirmName,
+                    x.BusinessEntityType,
+                    x.EntityType,
+                    x.WholeSaleFertilizerLicenseNumber,
+                    x.WholesalemFMSCode,
+                    x.RetailFertilizerLicenseNumber,
+                    x.RetailmFMSCode,
+                    x.PinCode,
+                    x.ShopNoORRoomNoOrBlockNo,
+                    x.Street,
+                    x.SubVillage,
+                    x.Village,
+                    x.Block,
+                    x.Taluk,
+                    x.Latitude,
+                    x.Longitude,
+                    x.GSTNumber,
+                    x.AadhaarNumber,
+                    x.PANNumber,
+                    x.IsSDWA,
+                    AuthorizedPersonName = hasOwner ? owner.Name : null,
+                    AuthorizedPersonEmail = hasOwner ? (owner.Email ?? "") : "",
+                    AuthorizedPersonPhoneNumber = hasOwner ? (owner.PhoneNumber ?? "") : "",
+                    MatchedUsername = hasUser ? (matchedUsername ?? "") : "",
+                    x.RMApproved,
+                    x.SMApproved,
+                    x.AVPApproved,
+                    x.IsSubmittedForReview,
+                    x.IsFinalAmountSettled,
+                    x.UpdatedAt,
+                    DateOfAppointment = x.DateOfAppointment.Year > 1 ? x.DateOfAppointment : (DateTime?)null,
+                    GreenstarDateOfAppointment = x.GreenstarDateOfAppointment is { Year: > 1 } gfl ? gfl : (DateTime?)null
+                };
+            }).ToList();
+
+            return Ok(exportRows);
+        }
+
         private async Task<List<int>> GetZoneStateIdsAsync()
         {
             var zoneId = int.TryParse(User.FindFirst("spic:zone_id")?.Value, out var z) ? z : 0;

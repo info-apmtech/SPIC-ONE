@@ -852,33 +852,10 @@
 
         try
         {
-            // Exports are the only thing that still needs the WHOLE filtered list, so the
-            // full submitted-list endpoint is called here and nowhere else.
-            var data = await LoadAllFilteredDealersAsync();
+            // Single dedicated export call replaces N+1 per-dealer registration, ownership
+            // and user lookups while keeping Dashboard filtering, sorting and role scope exact.
+            var data = await LoadAllFilteredDealersAsync("api/DealerRegistration/dealer-master-export");
             if (!data.Any()) return;
-
-            // Dealer Master needs fields that are not guaranteed to be included in
-            // the lightweight submitted-list response. Load them only for export so
-            // normal Dashboard loading and role filtering stay unchanged.
-            var usersTask = SafeGet<UserInfoDto>("api/UserInfo/all");
-            var exportRowsTask = LoadDealerMasterExportRows(data);
-
-            await Task.WhenAll(usersTask, exportRowsTask);
-
-            var users = await usersTask;
-            var exportRows = await exportRowsTask;
-
-            var userByGuid = new Dictionary<string, UserInfoDto>(StringComparer.OrdinalIgnoreCase);
-            var userByCode = new Dictionary<string, UserInfoDto>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var u in users)
-            {
-                if (!string.IsNullOrWhiteSpace(u.Id))
-                    userByGuid.TryAdd(u.Id, u);
-
-                if (!string.IsNullOrWhiteSpace(u.UserName))
-                    userByCode.TryAdd(u.UserName, u);
-            }
 
             using var workbook = new XLWorkbook();
             var ws = workbook.Worksheets.Add("DealerMaster");
@@ -891,96 +868,109 @@
                 "Dealer Type", "Wholesaler ID", "Retailer ID", "GST No", "Aadhaar No", "PAN No", "SDWA Status",
                 "Authorized Person Name", "Authorized Person Email", "Authorized Person Contact",
                 "Latitude", "Longitude",
-                "Username", "Password"
+                "Username", "Password",
+                "SpicDateOfAppointment", "GreenstarDateOfAppointment"
             };
 
+            var colWidths = new int[headers.Length];
             for (int c = 0; c < headers.Length; c++)
             {
+                colWidths[c] = headers[c].Length;
                 ws.Cell(1, c + 1).Value = headers[c];
                 ws.Cell(1, c + 1).Style.Font.Bold = true;
                 ws.Cell(1, c + 1).Style.Fill.BackgroundColor = XLColor.LightGray;
             }
 
+            void SetTextCell(int row, int col, string value)
+            {
+                ws.Cell(row, col).Value = value;
+                if (value.Length > colWidths[col - 1])
+                    colWidths[col - 1] = value.Length;
+            }
+
             for (int r = 0; r < data.Count; r++)
             {
-                var exportRow = exportRows[r];
-                var d = exportRow.Summary;
-                var detail = exportRow.Detail ?? d;
-                var authorizedPerson = exportRow.AuthorizedPerson;
-                var company = detail.InSpic && detail.InGreenStar ? "Both" : detail.InSpic ? "SPIC" : detail.InGreenStar ? "GreenStar" : "-";
-                var regionId = detail.Region != 0 ? detail.Region : d.Region;
-                var hqId = detail.HQ != 0 ? detail.HQ : d.HQ;
-                var regionName = _regionsAll.FirstOrDefault(x => x.Id == regionId)?.RegionName ?? "-";
-                var hqName = _headquartersAll.FirstOrDefault(x => x.Id == hqId)?.HeadquarterName ?? "-";
+                var d = data[r];
+                var rowNum = r + 2;
+                var company = d.InSpic && d.InGreenStar ? "Both" : d.InSpic ? "SPIC" : d.InGreenStar ? "GreenStar" : "-";
+                var regionName = _regionNames.TryGetValue(d.Region, out var rName)
+                    ? rName
+                    : (_regionsAll.FirstOrDefault(x => x.Id == d.Region)?.RegionName ?? "-");
+                var hqName = _hqNames.TryGetValue(d.HQ, out var hName)
+                    ? hName
+                    : (_headquartersAll.FirstOrDefault(x => x.Id == d.HQ)?.HeadquarterName ?? "-");
                 var status = GetStatusName(d.Status);
                 var approvalStatus = GetApprovalStatus(d);
 
-                ws.Cell(r + 2, 1).Value = FirstNonEmpty(detail.DealerCode, d.DealerCode, $"DL-{d.Id}");
-                ws.Cell(r + 2, 2).Value = FirstNonEmpty(detail.FirmName, d.FirmName);
-                ws.Cell(r + 2, 3).Value = company;
-                ws.Cell(r + 2, 4).Value = regionName;
-                ws.Cell(r + 2, 5).Value = hqName;
-                ws.Cell(r + 2, 6).Value = GetEntityTypeName(
-                    detail.EntityType ?? d.EntityType,
-                    FirstNonEmpty(detail.BusinessEntityType, d.BusinessEntityType));
-                ws.Cell(r + 2, 7).Value = status;
-                ws.Cell(r + 2, 8).Value = approvalStatus;
-                ws.Cell(r + 2, 9).Value = FirstNonEmpty(detail.SPICCode, d.SPICCode);
-                ws.Cell(r + 2, 10).Value = FirstNonEmpty(detail.GreenStarCode, d.GreenStarCode);
+                SetTextCell(rowNum, 1, FirstNonEmpty(d.DealerCode, $"DL-{d.Id}"));
+                SetTextCell(rowNum, 2, FirstNonEmpty(d.FirmName));
+                SetTextCell(rowNum, 3, company);
+                SetTextCell(rowNum, 4, regionName);
+                SetTextCell(rowNum, 5, hqName);
+                SetTextCell(rowNum, 6, GetEntityTypeName(d.EntityType, FirstNonEmpty(d.BusinessEntityType)));
+                SetTextCell(rowNum, 7, status);
+                SetTextCell(rowNum, 8, approvalStatus);
+                SetTextCell(rowNum, 9, FirstNonEmpty(d.SPICCode));
+                SetTextCell(rowNum, 10, FirstNonEmpty(d.GreenStarCode));
 
                 // Address fields in separate columns
-                ws.Cell(r + 2, 11).Value = FirstNonEmpty(detail.ShopNoORRoomNoOrBlockNo, detail.DoorNo, d.ShopNoORRoomNoOrBlockNo, d.DoorNo);
-                ws.Cell(r + 2, 12).Value = FirstNonEmpty(detail.Street, d.Street);
-                ws.Cell(r + 2, 13).Value = FirstNonEmpty(detail.SubVillage, d.SubVillage);
-                ws.Cell(r + 2, 14).Value = FirstNonEmpty(detail.PinCode, d.PinCode);
-                ws.Cell(r + 2, 15).Value = FirstNonEmpty(detail.Village, d.Village);
-                ws.Cell(r + 2, 16).Value = FirstNonEmpty(detail.Block, d.Block);
-                ws.Cell(r + 2, 17).Value = FirstNonEmpty(detail.Taluk, d.Taluk);
+                SetTextCell(rowNum, 11, FirstNonEmpty(d.ShopNoORRoomNoOrBlockNo, d.DoorNo));
+                SetTextCell(rowNum, 12, FirstNonEmpty(d.Street));
+                SetTextCell(rowNum, 13, FirstNonEmpty(d.SubVillage));
+                SetTextCell(rowNum, 14, FirstNonEmpty(d.PinCode));
+                SetTextCell(rowNum, 15, FirstNonEmpty(d.Village));
+                SetTextCell(rowNum, 16, FirstNonEmpty(d.Block));
+                SetTextCell(rowNum, 17, FirstNonEmpty(d.Taluk));
 
-                var hasWholesaleLicense = FirstNonEmpty(detail.WholeSaleFertilizerLicenseNumber, d.WholeSaleFertilizerLicenseNumber);
-                var hasRetailLicense = FirstNonEmpty(detail.RetailFertilizerLicenseNumber, d.RetailFertilizerLicenseNumber);
-                ws.Cell(r + 2, 18).Value = !string.IsNullOrEmpty(hasWholesaleLicense) && !string.IsNullOrEmpty(hasRetailLicense)
+                var hasWholesaleLicense = FirstNonEmpty(d.WholeSaleFertilizerLicenseNumber);
+                var hasRetailLicense = FirstNonEmpty(d.RetailFertilizerLicenseNumber);
+                SetTextCell(rowNum, 18, !string.IsNullOrEmpty(hasWholesaleLicense) && !string.IsNullOrEmpty(hasRetailLicense)
                     ? "Both"
-                    : !string.IsNullOrEmpty(hasWholesaleLicense) ? "Wholesaler" : !string.IsNullOrEmpty(hasRetailLicense) ? "Retailer" : "";
-                ws.Cell(r + 2, 19).Value = FirstNonEmpty(detail.WholesalemFMSCode, d.WholesalemFMSCode);
-                ws.Cell(r + 2, 20).Value = FirstNonEmpty(detail.RetailmFMSCode, d.RetailmFMSCode);
-                ws.Cell(r + 2, 21).Value = FirstNonEmpty(detail.GSTNumber, d.GSTNumber);
-                ws.Cell(r + 2, 22).Value = FirstNonEmpty(detail.AadhaarNumber, d.AadhaarNumber);
-                ws.Cell(r + 2, 23).Value = FirstNonEmpty(detail.PANNumber, d.PANNumber);
-                ws.Cell(r + 2, 24).Value = GetSdwaStatus(detail, d);
+                    : !string.IsNullOrEmpty(hasWholesaleLicense) ? "Wholesaler" : !string.IsNullOrEmpty(hasRetailLicense) ? "Retailer" : "");
+                SetTextCell(rowNum, 19, FirstNonEmpty(d.WholesalemFMSCode));
+                SetTextCell(rowNum, 20, FirstNonEmpty(d.RetailmFMSCode));
+                SetTextCell(rowNum, 21, FirstNonEmpty(d.GSTNumber));
+                SetTextCell(rowNum, 22, FirstNonEmpty(d.AadhaarNumber));
+                SetTextCell(rowNum, 23, FirstNonEmpty(d.PANNumber));
+                SetTextCell(rowNum, 24, GetSdwaStatus(d, d));
 
-                // Proprietor page data: use the first saved ownership record for this dealer.
-                ws.Cell(r + 2, 25).Value = FirstNonEmpty(authorizedPerson?.Name, d.AuthorizedPersonName);
-                ws.Cell(r + 2, 26).Value = authorizedPerson?.Email ?? "";
-                ws.Cell(r + 2, 27).Value = authorizedPerson?.PhoneNumber ?? "";
+                // Proprietor page data: first saved ownership record for this dealer.
+                SetTextCell(rowNum, 25, FirstNonEmpty(d.AuthorizedPersonName));
+                SetTextCell(rowNum, 26, d.AuthorizedPersonEmail ?? "");
+                SetTextCell(rowNum, 27, d.AuthorizedPersonPhoneNumber ?? "");
 
-                var latitude = detail.Latitude ?? d.Latitude;
-                var longitude = detail.Longitude ?? d.Longitude;
-
-                if (latitude.HasValue)
-                    ws.Cell(r + 2, 28).Value = latitude.Value;
-
-                if (longitude.HasValue)
-                    ws.Cell(r + 2, 29).Value = longitude.Value;
-
-                var userTableId = FirstNonEmpty(detail.UserTableId, d.UserTableId);
-                var dealerCode = FirstNonEmpty(detail.DealerCode, d.DealerCode);
-
-                UserInfoDto? matchedUser = null;
-                if (!string.IsNullOrWhiteSpace(userTableId) && userByGuid.TryGetValue(userTableId, out var u1))
+                if (d.Latitude.HasValue)
                 {
-                    matchedUser = u1;
-                }
-                else if (!string.IsNullOrWhiteSpace(dealerCode) && userByCode.TryGetValue(dealerCode, out var u2))
-                {
-                    matchedUser = u2;
+                    ws.Cell(rowNum, 28).Value = d.Latitude.Value;
+                    var len = d.Latitude.Value.ToString().Length;
+                    if (len > colWidths[27]) colWidths[27] = len;
                 }
 
-                ws.Cell(r + 2, 30).Value = matchedUser?.UserName ?? "";
-                ws.Cell(r + 2, 31).Value = matchedUser?.Password ?? "";
+                if (d.Longitude.HasValue)
+                {
+                    ws.Cell(rowNum, 29).Value = d.Longitude.Value;
+                    var len = d.Longitude.Value.ToString().Length;
+                    if (len > colWidths[28]) colWidths[28] = len;
+                }
+
+                SetTextCell(rowNum, 30, d.MatchedUsername ?? "");
+                SetTextCell(rowNum, 31, "");
+
+                if (d.DateOfAppointment is { Year: > 1 } spicAppointmentDate)
+                {
+                    ws.Cell(rowNum, 32).Value = spicAppointmentDate;
+                    ws.Cell(rowNum, 32).Style.DateFormat.Format = "dd-MM-yyyy";
+                }
+
+                if (d.GreenstarDateOfAppointment is { Year: > 1 } greenstarAppointmentDate)
+                {
+                    ws.Cell(rowNum, 33).Value = greenstarAppointmentDate;
+                    ws.Cell(rowNum, 33).Style.DateFormat.Format = "dd-MM-yyyy";
+                }
             }
 
-            ws.Columns().AdjustToContents();
+            for (int c = 0; c < colWidths.Length; c++)
+                ws.Column(c + 1).Width = Math.Clamp(colWidths[c] + 4, 10, 60);
 
             using var stream = new MemoryStream();
             workbook.SaveAs(stream);
@@ -1232,44 +1222,6 @@
         catch { return null; }
     }
 
-    private async Task<List<DealerMasterExportRow>> LoadDealerMasterExportRows(List<DealerDto> summaries)
-    {
-        const int batchSize = 10;
-        var rows = new List<DealerMasterExportRow>(summaries.Count);
-
-        // Keep export order unchanged while avoiding an unbounded burst of API calls
-        // when the filtered Dealer Master list contains many dealers.
-        for (var index = 0; index < summaries.Count; index += batchSize)
-        {
-            var batchTasks = summaries
-                .Skip(index)
-                .Take(batchSize)
-                .Select(LoadDealerMasterExportRow);
-
-            rows.AddRange(await Task.WhenAll(batchTasks));
-        }
-
-        return rows;
-    }
-
-    private async Task<DealerMasterExportRow> LoadDealerMasterExportRow(DealerDto summary)
-    {
-        var detailTask = SafeGetSingle<DealerDto>($"api/DealerRegistration/{summary.Id}");
-        var ownershipTask = SafeGet<DealerOwnershipInfo>($"api/DealerOwnershipInfo/byDealer/{summary.Id}");
-
-        await Task.WhenAll(detailTask, ownershipTask);
-
-        var ownershipRecords = await ownershipTask;
-        return new DealerMasterExportRow
-        {
-            Summary = summary,
-            Detail = await detailTask,
-            // Id is generated when a Proprietor/Authorized Person is first saved.
-            // Ordering by Id therefore gives the first saved record for this dealer.
-            AuthorizedPerson = ownershipRecords.OrderBy(x => x.Id).FirstOrDefault()
-        };
-    }
-
     private static string FirstNonEmpty(params string?[] values) =>
         values.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)) ?? "";
 
@@ -1413,9 +1365,9 @@
     // fall back to the full submitted-list endpoint and run the original client-side
     // role filter, filters and sort over it. The exported rows and their order are
     // therefore unchanged.
-    private async Task<List<DealerDto>> LoadAllFilteredDealersAsync()
+    private async Task<List<DealerDto>> LoadAllFilteredDealersAsync(string endpoint = "api/DealerRegistration/submitted")
     {
-        var all = await SafeGet<DealerDto>("api/DealerRegistration/submitted");
+        var all = await SafeGet<DealerDto>(endpoint);
         return ApplyExportFilters(ApplyRoleFilter(all));
     }
 
@@ -2053,20 +2005,6 @@ private string GetStatusName(int status) => status switch
         public int StatusTerminated { get; set; }
     }
 
-    private sealed class DealerMasterExportRow
-    {
-        public DealerDto Summary { get; set; } = new();
-        public DealerDto? Detail { get; set; }
-        public DealerOwnershipInfo? AuthorizedPerson { get; set; }
-    }
-
-    private sealed class UserInfoDto
-    {
-        public string Id { get; set; } = "";
-        public string UserName { get; set; } = "";
-        public string? Password { get; set; }
-    }
-
     public class DealerDto
     {
         public int Id { get; set; }
@@ -2119,6 +2057,11 @@ private string GetStatusName(int status) => status switch
         public string? SDWAStatus { get; set; }
         public bool? IsSDWA { get; set; }
         public string? AuthorizedPersonName { get; set; }
+        public string? AuthorizedPersonEmail { get; set; }
+        public string? AuthorizedPersonPhoneNumber { get; set; }
+        public string? MatchedUsername { get; set; }
+        public DateTime? DateOfAppointment { get; set; }
+        public DateTime? GreenstarDateOfAppointment { get; set; }
         public bool? RMApproved { get; set; }
         public bool? SMApproved { get; set; }
         public bool? AVPApproved { get; set; }
