@@ -124,13 +124,17 @@ namespace SpicAPI.Controllers
 				// A CheckedIn guest occupies the room until the actual check-out is completed, so an
 				// overdue stay (scheduled check-out today or earlier) stays on the grid with its
 				// Check-Out action - a room is never released just because the scheduled time passed.
+				// CheckOutDate.Date >= todayStart (inclusive, not the old strict >) matches the same
+				// date-based protection GetHoldingsAsync now uses: a still-Confirmed/PendingPayment
+				// booking scheduled to check out TODAY still shows as occupying today's grid, not
+				// Available, until it's actually Completed or CheckedIn.
 				.Where(b => b.BookingStatus == GuestHouseBookingStatus.CheckedIn
 					|| (b.BookingStatus != GuestHouseBookingStatus.Cancelled
 					&& b.BookingStatus != GuestHouseBookingStatus.Completed
 					&& (b.BookingStatus != GuestHouseBookingStatus.PendingPayment || b.CreatedAt >= pendingPaymentHoldCutoff)
 					&& b.CheckInDate.HasValue && b.CheckOutDate.HasValue
 					&& b.CheckInDate.Value.Date < todayEnd
-					&& b.CheckOutDate.Value.Date > todayStart))
+					&& b.CheckOutDate.Value.Date >= todayStart))
 				.Where(b => scope == null || scope.Contains(b.GuestHouseId))
 				.Include(b => b.Guests)
 				.ToListAsync();
@@ -204,6 +208,7 @@ namespace SpicAPI.Controllers
 				foreach (var number in numbers)
 				{
 					GuestHouseBooking? occupant = null;
+					var isRoomAllocated = false;
 
 					// 1. Exact room already allocated to an active booking.
 					var exactBooking = roomAllocations
@@ -216,12 +221,14 @@ namespace SpicAPI.Controllers
 					if (exactBooking != null)
 					{
 						occupant = exactBooking;
+						isRoomAllocated = true;
 					}
 					// 2. Deterministic per-booking assignment: each unallocated booking
 					//    gets its own distinct physical room(s), not the same first booking.
 					else if (roomToBooking.TryGetValue(number, out var assignedBooking))
 					{
 						occupant = assignedBooking;
+						isRoomAllocated = false;
 					}
 
 					var roomDto = new FrontOfficeRoomDto
@@ -252,6 +259,7 @@ namespace SpicAPI.Controllers
 						roomDto.BookingStatus = occupant.BookingStatus;
 						roomDto.PaymentStatus = occupant.PaymentStatus;
 						roomDto.PaymentMethod = occupant.Payments.FirstOrDefault()?.PaymentMethod;
+						roomDto.IsRoomAllocated = isRoomAllocated;
 					}
 					else
 					{
@@ -299,7 +307,10 @@ namespace SpicAPI.Controllers
 				.Where(b => b.BookingStatus == GuestHouseBookingStatus.CheckedIn
 					|| (b.BookingStatus == GuestHouseBookingStatus.Confirmed
 						&& b.CheckInDate.HasValue && b.CheckOutDate.HasValue
-						&& b.CheckOutDate.Value.Date > today))
+						// >= today (inclusive), not the old strict >: the scheduled check-out calendar
+						// date itself still needs front-desk attention, matching GetRooms'/
+						// GetHoldingsAsync's same date-based (not clock-time-based) protection.
+						&& b.CheckOutDate.Value.Date >= today))
 				.Include(b => b.GuestHouse)
 				.Include(b => b.GuestHouseRoom)
 				.Include(b => b.Guests)
@@ -2603,6 +2614,16 @@ namespace SpicAPI.Controllers
 		public GuestHouseBookingStatus? BookingStatus { get; set; }
 		public GuestHousePaymentStatus? PaymentStatus { get; set; }
 		public GuestHousePaymentMethod? PaymentMethod { get; set; }
+
+		/// <summary>
+		/// True when this room's occupant came from a real GuestHouseRoomAllocation row (an exact,
+		/// persisted room assignment); false when it came from GetRooms' own deterministic
+		/// lowest-free-number display assumption for a Confirmed booking with no room allocated yet.
+		/// Both count as "Reserved" for the KPI/status, unchanged - this flag only tells the UI
+		/// whether the specific room number shown is a confirmed assignment or a display placeholder,
+		/// so it can label the difference instead of presenting a guess as a certainty.
+		/// </summary>
+		public bool IsRoomAllocated { get; set; }
 	}
 
 	public enum FrontOfficeBookingPeriod
@@ -2892,6 +2913,7 @@ namespace SpicAPI.Controllers
 		public string? Description { get; set; }
 		public decimal Quantity { get; set; }
 		public decimal Rate { get; set; }
+		public string? RateNote { get; set; }
 		public decimal Amount { get; set; }
 		public decimal CgstPercent { get; set; }
 		public decimal SgstPercent { get; set; }
