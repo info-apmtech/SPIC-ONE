@@ -3,13 +3,14 @@
 @layout SPIC.MauiBlazorApp.Shared.Layout.EmptyLayout
 @using System.Globalization
 @inject SPIC.MauiBlazorApp.Shared.Services.PlatformService Platform
+@inject SPIC.MauiBlazorApp.Shared.Services.IFormFactor FormFactor
 @inject ISessionStore SessionStore
 @inject LoginState LoginState
 @inject NavigationManager Nav
 @inject HttpClient Http
 @inject FarmerApi FarmerApi
 
-<div class="@(Platform.IsWeb ? "login-page web-bg" : "login-page app-bg")">
+<div class="@(UseWebBackground ? "login-page web-bg" : "login-page app-bg")">
 
     @if (!_sessionChecked)
     {
@@ -93,6 +94,15 @@
 </div>
 
 @code {
+    // Website and Windows (Microsoft Store) both show the indoor vertical-farming background
+    // (.web-bg); Android/iOS keep their original outdoor image (.app-bg) unchanged. FormFactor
+    // .GetPlatform() is the existing MAUI DeviceInfo.Platform-based service (already used
+    // elsewhere in this app) - "WinUI" is MAUI's own DevicePlatform value for Windows, so this
+    // needs no new platform-detection code, just reusing what's already there. On Web itself,
+    // Platform.IsWeb already short-circuits true before FormFactor.GetPlatform() is ever called.
+    private bool UseWebBackground => Platform.IsWeb
+        || FormFactor.GetPlatform().StartsWith("WinUI", StringComparison.OrdinalIgnoreCase);
+
     private bool _sessionChecked;
     private string? _mode;
     private string? _notice;
