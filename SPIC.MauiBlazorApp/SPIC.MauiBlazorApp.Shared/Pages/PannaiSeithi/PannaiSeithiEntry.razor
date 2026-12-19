@@ -1,0 +1,1028 @@
+@page "/PannaiSeithiEntry"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiApi Api
+@inject NavigationManager Nav
+@inject ToastService Toast
+
+@*
+    Office ID - Subscriber Data Entry (designs: "Subscriber Data Entry" list + per-submission entry
+    with the Renewal / Existing Active / New subscription panels). Without ?submissionId= it lists the
+    verified submissions; with it, one form per Registration Number of that submission.
+    Mobile check: a 10-digit mobile is looked up (by-mobile); matches show the designs' inline panels
+    (Renewal Available / Existing Subscription + Add another Subscription; "View Existing" opens the
+    full record popup) and the Office ID must choose Continue as Renewal / Add another Subscription /
+    Keep Existing & Continue - the server
+    refuses a plain "New" for a known mobile and never merges people. A completed entry can be
+    reopened to correct contact details only; the server keeps its subscriber link and type.
+    Valid Till here is display only (subscription date + plan years); the server computes the stored one.
+*@
+
+<div class="pub-page">
+    @if (SubmissionId is null)
+    {
+        var shown = VisibleList.ToList();
+        <PageHeader Title="Subscriber Data Entry" Subtitle="Enter subscriber details for every verified receipt." BackHref="/PannaiSeithiDashboard" BackLabel="Back to Dashboard" />
+
+        <div class="pub-kpis">
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Verified Submissions</span>
+                <span class="pub-kpi__value">@shown.Count</span>
+                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-patch-check"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Completed Entries</span>
+                <span class="pub-kpi__value">@shown.Count(x => ListStatus(x.Submission) == "Complete")</span>
+                <span class="pub-kpi__hint">Submissions fully entered</span>
+                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-person-check"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Total Verified Receipts</span>
+                <span class="pub-kpi__value">@shown.Sum(x => x.Submission.EntriesTotal)</span>
+                <span class="pub-kpi__hint">@shown.Sum(x => x.Submission.EntriesCompleted) entered · one registration number each</span>
+                <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-receipt"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Pending Entries</span>
+                <span class="pub-kpi__value">@shown.Count(x => ListStatus(x.Submission) != "Complete")</span>
+                <span class="pub-kpi__hint">Submissions not fully entered (@shown.Sum(x => x.Submission.EntriesTotal - x.Submission.EntriesCompleted) receipts)</span>
+                <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-split"></i></span>
+            </div>
+        </div>
+
+        <section class="pub-card pub-card--flush">
+            <button type="button" class="pub-card__band pub-band--green pub-collapse" aria-expanded="@_filtersOpen" @onclick="() => _filtersOpen = !_filtersOpen">
+                <span class="pub-h3"><i class="bi bi-funnel"></i> Filters</span>
+                <i class="bi bi-chevron-@(_filtersOpen ? "up" : "down")"></i>
+            </button>
+            @if (_filtersOpen)
+            {
+                <div class="pub-card__body">
+                    <div class="pub-form pub-form--4">
+                        <div class="pub-field">
+                            <label class="pub-label">Verified Date</label>
+                            <div class="pse-dates">
+                                <input class="pub-input" type="date" aria-label="Verified from" @bind="_vFrom" />
+                                <input class="pub-input" type="date" aria-label="Verified to" @bind="_vTo" />
+                            </div>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pse-region">Region</label>
+                            <select id="pse-region" class="pub-input" @bind="_fRegion">
+                                <option value="">All Regions</option>
+                                @foreach (var r in _list.Where(x => x.Submission.RegionId != null).Select(x => (Id: x.Submission.RegionId!.Value, Name: x.Submission.RegionName ?? "-")).Distinct().OrderBy(x => x.Name))
+                                {
+                                    <option value="@r.Id">@r.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pse-emp">Employee</label>
+                            <select id="pse-emp" class="pub-input" @bind="_fEmployee">
+                                <option value="">All Employees</option>
+                                @foreach (var e in _list.Select(x => (Id: x.Submission.SubmittedByUserId, Name: x.Submission.SubmittedByName)).Distinct().OrderBy(x => x.Name))
+                                {
+                                    <option value="@e.Id">@e.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pse-status">Status</label>
+                            <select id="pse-status" class="pub-input" @bind="_fStatus">
+                                <option value="">All Status</option>
+                                <option value="Not Started">Not Started</option>
+                                <option value="In Progress">In Progress</option>
+                                <option value="Complete">Complete</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="pub-form-actions">
+                        <button type="button" class="pub-btn pub-btn--line" @onclick="ClearFilters"><i class="bi bi-x-lg"></i> Clear All</button>
+                    </div>
+                </div>
+            }
+        </section>
+
+        <section class="pub-card">
+            <SpicDataTable TItem="ListRow"
+                           Items="NumberedList(shown)"
+                           Title="Verified Submissions"
+                           FileName="PannaiSeithiDataEntry"
+                           ExportColumns="GetSubmissionExportColumns()"
+                           SearchText="@_q"
+                           IsLoading="_loading"
+                           InitialPageSize="10"
+                           PageSizeOptions="new[] { 10, 25, 50 }"
+                           ShowEntriesText="true"
+                           EmptyTitle="No verified submissions"
+                           EmptyMessage="Verify a collection submission first - its registration numbers then appear here.">
+                <FilterControls>
+                    @if (FyPlanChip(shown) is string chip)
+                    {
+                        <span class="pub-chip">@chip</span>
+                    }
+                    <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search..." @bind="_q" @bind:event="oninput" aria-label="Search submissions" /></div>
+                </FilterControls>
+                <TableHeader>
+                    <th>Submission No.</th>
+                    <th>Employee Name</th>
+                    <th>Region</th>
+                    <th>Verified Receipt Range</th>
+                    <th>Total Receipts</th>
+                    <th>Registration Number</th>
+                    <th>Entered</th>
+                    <th>Pending</th>
+                    <th>Status</th>
+                    <th>Last Updated On</th>
+                    <th>Action</th>
+                </TableHeader>
+                <TableRow Context="row">
+                    @{ var v = row.Submission; var st = ListStatus(v); }
+                    <td><b>@v.SubmissionNo</b></td>
+                    <td>@v.SubmittedByName</td>
+                    <td>@(v.RegionName ?? "-")</td>
+                    <td>@(v.ReceivedFrom is null ? "-" : $"{v.ReceivedFrom} - {v.ReceivedTo}")</td>
+                    <td>@v.EntriesTotal</td>
+                    <td>@RegText(v)</td>
+                    <td>@v.EntriesCompleted</td>
+                    <td>@(v.EntriesTotal - v.EntriesCompleted)</td>
+                    <td><span class="pub-pill @StatusToneFor(st)">@st</span></td>
+                    <td>@(row.LastUpdatedAt?.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt") ?? "-")</td>
+                    <td class="pub-row-actions">
+                        <button type="button" class="pub-btn pub-btn--@(st == "Complete" ? "line" : "primary") pub-btn--sm" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiEntry?submissionId={v.Id}"))">
+                            <i class="bi bi-@(st == "Complete" ? "eye" : "pencil-square")"></i> @(st == "Complete" ? "View" : st == "Not Started" ? "Start Entry" : "Continue Entry")
+                        </button>
+                    </td>
+                </TableRow>
+                <CardActions Context="row">
+                    <button type="button" class="pub-btn pub-btn--primary pub-btn--sm" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiEntry?submissionId={row.Submission.Id}"))"><i class="bi bi-pencil-square"></i> Open</button>
+                </CardActions>
+            </SpicDataTable>
+        </section>
+    }
+    else if (_sub is null)
+    {
+        <PageHeader Title="Subscriber Data Entry" BackHref="/PannaiSeithiEntry" />
+        <section class="pub-card pse-empty">
+            @if (_loading)
+            {
+                <span class="pub-muted"><i class="bi bi-hourglass-split"></i> Loading...</span>
+            }
+            else
+            {
+                <span class="pub-muted"><i class="bi bi-exclamation-circle"></i> This submission could not be loaded.</span>
+                <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => Nav.NavigateTo("/PannaiSeithiEntry"))">Back to List</button>
+            }
+        </section>
+    }
+    else
+    {
+        var sub = _sub;
+        <PageHeader Title="Subscriber Data Entry" Subtitle="Enter subscriber details for all verified receipts under this submission." BackHref="/PannaiSeithiEntry" />
+
+        <section class="pub-card pub-strip">
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Submission ID</span><b>@sub.SubmissionNo</b></div>
+            <div class="pub-strip__cell">
+                <span class="pub-strip__cap">Employee</span>
+                @* The separating space is part of the expression: Razor trims plain whitespace next to the
+                   @if block, which ran the name and role together ("QA RMDRMDO"). *@
+                <b>@(sub.SubmittedByName + (string.IsNullOrWhiteSpace(sub.SubmittedByRole) ? "" : " "))@if (!string.IsNullOrWhiteSpace(sub.SubmittedByRole)) { <span class="pub-pill pub-pill--violet pse-role">@sub.SubmittedByRole</span> }</b>
+                <span class="pub-muted">@(sub.RegionName ?? "-") | @(sub.HqName ?? "-")</span>
+            </div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Registration Number Range</span><b>@sub.RegistrationFrom - @sub.RegistrationTo</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Receipt Code / Plan</span><b>@sub.ReceiptCode · @PlanText(_rows.FirstOrDefault(), sub.PlanLabel)</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Verified On</span><b>@(sub.VerifiedAt?.ToLocalTime().ToString("dd MMM yyyy") ?? "-")</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Total Receipts</span><b>@Done / @_rows.Count</b></div>
+        </section>
+
+        <div class="pub-kpis pub-kpis--5">
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Completed</span>
+                <span class="pub-kpi__value">@Done</span>
+                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">In Progress</span>
+                <span class="pub-kpi__value">@_rows.Count(r => r.EntryStatus == PannaiEntryStatus.InProgress)</span>
+                <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-pencil"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Not Started</span>
+                <span class="pub-kpi__value">@_rows.Count(r => r.EntryStatus == PannaiEntryStatus.NotStarted)</span>
+                <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Total Receipts</span>
+                <span class="pub-kpi__value">@_rows.Count</span>
+                <span class="pub-kpi__hint">Verified receipts in this submission</span>
+                <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-receipt"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Entry Progress</span>
+                <span class="pub-kpi__value pub-kpi__value--text">@Done of @_rows.Count entered (@PannaiSeithiApi.Percent(Done, _rows.Count)%)</span>
+                <div class="pse-progress"><span style="width:@(PannaiSeithiApi.Percent(Done, _rows.Count))%"></span></div>
+            </div>
+        </div>
+
+        @if (_cur is not null)
+        {
+            var cur = _cur;
+            var complete = cur.EntryStatus == PannaiEntryStatus.Complete;
+            <section class="pub-card">
+                <div class="pub-section-head">
+                    <div class="pse-form-title">
+                        <h3 class="pub-h3">Subscriber Details</h3>
+                        <span class="pub-chip">ரசீது எண் (Receipt No): <b>@cur.ReceiptNo</b></span>
+                        <span class="pub-chip">Registration No: <b>@cur.RegistrationNo</b></span>
+                        <span class="pub-pill @EntryTone(cur.EntryStatus)">@EntryLabel(cur.EntryStatus)</span>
+                    </div>
+                    <div class="pse-pager">
+                        <button type="button" class="pub-icon-btn" aria-label="Previous receipt" disabled="@(CurIndex <= 0 || _busy)" @onclick="@(() => GoAsync(CurIndex - 1))"><i class="bi bi-chevron-left"></i></button>
+                        <b>Receipt @(CurIndex + 1) of @_rows.Count</b>
+                        <button type="button" class="pub-icon-btn" aria-label="Next receipt" disabled="@(CurIndex >= _rows.Count - 1 || _busy)" @onclick="@(() => GoAsync(CurIndex + 1))"><i class="bi bi-chevron-right"></i></button>
+                    </div>
+                </div>
+
+                @if (complete)
+                {
+                    <p class="pub-note pub-note--blue pse-note">
+                        <i class="bi bi-info-circle"></i>
+                        This entry is complete (@PannaiSeithiApi.TypeLabel(cur.Type)@(cur.PreviousRegistrationNo is null ? "" : $" of {cur.PreviousRegistrationNo}")). You can correct the contact details; the subscriber link, type and subscription date are kept.
+                    </p>
+                }
+
+                <div class="pub-form pub-form--4 pse-form">
+                    <div class="pub-field">
+                        <label class="pub-label">பதிவு எண் · Registration No</label>
+                        <input class="pub-input pub-input--readonly" readonly value="@cur.RegistrationNo" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label">ரசீது எண் · Receipt No</label>
+                        <input class="pub-input pub-input--readonly" readonly value="@cur.ReceiptNo" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label">Subscription Plan</label>
+                        <input class="pub-input pub-input--readonly" readonly value="@PlanText(cur, null)" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req" for="pse-start">சந்தா தேதி · Subscription Date</label>
+                        <input id="pse-start" class="pub-input" type="date" disabled="@(complete || _busy)" @bind="_f.StartMonth" />
+                        @if (!complete && _mode == PsEntryMode.Renewal
+                             && _matches.SelectMany(m => m.Subscriptions).FirstOrDefault(x => x.Id == _prevSubscriptionId)?.ValidTill is DateOnly prevTill)
+                        {
+                            <span class="pub-hint">Previous subscription valid till @prevTill.ToString("dd MMM yyyy")</span>
+                        }
+                    </div>
+
+                    <div class="pub-field">
+                        <label class="pub-label pub-req" for="pse-name">பெயர் · Subscriber Name</label>
+                        <input id="pse-name" class="pub-input" lang="ta" maxlength="150" disabled="@_busy" @bind="_f.Name" @bind:event="oninput" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req" for="pse-father">தகப்பனார் / கணவர் பெயர் · Father / Husband Name</label>
+                        <input id="pse-father" class="pub-input" lang="ta" disabled="@_busy" @bind="_f.FatherName" @bind:event="oninput" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req" for="pse-door">வீட்டு எண், தெரு · Door No & Street</label>
+                        <input id="pse-door" class="pub-input" lang="ta" disabled="@_busy" @bind="_f.DoorStreet" @bind:event="oninput" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req" for="pse-village">ஊர், அஞ்சல் · Village & Post</label>
+                        <input id="pse-village" class="pub-input" lang="ta" disabled="@_busy" @bind="_f.VillagePost" @bind:event="oninput" />
+                    </div>
+
+                    <div class="pub-field">
+                        <label class="pub-label pub-req" for="pse-district">மாவட்டம் · District</label>
+                        <input id="pse-district" class="pub-input" lang="ta" disabled="@_busy" @bind="_f.District" @bind:event="oninput" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req" for="pse-pin">அஞ்சல் குறியீடு · Pincode</label>
+                        <input id="pse-pin" class="pub-input" inputmode="numeric" maxlength="6" disabled="@_busy" @bind="_f.Pincode" @bind:event="oninput" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req" for="pse-mobile">செல்போன் · Mobile</label>
+                        <input id="pse-mobile" class="pub-input" inputmode="numeric" maxlength="10" disabled="@_busy" value="@_f.Mobile" @onchange="OnMobileChangedAsync" />
+                        @if (_checking)
+                        {
+                            <span class="pub-hint"><i class="bi bi-hourglass-split"></i> Checking existing subscribers...</span>
+                        }
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label">Valid Till</label>
+                        <input class="pub-input pub-input--readonly" readonly value="@(ValidTillText(cur))" />
+                    </div>
+                </div>
+
+                @if (!complete)
+                {
+                    @DecisionPanel(cur)
+                }
+
+                <div class="pub-form-actions">
+                    <button type="button" class="pub-btn pub-btn--line" disabled="@(complete || _busy)" @onclick="@(() => SaveAsync(draft: true, next: false))">Save Draft</button>
+                    <button type="button" class="pub-btn pub-btn--primary" disabled="@_busy" @onclick="@(() => SaveAsync(draft: false, next: true))">
+                        @(complete ? "Save Changes" : "Save & Next Receipt") <i class="bi bi-chevron-double-right"></i>
+                    </button>
+                </div>
+            </section>
+        }
+
+        <section class="pub-card">
+            <SpicDataTable TItem="PsSubscriptionDto"
+                           Items="_rows"
+                           Title="@($"Receipt List ({_rows.Count} Receipts)")"
+                           FileName="@($"PannaiSeithiEntry_{sub.SubmissionNo}")"
+                           ExportColumns="GetRowExportColumns()"
+                           SearchText="@_q"
+                           IsLoading="_loading"
+                           InitialPageSize="10"
+                           PageSizeOptions="new[] { 10, 25, 50, 100 }"
+                           ShowEntriesText="true"
+                           EmptyTitle="No receipts"
+                           EmptyMessage="This submission has no registration numbers yet.">
+                <FilterControls>
+                    <span class="pub-chip">@sub.ReceiptCode · @PlanText(_rows.FirstOrDefault(), sub.PlanLabel)</span>
+                    <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search..." @bind="_q" @bind:event="oninput" aria-label="Search receipts" /></div>
+                </FilterControls>
+                <TableHeader>
+                    <th>பதிவு எண் · Registration No</th>
+                    <th>ரசீது எண் · Receipt No</th>
+                    <th>பெயர் · Name</th>
+                    <th>தகப்பனார் பெயர் · Father / Husband</th>
+                    <th>வீட்டு எண், தெரு · Door / Street</th>
+                    <th>ஊர், அஞ்சல் · Village / Post</th>
+                    <th>மாவட்டம் · District</th>
+                    <th>பின் · Pincode</th>
+                    <th>செல்போன் · Mobile</th>
+                    <th>Type</th>
+                    <th>நிலை · Status</th>
+                    <th>Action</th>
+                </TableHeader>
+                <TableRow Context="r">
+                    <td><b>@r.RegistrationNo</b></td>
+                    <td>@r.ReceiptNo</td>
+                    <td lang="ta">@Dash(r.Name)</td>
+                    <td lang="ta">@Dash(r.FatherName)</td>
+                    <td lang="ta">@Dash(r.DoorStreet)</td>
+                    <td lang="ta">@Dash(r.VillagePost)</td>
+                    <td lang="ta">@Dash(r.District)</td>
+                    <td>@Dash(r.Pincode)</td>
+                    <td>@Dash(r.Mobile)</td>
+                    <td>@PannaiSeithiApi.TypeLabel(r.Type)</td>
+                    <td><span class="pub-pill @EntryTone(r.EntryStatus)">@EntryLabel(r.EntryStatus)</span></td>
+                    <td class="pub-row-actions">
+                        <button type="button" class="pub-btn pub-btn--@(r.EntryStatus == PannaiEntryStatus.Complete ? "line" : "primary") pub-btn--sm" disabled="@_busy" @onclick="@(() => GoToIdAsync(r.Id))">
+                            <i class="bi bi-@(r.EntryStatus == PannaiEntryStatus.Complete ? "eye" : "pencil-square")"></i> @ActionLabel(r)
+                        </button>
+                    </td>
+                </TableRow>
+                <CardActions Context="r">
+                    <button type="button" class="pub-btn pub-btn--primary pub-btn--sm" disabled="@_busy" @onclick="@(() => GoToIdAsync(r.Id))"><i class="bi bi-pencil-square"></i> @ActionLabel(r)</button>
+                </CardActions>
+            </SpicDataTable>
+        </section>
+
+        <div class="pub-form-actions pse-bottom">
+            <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => Nav.NavigateTo("/PannaiSeithiEntry"))"><i class="bi bi-chevron-double-left"></i> Back to List</button>
+        </div>
+    }
+
+    @if (_popupOpen && _cur is not null)
+    {
+        var onlyExpired = _matches.Count == 1 && !_matches[0].HasActive;
+        <div class="pub-modal" @onkeydown="@(e => { if (e.Key == "Escape") CancelPopup(); })">
+            <div class="pub-modal__backdrop" @onclick="CancelPopup"></div>
+            <div class="pub-modal__dialog pse-dialog" role="dialog" aria-modal="true" aria-labelledby="pse-popup-title">
+                <div class="pub-modal__header pse-popup-head @(onlyExpired ? "is-expired" : "is-existing")">
+                    <h2 class="pub-h2" id="pse-popup-title">
+                        @if (onlyExpired)
+                        {
+                            <i class="bi bi-arrow-repeat"></i> <span>Subscription Expired — Renew?</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-people-fill"></i> <span>Existing Subscriber Found</span>
+                        }
+                    </h2>
+                    <button type="button" class="pub-icon-btn" aria-label="Close" @onclick="CancelPopup"><i class="bi bi-x-lg"></i></button>
+                </div>
+                <div class="pub-modal__body">
+                    <p class="pub-muted pse-popup-sub">
+                        This mobile number (@_f.Mobile) is already linked to @_matches.Count subscriber@(_matches.Count == 1 ? "" : "s").
+                        Choose how to register receipt @_cur.ReceiptNo (@_cur.RegistrationNo). Existing records are never changed or merged.
+                    </p>
+
+                    @foreach (var m in _matches)
+                    {
+                        <div class="pse-match">
+                            <div class="pse-match__head">
+                                <div>
+                                    <b lang="ta">@m.Name</b>
+                                    <span class="pub-muted" lang="ta">@(string.IsNullOrWhiteSpace(m.FatherName) ? "" : $"C/O {m.FatherName}")@(string.IsNullOrWhiteSpace(m.VillagePost) ? "" : $" · {m.VillagePost}")</span>
+                                </div>
+                                <span class="pub-pill @(m.HasActive ? "pub-pill--green" : "pub-pill--red")">@(m.HasActive ? "Active" : "Expired")</span>
+                            </div>
+                            <div class="pub-table-wrap">
+                                <table class="pub-table pse-match__table">
+                                    <thead>
+                                        <tr><th>Registration No</th><th>Receipt No</th><th>Plan</th><th>Subscription Date</th><th>Valid Till</th><th>Status</th><th>Renewal</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var x in m.Subscriptions)
+                                        {
+                                            var badge = PannaiSeithiApi.ValidityBadge(x.ValidityStatus, x.DaysSinceExpiry);
+                                            <tr>
+                                                <td><b>@x.RegistrationNo</b></td>
+                                                <td>@x.ReceiptNo</td>
+                                                <td>@PlanText(x, null)</td>
+                                                <td>@(x.StartMonth?.ToString("dd MMM yyyy") ?? "-")</td>
+                                                <td>@(x.ValidTill?.ToString("dd MMM yyyy") ?? "-")</td>
+                                                <td><span class="pub-pill @badge.Tone">@badge.Label</span></td>
+                                                <td>@RenewalText(x)</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="pse-match__actions">
+                                @if (m.RenewableSubscriptionId is int rid)
+                                {
+                                    var prevNo = m.Subscriptions.FirstOrDefault(x => x.Id == rid)?.RegistrationNo;
+                                    <button type="button" class="pub-btn pub-btn--primary pub-btn--sm" @onclick="@(() => ChooseRenewal(m, rid))"><i class="bi bi-arrow-repeat"></i> Continue as Renewal (@prevNo)</button>
+                                }
+                                <button type="button" class="pub-btn pub-btn--line-blue pub-btn--sm" @onclick="@(() => ChooseAdditional(m))"><i class="bi bi-plus-lg"></i> Add another Subscription</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+                <div class="pub-modal__footer">
+                    <button type="button" class="pub-btn pub-btn--line" @onclick="CancelPopup">Cancel</button>
+                    <button type="button" class="pub-btn pub-btn--line" title="Register a different person with the same mobile; the existing record stays unchanged" @onclick="ChooseKeepExisting">
+                        <i class="bi bi-person-plus"></i> Keep Existing & Continue
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery] public int? SubmissionId { get; set; }
+    /// <summary>Optional: open this registration's form first (used by the reports' Edit action).</summary>
+    [SupplyParameterFromQuery] public int? SubscriptionId { get; set; }
+
+    private sealed class EntryForm
+    {
+        public string? Name { get; set; }
+        public string? FatherName { get; set; }
+        public string? DoorStreet { get; set; }
+        public string? VillagePost { get; set; }
+        public string? District { get; set; }
+        public string? Pincode { get; set; }
+        public string? Mobile { get; set; }
+        public DateOnly? StartMonth { get; set; }
+    }
+
+    private string? _loadedKey;
+    private bool _loading;
+    private bool _busy;
+    private bool _checking;
+    private string _q = "";
+
+    // list mode ("Subscriber Data Entry" list design: Verified Date / Region / Employee / Status filters)
+    private List<PsEntrySubmissionRowDto> _list = new();
+    private bool _filtersOpen = true;
+    private DateOnly? _vFrom;
+    private DateOnly? _vTo;
+    private string _fRegion = "";
+    private string _fEmployee = "";
+    private string _fStatus = "";
+
+    private sealed record ListRow(int No, PsSubmissionDto Submission, DateTime? LastUpdatedAt);
+
+    private IEnumerable<PsEntrySubmissionRowDto> VisibleList => _list.Where(x =>
+    {
+        var s = x.Submission;
+        var verifiedOn = s.VerifiedAt is DateTime va ? DateOnly.FromDateTime(va.ToLocalTime()) : (DateOnly?)null;
+        if (_vFrom is DateOnly f && (verifiedOn is null || verifiedOn < f)) return false;
+        if (_vTo is DateOnly t && (verifiedOn is null || verifiedOn > t)) return false;
+        if (int.TryParse(_fRegion, out var rid) && s.RegionId != rid) return false;
+        if (!string.IsNullOrEmpty(_fEmployee) && s.SubmittedByUserId != _fEmployee) return false;
+        if (!string.IsNullOrEmpty(_fStatus) && ListStatus(s) != _fStatus) return false;
+        return true;
+    });
+
+    private static List<ListRow> NumberedList(List<PsEntrySubmissionRowDto> rows) =>
+        rows.Select((x, i) => new ListRow(i + 1, x.Submission, x.LastUpdatedAt)).ToList();
+
+    /// <summary>Submission-level entry status: Not Started / In Progress / Complete.</summary>
+    private static string ListStatus(PsSubmissionDto s) =>
+        s.EntriesTotal > 0 && s.EntriesCompleted >= s.EntriesTotal ? "Complete"
+        : s.EntriesCompleted + s.EntriesInProgress == 0 ? "Not Started"
+        : "In Progress";
+
+    private static string StatusToneFor(string status) => status switch
+    {
+        "Complete" => "pub-pill--green",
+        "In Progress" => "pub-pill--blue",
+        _ => "pub-pill--amber"
+    };
+
+    private static string RegText(PsSubmissionDto s) =>
+        string.IsNullOrWhiteSpace(s.RegistrationFrom) ? "-"
+        : s.RegistrationFrom == s.RegistrationTo ? s.RegistrationFrom! : $"{s.RegistrationFrom} - {s.RegistrationTo}";
+
+    private static string? FyPlanChip(List<PsEntrySubmissionRowDto> rows)
+    {
+        var fy = rows.Select(x => x.Submission.FyStartYear).Where(y => y > 0).Distinct().OrderBy(y => y)
+            .Select(y => $"FY {y} - {(y + 1) % 100:00}").ToList();
+        var plans = rows.Select(x => x.Submission.PlanLabel).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().OrderBy(p => p).ToList();
+        if (fy.Count == 0 && plans.Count == 0) return null;
+        return $"{string.Join(", ", fy)} | Subscription Plan: {string.Join(", ", plans)}";
+    }
+
+    private void ClearFilters()
+    {
+        _vFrom = null; _vTo = null; _fRegion = ""; _fEmployee = ""; _fStatus = ""; _q = "";
+    }
+
+    // entry mode
+    private PsSubmissionDto? _sub;
+    private List<PsSubscriptionDto> _rows = new();
+    private PsSubscriptionDto? _cur;
+    private EntryForm _f = new();
+
+    // mobile decision
+    private List<PsSubscriberMatchDto> _matches = new();
+    private bool _mobileChecked;
+    private bool _popupOpen;
+    private PsEntryMode? _mode;
+    private int? _linkSubscriberId;
+    private int? _prevSubscriptionId;
+
+    private int Done => _rows.Count(r => r.EntryStatus == PannaiEntryStatus.Complete);
+    private int CurIndex => _cur is null ? -1 : _rows.FindIndex(r => r.Id == _cur.Id);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{SubmissionId}|{SubscriptionId}";
+        if (key == _loadedKey) return;
+        _loadedKey = key;
+        _q = "";
+
+        if (SubmissionId is not int id)
+        {
+            _loading = true;
+            _list = await Api.EntryListAsync() ?? new();
+            _loading = false;
+            return;
+        }
+
+        _loading = true;
+        _sub = null;
+        _cur = null;
+        StateHasChanged();
+        _sub = await Api.SubmissionAsync(id);
+        var report = _sub is null ? null : await Api.SubscriptionsAsync(submissionId: id);
+        _rows = (report?.Rows ?? new()).OrderBy(r => r.ReceiptNo).ToList();
+        _loading = false;
+
+        var first = (SubscriptionId is int sid ? _rows.FirstOrDefault(r => r.Id == sid) : null)
+                    ?? _rows.FirstOrDefault(r => r.EntryStatus != PannaiEntryStatus.Complete)
+                    ?? _rows.FirstOrDefault();
+        if (first is not null) await SelectAsync(first);
+    }
+
+    // ---------------------------------------------------------------- selection
+
+    private async Task GoAsync(int index)
+    {
+        if (index < 0 || index >= _rows.Count) return;
+        await SelectAsync(_rows[index]);
+    }
+
+    private async Task GoToIdAsync(int id)
+    {
+        var row = _rows.FirstOrDefault(r => r.Id == id);
+        if (row is not null) await SelectAsync(row);
+    }
+
+    private async Task SelectAsync(PsSubscriptionDto row)
+    {
+        _cur = row;
+        _f = new EntryForm
+        {
+            Name = row.Name,
+            FatherName = row.FatherName,
+            DoorStreet = row.DoorStreet,
+            VillagePost = row.VillagePost,
+            District = row.District,
+            Pincode = row.Pincode,
+            Mobile = row.Mobile,
+            StartMonth = row.StartMonth
+        };
+        ResetDecision();
+        // A draft that already has a mobile: check it quietly (no popup) so the panel shows what Save will need.
+        if (row.EntryStatus != PannaiEntryStatus.Complete && Mobile10(_f.Mobile) is not null)
+            await CheckMobileAsync(openPopup: false);
+    }
+
+    private void ResetDecision()
+    {
+        _matches = new();
+        _mobileChecked = false;
+        _popupOpen = false;
+        _mode = null;
+        _linkSubscriberId = null;
+        _prevSubscriptionId = null;
+    }
+
+    // ---------------------------------------------------------------- mobile check
+
+    private static string? Mobile10(string? mobile)
+    {
+        var digits = new string((mobile ?? "").Where(char.IsDigit).ToArray());
+        if (digits.Length == 12 && digits.StartsWith("91")) digits = digits[2..];
+        return digits.Length == 10 ? digits : null;
+    }
+
+    private async Task OnMobileChangedAsync(ChangeEventArgs e)
+    {
+        _f.Mobile = e.Value?.ToString()?.Trim();
+        if (_cur is null || _cur.EntryStatus == PannaiEntryStatus.Complete) return;
+        ResetDecision();
+        // The approved designs show the result inline (Renewal Available / Existing Subscription / New);
+        // "View Existing" opens the full record popup.
+        if (Mobile10(_f.Mobile) is not null) await CheckMobileAsync(openPopup: false);
+    }
+
+    private async Task CheckMobileAsync(bool openPopup)
+    {
+        var mobile = Mobile10(_f.Mobile);
+        if (_cur is null || mobile is null) return;
+        _checking = true;
+        StateHasChanged();
+        try
+        {
+            var result = await Api.ByMobileAsync(mobile);
+            if (result is null) return;
+            var own = _cur.SubscriberId;
+            _matches = result.Matches.Where(m => own is null || m.SubscriberId != own).ToList();
+            _mobileChecked = true;
+            if (_matches.Count == 0) _mode = PsEntryMode.New;
+            else if (openPopup) _popupOpen = true;
+        }
+        finally
+        {
+            _checking = false;
+        }
+    }
+
+    private void ChooseRenewal(PsSubscriberMatchDto m, int previousId)
+    {
+        _mode = PsEntryMode.Renewal;
+        _linkSubscriberId = m.SubscriberId;
+        _prevSubscriptionId = previousId;
+        Prefill(m);
+        // Subscription Date is not pre-filled from the old expiry (that would back-date the renewal);
+        // the Office ID enters it, with the previous Valid Till shown as a hint.
+        _popupOpen = false;
+    }
+
+    private void ChooseAdditional(PsSubscriberMatchDto m)
+    {
+        _mode = PsEntryMode.Additional;
+        _linkSubscriberId = m.SubscriberId;
+        _prevSubscriptionId = null;
+        Prefill(m);
+        _popupOpen = false;
+    }
+
+    private void ChooseKeepExisting()
+    {
+        _mode = PsEntryMode.KeepExistingAndContinue;
+        _linkSubscriberId = null;
+        _prevSubscriptionId = null;
+        _popupOpen = false;
+    }
+
+    private void CancelPopup() => _popupOpen = false;
+
+    /// <summary>Linking keeps the existing subscriber record unchanged, so show its details in the form.</summary>
+    private void Prefill(PsSubscriberMatchDto m)
+    {
+        var last = m.Subscriptions.OrderByDescending(x => x.ValidTill).FirstOrDefault();
+        _f.Name = m.Name;
+        _f.FatherName = m.FatherName ?? last?.FatherName;
+        _f.DoorStreet = last?.DoorStreet ?? _f.DoorStreet;
+        _f.VillagePost = m.VillagePost ?? last?.VillagePost;
+        _f.District = last?.District ?? _f.District;
+        _f.Pincode = last?.Pincode ?? _f.Pincode;
+    }
+
+    // ---------------------------------------------------------------- save
+
+    private async Task SaveAsync(bool draft, bool next)
+    {
+        if (_cur is null || _busy) return;
+        var complete = _cur.EntryStatus == PannaiEntryStatus.Complete;
+        if (string.IsNullOrWhiteSpace(_f.Name)) { Toast.Warning("Enter the subscriber name."); return; }
+
+        if (!draft && !complete)
+        {
+            if (Mobile10(_f.Mobile) is null) { Toast.Warning("Enter a 10-digit mobile number."); return; }
+            if (_mode is null)
+            {
+                if (!_mobileChecked) await CheckMobileAsync(openPopup: false);
+                if (_mode is null)
+                {
+                    // the Office ID must choose in the existing-record panel first
+                    if (_matches.Count > 0) Toast.Warning("This mobile number already has a subscription. Choose Continue as Renewal, Add another Subscription or Keep Existing & Continue.");
+                    return;
+                }
+            }
+        }
+
+        var linked = _mode is PsEntryMode.Additional or PsEntryMode.Renewal;
+        var dto = new PsEntryDto
+        {
+            Mode = complete ? PsEntryMode.New : _mode ?? PsEntryMode.New,
+            LinkSubscriberId = !complete && linked ? _linkSubscriberId : null,
+            PreviousSubscriptionId = !complete && _mode == PsEntryMode.Renewal ? _prevSubscriptionId : null,
+            SaveAsDraft = draft,
+            Name = _f.Name!.Trim(),
+            FatherName = Clean(_f.FatherName),
+            DoorStreet = Clean(_f.DoorStreet),
+            VillagePost = Clean(_f.VillagePost),
+            District = Clean(_f.District),
+            Pincode = Clean(_f.Pincode),
+            Mobile = (_f.Mobile ?? "").Trim(),
+            StartMonth = _f.StartMonth
+        };
+
+        _busy = true;
+        try
+        {
+            var saved = await Api.SaveEntryAsync(_cur.Id, dto);
+            if (saved is null) return;
+
+            var i = _rows.FindIndex(r => r.Id == saved.Id);
+            if (i >= 0) _rows[i] = saved;
+            Toast.Success(draft ? $"Draft saved for {saved.RegistrationNo}." : $"{saved.RegistrationNo} saved ({PannaiSeithiApi.TypeLabel(saved.Type)}).");
+
+            if (draft || !next || complete)
+            {
+                _cur = saved;
+                return;
+            }
+
+            var after = _rows.Skip(i + 1).FirstOrDefault(r => r.EntryStatus != PannaiEntryStatus.Complete)
+                        ?? _rows.FirstOrDefault(r => r.EntryStatus != PannaiEntryStatus.Complete);
+            if (after is not null)
+            {
+                await SelectAsync(after);
+            }
+            else
+            {
+                _cur = saved;
+                Toast.Success("All registrations of this submission are entered.");
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string? Clean(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+
+    // ---------------------------------------------------------------- presentation
+
+    private RenderFragment DecisionPanel(PsSubscriptionDto cur) => __builder =>
+    {
+        if (_mode == PsEntryMode.New && _mobileChecked)
+        {
+            <div class="pse-panel pse-panel--green">
+                <div class="pse-panel__head">
+                    <i class="bi bi-plus-square"></i>
+                    <div><b>No existing subscription found</b> <span class="pub-pill pub-pill--green">New Subscription</span><br /><span class="pub-muted">Mobile number check completed. You can proceed with the new subscriber registration.</span></div>
+                </div>
+                <div class="pse-panel__grid">
+                    <div><span>Registration No</span><b>@cur.RegistrationNo</b></div>
+                    <div><span>Receipt No</span><b>@cur.ReceiptNo</b></div>
+                    <div><span>Subscription Date</span><b>@(_f.StartMonth?.ToString("dd MMM yyyy") ?? "-")</b></div>
+                    <div><span>Valid Till</span><b>@ValidTillText(cur)</b></div>
+                    <div><span>Issues</span><b>@cur.PlanIssues இதழ்கள் (Issues)</b></div>
+                    <div><span>Status</span><b class="pub-text-green">New Subscription</b></div>
+                </div>
+            </div>
+        }
+        else if (_mode == PsEntryMode.Renewal)
+        {
+            var prev = _matches.SelectMany(m => m.Subscriptions).FirstOrDefault(x => x.Id == _prevSubscriptionId);
+            <div class="pse-panel pse-panel--blue">
+                <div class="pse-panel__head">
+                    <i class="bi bi-arrow-repeat"></i>
+                    <div><b>Renewal</b> <span class="pub-pill pub-pill--red">Expired</span><br /><span class="pub-muted">This receipt renews @(prev?.RegistrationNo ?? "the expired subscription"); the subscriber record and its history are kept.</span></div>
+                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => _popupOpen = true)">Change</button>
+                </div>
+                @if (prev is not null)
+                {
+                    var badge = PannaiSeithiApi.ValidityBadge(prev.ValidityStatus, prev.DaysSinceExpiry);
+                    <div class="pse-panel__grid">
+                        <div><span>Subscriber Name</span><b lang="ta">@prev.Name</b></div>
+                        <div><span>Registration No</span><b>@prev.RegistrationNo</b></div>
+                        <div><span>Receipt No</span><b>@prev.ReceiptNo</b></div>
+                        <div><span>Subscription Plan</span><b>@PlanText(prev, null)</b></div>
+                        <div><span>Subscription Date</span><b>@(prev.StartMonth?.ToString("dd MMM yyyy") ?? "-")</b></div>
+                        <div><span>Valid Till</span><b>@(prev.ValidTill?.ToString("dd MMM yyyy") ?? "-")</b></div>
+                        <div><span>Status</span><b><span class="pub-pill @badge.Tone">@badge.Label</span></b></div>
+                    </div>
+                }
+            </div>
+        }
+        else if (_mode == PsEntryMode.Additional)
+        {
+            var match = _matches.FirstOrDefault(m => m.SubscriberId == _linkSubscriberId);
+            <div class="pse-panel pse-panel--violet">
+                <div class="pse-panel__head">
+                    <i class="bi bi-plus-circle"></i>
+                    <div><b>Additional Subscription</b><br /><span class="pub-muted" lang="ta">A new (additional) subscription for @(match?.Name ?? "the existing subscriber") with this mobile number. Their existing record is kept unchanged.</span></div>
+                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => _popupOpen = true)">Change</button>
+                </div>
+            </div>
+        }
+        else if (_mode == PsEntryMode.KeepExistingAndContinue)
+        {
+            <div class="pse-panel pse-panel--amber">
+                <div class="pse-panel__head">
+                    <i class="bi bi-person-plus"></i>
+                    <div><b>Separate subscriber</b><br /><span class="pub-muted">The mobile number is already registered to someone else. Their record stays unchanged and this receipt is registered as a new, separate subscriber.</span></div>
+                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => _popupOpen = true)">Change</button>
+                </div>
+            </div>
+        }
+        else if (_mobileChecked && _matches.Count > 0)
+        {
+            // Designs: "Renewal Available [Expired] - Expired Receipt Found" when an expired, not yet
+            // renewed subscription can be renewed; otherwise "Existing Subscription (Previous Record)
+            // [Active] - Existing Mobile Number Found". Both offer View Existing and an
+            // "Add another Subscription" box. Nothing is chosen until the Office ID clicks.
+            var renewable = _matches.FirstOrDefault(m => m.RenewableSubscriptionId is not null);
+            if (renewable is not null)
+            {
+                var rid = renewable.RenewableSubscriptionId!.Value;
+                var prev = renewable.Subscriptions.FirstOrDefault(x => x.Id == rid);
+                <div class="pse-panel pse-panel--red">
+                    <div class="pse-panel__head">
+                        <i class="bi bi-arrow-repeat"></i>
+                        <div><b>Renewal Available</b> <span class="pub-pill pub-pill--red">Expired</span><br /><span class="pub-muted">Expired Receipt Found - this mobile number (@_f.Mobile) has an expired subscription that has not been renewed.</span></div>
+                    </div>
+                    @if (prev is not null)
+                    {
+                        @MatchTable(new[] { prev })
+                    }
+                    <div class="pse-panel__actions">
+                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => _popupOpen = true)"><i class="bi bi-eye"></i> View Existing</button>
+                        <button type="button" class="pub-btn pub-btn--primary pub-btn--sm" @onclick="@(() => ChooseRenewal(renewable, rid))"><i class="bi bi-arrow-repeat"></i> Continue as Renewal</button>
+                    </div>
+                </div>
+            }
+            else
+            {
+                var first = _matches[0];
+                <div class="pse-panel pse-panel--amber">
+                    <div class="pse-panel__head">
+                        <i class="bi bi-people-fill"></i>
+                        <div><b>Existing Subscription (Previous Record)</b> <span class="pub-pill @(first.HasActive ? "pub-pill--green" : "pub-pill--red")">@(first.HasActive ? "Active" : "Expired")</span><br /><span class="pub-muted">Existing Mobile Number Found - this mobile number (@_f.Mobile) is already linked to @_matches.Count subscriber@(_matches.Count == 1 ? "" : "s"). The existing record is never changed or merged.</span></div>
+                    </div>
+                    @MatchTable(_matches.SelectMany(m => m.Subscriptions).OrderByDescending(x => x.ValidTill).Take(3))
+                    <div class="pse-panel__actions">
+                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => _popupOpen = true)"><i class="bi bi-eye"></i> View Existing</button>
+                        <button type="button" class="pub-btn pub-btn--primary pub-btn--sm" title="Register this receipt as a separate subscriber; the existing record stays unchanged" @onclick="ChooseKeepExisting"><i class="bi bi-person-plus"></i> Keep Existing & Continue</button>
+                    </div>
+                </div>
+            }
+            <div class="pse-panel pse-panel--violet pse-add">
+                <div class="pse-panel__head">
+                    <i class="bi bi-plus-circle"></i>
+                    <div><b>Add another Subscription</b><br /><span class="pub-muted">Register this receipt as an additional subscription for the existing subscriber (same person, another copy).</span></div>
+                    @if (_matches.Count == 1)
+                    {
+                        var only = _matches[0];
+                        <button type="button" class="pub-btn pub-btn--line-blue pub-btn--sm" @onclick="@(() => ChooseAdditional(only))"><i class="bi bi-plus-lg"></i> Add another Subscription</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="pub-btn pub-btn--line-blue pub-btn--sm" title="Several subscribers use this mobile - choose which one in the record view" @onclick="@(() => _popupOpen = true)"><i class="bi bi-plus-lg"></i> Choose Subscriber</button>
+                    }
+                </div>
+            </div>
+        }
+    };
+
+    private RenderFragment MatchTable(IEnumerable<PsSubscriptionDto> subs) => __builder =>
+    {
+        <div class="pub-table-wrap pse-panel__table">
+            <table class="pub-table pse-match__table">
+                <thead>
+                    <tr><th>Subscriber Name</th><th>Register No</th><th>Receipt Number</th><th>Subscription Plan</th><th>Subscription Date</th><th>Valid Till</th><th>Issues</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var x in subs)
+                    {
+                        var badge = PannaiSeithiApi.ValidityBadge(x.ValidityStatus, x.DaysSinceExpiry);
+                        <tr>
+                            <td lang="ta">@Dash(x.Name)</td>
+                            <td><b>@x.RegistrationNo</b></td>
+                            <td>@x.ReceiptNo</td>
+                            <td>@PlanText(x, null)</td>
+                            <td>@(x.StartMonth?.ToString("dd MMM yyyy") ?? "-")</td>
+                            <td>@(x.ValidTill?.ToString("dd MMM yyyy") ?? "-")</td>
+                            <td>@(x.PlanIssues > 0 ? $"{x.PlanIssues} Issues" : "-")</td>
+                            <td><span class="pub-pill @badge.Tone">@badge.Label</span></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    };
+
+    private string ValidTillText(PsSubscriptionDto cur)
+    {
+        if (cur.EntryStatus == PannaiEntryStatus.Complete && cur.ValidTill is DateOnly stored)
+            return stored.ToString("dd MMM yyyy");
+        return _f.StartMonth is DateOnly start && cur.PlanYears > 0
+            ? $"{start.AddYears(cur.PlanYears):dd MMM yyyy} ({cur.PlanYears} Year{(cur.PlanYears > 1 ? "s" : "")})"
+            : "-";
+    }
+
+    private static string PlanText(PsSubscriptionDto? row, string? fallback)
+    {
+        if (row is null) return fallback ?? "-";
+        if (!string.IsNullOrWhiteSpace(row.PlanLabel)) return row.PlanLabel;
+        return row.PlanYears > 0 ? $"{row.PlanYears} Year{(row.PlanYears > 1 ? "s" : "")} ({row.PlanIssues} Issues)" : fallback ?? "-";
+    }
+
+    private static string RenewalText(PsSubscriptionDto x) =>
+        x.RenewedByRegistrationNo is not null ? $"Renewed by {x.RenewedByRegistrationNo}"
+        : x.PreviousRegistrationNo is not null ? $"Renewal of {x.PreviousRegistrationNo}"
+        : "-";
+
+    private static string Dash(string? v) => string.IsNullOrWhiteSpace(v) ? "-" : v;
+
+    private static string EntryLabel(PannaiEntryStatus s) => s switch
+    {
+        PannaiEntryStatus.Complete => "பதிவு முடிந்தது · Complete",
+        PannaiEntryStatus.InProgress => "பதிவு நடைபெறுகிறது · In Progress",
+        _ => "பதிவு செய்யவில்லை · Not Started"
+    };
+
+    private static string EntryTone(PannaiEntryStatus s) => s switch
+    {
+        PannaiEntryStatus.Complete => "pub-pill--green",
+        PannaiEntryStatus.InProgress => "pub-pill--blue",
+        _ => "pub-pill--amber"
+    };
+
+    private static string ActionLabel(PsSubscriptionDto r) => r.EntryStatus switch
+    {
+        PannaiEntryStatus.Complete => "பார்வை · View",
+        PannaiEntryStatus.InProgress => "Continue Entry",
+        _ => "Start Entry"
+    };
+
+    private List<ExportColumn<ListRow>> GetSubmissionExportColumns() => new()
+    {
+        new() { Header = "S:No", ValueSelector = x => x.No.ToString() },
+        new() { Header = "Submission No", ValueSelector = x => x.Submission.SubmissionNo },
+        new() { Header = "Employee Name", ValueSelector = x => x.Submission.SubmittedByName },
+        new() { Header = "Region", ValueSelector = x => x.Submission.RegionName ?? "" },
+        new() { Header = "Verified Receipt Range", ValueSelector = x => x.Submission.ReceivedFrom is null ? "" : $"{x.Submission.ReceivedFrom} - {x.Submission.ReceivedTo}" },
+        new() { Header = "Total Receipts", ValueSelector = x => x.Submission.EntriesTotal.ToString() },
+        new() { Header = "Registration Number", ValueSelector = x => RegText(x.Submission) },
+        new() { Header = "Entered", ValueSelector = x => x.Submission.EntriesCompleted.ToString() },
+        new() { Header = "Pending", ValueSelector = x => (x.Submission.EntriesTotal - x.Submission.EntriesCompleted).ToString() },
+        new() { Header = "Status", ValueSelector = x => ListStatus(x.Submission) },
+        new() { Header = "Last Updated On", ValueSelector = x => x.LastUpdatedAt?.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt") ?? "" },
+    };
+
+    private List<ExportColumn<PsSubscriptionDto>> GetRowExportColumns() => new()
+    {
+        new() { Header = "Registration No", ValueSelector = r => r.RegistrationNo },
+        new() { Header = "Receipt No", ValueSelector = r => r.ReceiptNo.ToString() },
+        new() { Header = "Name", ValueSelector = r => r.Name ?? "" },
+        new() { Header = "Father / Husband Name", ValueSelector = r => r.FatherName ?? "" },
+        new() { Header = "Door No & Street", ValueSelector = r => r.DoorStreet ?? "" },
+        new() { Header = "Village & Post", ValueSelector = r => r.VillagePost ?? "" },
+        new() { Header = "District", ValueSelector = r => r.District ?? "" },
+        new() { Header = "Pincode", ValueSelector = r => r.Pincode ?? "" },
+        new() { Header = "Mobile", ValueSelector = r => r.Mobile ?? "" },
+        new() { Header = "Subscription Date", ValueSelector = r => r.StartMonth?.ToString("dd MMM yyyy") ?? "" },
+        new() { Header = "Valid Till", ValueSelector = r => r.ValidTill?.ToString("dd MMM yyyy") ?? "" },
+        new() { Header = "Type", ValueSelector = r => PannaiSeithiApi.TypeLabel(r.Type) },
+        new() { Header = "Status", ValueSelector = r => EntryLabel(r.EntryStatus) },
+    };
+}

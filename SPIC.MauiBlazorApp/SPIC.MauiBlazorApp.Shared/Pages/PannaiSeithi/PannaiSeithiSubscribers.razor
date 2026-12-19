@@ -1,0 +1,546 @@
+@page "/PannaiSeithiSubscribers"
+@page "/PannaiSeithiDataEntryReport"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiApi Api
+@inject NavigationManager Nav
+
+@*
+    Two reports on one component (the route decides which):
+      /PannaiSeithiSubscribers      - Existing Subscriber Report (entered subscriptions only).
+      /PannaiSeithiDataEntryReport  - Subscriber Data Entry Report (every registration number,
+                                      plus the Entry Pending tab and entry status).
+    ?tab=expired preselects the Expired tab (Office dashboard "View All Expired").
+    Data Entry Report design: Date Range / Region / Employee / Subscription Type / Subscription Status
+    filters (server-side), six entry KPIs (no expiry-band row) and the design's columns. The
+    Existing Subscriber Report (not in the designs) keeps its expiry-band KPIs and columns.
+    Expired subscribers are never deleted - they stay listed with their band (0-30 / 31+ days).
+    "Expiring Soon" works only when the server's ExpiringSoonDays setting exists; otherwise the tab
+    says it is not configured (the report's ExpiringSoon is null).
+*@
+
+<div class="pub-page">
+    <PageHeader Title="@(_isDataEntry ? "Subscriber Data Entry Report" : "Existing Subscriber Report")"
+                Subtitle="@(_isDataEntry ? "Track subscriber registrations, entry completion and subscription details." : "Every registered subscriber with validity, renewal history and region. Expired subscribers are kept, never deleted.")"
+                BackHref="/PannaiSeithiDashboard" />
+
+    <section class="pub-card pub-card--flush pub-filters">
+        <button type="button" class="pub-card__band pub-band--green pub-collapse" aria-expanded="@_filtersOpen" @onclick="() => _filtersOpen = !_filtersOpen">
+            <span class="pub-h3"><i class="bi bi-funnel"></i> Filters</span>
+            <i class="bi bi-chevron-@(_filtersOpen ? "up" : "down")"></i>
+        </button>
+        @if (_filtersOpen)
+        {
+            <div class="pub-card__body">
+                <div class="pub-form pub-form--4">
+                    @if (_isDataEntry)
+                    {
+                        <div class="pub-field">
+                            <label class="pub-label">Date Range <span class="pub-muted">(Subscription Date)</span></label>
+                            <div class="pss-dates">
+                                <input class="pub-input" type="date" aria-label="Subscription date from" @bind="_from" />
+                                <input class="pub-input" type="date" aria-label="Subscription date to" @bind="_to" />
+                            </div>
+                        </div>
+                    }
+                    <div class="pub-field">
+                        <label class="pub-label" for="pss-region">Region</label>
+                        <select id="pss-region" class="pub-input" value="@(_regionId?.ToString() ?? "")" @onchange="OnRegionChangedAsync">
+                            <option value="">All Regions</option>
+                            @foreach (var r in _regions)
+                            {
+                                <option value="@r.Id">@r.Name</option>
+                            }
+                        </select>
+                    </div>
+                    @if (_isDataEntry)
+                    {
+                        <div class="pub-field">
+                            <label class="pub-label" for="pss-emp">Employee</label>
+                            <select id="pss-emp" class="pub-input" @bind="_employee">
+                                <option value="">All Employees</option>
+                                @foreach (var e in _employees)
+                                {
+                                    <option value="@e.UserId">@e.Name@(string.IsNullOrWhiteSpace(e.Role) ? "" : $" ({e.Role})")</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pss-type">Subscription Type</label>
+                            <select id="pss-type" class="pub-input" @bind="_type">
+                                <option value="">All Types</option>
+                                <option value="@PannaiSubscriptionType.New">New</option>
+                                <option value="@PannaiSubscriptionType.Additional">Additional</option>
+                                <option value="@PannaiSubscriptionType.Renewal">Renewal</option>
+                            </select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pss-status">Subscription Status</label>
+                            <select id="pss-status" class="pub-input" @bind="_status">
+                                <option value="">All Status</option>
+                                <option value="active">Active</option>
+                                <option value="expired">Expired</option>
+                                <option value="pending">Entry Pending</option>
+                            </select>
+                        </div>
+                    }
+                    <div class="pub-field pub-field--wide">
+                        <label class="pub-label" for="pss-search">Search</label>
+                        <div class="pub-search"><i class="bi bi-search"></i><input id="pss-search" class="pub-input" lang="ta" placeholder="Registration number, subscriber name or mobile" @bind="_search" @bind:event="oninput" @onkeydown="OnSearchKeyAsync" /></div>
+                    </div>
+                    <div class="pub-field pub-field--actions">
+                        <button type="button" class="pub-btn pub-btn--line" @onclick="ClearAsync"><i class="bi bi-x-lg"></i> Clear All</button>
+                        <button type="button" class="pub-btn pub-btn--primary" disabled="@_loading" @onclick="LoadAsync"><i class="bi bi-funnel"></i> Apply Filters</button>
+                    </div>
+                </div>
+            </div>
+        }
+    </section>
+
+    @{ var rep = _report; }
+    @if (!_isDataEntry)
+    {
+    <div class="pub-kpis pub-kpis--5">
+        <button type="button" class="pub-kpi @(_tab == "all" ? "is-active" : "")" @onclick="@(() => SetTabAsync("all"))">
+            <span class="pub-kpi__label">Total Subscribers</span>
+            <span class="pub-kpi__value">@(rep?.Total ?? 0)</span>
+            <span class="pub-kpi__hint">Entered subscriptions</span>
+            <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-people"></i></span>
+        </button>
+        <button type="button" class="pub-kpi @(_tab == "active" ? "is-active" : "")" @onclick="@(() => SetTabAsync("active"))">
+            <span class="pub-kpi__label">Active</span>
+            <span class="pub-kpi__value">@(rep?.Active ?? 0)</span>
+            <span class="pub-kpi__hint">@PannaiSeithiApi.Percent(rep?.Active ?? 0, rep?.Total ?? 0)% of subscribers</span>
+            <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span>
+        </button>
+        <button type="button" class="pub-kpi @(_tab == "expired0to30" ? "is-active" : "")" @onclick="@(() => SetTabAsync("expired0to30"))">
+            <span class="pub-kpi__label">Expired 0-30 Days</span>
+            <span class="pub-kpi__value">@(rep?.Expired0To30 ?? 0)</span>
+            <span class="pub-kpi__hint">Recently expired</span>
+            <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-bottom"></i></span>
+        </button>
+        <button type="button" class="pub-kpi @(_tab == "expired31plus" ? "is-active" : "")" @onclick="@(() => SetTabAsync("expired31plus"))">
+            <span class="pub-kpi__label">Expired 31+ Days</span>
+            <span class="pub-kpi__value">@(rep?.Expired31Plus ?? 0)</span>
+            <span class="pub-kpi__hint">Kept for renewal follow-up</span>
+            <span class="pub-kpi__icon pub-tint--red"><i class="bi bi-calendar-x"></i></span>
+        </button>
+        <button type="button" class="pub-kpi @(_tab == "expiring" ? "is-active" : "")" @onclick="@(() => SetTabAsync("expiring"))">
+            <span class="pub-kpi__label">Expiring Soon</span>
+            @if (rep?.ExpiringSoon is int soon)
+            {
+                <span class="pub-kpi__value">@soon</span>
+                <span class="pub-kpi__hint">Within @(_me?.ExpiringSoonDays) days</span>
+            }
+            else
+            {
+                <span class="pub-kpi__value pub-kpi__value--text">Not configured</span>
+                <span class="pub-kpi__hint">Expiring Soon window not set yet</span>
+            }
+            <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-alarm"></i></span>
+        </button>
+    </div>
+    }
+
+    @if (_isDataEntry)
+    {
+        <div class="pub-kpis pub-kpis--6">
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Verified Receipts</span>
+                <span class="pub-kpi__value">@(rep?.VerifiedReceipts ?? 0)</span>
+                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-patch-check"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Entries Completed</span>
+                <span class="pub-kpi__value">@(rep?.EntriesCompleted ?? 0)</span>
+                <span class="pub-kpi__hint">@PannaiSeithiApi.Percent(rep?.EntriesCompleted ?? 0, rep?.VerifiedReceipts ?? 0)% of verified receipts</span>
+                <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-person-check"></i></span>
+            </div>
+            <button type="button" class="pub-kpi @(_tab == "pending" ? "is-active" : "")" @onclick="@(() => SetTabAsync("pending"))">
+                <span class="pub-kpi__label">Entries Pending</span>
+                <span class="pub-kpi__value">@(rep?.EntriesPending ?? 0)</span>
+                <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-split"></i></span>
+            </button>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">New Subscriptions</span>
+                <span class="pub-kpi__value">@(rep?.NewCount ?? 0)</span>
+                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-person-plus"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Additional Subscription</span>
+                <span class="pub-kpi__value">@(rep?.AdditionalCount ?? 0)</span>
+                <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-plus-circle"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Renewals</span>
+                <span class="pub-kpi__value">@(rep?.RenewalCount ?? 0)</span>
+                <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-arrow-repeat"></i></span>
+            </div>
+        </div>
+    }
+
+    <nav class="pub-tabs pub-tabs--inset" role="tablist">
+        @foreach (var (key, label) in TabList)
+        {
+            var active = TabGroup(_tab) == key;
+            <button type="button" role="tab" class="pub-tab @(active ? "is-active" : "")" aria-selected="@active" @onclick="@(() => SetTabAsync(key))">
+                @label@TabCountText(key)
+            </button>
+        }
+    </nav>
+
+    @if (_tab == "custom")
+    {
+        <section class="pub-card">
+            <div class="pub-form pub-form--4">
+                <div class="pub-field">
+                    <label class="pub-label" for="pss-from">Subscription Date From</label>
+                    <input id="pss-from" class="pub-input" type="date" @bind="_from" />
+                </div>
+                <div class="pub-field">
+                    <label class="pub-label" for="pss-to">Subscription Date To</label>
+                    <input id="pss-to" class="pub-input" type="date" @bind="_to" />
+                </div>
+                <div class="pub-field pub-field--actions">
+                    <button type="button" class="pub-btn pub-btn--primary" disabled="@_loading" @onclick="LoadAsync"><i class="bi bi-calendar-check"></i> Apply Dates</button>
+                </div>
+            </div>
+        </section>
+    }
+
+    @if (_tab == "expiring" && _me?.ExpiringSoonDays is null)
+    {
+        <section class="pub-card pss-note">
+            <i class="bi bi-info-circle"></i>
+            <div>
+                <b>Expiring Soon window not configured yet</b>
+                <p class="pub-muted">The number of days before Valid Till that counts as "expiring soon" has not been set, so no subscriber is listed here. Use the Active and Expired tabs meanwhile.</p>
+            </div>
+        </section>
+    }
+    else
+    {
+        <section class="pub-card">
+            <SpicDataTable TItem="PsSubscriptionDto"
+                           Items="Rows"
+                           Title="@(_isDataEntry ? "Data Entry Details" : "Subscriber Details")"
+                           FileName="@(_isDataEntry ? "PannaiSeithiDataEntryReport" : "PannaiSeithiExistingSubscribers")"
+                           ExportColumns="GetExportColumns()"
+                           IsLoading="_loading"
+                           InitialPageSize="16"
+                           PageSizeOptions="new[] { 16, 32, 50, 100 }"
+                           ShowEntriesText="true"
+                           EmptyTitle="No subscribers"
+                           EmptyMessage="Nothing matches this tab and these filters.">
+                <TableHeader>
+                    @if (_isDataEntry)
+                    {
+                        <th>Receipt No</th>
+                        <th>Registration Number</th>
+                        <th>Subscriber Name</th>
+                        <th>Mobile</th>
+                        <th>Region</th>
+                        <th>Subscription Plan</th>
+                        <th>Subscription Start</th>
+                        <th>Issues Labelled</th>
+                        <th>Expired Date</th>
+                        <th>Subscription Type</th>
+                        <th>Status</th>
+                        <th>Employee</th>
+                        @if (_me?.IsOffice == true)
+                        {
+                            <th>Action</th>
+                        }
+                    }
+                    else
+                    {
+                    <th>Registration Number</th>
+                    <th>Subscriber Name</th>
+                    <th>Mobile</th>
+                    <th>Village / District</th>
+                    <th>Plan</th>
+                    <th>Subscription Date</th>
+                    <th>Valid Till</th>
+                    <th>Status</th>
+                    <th>Type</th>
+                    <th>Region</th>
+                    <th>Employee</th>
+                    @if (_me?.IsOffice == true)
+                    {
+                        <th>Action</th>
+                    }
+                    }
+                </TableHeader>
+                <TableRow Context="r">
+                    @{ var badge = Badge(r); }
+                    @if (_isDataEntry)
+                    {
+                        <td>@r.ReceiptNo</td>
+                        <td><b>@r.RegistrationNo</b></td>
+                        <td lang="ta">@Dash(r.Name)</td>
+                        <td>@Dash(r.Mobile)</td>
+                        <td>@Dash(r.RegionName)</td>
+                        <td>@Dash(r.PlanLabel)</td>
+                        <td>@(r.StartMonth?.ToString("dd MMM yyyy") ?? "-")</td>
+                        <td>@(r.EntryStatus == PannaiEntryStatus.Complete ? $"{r.IssuesLabelled} / {r.PlanIssues}" : "-")</td>
+                        <td>@(r.ValidTill?.ToString("dd MMM yyyy") ?? "-")</td>
+                        <td>
+                            @(r.EntryStatus == PannaiEntryStatus.Complete ? PannaiSeithiApi.TypeLabel(r.Type) : "-")
+                            @if (!string.IsNullOrWhiteSpace(LinkText(r)))
+                            {
+                                <br /><span class="pub-muted pss-link">@LinkText(r)</span>
+                            }
+                        </td>
+                        <td><span class="pub-pill @badge.Tone">@badge.Label</span></td>
+                        <td>@Dash(r.EmployeeName)</td>
+                    }
+                    else
+                    {
+                    <td><b>@r.RegistrationNo</b></td>
+                    <td lang="ta">@Dash(r.Name)</td>
+                    <td>@Dash(r.Mobile)</td>
+                    <td lang="ta">@Place(r)</td>
+                    <td>@Dash(r.PlanLabel)</td>
+                    <td>@(r.StartMonth?.ToString("dd MMM yyyy") ?? "-")</td>
+                    <td>@(r.ValidTill?.ToString("dd MMM yyyy") ?? "-")</td>
+                    <td><span class="pub-pill @badge.Tone">@badge.Label</span></td>
+                    <td>
+                        @PannaiSeithiApi.TypeLabel(r.Type)
+                        @if (!string.IsNullOrWhiteSpace(LinkText(r)))
+                        {
+                            <br /><span class="pub-muted pss-link">@LinkText(r)</span>
+                        }
+                    </td>
+                    <td>@Dash(r.RegionName)</td>
+                    <td>@Dash(r.EmployeeName)</td>
+                    }
+                    @if (_me?.IsOffice == true)
+                    {
+                        <td class="pub-row-actions">
+                            <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => Edit(r))"><i class="bi bi-pencil-square"></i> Edit</button>
+                        </td>
+                    }
+                </TableRow>
+                <CardActions Context="r">
+                    @if (_me?.IsOffice == true)
+                    {
+                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => Edit(r))"><i class="bi bi-pencil-square"></i> Edit</button>
+                    }
+                </CardActions>
+            </SpicDataTable>
+        </section>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
+
+    private static readonly string[] KnownTabs = { "all", "pending", "active", "expiring", "expired", "expired0to30", "expired31plus", "custom" };
+
+    private PsMeDto? _me;
+    private List<PsOption> _regions = new();
+    private PsSubscriptionReportDto? _report;
+    private bool _isDataEntry;
+    private string? _loadedKey;
+    private string _tab = "all";
+    private int? _regionId;
+    private string _search = "";
+    private DateOnly? _from;
+    private DateOnly? _to;
+    private bool _loading;
+    private bool _filtersOpen = true;
+    private List<PsOfficeEmployeeRowDto> _employees = new();
+    private string _employee = "";
+    private string _type = "";
+    private string _status = "";
+    private Dictionary<int, int> _rowNo = new();
+
+    private int RowNo(PsSubscriptionDto r) => _rowNo.GetValueOrDefault(r.Id);
+
+    private IEnumerable<PsSubscriptionDto> Rows => _report?.Rows ?? Enumerable.Empty<PsSubscriptionDto>();
+
+    private IEnumerable<(string Key, string Label)> TabList
+    {
+        get
+        {
+            yield return ("all", "All");
+            if (_isDataEntry) yield return ("pending", "Entry Pending");
+            yield return ("active", "Active");
+            yield return ("expiring", "Expiring Soon");
+            yield return ("expired", "Expired");
+            yield return ("custom", "Custom Date");
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var path = Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].Trim('/');
+        var isDataEntry = path.Equals("PannaiSeithiDataEntryReport", StringComparison.OrdinalIgnoreCase);
+        var key = $"{isDataEntry}|{Tab}";
+        if (key == _loadedKey) return;
+        _loadedKey = key;
+        _isDataEntry = isDataEntry;
+
+        if (_me is null)
+        {
+            _me = await Api.MeAsync();
+            _regions = await Api.RegionsAsync() ?? new();
+        }
+        if (isDataEntry && _employees.Count == 0)
+            _employees = (await Api.OfficeEmployeesAsync())?.Rows.OrderBy(e => e.Name).ToList() ?? new();
+
+        var requested = (Tab ?? "").Trim().ToLowerInvariant();
+        _tab = KnownTabs.Contains(requested) && (requested != "pending" || _isDataEntry) ? requested : "all";
+        await LoadAsync();
+    }
+
+    /// <summary>The server's tab: "All" on the Existing Subscriber Report means entered subscriptions
+    /// only; on the Data Entry Report it includes registrations still waiting for entry.</summary>
+    private string ServerTab => _tab switch
+    {
+        "all" or "custom" => _isDataEntry ? "all" : "entered",
+        _ => _tab
+    };
+
+    private static string TabGroup(string tab) => tab is "expired0to30" or "expired31plus" ? "expired" : tab;
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+        // Dates apply on the Custom Date tab, and always on the Data Entry Report (its Date Range filter).
+        var useDates = _tab == "custom" || _isDataEntry;
+        _report = _isDataEntry
+            ? await Api.SubscriptionsFilteredAsync(ServerTab, _regionId, useDates ? _from : null, useDates ? _to : null,
+                string.IsNullOrWhiteSpace(_search) ? null : _search.Trim(),
+                string.IsNullOrWhiteSpace(_employee) ? null : _employee,
+                Enum.TryParse<PannaiSubscriptionType>(_type, out var ty) ? ty : null,
+                string.IsNullOrWhiteSpace(_status) ? null : _status)
+            : await Api.SubscriptionsAsync(ServerTab, _regionId, null,
+                useDates ? _from : null, useDates ? _to : null,
+                string.IsNullOrWhiteSpace(_search) ? null : _search.Trim());
+        _rowNo = (_report?.Rows ?? new()).Select((r, i) => (r.Id, No: i + 1)).ToDictionary(x => x.Id, x => x.No);
+        _loading = false;
+    }
+
+    private async Task SetTabAsync(string tab)
+    {
+        if (tab == _tab) return;
+        _tab = tab;
+        await LoadAsync();
+    }
+
+    private async Task OnRegionChangedAsync(ChangeEventArgs e)
+    {
+        _regionId = int.TryParse(e.Value?.ToString(), out var r) ? r : null;
+        await LoadAsync();
+    }
+
+    private async Task OnSearchKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await LoadAsync();
+    }
+
+    private async Task ClearAsync()
+    {
+        _regionId = null;
+        _search = "";
+        _from = null;
+        _to = null;
+        _employee = "";
+        _type = "";
+        _status = "";
+        await LoadAsync();
+    }
+
+    private string TabCountText(string key)
+    {
+        var r = _report;
+        if (r is null) return "";
+        int? n = key switch
+        {
+            "all" => _isDataEntry ? r.VerifiedReceipts : r.Total,
+            "pending" => r.EntriesPending,
+            "active" => r.Active,
+            "expiring" => r.ExpiringSoon,
+            "expired" => r.Expired,
+            _ => null
+        };
+        return n is int v ? $" ({v})" : "";
+    }
+
+    private void Edit(PsSubscriptionDto r) => Nav.NavigateTo($"/PannaiSeithiEntry?submissionId={r.SubmissionId}&subscriptionId={r.Id}");
+
+    private static (string Label, string Tone) Badge(PsSubscriptionDto r) =>
+        r.EntryStatus != PannaiEntryStatus.Complete ? ("Entry Pending", "pub-pill--blue") : PannaiSeithiApi.ValidityBadge(r.ValidityStatus, r.DaysSinceExpiry);
+
+    private static string LinkText(PsSubscriptionDto r) =>
+        r.RenewedByRegistrationNo is not null ? $"Renewed by {r.RenewedByRegistrationNo}"
+        : r.PreviousRegistrationNo is not null ? $"Renewal of {r.PreviousRegistrationNo}"
+        : "";
+
+    private static string Place(PsSubscriptionDto r)
+    {
+        var parts = new[] { r.VillagePost, r.District }.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        return parts.Count == 0 ? "-" : string.Join(" / ", parts);
+    }
+
+    private static string Dash(string? v) => string.IsNullOrWhiteSpace(v) ? "-" : v;
+
+    private static string EntryLabel(PannaiEntryStatus s) => s switch
+    {
+        PannaiEntryStatus.Complete => "Complete",
+        PannaiEntryStatus.InProgress => "In Progress",
+        _ => "Not Started"
+    };
+
+    private static string EntryTone(PannaiEntryStatus s) => s switch
+    {
+        PannaiEntryStatus.Complete => "pub-pill--green",
+        PannaiEntryStatus.InProgress => "pub-pill--blue",
+        _ => "pub-pill--amber"
+    };
+
+    private List<ExportColumn<PsSubscriptionDto>> GetExportColumns()
+    {
+        if (_isDataEntry)
+            return new()
+            {
+                new() { Header = "S:No", ValueSelector = r => RowNo(r).ToString() },
+                new() { Header = "Receipt No", ValueSelector = r => r.ReceiptNo.ToString() },
+                new() { Header = "Registration Number", ValueSelector = r => r.RegistrationNo },
+                new() { Header = "Subscriber Name", ValueSelector = r => r.Name ?? "" },
+                new() { Header = "Mobile", ValueSelector = r => r.Mobile ?? "" },
+                new() { Header = "Region", ValueSelector = r => r.RegionName ?? "" },
+                new() { Header = "Subscription Plan", ValueSelector = r => r.PlanLabel },
+                new() { Header = "Subscription Start", ValueSelector = r => r.StartMonth?.ToString("dd MMM yyyy") ?? "" },
+                new() { Header = "Issues Labelled", ValueSelector = r => r.EntryStatus == PannaiEntryStatus.Complete ? $"{r.IssuesLabelled} / {r.PlanIssues}" : "" },
+                new() { Header = "Expired Date", ValueSelector = r => r.ValidTill?.ToString("dd MMM yyyy") ?? "" },
+                new() { Header = "Subscription Type", ValueSelector = r => r.EntryStatus == PannaiEntryStatus.Complete ? PannaiSeithiApi.TypeLabel(r.Type) : "" },
+                new() { Header = "Previous / Renewed By", ValueSelector = r => LinkText(r), HideInCard = true },
+                new() { Header = "Status", ValueSelector = r => Badge(r).Label },
+                new() { Header = "Employee", ValueSelector = r => r.EmployeeName ?? "" },
+            };
+        var cols = new List<ExportColumn<PsSubscriptionDto>>
+        {
+            new() { Header = "Registration Number", ValueSelector = r => r.RegistrationNo },
+            new() { Header = "Subscriber Name", ValueSelector = r => r.Name ?? "" },
+            new() { Header = "Father / Husband Name", ValueSelector = r => r.FatherName ?? "", HideInCard = true },
+            new() { Header = "Mobile", ValueSelector = r => r.Mobile ?? "" },
+            new() { Header = "Door No & Street", ValueSelector = r => r.DoorStreet ?? "", HideInCard = true },
+            new() { Header = "Village / District", ValueSelector = r => Place(r) },
+            new() { Header = "Pincode", ValueSelector = r => r.Pincode ?? "", HideInCard = true },
+            new() { Header = "Plan", ValueSelector = r => r.PlanLabel },
+            new() { Header = "Subscription Date", ValueSelector = r => r.StartMonth?.ToString("dd MMM yyyy") ?? "" },
+            new() { Header = "Valid Till", ValueSelector = r => r.ValidTill?.ToString("dd MMM yyyy") ?? "" },
+            new() { Header = "Status", ValueSelector = r => Badge(r).Label },
+            new() { Header = "Type", ValueSelector = r => PannaiSeithiApi.TypeLabel(r.Type) },
+            new() { Header = "Previous / Renewed By", ValueSelector = r => LinkText(r) },
+            new() { Header = "Region", ValueSelector = r => r.RegionName ?? "" },
+            new() { Header = "Employee", ValueSelector = r => r.EmployeeName ?? "" },
+        };
+        return cols;
+    }
+}

@@ -400,16 +400,11 @@ namespace SPIC.MauiBlazorApp.Shared.Services
                 return Allow;
             }
 
-            // Pannai Seithi Receipt Management (2026-12-05): UI-only prototype (PannaiSeithiMockState.cs),
-            // open to every signed-in user for now, same convention as DealerManagementTrainingProgram
-            // above. No PagePermission/Designation wiring exists for this module yet - that belongs to
-            // the real backend design, not this prototype round.
-            if (firstSegment.Equals("PannaiSeithiReceipts", StringComparison.OrdinalIgnoreCase)
-                || firstSegment.Equals("PannaiSeithiSubmissions", StringComparison.OrdinalIgnoreCase)
-                || firstSegment.Equals("PannaiSeithiSubmit", StringComparison.OrdinalIgnoreCase)
-                || firstSegment.Equals("PannaiSeithiSubmissionDetails", StringComparison.OrdinalIgnoreCase))
+            // Pannai Seithi (2026-12-19): role-scoped routes - one rule table shared with the nav menu
+            // (Services/PannaiSeithiAccess.cs); the API re-checks every call server-side.
+            if (PannaiSeithiAccess.Decide(firstSegment, LoginState) is bool pannaiAllowed)
             {
-                return Allow;
+                return pannaiAllowed ? Allow : Redirect(LoginState.LandingPage);
             }
 
             // ============================================================

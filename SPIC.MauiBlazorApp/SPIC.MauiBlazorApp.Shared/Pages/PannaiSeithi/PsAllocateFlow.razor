@@ -1,0 +1,698 @@
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@inject PannaiSeithiApi Api
+@inject ToastService Toast
+
+@*
+    Full-page "Allocate Receipts to Employees / to RM / to HOD / to State MDO" (designs: Allocate Receipts
+    to Employees, Allocate Receipts to RM) and its success screen (Receipt Allocated Successfully /
+    Allocations Saved Successfully). Rendered by PannaiSeithiAllocations when ?allocate= is in the URL.
+      Add Allocation -> Allocation List (edit / delete icons act on this unsaved list only) -> Save Allocations.
+    Nothing is stored until Save Allocations; the server re-checks every line (range inside the source's
+    free ranges, no sibling overlap, region final quantity for SMM) under its allocation lock.
+*@
+
+@if (_saved is { } saved)
+{
+    <PageHeader Title="Receipt Allocated Details" Subtitle="@SavedSubtitle(saved)">
+        <Actions>
+            <a class="pub-btn pub-btn--line" href="@ListHref"><i class="bi bi-arrow-left"></i> Back to Receipt Management</a>
+        </Actions>
+    </PageHeader>
+
+    <section class="psa-done">
+        <span class="psa-done__icon" aria-hidden="true"><i class="bi bi-patch-check"></i></span>
+        <h2 class="psa-done__title">@(View == "rm" ? "Receipt Allocated Successfully" : "Allocations Saved Successfully")</h2>
+        <p class="pub-muted">@SavedSubtitle(saved)</p>
+
+        <div class="psa-band psa-band--white">
+            @if (View == "rm")
+            {
+                <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-receipt"></i></span><div><span>@SourceCaption</span><b>@(string.Join(", ", saved.Select(s => s.ParentNo ?? "-").Distinct()))</b></div></div>
+                <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-calendar-event"></i></span><div><span>Allocation Date</span><b>@(PsAllocUi.Date(saved.Max(s => s.AllocatedAt)))</b></div></div>
+                <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-upc"></i></span><div><span>Receipt Range</span><b>@(saved.Min(s => s.ReceiptFrom)) - @(saved.Max(s => s.ReceiptTo))</b></div></div>
+                <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-journals"></i></span><div><span>Allocated</span><b>@SavedBooks(saved)</b></div></div>
+            }
+            else
+            {
+                <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-list-check"></i></span><div><span>Total Allocation</span><b>@saved.Count</b></div></div>
+                <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-journals"></i></span><div><span>Total Books</span><b>@SavedBooks(saved)</b></div></div>
+                <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-receipt"></i></span><div><span>Total Receipts</span><b>@(saved.Sum(s => s.TotalReceipts).ToString("N0"))</b></div></div>
+                <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-people"></i></span><div><span>Allocated</span><b>@(saved.Select(s => s.ToUserId).Distinct().Count()) @(ReceiverShort(saved.Select(s => s.ToUserId).Distinct().Count()))</b></div></div>
+            }
+        </div>
+
+        <div class="pub-table-wrap psa-done__table">
+            <table class="pub-table">
+                <thead>
+                    <tr>
+                        <th>Sl.No</th>
+                        @if (View != "rm")
+                        {
+                            <th>@SourceCaption</th>
+                        }
+                        <th>@ReceiverLabel Name</th>
+                        <th>@(View == "rm" ? "Role" : View == "smm" ? "Region" : "Place")</th>
+                        <th>Books</th>
+                        <th>Receipts</th>
+                        <th>Receipt Range</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var (s, i) in saved.Select((x, n) => (x, n)))
+                    {
+                        <tr>
+                            <td>@(i + 1)</td>
+                            @if (View != "rm")
+                            {
+                                <td>@(s.ParentNo ?? StockNo(s))</td>
+                            }
+                            <td>@s.ToName</td>
+                            <td>
+                                @if (View == "rm")
+                                {
+                                    <span class="pub-pill @PsAllocUi.RoleTone(s.ToRole)">@s.ToRole</span>
+                                }
+                                else
+                                {
+                                    @Place(s)
+                                }
+                            </td>
+                            <td>@PsAllocUi.Books(s.TotalReceipts, PerBookOf(s))</td>
+                            <td>@s.TotalReceipts.ToString("N0")</td>
+                            <td>@s.ReceiptFrom - @s.ReceiptTo</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="psa-done__actions">
+            <button type="button" class="pub-btn pub-btn--line" @onclick="() => OnViewAllocations.InvokeAsync()"><i class="bi bi-eye"></i> View @ReceiverLabel Allocation</button>
+            <button type="button" class="pub-btn pub-btn--primary" @onclick="() => OnDone.InvokeAsync()">Done <i class="bi bi-arrow-right"></i></button>
+        </div>
+    </section>
+}
+else
+{
+    <PageHeader Title="@Title" Subtitle="@Subtitle">
+        <Actions>
+            <a class="pub-btn pub-btn--line" href="@($"{ListHref}?tab=received")"><i class="bi bi-arrow-left"></i> Back to Stock Received</a>
+        </Actions>
+    </PageHeader>
+
+    @if (Sources.Count == 0)
+    {
+        <EmptyState Icon="bi-journal-x" Title="No receipts available to allocate" Message="@NoSourceMessage" />
+    }
+    else
+    {
+        @if (View != "rm")
+        {
+            <div class="psa-kpis">
+                <PsAllocKpi Label="Available Stock" Value="@SourcesAvailable.ToString("N0")" Unit="Receipts" Foot="@PsAllocUi.Books(SourcesAvailable, PerBook)" FootNote="@($"({PerBook} Receipts / Book)")" Tone="green" Icon="bi-journal-bookmark" />
+                <PsAllocKpi Label="Allocated" Value="@AllocatedTotal.ToString("N0")" Unit="Receipts" Foot="@PsAllocUi.Books(AllocatedTotal, PerBook)" Tone="blue" Icon="bi-diagram-3" />
+                <PsAllocKpi Label="To be Allocated" Value="@BatchForms.ToString("N0")" Unit="Receipts" Foot="@PsAllocUi.Books(BatchForms, PerBook)" Tone="amber" Icon="bi-hourglass-split" />
+                <PsAllocKpi Label="Total Allocations" Value="@(_lines.Select(l => l.ToUserId).Distinct().Count().ToString())" Unit="@ReceiverShort(2)" Foot="@ReceiverLong" Tone="violet" Icon="bi-people" />
+            </div>
+        }
+        else
+        {
+            <section class="pub-card psa-sourcebar">
+                <div class="pub-field psa-sourcebar__pick">
+                    <label class="pub-label" for="psa-src">@SourceCaption</label>
+                    <select id="psa-src" class="pub-input" value="@(_sourceId?.ToString() ?? "")" @onchange="OnSourceChanged">
+                        <option value="">Choose...</option>
+                        @foreach (var src in Sources)
+                        {
+                            <option value="@src.Id">@src.No</option>
+                        }
+                    </select>
+                </div>
+                <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-calendar-event"></i></span><div><span>Allocation Date</span><b>@(Current?.Date is DateTime d ? PsAllocUi.Date(d) : "-")</b></div></div>
+                <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-upc"></i></span><div><span>Receipt Code</span><b>@(Current is { } c1 ? $"{c1.Code} · {c1.From} - {c1.To}" : "-")</b></div></div>
+                <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-journals"></i></span><div><span>Available Books</span><b>@(Current is { } c2 ? PsAllocUi.Books(FreeLeft(c2), c2.PerBook) : "-")</b></div></div>
+                <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-receipt"></i></span><div><span>Available Receipts</span><b>@(Current is { } c3 ? FreeLeft(c3).ToString("N0") : "-")</b></div></div>
+            </section>
+        }
+
+        <section class="pub-card">
+            <h3 class="pub-h3">@(_editing ? "Edit" : "Add") @ReceiverLabel Allocation</h3>
+            <div class="pub-form pub-form--3 psa-gap">
+                @if (View != "rm")
+                {
+                    <div class="pub-field">
+                        <label class="pub-label" for="psa-src2">@SourceCaption <span class="pub-req"></span></label>
+                        <select id="psa-src2" class="pub-input" value="@(_sourceId?.ToString() ?? "")" @onchange="OnSourceChanged">
+                            <option value="">Choose...</option>
+                            @foreach (var src in Sources)
+                            {
+                                <option value="@src.Id">@src.No · @src.Code · @src.From - @src.To · @src.Available.ToString("N0") free</option>
+                            }
+                        </select>
+                    </div>
+                }
+                @if (View == "smm")
+                {
+                    <div class="pub-field">
+                        <label class="pub-label" for="psa-region">Region <span class="pub-req"></span></label>
+                        <select id="psa-region" class="pub-input" value="@(_regionId?.ToString() ?? "")" @onchange="OnRegionChanged" disabled="@(Current is null)">
+                            <option value="">Choose the region</option>
+                            @foreach (var r in RegionOptions)
+                            {
+                                <option value="@r.RegionId">@r.RegionName (@RegionRemaining(r).ToString("N0") left)</option>
+                            }
+                        </select>
+                    </div>
+                }
+                <div class="pub-field">
+                    <label class="pub-label" for="psa-to">@ReceiverLabel <span class="pub-req"></span></label>
+                    <select id="psa-to" class="pub-input" @bind="_toUserId" disabled="@(Current is null)">
+                        <option value="">Choose...</option>
+                        @foreach (var p in PeopleForForm)
+                        {
+                            <option value="@p.UserId">@PersonLabel(p)</option>
+                        }
+                    </select>
+                </div>
+                <div class="pub-field">
+                    <label class="pub-label" for="psa-books">No. of Books</label>
+                    <input id="psa-books" class="pub-input" type="number" min="1" value="@_books" @oninput="OnBooks" disabled="@(Current is null)" />
+                </div>
+                <div class="pub-field">
+                    <label class="pub-label" for="psa-from">Receipt Range <span class="pub-req"></span></label>
+                    <div class="psa-range">
+                        <input id="psa-from" class="pub-input" type="number" placeholder="From" aria-label="Receipt from" value="@_from" @oninput="OnFrom" disabled="@(Current is null)" />
+                        <input class="pub-input" type="number" placeholder="To" aria-label="Receipt to" value="@_to" @oninput="OnTo" disabled="@(Current is null)" />
+                    </div>
+                </div>
+                <div class="pub-field">
+                    <label class="pub-label" for="psa-target">Target Date</label>
+                    <input id="psa-target" class="pub-input" type="date" @bind="_target" disabled="@(Current is null)" />
+                </div>
+                <div class="pub-field">
+                    <label class="pub-label" for="psa-rem">Remarks</label>
+                    <input id="psa-rem" class="pub-input" maxlength="500" @bind="_remarks" disabled="@(Current is null)" />
+                </div>
+            </div>
+
+            @if (Current is { } cur)
+            {
+                <div class="psa-free psa-gap">
+                    <span class="pub-label">Free receipt ranges</span>
+                    @foreach (var r in FreeAfterBatch(cur))
+                    {
+                        <span class="pub-pill pub-pill--green">@r.Label (@r.Count.ToString("N0"))</span>
+                    }
+                    @if (FreeAfterBatch(cur).Count == 0)
+                    {
+                        <span class="pub-muted">No free receipts left in @cur.No.</span>
+                    }
+                </div>
+                @if (_people.Count == 0 && !_peopleLoading)
+                {
+                    <div class="pub-note pub-note--amber psa-gap"><i class="bi bi-exclamation-triangle"></i> No @ReceiverLabel is available to receive from @cur.No.</div>
+                }
+            }
+
+            @if (_error is not null)
+            {
+                <p class="pub-error psa-gap"><i class="bi bi-exclamation-circle"></i> @_error</p>
+            }
+
+            <div class="psa-addrow">
+                <span class="psa-qty"><i class="bi bi-receipt"></i> Receipt Quantity <b>@FormQty.ToString("N0")</b></span>
+                <div class="psa-addrow__btns">
+                    <button type="button" class="pub-btn pub-btn--line" @onclick="ClearForm"><i class="bi bi-x-lg"></i> @(_editing ? "Cancel Edit" : "Clear All")</button>
+                    <button type="button" class="pub-btn pub-btn--primary" disabled="@(Current is null)" @onclick="AddLine"><i class="bi bi-plus-circle"></i> @(_editing ? "Update Allocation" : "Add Allocation")</button>
+                </div>
+            </div>
+        </section>
+
+        <section class="pub-card">
+            <div class="pub-section-head">
+                <h3 class="pub-h3">Allocation List (@_lines.Count)</h3>
+            </div>
+            @if (_lines.Count == 0)
+            {
+                <p class="pub-muted psa-gap">Add allocations above. They are saved only when you click Save Allocations.</p>
+            }
+            else
+            {
+                <div class="pub-table-wrap psa-gap">
+                    <table class="pub-table">
+                        <thead>
+                            <tr>
+                                <th>Sl.No</th>
+                                @if (View != "rm")
+                                {
+                                    <th>@SourceCaption</th>
+                                }
+                                <th>@ReceiverLabel Name</th>
+                                <th>@(View == "smm" ? "Region Name" : "Role")</th>
+                                <th>Receipt Range</th>
+                                <th>Books</th>
+                                <th>Receipts</th>
+                                <th>Target Date</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var (l, i) in _lines.Select((x, n) => (x, n)))
+                            {
+                                var line = l;
+                                <tr>
+                                    <td>@(i + 1)</td>
+                                    @if (View != "rm")
+                                    {
+                                        <td>@line.SourceNo</td>
+                                    }
+                                    <td>@line.Name</td>
+                                    <td>
+                                        @if (View == "smm")
+                                        {
+                                            @(line.RegionName ?? "-")
+                                        }
+                                        else if (!string.IsNullOrWhiteSpace(line.Role))
+                                        {
+                                            <span class="pub-pill @PsAllocUi.RoleTone(line.Role)">@line.Role</span>
+                                        }
+                                    </td>
+                                    <td>@line.From - @line.To</td>
+                                    <td>@PsAllocUi.Books(line.Forms, line.PerBook)</td>
+                                    <td>@line.Forms.ToString("N0")</td>
+                                    <td>@(line.Target?.ToString("dd MMM yyyy") ?? "-")</td>
+                                    <td class="pub-row-actions">
+                                        <button type="button" class="pub-icon-btn pub-icon-btn--violet" title="Edit" aria-label="Edit allocation @(i + 1)" disabled="@_saving" @onclick="() => EditLine(line)"><i class="bi bi-pencil-square"></i></button>
+                                        <button type="button" class="pub-icon-btn pub-icon-btn--red" title="Delete" aria-label="Delete allocation @(i + 1)" disabled="@_saving" @onclick="() => _lines.Remove(line)"><i class="bi bi-trash3"></i></button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+
+        <div class="psa-band">
+            <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-journals"></i></span><div><span>Total Books</span><b>@PsAllocUi.BooksTotal(_lines.Select(l => (l.Forms, l.PerBook)))</b></div></div>
+            <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-receipt"></i></span><div><span>Total Receipts</span><b>@BatchForms.ToString("N0")</b></div></div>
+            <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-journal-minus"></i></span><div><span>Balance Books</span><b>@PsAllocUi.Books(BalanceForms, PerBook)</b></div></div>
+            <div class="psa-band__cell"><span class="psa-band__icon"><i class="bi bi-receipt-cutoff"></i></span><div><span>Balance Receipts</span><b>@BalanceForms.ToString("N0")</b></div></div>
+        </div>
+
+        <div class="psa-footer">
+            <a class="pub-btn pub-btn--line-grey" href="@ListHref"><i class="bi bi-chevron-double-left"></i> Back to Receipt Management</a>
+            <div class="psa-footer__right">
+                <button type="button" class="pub-btn pub-btn--grey" disabled="@(_saving || _lines.Count == 0)" @onclick="ClearAllocations">Clear Allocations</button>
+                <button type="button" class="pub-btn pub-btn--primary" disabled="@(_saving || _lines.Count == 0)" @onclick="SaveAsync">
+                    @if (_saving)
+                    {
+                        <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                    }
+                    Save Allocations <i class="bi bi-chevron-double-right"></i>
+                </button>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    /// <summary>"admin" / "hod" / "state" / "smm" / "rm" (the caller's Receipt Management view).</summary>
+    [Parameter] public string View { get; set; } = "";
+    [Parameter] public PannaiLevel Level { get; set; }
+    [Parameter] public string ReceiverLabel { get; set; } = "";
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public string Subtitle { get; set; } = "";
+    [Parameter] public List<PsAllocSource> Sources { get; set; } = new();
+    [Parameter] public int? InitialSourceId { get; set; }
+    /// <summary>SMM: finalised region proposals by State allocation id (caps per region).</summary>
+    [Parameter] public IReadOnlyDictionary<int, PsProposalDto> Proposals { get; set; } = new Dictionary<int, PsProposalDto>();
+    /// <summary>Receipt forms the caller has already allocated onward (KPI card).</summary>
+    [Parameter] public int AllocatedTotal { get; set; }
+    [Parameter] public string ListHref { get; set; } = "/PannaiSeithiAllocations";
+    [Parameter] public EventCallback<List<PsAllocationDto>> OnSaved { get; set; }
+    [Parameter] public EventCallback OnViewAllocations { get; set; }
+    [Parameter] public EventCallback OnDone { get; set; }
+
+    private sealed class Line
+    {
+        public int SourceId { get; set; }
+        public string SourceNo { get; set; } = "";
+        public bool IsStock { get; set; }
+        public int PerBook { get; set; }
+        public string ToUserId { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string? Role { get; set; }
+        public int? RegionId { get; set; }
+        public string? RegionName { get; set; }
+        public int From { get; set; }
+        public int To { get; set; }
+        public int Forms => To - From + 1;
+        public DateOnly? Target { get; set; }
+        public string? Remarks { get; set; }
+    }
+
+    private readonly List<Line> _lines = new();
+    private readonly Dictionary<int, List<PsPerson>> _peopleBySource = new();
+    private Dictionary<int, string>? _stateNames;
+    private List<PsPerson> _people = new();
+    private bool _peopleLoading;
+
+    private int? _sourceId;
+    private int? _regionId;
+    private string _toUserId = "";
+    private int? _books;
+    private int? _from;
+    private int? _to;
+    private DateOnly? _target;
+    private string? _remarks;
+    private bool _editing;
+    private Line? _editOriginal;
+    private string? _error;
+
+    private bool _saving;
+    private List<PsAllocationDto>? _saved;
+    private bool _initialised;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!_initialised)
+        {
+            _initialised = true;
+            var first = InitialSourceId is int id && Sources.Any(s => s.Id == id) ? id : Sources.Count == 1 ? Sources[0].Id : (int?)null;
+            if (first is int f) await SelectSourceAsync(f);
+        }
+    }
+
+    // ---- wording ----
+
+    private string SourceCaption => View switch
+    {
+        "admin" => "Receipt Stock",
+        "rm" => "SMM Stock Allocation",
+        "smm" => "State MDO Allocation No.",
+        _ => "Allocation Received"
+    };
+
+    private string ReceiverLong => Level switch
+    {
+        PannaiLevel.Rm => "Regional Managers",
+        PannaiLevel.Field => "MO / RMDO / JMDO",
+        PannaiLevel.State => "State MDOs",
+        _ => "HOD MD&CS"
+    };
+
+    private string ReceiverShort(int count) => Level switch
+    {
+        PannaiLevel.Rm => count == 1 ? "RM" : "RMs",
+        PannaiLevel.Field => count == 1 ? "Employee" : "Employees",
+        PannaiLevel.State => count == 1 ? "State MDO" : "State MDOs",
+        _ => "HOD"
+    };
+
+    private string NoSourceMessage => View == "smm"
+        ? "Receipts can be allocated to RMs only from a State allocation whose region-wise proposal is finalised and still has free receipts."
+        : "Nothing you received has free receipts left to allocate.";
+
+    private string SavedSubtitle(List<PsAllocationDto> saved)
+    {
+        var n = saved.Select(s => s.ToUserId).Distinct().Count();
+        return View switch
+        {
+            "rm" => $"Receipts have been allocated to {n} {ReceiverShort(n).ToLowerInvariant()} from the selected SMM stock.",
+            "smm" => "Receipts have been allocated to the selected RMs.",
+            _ => $"Receipts have been allocated to {n} {ReceiverShort(n)}."
+        };
+    }
+
+    private static string Place(PsAllocationDto a)
+    {
+        // A State MDO allocation belongs to a state, not to the receiver's own region / HQ.
+        if (a.Level == PannaiLevel.State && !string.IsNullOrWhiteSpace(a.StateName)) return a.StateName!;
+        var parts = new[] { a.RegionName, a.HqName }.Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+        if (parts.Count == 0 && !string.IsNullOrWhiteSpace(a.StateName)) parts.Add(a.StateName!);
+        return parts.Count == 0 ? "-" : string.Join(" / ", parts);
+    }
+
+    private string StockNo(PsAllocationDto a) => Sources.FirstOrDefault(s => s.IsStock && s.Id == a.StockId)?.No ?? "Stock";
+
+    private static int PerBookOf(PsAllocationDto a) => a.ReceiptsPerBook > 0 ? a.ReceiptsPerBook : 50;
+    /// <summary>Full books + remaining receipts, each allocation with its own stock's book size.</summary>
+    private static string SavedBooks(List<PsAllocationDto> saved) => PsAllocUi.BooksTotal(saved.Select(s => (s.TotalReceipts, PerBookOf(s))));
+
+    private string PersonLabel(PsPerson p)
+    {
+        // State MDO recipients are shown with their state (not their own region / HQ).
+        var where = Level == PannaiLevel.State
+            ? (p.StateId is int sid && _stateNames is not null && _stateNames.TryGetValue(sid, out var stateName) ? stateName : "")
+            : string.Join(" / ", new[] { p.RegionName, p.HqName }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        return p.Name + (string.IsNullOrWhiteSpace(p.Role) ? "" : $" ({p.Role})") + (where.Length > 0 ? " - " + where : "");
+    }
+
+    // ---- figures ----
+
+    private PsAllocSource? Current => _sourceId is int id ? Sources.FirstOrDefault(s => s.Id == id) : null;
+    private int PerBook => Current?.PerBook ?? Sources.FirstOrDefault()?.PerBook ?? 50;
+    private int SourcesAvailable => Sources.Sum(s => s.Available);
+    private int BatchForms => _lines.Sum(l => l.Forms);
+    private int FormQty => _from is int f && _to is int t && t >= f ? t - f + 1 : 0;
+
+    /// <summary>Free forms of every source the batch touches (plus the chosen one), minus the batch.</summary>
+    private int BalanceForms
+    {
+        get
+        {
+            var ids = _lines.Select(l => l.SourceId).ToHashSet();
+            if (_sourceId is int s) ids.Add(s);
+            return Math.Max(0, Sources.Where(x => ids.Contains(x.Id)).Sum(x => x.Available) - BatchForms);
+        }
+    }
+
+    private int FreeLeft(PsAllocSource src) => FreeAfterBatch(src).Sum(r => r.Count);
+
+    /// <summary>The source's free ranges minus the lines of this batch taken from it.</summary>
+    private List<PsRange> FreeAfterBatch(PsAllocSource src)
+    {
+        var taken = _lines.Where(l => l.SourceId == src.Id).Select(l => (l.From, l.To)).OrderBy(l => l.From).ToList();
+        var result = new List<PsRange>();
+        foreach (var r in src.Free)
+        {
+            var cursor = r.From;
+            foreach (var t in taken.Where(t => t.To >= r.From && t.From <= r.To))
+            {
+                if (t.From > cursor) result.Add(new PsRange { From = cursor, To = Math.Min(t.From - 1, r.To) });
+                cursor = Math.Max(cursor, t.To + 1);
+            }
+            if (cursor <= r.To) result.Add(new PsRange { From = cursor, To = r.To });
+        }
+        return result;
+    }
+
+    // ---- SMM: region caps from the finalised proposal ----
+
+    private PsProposalDto? CurrentProposal => Current is { IsStock: false } c && Proposals.TryGetValue(c.Id, out var p) ? p : null;
+
+    private IEnumerable<PsProposalLineDto> RegionOptions => CurrentProposal?.Lines.Where(l => (l.FinalQty ?? 0) > 0) ?? Enumerable.Empty<PsProposalLineDto>();
+
+    private int BatchForRegion(int sourceId, int? regionId) => _lines.Where(l => l.SourceId == sourceId && l.RegionId == regionId).Sum(l => l.Forms);
+
+    private int RegionRemaining(PsProposalLineDto l) => (l.FinalQty ?? 0) - l.AllocatedToRm - (_sourceId is int s ? BatchForRegion(s, l.RegionId) : 0);
+
+    private IEnumerable<PsPerson> PeopleForForm => View == "smm"
+        ? (_regionId is int r ? _people.Where(p => p.RegionId == r) : Enumerable.Empty<PsPerson>())
+        : _people;
+
+    // ---- form events ----
+
+    private async Task OnSourceChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var id)) await SelectSourceAsync(id);
+        else
+        {
+            _sourceId = null;
+            _people = new();
+        }
+    }
+
+    private async Task SelectSourceAsync(int id)
+    {
+        var src = Sources.FirstOrDefault(s => s.Id == id);
+        if (src is null) return;
+        _sourceId = id;
+        _regionId = null;
+        _toUserId = "";
+        _error = null;
+        if (!_peopleBySource.TryGetValue(id, out var people))
+        {
+            _peopleLoading = true;
+            StateHasChanged();
+            people = await Api.PeopleAsync(Level, src.IsStock ? null : src.Id) ?? new();
+            _peopleBySource[id] = people;
+            if (Level == PannaiLevel.State && _stateNames is null)
+                _stateNames = (await Api.StatesAsync() ?? new()).GroupBy(s => s.Id).ToDictionary(g => g.Key, g => g.First().Name);
+            _peopleLoading = false;
+        }
+        _people = people;
+        SuggestRange(src, _books ?? 1);
+    }
+
+    private void OnRegionChanged(ChangeEventArgs e)
+    {
+        _regionId = int.TryParse(e.Value?.ToString(), out var r) ? r : null;
+        if (!PeopleForForm.Any(p => p.UserId == _toUserId)) _toUserId = "";
+        var only = PeopleForForm.ToList();
+        if (only.Count == 1) _toUserId = only[0].UserId;
+    }
+
+    /// <summary>Next free receipt of the chosen source (after the batch), for the given number of books.</summary>
+    private void SuggestRange(PsAllocSource src, int books)
+    {
+        var free = FreeAfterBatch(src);
+        if (free.Count == 0) { _from = null; _to = null; _books = null; return; }
+        var r = free[0];
+        _books = Math.Max(1, books);
+        _from = r.From;
+        _to = Math.Min(r.To, r.From + _books.Value * Math.Max(1, src.PerBook) - 1);
+    }
+
+    private void OnBooks(ChangeEventArgs e)
+    {
+        _books = int.TryParse(e.Value?.ToString(), out var b) && b > 0 ? b : null;
+        if (Current is { } src && _books is int books && _from is int f)
+            _to = f + books * Math.Max(1, src.PerBook) - 1;
+    }
+
+    private void OnFrom(ChangeEventArgs e)
+    {
+        _from = int.TryParse(e.Value?.ToString(), out var v) ? v : null;
+        SyncBooks();
+    }
+
+    private void OnTo(ChangeEventArgs e)
+    {
+        _to = int.TryParse(e.Value?.ToString(), out var v) ? v : null;
+        SyncBooks();
+    }
+
+    private void SyncBooks()
+    {
+        if (FormQty > 0) _books = PsAllocUi.BookCount(FormQty, PerBook);
+    }
+
+    private void ClearForm()
+    {
+        if (_editing && _editOriginal is { } original) _lines.Add(original);
+        _editing = false;
+        _editOriginal = null;
+        _toUserId = "";
+        _regionId = null;
+        _target = null;
+        _remarks = null;
+        _error = null;
+        if (Current is { } src) SuggestRange(src, 1);
+        else { _from = null; _to = null; _books = null; }
+    }
+
+    private void ClearAllocations()
+    {
+        _lines.Clear();
+        _editing = false;
+        _editOriginal = null;
+        ClearForm();
+    }
+
+    private async Task EditLine(Line line)
+    {
+        if (_editing && _editOriginal is { } pending) _lines.Add(pending);
+        _lines.Remove(line);
+        _editing = true;
+        _editOriginal = line;
+        await SelectSourceAsync(line.SourceId);
+        _regionId = line.RegionId;
+        _toUserId = line.ToUserId;
+        _from = line.From;
+        _to = line.To;
+        _books = PsAllocUi.BookCount(line.Forms, line.PerBook);
+        _target = line.Target;
+        _remarks = line.Remarks;
+    }
+
+    private string? Validate(PsAllocSource src, PsPerson? person)
+    {
+        if (person is null) return $"Choose the {ReceiverLabel}.";
+        if (_from is not int f || _to is not int t || f <= 0 || t < f) return "Enter a valid receipt range (From must not be greater than To).";
+        var free = FreeAfterBatch(src);
+        if (!free.Any(r => r.From <= f && t <= r.To))
+            return free.Count == 0
+                ? $"No free receipts are left in {src.No}."
+                : $"Receipts {f} - {t} are not inside one free range of {src.No} ({string.Join(", ", free.Select(r => r.Label))}).";
+        if (View == "smm")
+        {
+            if (CurrentProposal is not { } prop) return "The region-wise proposal of this allocation is not finalised.";
+            var regionLine = prop.Lines.FirstOrDefault(l => l.RegionId == person.RegionId);
+            if (regionLine?.FinalQty is not int finalQty || finalQty <= 0) return "This RM's region has no finalised quantity in the proposal.";
+            var used = regionLine.AllocatedToRm + BatchForRegion(src.Id, regionLine.RegionId) + (t - f + 1);
+            if (used > finalQty)
+                return $"{regionLine.RegionName}: finalised quantity is {finalQty:N0}; {regionLine.AllocatedToRm:N0} already allocated, this list would make {used:N0}.";
+        }
+        return null;
+    }
+
+    private void AddLine()
+    {
+        if (Current is not { } src) return;
+        var person = _people.FirstOrDefault(p => p.UserId == _toUserId);
+        _error = Validate(src, person);
+        if (_error is not null || person is null) return;
+        _lines.Add(new Line
+        {
+            SourceId = src.Id, SourceNo = src.No, IsStock = src.IsStock, PerBook = src.PerBook,
+            ToUserId = person.UserId, Name = person.Name, Role = person.Role, RegionId = person.RegionId, RegionName = person.RegionName,
+            From = _from!.Value, To = _to!.Value, Target = _target, Remarks = string.IsNullOrWhiteSpace(_remarks) ? null : _remarks.Trim()
+        });
+        _editing = false;
+        _editOriginal = null;
+        var books = _books ?? 1;
+        _toUserId = "";
+        _remarks = null;
+        _error = null;
+        SuggestRange(src, books);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_lines.Count == 0 || _saving) return;
+        if (_editing)
+        {
+            _error = "Finish or cancel the allocation you are editing first.";
+            return;
+        }
+        var ok = await Toast.ConfirmAsync("Save allocations",
+            $"Allocate {BatchForms:N0} receipt forms in {_lines.Count} allocation(s) to {ReceiverLong}?", "Save Allocations");
+        if (!ok) return;
+        _saving = true;
+        var dto = new PsAllocationBatchDto
+        {
+            Level = Level,
+            Lines = _lines.Select(l => new PsAllocationLineDto
+            {
+                ParentId = l.IsStock ? null : l.SourceId,
+                StockId = l.IsStock ? l.SourceId : null,
+                ToUserId = l.ToUserId,
+                RegionId = l.RegionId,
+                ReceiptFrom = l.From,
+                ReceiptTo = l.To,
+                TargetDate = l.Target,
+                Remarks = l.Remarks
+            }).ToList()
+        };
+        var saved = await Api.CreateAllocationsAsync(dto);
+        _saving = false;
+        if (saved is null) return;
+        Toast.Success($"{saved.Count} allocation(s) saved.");
+        _saved = saved;
+        _lines.Clear();
+        await OnSaved.InvokeAsync(saved);
+    }
+}

@@ -1,0 +1,65 @@
+@*
+    "Items Per Page" + page buttons for the hand-built expandable tables of Receipt Management (the
+    design's footer; SpicDataTable has no expandable rows). The parent owns the PsPageState and slices
+    its rows with State.Slice(rows).
+*@
+<div class="psa-pager">
+    <label class="psa-pager__size">
+        Items Per Page
+        <select class="pub-input" value="@State.Size" @onchange="OnSize" aria-label="Items per page">
+            @foreach (var s in PsPageState.Sizes)
+            {
+                <option value="@s">@s</option>
+            }
+        </select>
+    </label>
+    <span class="pub-muted psa-pager__text">@(Total == 0 ? "No entries" : $"Showing {(Page - 1) * State.Size + 1} to {Math.Min(Total, Page * State.Size)} of {Total} entries")</span>
+    <div class="psa-pager__btns">
+        <button type="button" class="psa-pager__btn" disabled="@(Page <= 1)" aria-label="Previous page" @onclick="() => Go(Page - 1)"><i class="bi bi-chevron-left"></i></button>
+        @foreach (var p in PageNumbers())
+        {
+            if (p < 0)
+            {
+                <span class="psa-pager__gap">..</span>
+            }
+            else
+            {
+                var n = p;
+                <button type="button" class="psa-pager__btn @(n == Page ? "is-active" : "")" aria-label="Page @n" aria-current="@(n == Page ? "page" : null)" @onclick="() => Go(n)">@n</button>
+            }
+        }
+        <button type="button" class="psa-pager__btn" disabled="@(Page >= Pages)" aria-label="Next page" @onclick="() => Go(Page + 1)"><i class="bi bi-chevron-right"></i></button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public PsPageState State { get; set; } = new();
+    [Parameter] public int Total { get; set; }
+    [Parameter] public EventCallback Changed { get; set; }
+
+    private int Pages => Math.Max(1, (int)Math.Ceiling(Total / (double)Math.Max(1, State.Size)));
+    private int Page => Math.Clamp(State.Page, 1, Pages);
+
+    private IEnumerable<int> PageNumbers()
+    {
+        var last = Pages;
+        for (var i = 1; i <= last; i++)
+        {
+            if (i == 1 || i == last || Math.Abs(i - Page) <= 1) yield return i;
+            else if (i == 2 || i == last - 1) yield return -i;
+        }
+    }
+
+    private async Task Go(int page)
+    {
+        State.Page = Math.Clamp(page, 1, Pages);
+        await Changed.InvokeAsync();
+    }
+
+    private async Task OnSize(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var size) && size > 0) State.Size = size;
+        State.Page = 1;
+        await Changed.InvokeAsync();
+    }
+}
