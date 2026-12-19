@@ -1,0 +1,410 @@
+/* Receipt Tracking - page-only styling on top of the shared pub-* classes (Publicity.css). */
+
+.prt-dates {
+    display: flex;
+    gap: 6px;
+}
+
+.prt-dates .pub-input {
+    min-width: 0;
+}
+
+.prt-regions {
+    flex-wrap: wrap;
+}
+
+.prt-small {
+    font-size: 12px;
+    margin: 8px 0 0;
+}
+
+.prt-note {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+}
+
+.prt-bar {
+    height: 6px;
+    border-radius: 6px;
+    background: #e5e9ec;
+    overflow: hidden;
+    min-width: 80px;
+    margin: 4px 0 2px;
+}
+
+.prt-bar span {
+    display: block;
+    height: 100%;
+    background: #0b6b3a;
+}
+
+.prt-bar--lg {
+    height: 10px;
+    flex: 1 1 auto;
+}
+
+.prt-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    gap: 16px;
+}
+
+.prt-legend {
+    display: flex;
+    gap: 16px;
+    font-size: 12.5px;
+    color: #55626a;
+    margin-top: 6px;
+}
+
+.prt-legend > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.prt-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.prt-dot--alloc { background: #2457c5; }
+.prt-dot--coll { background: #0b6b3a; }
+
+/* allocation vs collection bars */
+.prt-bars {
+    display: flex;
+    align-items: stretch;
+    gap: 12px;
+    height: 240px;
+    margin-top: 12px;
+    border-bottom: 1px solid #e3e8e5;
+    overflow-x: auto;
+}
+
+.prt-bars__group {
+    flex: 1 1 0;
+    min-width: 70px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.prt-bars__cols {
+    flex: 1 1 auto;
+    width: 100%;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 5px;
+    padding-top: 18px;
+}
+
+.prt-col {
+    position: relative;
+    flex: 1 1 0;
+    max-width: 26px;
+    min-height: 2px;
+    border-radius: 4px 4px 0 0;
+}
+
+.prt-col em {
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    padding-bottom: 2px;
+    font-style: normal;
+    font-size: 10.5px;
+    color: #3d4a52;
+    white-space: nowrap;
+}
+
+.prt-col--alloc { background: #2457c5; }
+.prt-col--coll { background: #0b6b3a; }
+
+.prt-bars__label {
+    max-width: 90px;
+    padding-top: 6px;
+    font-size: 12px;
+    color: #55626a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.prt-bars__role {
+    font-size: 10.5px;
+    padding: 0 6px;
+    margin-bottom: 4px;
+}
+
+/* role donut */
+.prt-donut-wrap {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    margin-top: 12px;
+    flex-wrap: wrap;
+}
+
+.prt-donut {
+    position: relative;
+    flex: 0 0 auto;
+    width: 180px;
+    height: 180px;
+    border-radius: 50%;
+}
+
+.prt-donut__hole {
+    position: absolute;
+    inset: 30px;
+    border-radius: 50%;
+    background: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 6px;
+}
+
+.prt-donut__hole b {
+    font-size: 17px;
+    color: #1f2a30;
+}
+
+.prt-donut__hole span {
+    font-size: 12px;
+    color: #55626a;
+}
+
+.prt-dl {
+    flex: 1 1 160px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+}
+
+.prt-dl > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13.5px;
+}
+
+.prt-dl dt {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 500;
+}
+
+.prt-dl dd {
+    margin: 0;
+    color: #55626a;
+}
+
+.prt-dl__total {
+    padding-top: 10px;
+    border-top: 1px solid #e3e8e5;
+}
+
+/* drawers (same pattern as the Receipt Allocation drawer) */
+.prt-drawer {
+    position: fixed;
+    inset: 0;
+    z-index: 9998; /* app drawer layer, above the topbar */
+    display: flex;
+    justify-content: flex-end;
+}
+
+.prt-drawer__backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 23, 42, .45);
+}
+
+.prt-drawer__panel {
+    position: relative;
+    width: min(860px, 100%);
+    height: 100%;
+    background: #f6f8f9;
+    display: flex;
+    flex-direction: column;
+    box-shadow: -12px 0 40px rgba(15, 23, 42, .2);
+    animation: prt-slide .18s ease-out;
+}
+
+@keyframes prt-slide {
+    from { transform: translateX(40px); opacity: .6; }
+    to { transform: none; opacity: 1; }
+}
+
+.prt-drawer__head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 20px 24px;
+    background: #e9eeec;
+    border-bottom: 1px solid var(--pub-line);
+}
+
+.prt-drawer__head h2 {
+    margin: 0;
+}
+
+.prt-drawer__head p {
+    margin: 4px 0 0;
+}
+
+.prt-drawer__body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 20px 24px 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.prt-linkbtn {
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    font: inherit;
+}
+
+.prt-flow-pick {
+    max-width: 320px;
+}
+
+.prt-flow {
+    list-style: none;
+    margin: 14px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.prt-flow__step {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 16px;
+    border: 1px solid var(--pub-line);
+    border-radius: 10px;
+    background: #fff;
+    flex-wrap: wrap;
+}
+
+.prt-flow__icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 2px solid #0b6b3a;
+    color: #0b6b3a;
+    font-size: 18px;
+}
+
+.prt-flow__text {
+    flex: 1 1 160px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.prt-flow__figs {
+    display: flex;
+    flex-wrap: wrap;
+    border: 1px solid #cfe6d8;
+    border-radius: 8px;
+    background: #eaf5ee;
+    overflow: hidden;
+}
+
+.prt-flow__fig {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 14px;
+    font-size: 12px;
+    color: #4b5a62;
+}
+
+.prt-flow__fig + .prt-flow__fig {
+    border-left: 1px solid #cfe6d8;
+}
+
+.prt-flow__fig b {
+    font-size: 15px;
+    color: #1f2a30;
+}
+
+/* employee drawer figures */
+.prt-figs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 10px;
+}
+
+.prt-figs > div {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    border: 1px solid #e3ebe6;
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: #fbfdfc;
+}
+
+.prt-figs > div.is-green { background: #f0f8f3; border-color: #cfe8d8; }
+.prt-figs > div.is-amber { background: #fff8ee; border-color: #f8e1bd; }
+.prt-figs > div.is-blue { background: #f2f6ff; border-color: #d8e4fd; }
+
+.prt-figs span {
+    font-size: 12px;
+    color: #5b6b63;
+}
+
+.prt-figs b {
+    font-size: 20px;
+}
+
+.prt-figs small {
+    font-size: 11.5px;
+    color: #5b6b63;
+}
+
+.prt-progress {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 14px;
+    font-size: 13px;
+}
+
+@media (max-width: 991.98px) {
+    .prt-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 767.98px) {
+    .prt-figs {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

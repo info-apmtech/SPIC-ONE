@@ -1,0 +1,542 @@
+@page "/PannaiSeithiSetup"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Components.DataDisplay
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiApi Api
+@inject ToastService Toast
+@inject LoginState LoginState
+
+@*
+    Pannai Seithi - ADMIN SAS setup: subscription plans (price per FY), the bi-monthly issue calendar and
+    the receipt stock (receipt books) that every allocation starts from. Nothing here is hardcoded: prices,
+    issue months and receipt ranges are all entered by ADMIN SAS. Receipt FORMS / BOOKS are stock; ISSUES
+    are magazine issues of a plan (Years x 6) - the two are never mixed.
+*@
+
+<div class="pub-page">
+    <PageHeader Title="Plans, Issues & Receipt Stock" Subtitle="ADMIN SAS set-up: subscription plans per financial year, the issue calendar and receipt stock." BackHref="/PannaiSeithiDashboard" />
+
+    @if (_loading)
+    {
+        <Skeleton Variant="table" Rows="5" />
+    }
+    else if (_me is null || !_me.IsAdminSas)
+    {
+        <EmptyState Icon="bi-shield-lock" Title="ADMIN SAS only" Message="Plans, the issue calendar and receipt stock are maintained by ADMIN SAS." />
+    }
+    else
+    {
+        <div class="pub-kpis">
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Active Plans</span>
+                <span class="pub-kpi__value">@(_plans.Count(p => p.IsActive))</span>
+                <span class="pub-kpi__hint">@_plans.Count plans in all</span>
+                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-card-checklist"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Issues in Calendar</span>
+                <span class="pub-kpi__value">@_issues.Count</span>
+                <span class="pub-kpi__hint">@(_issues.Count > 0 ? "Latest: " + _issues.Max(i => i.IssueMonth).ToString("MMM yyyy") : "None yet")</span>
+                <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-calendar3"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Receipt Forms in Stock</span>
+                <span class="pub-kpi__value">@(_stocks.Sum(s => s.TotalReceipts).ToString("N0"))</span>
+                <span class="pub-kpi__hint">@_stocks.Count stock entries</span>
+                <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-journal-bookmark"></i></span>
+            </div>
+            <div class="pub-kpi">
+                <span class="pub-kpi__label">Available to Allocate</span>
+                <span class="pub-kpi__value">@(_stocks.Sum(s => s.AvailableReceipts).ToString("N0"))</span>
+                <span class="pub-kpi__hint">Receipt forms not yet allocated to HOD</span>
+                <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-split"></i></span>
+            </div>
+        </div>
+
+        <div class="pub-tabs" role="tablist">
+            <button type="button" role="tab" class="pub-tab @(_tab == "plans" ? "is-active" : "")" aria-selected="@(_tab == "plans")" @onclick='() => _tab = "plans"'><i class="bi bi-card-checklist"></i> Subscription Plans</button>
+            <button type="button" role="tab" class="pub-tab @(_tab == "issues" ? "is-active" : "")" aria-selected="@(_tab == "issues")" @onclick='() => _tab = "issues"'><i class="bi bi-calendar3"></i> Issue Calendar</button>
+            <button type="button" role="tab" class="pub-tab @(_tab == "stock" ? "is-active" : "")" aria-selected="@(_tab == "stock")" @onclick='() => _tab = "stock"'><i class="bi bi-journal-bookmark"></i> Receipt Stock</button>
+        </div>
+
+        @if (_tab == "plans")
+        {
+            <section class="pub-card">
+                <SpicDataTable TItem="PsPlanDto"
+                               Items="_plans"
+                               Title="Subscription Plans"
+                               FileName="PannaiSeithiPlans"
+                               ExportColumns="PlanExport()"
+                               SearchText="@_q"
+                               InitialPageSize="10"
+                               PageSizeOptions="new[] { 10, 25, 50 }"
+                               ShowEntriesText="true"
+                               EmptyTitle="No plans yet"
+                               EmptyMessage="Add the 1, 2 and 3 year plans for the financial year, with the price ADMIN SAS has approved.">
+                    <FilterControls>
+                        <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search plans..." @bind="_q" @bind:event="oninput" aria-label="Search plans" /></div>
+                        <button type="button" class="pub-btn pub-btn--primary" @onclick="NewPlan"><i class="bi bi-plus-lg"></i> Add Plan</button>
+                    </FilterControls>
+                    <TableHeader>
+                        <th>Financial Year</th>
+                        <th>Plan</th>
+                        <th>Years</th>
+                        <th>Issues</th>
+                        <th>Price</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                    </TableHeader>
+                    <TableRow Context="p">
+                        <td><b>@Fy(p.FyStartYear)</b></td>
+                        <td>@p.Label</td>
+                        <td>@p.Years</td>
+                        <td>@p.Issues</td>
+                        <td>@PannaiSeithiApi.Money(p.Price)</td>
+                        <td><span class="pub-pill @(p.IsActive ? "pub-pill--green" : "pub-pill--grey")">@(p.IsActive ? "Active" : "Inactive")</span></td>
+                        <td class="pub-row-actions">
+                            <button type="button" class="pub-icon-btn" title="Edit" aria-label="Edit plan @p.Label for @Fy(p.FyStartYear)" @onclick="() => EditPlan(p)"><i class="bi bi-pencil"></i></button>
+                        </td>
+                    </TableRow>
+                    <CardActions Context="p">
+                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => EditPlan(p)"><i class="bi bi-pencil"></i> Edit</button>
+                    </CardActions>
+                </SpicDataTable>
+                <p class="pub-hint"><i class="bi bi-info-circle"></i> Issues are bi-monthly: 1 / 2 / 3 years = 6 / 12 / 18 issues. A plan already used by receipt stock can only be deactivated.</p>
+            </section>
+        }
+        else if (_tab == "issues")
+        {
+            <section class="pub-card">
+                <div class="pub-section-head">
+                    <h3 class="pub-h3"><i class="bi bi-calendar-plus"></i> Add Issue</h3>
+                </div>
+                <div class="pub-form pub-form--3 pss-gap-top">
+                    <div class="pub-field">
+                        <label class="pub-label" for="pss-issue-month">Issue Month <span class="pub-req"></span></label>
+                        <input id="pss-issue-month" class="pub-input" type="month" value="@_issueMonth" @onchange="@(e => _issueMonth = e.Value?.ToString() ?? "")" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label" for="pss-issue-title">Title</label>
+                        <input id="pss-issue-title" class="pub-input" maxlength="120" placeholder="e.g. Pongal Special" @bind="_issueTitle" />
+                    </div>
+                    <div class="pub-field pub-field--actions">
+                        <button type="button" class="pub-btn pub-btn--primary" disabled="@(_busy || string.IsNullOrWhiteSpace(_issueMonth))" @onclick="AddIssue"><i class="bi bi-plus-lg"></i> Add Issue</button>
+                    </div>
+                </div>
+                <p class="pub-hint"><i class="bi bi-info-circle"></i> One issue every two months - the server refuses an issue less than two months from another issue.</p>
+            </section>
+
+            <section class="pub-card">
+                <SpicDataTable TItem="PsIssueDto"
+                               Items="_issues"
+                               Title="Issue Calendar"
+                               FileName="PannaiSeithiIssues"
+                               ExportColumns="IssueExport()"
+                               InitialPageSize="10"
+                               PageSizeOptions="new[] { 10, 25, 50 }"
+                               ShowEntriesText="true"
+                               EmptyTitle="No issues yet"
+                               EmptyMessage="Add the issue months ADMIN SAS has planned.">
+                    <TableHeader>
+                        <th>Issue Month</th>
+                        <th>Title</th>
+                        <th>Shown As</th>
+                    </TableHeader>
+                    <TableRow Context="i">
+                        <td><b>@i.IssueMonth.ToString("MMM yyyy")</b></td>
+                        <td>@(string.IsNullOrWhiteSpace(i.Title) ? "-" : i.Title)</td>
+                        <td>@i.Label</td>
+                    </TableRow>
+                </SpicDataTable>
+            </section>
+        }
+        else
+        {
+            <section class="pub-card">
+                <SpicDataTable TItem="PsStockDto"
+                               Items="_stocks"
+                               Title="Receipt Stock"
+                               FileName="PannaiSeithiReceiptStock"
+                               ExportColumns="StockExport()"
+                               SearchText="@_q"
+                               InitialPageSize="10"
+                               PageSizeOptions="new[] { 10, 25, 50 }"
+                               ShowEntriesText="true"
+                               EmptyTitle="No receipt stock yet"
+                               EmptyMessage="Create the receipt stock (receipt code and serial range) before allocating to HOD MD&CS.">
+                    <FilterControls>
+                        <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search stock..." @bind="_q" @bind:event="oninput" aria-label="Search receipt stock" /></div>
+                        <button type="button" class="pub-btn pub-btn--primary" @onclick="NewStock"><i class="bi bi-plus-lg"></i> Create Receipt Stock</button>
+                    </FilterControls>
+                    <TableHeader>
+                        <th>Stock No</th>
+                        <th>FY</th>
+                        <th>Receipt Code</th>
+                        <th>Plan</th>
+                        <th>Receipt Range</th>
+                        <th>Total Forms</th>
+                        <th>Books</th>
+                        <th>Allocated</th>
+                        <th>Available</th>
+                        <th>Created</th>
+                    </TableHeader>
+                    <TableRow Context="s">
+                        <td><b>@s.StockNo</b></td>
+                        <td>@Fy(s.FyStartYear)</td>
+                        <td>@s.ReceiptCode</td>
+                        <td>@s.PlanLabel<br /><small class="pub-muted">@PannaiSeithiApi.Money(s.PlanPrice)</small></td>
+                        <td>@s.ReceiptFrom - @s.ReceiptTo</td>
+                        <td>@s.TotalReceipts.ToString("N0")</td>
+                        <td>@BooksText(s.TotalReceipts, s.ReceiptsPerBook)</td>
+                        <td>@s.AllocatedReceipts.ToString("N0")</td>
+                        <td><span class="pub-pill @(s.AvailableReceipts > 0 ? "pub-pill--green" : "pub-pill--grey")">@s.AvailableReceipts.ToString("N0")</span></td>
+                        <td>@s.CreatedAt.ToLocalTime().ToString("dd MMM yyyy")<br /><small class="pub-muted">@s.CreatedByName</small></td>
+                    </TableRow>
+                </SpicDataTable>
+            </section>
+        }
+    }
+
+    @if (_planForm is not null)
+    {
+        <div class="pub-modal" @onkeydown="@(e => { if (e.Key == "Escape") _planForm = null; })">
+            <div class="pub-modal__backdrop" @onclick="() => _planForm = null"></div>
+            <div class="pub-modal__dialog pss-dialog" role="dialog" aria-modal="true" aria-labelledby="pss-plan-title">
+                <div class="pub-modal__header">
+                    <h2 class="pub-h2" id="pss-plan-title"><i class="bi bi-card-checklist pub-tint--green"></i> @(_planForm.Id is null ? "Add Subscription Plan" : "Edit Subscription Plan")</h2>
+                    <button type="button" class="pub-icon-btn" aria-label="Close" @onclick="() => _planForm = null"><i class="bi bi-x-lg"></i></button>
+                </div>
+                <div class="pub-modal__body">
+                    <div class="pub-form pub-form--2">
+                        <div class="pub-field">
+                            <label class="pub-label" for="pss-plan-fy">FY Start Year <span class="pub-req"></span></label>
+                            <input id="pss-plan-fy" class="pub-input" type="number" min="2000" max="2100" @bind="_planForm.FyStartYear" @bind:event="oninput" />
+                            <span class="pub-hint">Financial year @Fy(_planForm.FyStartYear)</span>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pss-plan-years">Years <span class="pub-req"></span></label>
+                            <select id="pss-plan-years" class="pub-input" @bind="_planForm.Years">
+                                <option value="1">1 Year</option>
+                                <option value="2">2 Years</option>
+                                <option value="3">3 Years</option>
+                            </select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pss-plan-issues">Issues</label>
+                            <input id="pss-plan-issues" class="pub-input pub-input--readonly" readonly value="@(_planForm.Years * 6) Issues" />
+                            <span class="pub-hint">Bi-monthly: Years × 6</span>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pss-plan-price">Price (₹) <span class="pub-req"></span></label>
+                            <input id="pss-plan-price" class="pub-input" type="number" min="0" step="0.01" @bind="_planForm.Price" @bind:event="oninput" />
+                        </div>
+                        <div class="pub-field pub-field--full">
+                            <label class="pss-check"><input type="checkbox" @bind="_planForm.IsActive" /> Active (available for new receipt stock)</label>
+                        </div>
+                    </div>
+                    @if (PlanError is string err)
+                    {
+                        <p class="pub-error"><i class="bi bi-exclamation-circle"></i> @err</p>
+                    }
+                </div>
+                <div class="pub-modal__footer">
+                    <button type="button" class="pub-btn pub-btn--line" @onclick="() => _planForm = null">Cancel</button>
+                    <button type="button" class="pub-btn pub-btn--primary" disabled="@(_busy || PlanError is not null)" @onclick="SavePlan"><i class="bi bi-check2"></i> Save Plan</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (_stockForm is not null)
+    {
+        <div class="pub-modal" @onkeydown="@(e => { if (e.Key == "Escape") _stockForm = null; })">
+            <div class="pub-modal__backdrop" @onclick="() => _stockForm = null"></div>
+            <div class="pub-modal__dialog pss-dialog" role="dialog" aria-modal="true" aria-labelledby="pss-stock-title">
+                <div class="pub-modal__header">
+                    <h2 class="pub-h2" id="pss-stock-title"><i class="bi bi-journal-plus pub-tint--green"></i> Create Receipt Stock</h2>
+                    <button type="button" class="pub-icon-btn" aria-label="Close" @onclick="() => _stockForm = null"><i class="bi bi-x-lg"></i></button>
+                </div>
+                <div class="pub-modal__body">
+                    <div class="pub-form pub-form--2">
+                        <div class="pub-field">
+                            <label class="pub-label" for="pss-stock-fy">Financial Year <span class="pub-req"></span></label>
+                            <select id="pss-stock-fy" class="pub-input" @bind="_stockForm.FyStartYear" @bind:after="OnStockFyChanged">
+                                @foreach (var y in PlanYears)
+                                {
+                                    <option value="@y">@Fy(y)</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pss-stock-code">Receipt Code <span class="pub-req"></span></label>
+                            <input id="pss-stock-code" class="pub-input" maxlength="20" placeholder="e.g. SPC26" @bind="_stockForm.ReceiptCode" @bind:event="oninput" />
+                        </div>
+                        <div class="pub-field pub-field--full">
+                            <label class="pub-label" for="pss-stock-plan">Plan <span class="pub-req"></span></label>
+                            <select id="pss-stock-plan" class="pub-input" @bind="_stockForm.PlanId">
+                                <option value="0">Choose a plan of @Fy(_stockForm.FyStartYear)</option>
+                                @foreach (var p in _plans.Where(p => p.IsActive && p.FyStartYear == _stockForm.FyStartYear).OrderBy(p => p.Years))
+                                {
+                                    <option value="@p.Id">@p.Label - @PannaiSeithiApi.Money(p.Price)</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pss-stock-from">Receipt From <span class="pub-req"></span></label>
+                            <input id="pss-stock-from" class="pub-input" type="number" min="1" @bind="_stockForm.ReceiptFrom" @bind:event="oninput" />
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pss-stock-to">Receipt To <span class="pub-req"></span></label>
+                            <input id="pss-stock-to" class="pub-input" type="number" min="1" @bind="_stockForm.ReceiptTo" @bind:event="oninput" />
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label" for="pss-stock-per">Receipts per Book <span class="pub-req"></span></label>
+                            <input id="pss-stock-per" class="pub-input" type="number" min="1" @bind="_stockForm.ReceiptsPerBook" @bind:event="oninput" />
+                        </div>
+                        <div class="pub-field">
+                            <label class="pub-label">Total</label>
+                            <input class="pub-input pub-input--readonly" readonly value="@StockTotalText" />
+                        </div>
+                        <div class="pub-field pub-field--full">
+                            <label class="pub-label" for="pss-stock-remarks">Remarks</label>
+                            <textarea id="pss-stock-remarks" class="pub-textarea pub-textarea--sm" maxlength="500" @bind="_stockForm.Remarks"></textarea>
+                        </div>
+                    </div>
+                    @if (_plans.All(p => !p.IsActive || p.FyStartYear != _stockForm.FyStartYear))
+                    {
+                        <div class="pub-note pub-note--amber pss-gap-top"><i class="bi bi-exclamation-triangle"></i> No active plan for @Fy(_stockForm.FyStartYear). Add the plan first on the Subscription Plans tab.</div>
+                    }
+                    @if (StockError is string err)
+                    {
+                        <p class="pub-error"><i class="bi bi-exclamation-circle"></i> @err</p>
+                    }
+                </div>
+                <div class="pub-modal__footer">
+                    <button type="button" class="pub-btn pub-btn--line" @onclick="() => _stockForm = null">Cancel</button>
+                    <button type="button" class="pub-btn pub-btn--primary" disabled="@(_busy || StockError is not null)" @onclick="SaveStock"><i class="bi bi-check2"></i> Save Receipt Stock</button>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private PsMeDto? _me;
+    private bool _loading = true;
+    private bool _busy;
+    private string _tab = "plans";
+    private string _q = "";
+
+    private List<PsPlanDto> _plans = new();
+    private List<PsIssueDto> _issues = new();
+    private List<PsStockDto> _stocks = new();
+
+    private PlanForm? _planForm;
+    private StockForm? _stockForm;
+    private string _issueMonth = "";
+    private string _issueTitle = "";
+
+    private sealed class PlanForm
+    {
+        public int? Id { get; set; }
+        public int FyStartYear { get; set; }
+        public int Years { get; set; } = 1;
+        public decimal Price { get; set; }
+        public bool IsActive { get; set; } = true;
+    }
+
+    private sealed class StockForm
+    {
+        public int FyStartYear { get; set; }
+        public string ReceiptCode { get; set; } = "";
+        public int PlanId { get; set; }
+        public int ReceiptFrom { get; set; }
+        public int ReceiptTo { get; set; }
+        public int ReceiptsPerBook { get; set; } = 50;
+        public string? Remarks { get; set; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _me = await Api.MeAsync();
+        if (_me.IsAdminSas) await LoadAsync();
+        _loading = false;
+    }
+
+    private async Task LoadAsync()
+    {
+        var plans = Api.PlansAsync();
+        var issues = Api.IssuesAsync();
+        var stocks = Api.StocksAsync();
+        _plans = (await plans ?? new()).OrderByDescending(p => p.FyStartYear).ThenBy(p => p.Years).ToList();
+        _issues = (await issues ?? new()).OrderByDescending(i => i.IssueMonth).ToList();
+        _stocks = await stocks ?? new();
+    }
+
+    /// <summary>"2026-27" for FY start year 2026.</summary>
+    private static string Fy(int startYear) => startYear <= 0 ? "-" : $"{startYear}-{(startYear + 1) % 100:00}";
+
+    private static string BooksText(int forms, int perBook)
+    {
+        if (perBook <= 0) return "-";
+        var books = forms / perBook;
+        var rest = forms % perBook;
+        return rest == 0 ? $"{books} Books" : $"{books} Books + {rest} Forms";
+    }
+
+    /// <summary>Default FY for a new entry: the latest FY that already has a plan, else the current year.</summary>
+    private int DefaultFy => _plans.Count > 0 ? _plans.Max(p => p.FyStartYear) : DateTime.Today.Year;
+
+    private IEnumerable<int> PlanYears
+    {
+        get
+        {
+            var years = _plans.Select(p => p.FyStartYear).ToHashSet();
+            if (_stockForm is not null) years.Add(_stockForm.FyStartYear);
+            return years.OrderByDescending(y => y);
+        }
+    }
+
+    // ---- plans ----
+
+    private void NewPlan() => _planForm = new PlanForm { FyStartYear = DefaultFy };
+
+    private void EditPlan(PsPlanDto p) => _planForm = new PlanForm { Id = p.Id, FyStartYear = p.FyStartYear, Years = p.Years, Price = p.Price, IsActive = p.IsActive };
+
+    private string? PlanError
+    {
+        get
+        {
+            if (_planForm is null) return null;
+            if (_planForm.FyStartYear < 2000 || _planForm.FyStartYear > 2100) return "Enter the financial year start (for example 2026 for 2026-27).";
+            if (_planForm.Years is < 1 or > 3) return "Choose 1, 2 or 3 years.";
+            if (_planForm.Price <= 0) return "Enter the price approved for this plan.";
+            var clash = _plans.FirstOrDefault(p => p.Id != _planForm.Id && p.FyStartYear == _planForm.FyStartYear && p.Years == _planForm.Years);
+            if (clash is not null) return $"{Fy(clash.FyStartYear)} already has a {clash.Label} plan - edit that one instead.";
+            return null;
+        }
+    }
+
+    private async Task SavePlan()
+    {
+        if (_planForm is null || PlanError is not null) return;
+        _busy = true;
+        var dto = new PsPlanUpsertDto { FyStartYear = _planForm.FyStartYear, Years = _planForm.Years, Price = _planForm.Price, IsActive = _planForm.IsActive };
+        var saved = _planForm.Id is int id ? await Api.UpdatePlanAsync(id, dto) : await Api.CreatePlanAsync(dto);
+        _busy = false;
+        if (saved is null) return;
+        Toast.Success($"{saved.Label} for {Fy(saved.FyStartYear)} saved.");
+        _planForm = null;
+        await LoadAsync();
+    }
+
+    // ---- issues ----
+
+    private async Task AddIssue()
+    {
+        if (!DateTime.TryParseExact(_issueMonth, "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var month))
+        {
+            Toast.Warning("Choose the issue month.");
+            return;
+        }
+        _busy = true;
+        var saved = await Api.CreateIssueAsync(new PsIssueCreateDto { IssueMonth = new DateOnly(month.Year, month.Month, 1), Title = _issueTitle.Trim() });
+        _busy = false;
+        if (saved is null) return;
+        Toast.Success($"Issue {saved.Label} added.");
+        _issueMonth = "";
+        _issueTitle = "";
+        await LoadAsync();
+    }
+
+    // ---- receipt stock ----
+
+    private void NewStock()
+    {
+        var fy = DefaultFy;
+        // Receipt Code starts empty (the placeholder shows the example); no design fixes a prefix.
+        _stockForm = new StockForm { FyStartYear = fy };
+        OnStockFyChanged();
+    }
+
+    private void OnStockFyChanged()
+    {
+        if (_stockForm is null) return;
+        var plans = _plans.Where(p => p.IsActive && p.FyStartYear == _stockForm.FyStartYear).ToList();
+        if (plans.All(p => p.Id != _stockForm.PlanId)) _stockForm.PlanId = plans.Count == 1 ? plans[0].Id : 0;
+    }
+
+    private string StockTotalText
+    {
+        get
+        {
+            if (_stockForm is null || _stockForm.ReceiptFrom <= 0 || _stockForm.ReceiptTo < _stockForm.ReceiptFrom) return "-";
+            var total = _stockForm.ReceiptTo - _stockForm.ReceiptFrom + 1;
+            return $"{total:N0} Forms · {BooksText(total, _stockForm.ReceiptsPerBook)}";
+        }
+    }
+
+    private string? StockError
+    {
+        get
+        {
+            if (_stockForm is null) return null;
+            if (string.IsNullOrWhiteSpace(_stockForm.ReceiptCode)) return "Enter the receipt code printed on the books (for example SPC26).";
+            if (_stockForm.PlanId <= 0) return "Choose the plan of this financial year.";
+            if (_stockForm.ReceiptFrom <= 0 || _stockForm.ReceiptTo < _stockForm.ReceiptFrom) return "Enter a valid receipt range (From must not be greater than To).";
+            if (_stockForm.ReceiptsPerBook <= 0) return "Enter the number of receipts per book.";
+            return null;
+        }
+    }
+
+    private async Task SaveStock()
+    {
+        if (_stockForm is null || StockError is not null) return;
+        _busy = true;
+        var saved = await Api.CreateStockAsync(new PsStockCreateDto
+        {
+            FyStartYear = _stockForm.FyStartYear, ReceiptCode = _stockForm.ReceiptCode.Trim(), PlanId = _stockForm.PlanId,
+            ReceiptFrom = _stockForm.ReceiptFrom, ReceiptTo = _stockForm.ReceiptTo, ReceiptsPerBook = _stockForm.ReceiptsPerBook,
+            Remarks = string.IsNullOrWhiteSpace(_stockForm.Remarks) ? null : _stockForm.Remarks.Trim()
+        });
+        _busy = false;
+        if (saved is null) return;
+        Toast.Success($"Receipt stock {saved.StockNo} created ({saved.ReceiptFrom} - {saved.ReceiptTo}).");
+        _stockForm = null;
+        await LoadAsync();
+    }
+
+    // ---- exports ----
+
+    private List<ExportColumn<PsPlanDto>> PlanExport() => new()
+    {
+        new() { Header = "Financial Year", ValueSelector = p => Fy(p.FyStartYear) },
+        new() { Header = "Plan", ValueSelector = p => p.Label },
+        new() { Header = "Years", ValueSelector = p => p.Years.ToString() },
+        new() { Header = "Issues", ValueSelector = p => p.Issues.ToString() },
+        new() { Header = "Price", ValueSelector = p => p.Price.ToString("0.##") },
+        new() { Header = "Status", ValueSelector = p => p.IsActive ? "Active" : "Inactive" },
+    };
+
+    private List<ExportColumn<PsIssueDto>> IssueExport() => new()
+    {
+        new() { Header = "Issue Month", ValueSelector = i => i.IssueMonth.ToString("MMM yyyy") },
+        new() { Header = "Title", ValueSelector = i => i.Title },
+        new() { Header = "Shown As", ValueSelector = i => i.Label },
+    };
+
+    private List<ExportColumn<PsStockDto>> StockExport() => new()
+    {
+        new() { Header = "Stock No", ValueSelector = s => s.StockNo },
+        new() { Header = "FY", ValueSelector = s => Fy(s.FyStartYear) },
+        new() { Header = "Receipt Code", ValueSelector = s => s.ReceiptCode },
+        new() { Header = "Plan", ValueSelector = s => s.PlanLabel },
+        new() { Header = "Receipt Range", ValueSelector = s => $"{s.ReceiptFrom} - {s.ReceiptTo}" },
+        new() { Header = "Total Forms", ValueSelector = s => s.TotalReceipts.ToString() },
+        new() { Header = "Books", ValueSelector = s => BooksText(s.TotalReceipts, s.ReceiptsPerBook) },
+        new() { Header = "Allocated", ValueSelector = s => s.AllocatedReceipts.ToString() },
+        new() { Header = "Available", ValueSelector = s => s.AvailableReceipts.ToString() },
+    };
+}

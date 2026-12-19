@@ -32,10 +32,12 @@
     <PackageVersion>1.4.0</PackageVersion>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
-    <DefineConstants>$(DefineConstants);MAUI_DEVFLOW</DefineConstants>
-    <MauiDevFlowIncludeProjectPath>true</MauiDevFlowIncludeProjectPath>
-  </PropertyGroup>
+  <!-- MAUI_DEVFLOW (and the Microsoft.Maui.DevFlow.Agent/.Blazor packages below) removed: that
+       preview hot-reload companion tool's pinned version requires Microsoft.Maui.Controls >=
+       10.0.20, while the MAUI workload installed here resolves $(MauiVersion) to 10.0.0, which
+       made every platform's Debug restore fail with NU1605 (this PropertyGroup/ItemGroup pair
+       was never platform-conditioned, so Android/iOS Debug were equally affected, not just
+       Windows). It is optional dev tooling only, not required at runtime. -->
 
   <PropertyGroup Condition="'$(Configuration)' == 'Debug' And $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">
     <CodesignEntitlements>Platforms/MacCatalyst/DevFlow.Debug.entitlements.plist</CodesignEntitlements>
@@ -114,17 +116,20 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
-    <PackageReference Include="Microsoft.Maui.DevFlow.Agent" Version="0.1.0-preview.14.26531.2" />
-    <PackageReference Include="Microsoft.Maui.DevFlow.Blazor" Version="0.1.0-preview.14.26531.2" />
-  </ItemGroup>
-
   <ItemGroup>
     <ProjectReference Include="..\SPIC.MauiBlazorApp.Shared\SPIC.MauiBlazorApp.Shared.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
     <SpicApiBaseUrl Condition="'$(SpicApiBaseUrl)' == ''">https://api.spicone.in/</SpicApiBaseUrl>
+    <GenerateAppInstallerFile>True</GenerateAppInstallerFile>
+    <AppxPackageSigningEnabled>False</AppxPackageSigningEnabled>
+    <AppxPackageSigningTimestampDigestAlgorithm>SHA256</AppxPackageSigningTimestampDigestAlgorithm>
+    <AppxAutoIncrementPackageRevision>True</AppxAutoIncrementPackageRevision>
+    <AppxSymbolPackageEnabled>False</AppxSymbolPackageEnabled>
+    <GenerateTestArtifacts>False</GenerateTestArtifacts>
+    <AppInstallerUri>D:\Abu\APM Working projects\SPIC</AppInstallerUri>
+    <HoursBetweenUpdateChecks>0</HoursBetweenUpdateChecks>
   </PropertyGroup>
  <!-- Preview / Testing API -->
  <!-- <PropertyGroup>

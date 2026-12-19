@@ -1,0 +1,271 @@
+@page "/PannaiSeithiPerformance"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiApi Api
+
+@*
+    Collection Performance Report (Office ID design). Allocation vs collection per field employee
+    (MO / RMDO / MDO / JMDO) from the server's office/employees summary, which applies the caller's
+    region scope. "Sold" in the design reads "Collected" (client terminology). Collection Value is the
+    amount the employees actually submitted - no price per receipt is assumed here.
+*@
+
+<div class="pub-page">
+    <PageHeader Title="Collection Performance Report" Subtitle="Allocation vs collection performance of field employees, region-wise and employee-wise." BackHref="/PannaiSeithiDashboard" BackLabel="Back to Dashboard">
+        <Actions>
+            <select class="pub-input ppf-fy" aria-label="Financial year" value="@(_fy?.ToString() ?? "")" @onchange="OnFyChangedAsync">
+                <option value="">All Financial Years</option>
+                @foreach (var y in _fyOptions)
+                {
+                    <option value="@y">FY @y - @(((y + 1) % 100).ToString("00"))</option>
+                }
+            </select>
+        </Actions>
+    </PageHeader>
+
+    <section class="pub-card pub-card--flush">
+        <button type="button" class="pub-card__band pub-band--green pub-collapse" aria-expanded="@_filtersOpen" @onclick="() => _filtersOpen = !_filtersOpen">
+            <span class="pub-h3"><i class="bi bi-funnel"></i> Filters</span>
+            <i class="bi bi-chevron-@(_filtersOpen ? "up" : "down")"></i>
+        </button>
+        @if (_filtersOpen)
+        {
+            <div class="pub-card__body">
+                <div class="pub-form pub-form--4">
+                    <div class="pub-field">
+                        <label class="pub-label">Date Range <span class="pub-muted">(Allocated On)</span></label>
+                        <div class="ppf-dates">
+                            <input class="pub-input" type="date" aria-label="Allocated from" @bind="_from" />
+                            <input class="pub-input" type="date" aria-label="Allocated to" @bind="_to" />
+                        </div>
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label" for="ppf-region">Region</label>
+                        <select id="ppf-region" class="pub-input" @bind="_regionText">
+                            <option value="">All Regions</option>
+                            @foreach (var r in _allRegions)
+                            {
+                                <option value="@r.Id">@r.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label" for="ppf-emp">Employee</label>
+                        <select id="ppf-emp" class="pub-input" @bind="_employee">
+                            <option value="">All Employees</option>
+                            @foreach (var e in _employeeOptions)
+                            {
+                                <option value="@e.UserId">@e.Name (@e.Role)</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label" for="ppf-role">Role / Designation</label>
+                        <select id="ppf-role" class="pub-input" @bind="_role">
+                            <option value="">All Roles</option>
+                            @foreach (var (role, label) in PannaiSeithiApi.FieldRoles)
+                            {
+                                <option value="@role">@label</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+                <div class="pub-form-actions">
+                    <button type="button" class="pub-btn pub-btn--line" @onclick="ClearAsync"><i class="bi bi-x-lg"></i> Clear All</button>
+                    <button type="button" class="pub-btn pub-btn--blue" disabled="@_loading" @onclick="ApplyAsync"><i class="bi bi-funnel"></i> Apply Filters</button>
+                </div>
+            </div>
+        }
+    </section>
+
+    @{
+        var rows = Rows;
+        var allocated = rows.Sum(r => r.Allocated);
+        var collected = rows.Sum(r => r.Collected);
+        var balance = allocated - collected;
+        var pct = PannaiSeithiApi.Percent(collected, allocated);
+    }
+    <div class="pub-kpis pub-kpis--6">
+        <div class="pub-kpi"><span class="pub-kpi__label">Total Employees</span><span class="pub-kpi__value">@rows.Count</span><span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-people"></i></span></div>
+        <div class="pub-kpi"><span class="pub-kpi__label">Total Allocated</span><span class="pub-kpi__value">@Num(allocated)</span><span class="pub-kpi__hint">Receipts</span><span class="pub-kpi__icon pub-tint--green"><i class="bi bi-journal-bookmark"></i></span></div>
+        <div class="pub-kpi"><span class="pub-kpi__label">Total Collected</span><span class="pub-kpi__value">@Num(collected)</span><span class="pub-kpi__hint">Collected & submitted forms</span><span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-send-check"></i></span></div>
+        <div class="pub-kpi"><span class="pub-kpi__label">Balance</span><span class="pub-kpi__value">@Num(balance)</span><span class="pub-kpi__hint">Pending forms</span><span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass"></i></span></div>
+        <div class="pub-kpi"><span class="pub-kpi__label">Achievement %</span><span class="pub-kpi__value">@pct%</span><span class="pub-kpi__hint">Collected / allocated</span><span class="pub-kpi__icon pub-tint--green"><i class="bi bi-graph-up-arrow"></i></span></div>
+        <div class="pub-kpi"><span class="pub-kpi__label">Collection Value</span><span class="pub-kpi__value">@PannaiSeithiApi.Money(rows.Sum(r => r.CollectionValue))</span><span class="pub-kpi__hint">Amount submitted by employees</span><span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-cash-coin"></i></span></div>
+    </div>
+
+    <div class="ppf-grid">
+        <section class="pub-card">
+            <h3 class="pub-h3">Over All Achievement</h3>
+            <div class="ppf-donut-wrap">
+                <div class="ppf-donut" style="--ppf-pct:@(pct)%;" role="img" aria-label="@pct percent collected">
+                    <div class="ppf-donut__hole"><b>@pct%</b><span>Achieved</span></div>
+                </div>
+                <dl class="ppf-legend">
+                    <div><dt><span class="ppf-dot ppf-dot--alloc"></span>Allocated</dt><dd>@Num(allocated)</dd></div>
+                    <div><dt><span class="ppf-dot ppf-dot--coll"></span>Collected</dt><dd>@Num(collected)</dd></div>
+                    <div><dt><span class="ppf-dot ppf-dot--bal"></span>Balance</dt><dd>@Num(balance)</dd></div>
+                </dl>
+            </div>
+        </section>
+        <section class="pub-card">
+            <h3 class="pub-h3">Region-wise Allocation Vs Collection</h3>
+            <div class="pub-table-wrap">
+                <table class="pub-table">
+                    <thead><tr><th>Region</th><th>Allocated</th><th>Collected</th><th>Balance</th><th>Achievement</th></tr></thead>
+                    <tbody>
+                        @if (RegionTotals.Count == 0)
+                        {
+                            <tr><td colspan="5" class="pub-muted">@(_loading ? "Loading..." : "No allocations.")</td></tr>
+                        }
+                        @foreach (var g in RegionTotals)
+                        {
+                            var p = PannaiSeithiApi.Percent(g.Collected, g.Allocated);
+                            <tr>
+                                <td>@g.Name</td>
+                                <td>@Num(g.Allocated)</td>
+                                <td>@Num(g.Collected)</td>
+                                <td>@Num(g.Allocated - g.Collected)</td>
+                                <td><div class="ppf-bar"><span style="width:@(p)%"></span></div><span class="pub-muted">@p%</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    <nav class="pub-tabs pub-tabs--inset ppf-regions" role="tablist" aria-label="Region">
+        <button type="button" role="tab" class="pub-tab @(_regionId is null ? "is-active" : "")" aria-selected="@(_regionId is null)" @onclick="@(() => SetRegionAsync(null))">All Regions (@(_data?.Regions.Sum(r => r.Count) ?? 0))</button>
+        @foreach (var r in _data?.Regions ?? new())
+        {
+            var id = r.Id;
+            <button type="button" role="tab" class="pub-tab @(_regionId == id ? "is-active" : "")" aria-selected="@(_regionId == id)" @onclick="@(() => SetRegionAsync(id))">@r.Name (@r.Count)</button>
+        }
+    </nav>
+
+    <section class="pub-card">
+        <SpicDataTable TItem="Row"
+                       Items="Numbered"
+                       Title="Submission Details"
+                       FileName="PannaiSeithiCollectionPerformance"
+                       ExportColumns="GetExportColumns()"
+                       SearchText="@_q"
+                       IsLoading="_loading"
+                       InitialPageSize="16"
+                       ShowEntriesText="true"
+                       EmptyTitle="No employees"
+                       EmptyMessage="No field allocations match these filters.">
+            <FilterControls>
+                <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search..." @bind="_q" @bind:event="oninput" aria-label="Search employees" /></div>
+            </FilterControls>
+            <TableHeader>
+                <th>Region</th>
+                <th>Employee Name</th>
+                <th>Role</th>
+                <th>Allocations</th>
+                <th>Collected</th>
+                <th>Balance</th>
+                <th>Collection Value (₹)</th>
+                <th>Status (%)</th>
+            </TableHeader>
+            <TableRow Context="x">
+                @{ var r = x.R; var p = PannaiSeithiApi.Percent(r.Collected, r.Allocated); }
+                <td>@(r.RegionName ?? "-")</td>
+                <td>@r.Name</td>
+                <td><span class="pub-pill @PannaiSeithiApi.RoleTone(r.Role)">@r.Role</span></td>
+                <td>@Num(r.Allocated)</td>
+                <td>@Num(r.Collected)</td>
+                <td>@Num(r.Balance)</td>
+                <td>@PannaiSeithiApi.Money(r.CollectionValue)</td>
+                <td><div class="ppf-bar"><span style="width:@(p)%"></span></div><span class="pub-muted">@p%</span></td>
+            </TableRow>
+        </SpicDataTable>
+    </section>
+</div>
+
+@code {
+    private sealed record Row(int No, PsOfficeEmployeeRowDto R);
+    private sealed record RegionTotal(string Name, long Allocated, long Collected);
+
+    private PsOfficeEmployeesDto? _data;
+    private List<PsOfficeEmployeeRowDto> _employeeOptions = new();
+    private List<PsCountOption> _allRegions = new();
+    private List<int> _fyOptions = new();
+    private bool _loading;
+    private bool _filtersOpen = true;
+    private int? _fy;
+    private int? _regionId;
+    private string _regionText = "";
+    private DateOnly? _from;
+    private DateOnly? _to;
+    private string _employee = "";
+    private string _role = "";
+    private string _q = "";
+
+    private List<PsOfficeEmployeeRowDto> Rows => _data?.Rows ?? new();
+    private List<Row> Numbered => Rows.Select((r, i) => new Row(i + 1, r)).ToList();
+
+    private List<RegionTotal> RegionTotals => Rows.GroupBy(r => r.RegionName ?? "-")
+        .Select(g => new RegionTotal(g.Key, g.Sum(r => (long)r.Allocated), g.Sum(r => (long)r.Collected)))
+        .OrderBy(g => g.Name).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        _employeeOptions = Rows.OrderBy(r => r.Name).ToList();
+        _allRegions = _data?.Regions ?? new();
+        _fyOptions = Rows.SelectMany(r => r.FyStartYears).Distinct().OrderByDescending(y => y).ToList();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+        AppRole? role = Enum.TryParse<AppRole>(_role, out var ro) ? ro : null;
+        _data = await Api.OfficeEmployeesAsync(_fy, _regionId, _from, _to, role, string.IsNullOrWhiteSpace(_employee) ? null : _employee) ?? new();
+        _loading = false;
+    }
+
+    private async Task ApplyAsync()
+    {
+        _regionId = int.TryParse(_regionText, out var r) ? r : null;
+        await LoadAsync();
+    }
+
+    private async Task SetRegionAsync(int? regionId)
+    {
+        _regionId = regionId;
+        _regionText = regionId?.ToString() ?? "";
+        await LoadAsync();
+    }
+
+    private async Task OnFyChangedAsync(ChangeEventArgs e)
+    {
+        _fy = int.TryParse(e.Value?.ToString(), out var y) ? y : null;
+        await LoadAsync();
+    }
+
+    private async Task ClearAsync()
+    {
+        _from = null; _to = null; _employee = ""; _role = ""; _regionText = ""; _regionId = null; _q = "";
+        await LoadAsync();
+    }
+
+    private List<ExportColumn<Row>> GetExportColumns() => new()
+    {
+        new() { Header = "S:No", ValueSelector = x => x.No.ToString() },
+        new() { Header = "Region", ValueSelector = x => x.R.RegionName ?? "" },
+        new() { Header = "Employee Name", ValueSelector = x => x.R.Name },
+        new() { Header = "Role", ValueSelector = x => x.R.Role ?? "" },
+        new() { Header = "Allocations", ValueSelector = x => x.R.Allocated.ToString() },
+        new() { Header = "Collected", ValueSelector = x => x.R.Collected.ToString() },
+        new() { Header = "Balance", ValueSelector = x => x.R.Balance.ToString() },
+        new() { Header = "Collection Value", ValueSelector = x => PannaiSeithiApi.Money(x.R.CollectionValue), NumericSelector = x => x.R.CollectionValue },
+        new() { Header = "Status (%)", ValueSelector = x => $"{PannaiSeithiApi.Percent(x.R.Collected, x.R.Allocated)}%" },
+    };
+
+    private static string Num(long v) => v.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("en-IN"));
+}

@@ -90,9 +90,8 @@ builder.Services.AddScoped<JmdoTrackingClientLoop>();
 // Farmer portal (docs/farmer-portal.md): OTP sign-in + profile calls and the farmer's profile state.
 builder.Services.AddScoped<FarmerApi>();
 builder.Services.AddScoped<FarmerSession>();
-// Pannai Seithi Receipt Management (2026-12-05): UI-only prototype state, in-memory per session -
-// see PannaiSeithiMockState.cs header. No backend module exists for this yet.
-builder.Services.AddScoped<PannaiSeithiMockState>();
+// Pannai Seithi (2026-12-19): api/PannaiSeithi client (replaces the 2026-12-05 in-memory prototype state).
+builder.Services.AddScoped<PannaiSeithiApi>();
 builder.Services.AddScoped<FarmerConnectApi>();
 builder.Services.AddScoped<FarmerAreaApi>();
 builder.Services.AddScoped<FarmerFertilizerApi>();

@@ -1,0 +1,455 @@
+@page "/PannaiSeithiProposal"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Components.DataDisplay
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiApi Api
+@inject ToastService Toast
+@inject NavigationManager Nav
+
+@*
+    Pannai Seithi - region-wise allocation of a State allocation.
+      State MDO: proposes a quantity (receipt forms) per region, saves a draft, submits to SMM.
+      SMM: reviews the submitted proposal, may change each region's quantity (Final Qty) and finalises.
+      Only after it is finalised can SMM allocate to RMs, never more than a region's Final Qty.
+    Read-only whenever it is not the caller's turn; the server enforces every rule again.
+*@
+
+<div class="pub-page">
+    <PageHeader Title="Region-wise Allocation" Subtitle="@(_view == "smm" ? "Review the State MDO's region-wise proposal, set the final quantities and finalise." : "Propose how your state's receipt forms are split across regions and submit to SMM.")" BackHref="/PannaiSeithiAllocations">
+        <Actions>
+            <a class="pub-btn pub-btn--line" href="/PannaiSeithiAllocations"><i class="bi bi-arrow-left"></i> Back to Receipt Management</a>
+        </Actions>
+    </PageHeader>
+
+    @if (_loading)
+    {
+        <Skeleton Variant="table" Rows="6" />
+    }
+    else if (_views.Count == 0)
+    {
+        <EmptyState Icon="bi-shield-lock" Title="State MDO / SMM only" Message="The region-wise proposal is prepared by the State MDO and finalised by SMM." />
+    }
+    else
+    {
+        @if (_views.Count > 1)
+        {
+            <div class="pub-segment" role="group" aria-label="View as">
+                @foreach (var v in _views)
+                {
+                    <button type="button" class="pub-segment__btn @(_view == v.Key ? "is-selected" : "")" aria-pressed="@(_view == v.Key)" @onclick="() => SwitchView(v.Key)">@v.Label</button>
+                }
+            </div>
+        }
+
+        @if (_allocations.Count == 0)
+        {
+            <EmptyState Icon="bi-inbox" Title="No State allocation yet" Message="@(_view == "smm" ? "Your state has not received receipts from HOD MD&CS yet." : "HOD MD&CS has not allocated receipts to you yet.")" />
+        }
+        else
+        {
+            <section class="pub-card">
+                <h3 class="pub-h3">State Allocations</h3>
+                <div class="pub-picker-list">
+                    @foreach (var a in _allocations)
+                    {
+                        var st = StatusOf(a.Id);
+                        <label class="pub-picker-item @(_selectedId == a.Id ? "is-selected" : "")">
+                            <input type="radio" name="psp-alloc" checked="@(_selectedId == a.Id)" @onchange="() => PickAllocation(a.Id, true)" />
+                            <span class="pub-picker-item__icon"><i class="bi bi-journal-bookmark"></i></span>
+                            <span class="pub-picker-item__body">
+                                <b>@a.AllocationNo · @a.ReceiptFrom - @a.ReceiptTo <small class="pub-muted">@a.ReceiptCode (@a.FyLabel)@(a.StateName is null ? "" : " · " + a.StateName)</small></b>
+                                <span class="pub-picker-item__stats">
+                                    <span>State Total<br /><b>@a.TotalReceipts.ToString("N0")</b></span>
+                                    <span>Allocated to RM<br /><b>@a.AllocatedOnward.ToString("N0")</b></span>
+                                    <span>Balance<br /><b>@a.Available.ToString("N0")</b></span>
+                                    <span>Received From<br /><b>@a.AllocatedByName</b></span>
+                                </span>
+                            </span>
+                            <span class="pub-pill @StatusTone(st)">@StatusLabel(st)</span>
+                        </label>
+                    }
+                </div>
+            </section>
+
+            @if (_proposal is { } p && Selected is { } sel)
+            {
+                <div class="pub-kpis">
+                    <div class="pub-kpi">
+                        <span class="pub-kpi__label">State Total</span>
+                        <span class="pub-kpi__value">@p.StateTotal.ToString("N0")</span>
+                        <span class="pub-kpi__hint">Receipt forms · @sel.Books Books</span>
+                        <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-journal-bookmark"></i></span>
+                    </div>
+                    <div class="pub-kpi">
+                        <span class="pub-kpi__label">Proposed (State MDO)</span>
+                        <span class="pub-kpi__value">@ProposedTotal.ToString("N0")</span>
+                        <span class="pub-kpi__hint">@PannaiSeithiApi.Percent(ProposedTotal, p.StateTotal)% of state total</span>
+                        <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-pie-chart"></i></span>
+                    </div>
+                    <div class="pub-kpi">
+                        <span class="pub-kpi__label">Final (SMM)</span>
+                        <span class="pub-kpi__value">@(ShowFinal ? FinalTotal.ToString("N0") : "-")</span>
+                        <span class="pub-kpi__hint">@(p.Status == PannaiProposalStatus.Finalized ? $"Finalised by {p.FinalizedByName}" : "Not finalised")</span>
+                        <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-check2-square"></i></span>
+                    </div>
+                    <div class="pub-kpi">
+                        <span class="pub-kpi__label">Allocated to RM</span>
+                        <span class="pub-kpi__value">@(p.Lines.Sum(l => l.AllocatedToRm).ToString("N0"))</span>
+                        <span class="pub-kpi__hint">By SMM after finalisation</span>
+                        <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-people"></i></span>
+                    </div>
+                </div>
+
+                <section class="pub-card">
+                    <div class="pub-section-head">
+                        <h3 class="pub-h3">@sel.AllocationNo - Region-wise Split</h3>
+                        <span class="pub-pill pub-pill--lg @StatusTone(p.Status)">@StatusLabel(p.Status)</span>
+                    </div>
+                    <p class="pub-muted psp-meta">
+                        @if (p.SubmittedAt is DateTime sub)
+                        {
+                            <span>Submitted by @p.CreatedByName on @sub.ToLocalTime().ToString("dd MMM yyyy")</span>
+                        }
+                        @if (p.FinalizedAt is DateTime fin)
+                        {
+                            <span> · Finalised by @p.FinalizedByName on @fin.ToLocalTime().ToString("dd MMM yyyy")</span>
+                        }
+                    </p>
+
+                    @if (NoteText is string note)
+                    {
+                        <div class="pub-note pub-note--blue psp-gap"><i class="bi bi-info-circle"></i> @note</div>
+                    }
+
+                    <div class="pub-table-wrap psp-gap">
+                        <table class="pub-table">
+                            <thead>
+                                <tr>
+                                    <th>Region</th>
+                                    <th>Proposed Qty (State MDO)</th>
+                                    @if (ShowFinal)
+                                    {
+                                        <th>Final Qty (SMM)</th>
+                                    }
+                                    <th>Books</th>
+                                    <th>Allocated to RM</th>
+                                    @if (p.Status == PannaiProposalStatus.Finalized)
+                                    {
+                                        <th>Balance to Allocate</th>
+                                    }
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in _rows)
+                                {
+                                    var qty = ShowFinal ? r.Final : r.Proposed;
+                                    <tr>
+                                        <td><b>@r.RegionName</b></td>
+                                        <td>
+                                            @if (CanEditProposed)
+                                            {
+                                                <input class="pub-input pub-input--qty" type="number" min="0" step="@PerBook" aria-label="Proposed quantity for @r.RegionName" @bind="r.Proposed" @bind:event="oninput" />
+                                            }
+                                            else
+                                            {
+                                                @r.Proposed.ToString("N0")
+                                            }
+                                        </td>
+                                        @if (ShowFinal)
+                                        {
+                                            <td>
+                                                @if (CanEditFinal)
+                                                {
+                                                    <input class="pub-input pub-input--qty" type="number" min="0" step="@PerBook" aria-label="Final quantity for @r.RegionName" @bind="r.Final" @bind:event="oninput" />
+                                                    @if (r.Final != r.Proposed)
+                                                    {
+                                                        <small class="pub-text-amber psp-changed">Changed from @r.Proposed.ToString("N0")</small>
+                                                    }
+                                                }
+                                                else
+                                                {
+                                                    @r.Final.ToString("N0")
+                                                }
+                                            </td>
+                                        }
+                                        <td>@BooksText(qty)</td>
+                                        <td>@r.AllocatedToRm.ToString("N0")</td>
+                                        @if (p.Status == PannaiProposalStatus.Finalized)
+                                        {
+                                            var bal = r.Final - r.AllocatedToRm;
+                                            <td><span class="pub-pill @(bal > 0 ? "pub-pill--green" : "pub-pill--grey")">@bal.ToString("N0")</span></td>
+                                        }
+                                    </tr>
+                                }
+                            </tbody>
+                            <tfoot>
+                                <tr class="pub-tfoot-total">
+                                    <td><b>Total</b></td>
+                                    <td><b>@ProposedTotal.ToString("N0")</b></td>
+                                    @if (ShowFinal)
+                                    {
+                                        <td><b>@FinalTotal.ToString("N0")</b></td>
+                                    }
+                                    <td>@BooksText(ShowFinal ? FinalTotal : ProposedTotal)</td>
+                                    <td>@(_rows.Sum(r => r.AllocatedToRm).ToString("N0"))</td>
+                                    @if (p.Status == PannaiProposalStatus.Finalized)
+                                    {
+                                        <td>@((FinalTotal - _rows.Sum(r => r.AllocatedToRm)).ToString("N0"))</td>
+                                    }
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+
+                    <div class="psp-total @(RunningTotal > p.StateTotal ? "is-over" : RunningTotal == p.StateTotal ? "is-exact" : "")">
+                        <span>@(ShowFinal ? "Final total" : "Proposed total"): <b>@RunningTotal.ToString("N0")</b> of <b>@p.StateTotal.ToString("N0")</b> receipt forms</span>
+                        <span>
+                            @if (RunningTotal > p.StateTotal)
+                            {
+                                <i class="bi bi-exclamation-circle"></i> @($"{RunningTotal - p.StateTotal:N0} more than the state total")
+                            }
+                            else
+                            {
+                                @($"{p.StateTotal - RunningTotal:N0} not yet split")
+                            }
+                        </span>
+                    </div>
+
+                    <div class="pub-field psp-gap">
+                        <label class="pub-label" for="psp-remarks">Remarks</label>
+                        @if (CanEditProposed || CanEditFinal)
+                        {
+                            <textarea id="psp-remarks" class="pub-textarea pub-textarea--sm" maxlength="500" @bind="_remarks"></textarea>
+                        }
+                        else
+                        {
+                            <p id="psp-remarks" class="pub-muted">@(string.IsNullOrWhiteSpace(p.Remarks) ? "-" : p.Remarks)</p>
+                        }
+                    </div>
+
+                    <div class="pub-form-actions">
+                        @if (CanEditProposed)
+                        {
+                            <button type="button" class="pub-btn pub-btn--line" disabled="@(_busy || RunningTotal > p.StateTotal)" @onclick="() => SaveAsync(false)"><i class="bi bi-save"></i> Save Draft</button>
+                            <button type="button" class="pub-btn pub-btn--primary" disabled="@(_busy || RunningTotal > p.StateTotal || RunningTotal <= 0)" @onclick="() => SaveAsync(true)"><i class="bi bi-send"></i> Submit to SMM</button>
+                        }
+                        @if (CanEditFinal)
+                        {
+                            <button type="button" class="pub-btn pub-btn--line" disabled="@_busy" @onclick="ResetFinal"><i class="bi bi-arrow-counterclockwise"></i> Reset to Proposed</button>
+                            <button type="button" class="pub-btn pub-btn--primary" disabled="@(_busy || RunningTotal > p.StateTotal || RunningTotal <= 0)" @onclick="FinalizeAsync"><i class="bi bi-check2-circle"></i> Finalise</button>
+                        }
+                        @if (_view == "smm" && p.Status == PannaiProposalStatus.Finalized)
+                        {
+                            <a class="pub-btn pub-btn--primary" href="/PannaiSeithiAllocations"><i class="bi bi-journal-arrow-up"></i> Allocate to RMs</a>
+                        }
+                    </div>
+                </section>
+            }
+        }
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "allocationId")] public int? AllocationId { get; set; }
+
+    private PsMeDto _me = new();
+    private bool _loading = true;
+    private bool _busy;
+    private List<(string Key, string Label)> _views = new();
+    private string _view = "";
+
+    private List<PsAllocationDto> _allocations = new();
+    private readonly Dictionary<int, PsProposalDto> _proposals = new();
+    private int? _selectedId;
+    private PsProposalDto? _proposal;
+    private List<Row> _rows = new();
+    private string? _remarks;
+
+    private sealed class Row
+    {
+        public int RegionId { get; set; }
+        public string RegionName { get; set; } = "";
+        public int Proposed { get; set; }
+        public int Final { get; set; }
+        public int AllocatedToRm { get; set; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _me = await Api.MeAsync();
+        if (_me.IsStateMdo || _me.IsSuper) _views.Add(("state", "State MDO"));
+        if (_me.IsSmm || _me.IsSuper) _views.Add(("smm", "SMM"));
+        if (_views.Count > 0)
+        {
+            _view = _views[0].Key;
+            await LoadAsync();
+        }
+        _loading = false;
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (_loading || _allocations.Count == 0) return;
+        if (AllocationId is int id && id != _selectedId && _allocations.Any(a => a.Id == id)) PickAllocation(id, false);
+    }
+
+    private async Task SwitchView(string view)
+    {
+        if (_view == view) return;
+        _view = view;
+        _loading = true;
+        await LoadAsync();
+        _loading = false;
+    }
+
+    private async Task LoadAsync()
+    {
+        _proposals.Clear();
+        _proposal = null;
+        _rows = new();
+        // State MDO works on the State allocations made to them; SMM sees every State allocation of its state.
+        _allocations = (_view == "state" && !_me.IsSuper
+            ? await Api.AllocationsAsync(PannaiLevel.State, mine: true)
+            : await Api.AllocationsAsync(PannaiLevel.State)) ?? new();
+        foreach (var a in _allocations)
+        {
+            var p = await Api.ProposalAsync(a.Id);
+            if (p is not null) _proposals[a.Id] = p;
+        }
+        var pick = AllocationId is int q && _allocations.Any(a => a.Id == q) ? q
+            : _selectedId is int s && _allocations.Any(a => a.Id == s) ? s
+            : FirstNeedingAttention();
+        if (pick is int id) PickAllocation(id, false);
+        else _selectedId = null;
+    }
+
+    /// <summary>The first allocation waiting on the caller (draft for State MDO, submitted for SMM), else the first.</summary>
+    private int? FirstNeedingAttention()
+    {
+        var wanted = _view == "smm" ? PannaiProposalStatus.Submitted : PannaiProposalStatus.Draft;
+        return _allocations.FirstOrDefault(a => StatusOf(a.Id) == wanted)?.Id ?? _allocations.FirstOrDefault()?.Id;
+    }
+
+    private void PickAllocation(int id, bool updateUrl)
+    {
+        _selectedId = id;
+        _proposal = _proposals.TryGetValue(id, out var p) ? p : null;
+        _rows = (_proposal?.Lines ?? new()).Select(l => new Row
+        {
+            RegionId = l.RegionId, RegionName = l.RegionName, Proposed = l.ProposedQty,
+            Final = l.FinalQty ?? l.ProposedQty, AllocatedToRm = l.AllocatedToRm
+        }).ToList();
+        _remarks = _proposal?.Remarks;
+        if (updateUrl) Nav.NavigateTo(Nav.GetUriWithQueryParameter("allocationId", (int?)id), replace: true);
+    }
+
+    private PsAllocationDto? Selected => _allocations.FirstOrDefault(a => a.Id == _selectedId);
+
+    private PannaiProposalStatus StatusOf(int id) => _proposals.TryGetValue(id, out var p) ? p.Status : PannaiProposalStatus.Draft;
+
+    private static string StatusLabel(PannaiProposalStatus s) => s switch
+    {
+        PannaiProposalStatus.Finalized => "Finalised",
+        PannaiProposalStatus.Submitted => "Submitted to SMM",
+        _ => "Draft"
+    };
+
+    private static string StatusTone(PannaiProposalStatus s) => s switch
+    {
+        PannaiProposalStatus.Finalized => "pub-pill--green",
+        PannaiProposalStatus.Submitted => "pub-pill--amber",
+        _ => "pub-pill--blue"
+    };
+
+    // ---- whose turn ----
+
+    private bool CanEditProposed => _view == "state" && _proposal?.Status == PannaiProposalStatus.Draft
+        && (_me.IsSuper || Selected?.ToUserId == _me.UserId);
+
+    private bool CanEditFinal => _view == "smm" && _proposal?.Status == PannaiProposalStatus.Submitted;
+
+    /// <summary>The Final column is shown to SMM once submitted, and to everyone once finalised.</summary>
+    private bool ShowFinal => _proposal is { } p && (p.Status == PannaiProposalStatus.Finalized || (_view == "smm" && p.Status == PannaiProposalStatus.Submitted));
+
+    private string? NoteText => (_view, _proposal?.Status) switch
+    {
+        ("state", PannaiProposalStatus.Draft) when !CanEditProposed => "This State allocation was made to another State MDO - you can view it only.",
+        ("state", PannaiProposalStatus.Draft) => "Enter the receipt forms proposed for each region, save a draft, then submit to SMM. Once submitted it can no longer be changed here.",
+        ("state", PannaiProposalStatus.Submitted) => "Submitted to SMM - waiting for SMM to review and finalise.",
+        ("state", PannaiProposalStatus.Finalized) => "SMM has finalised the region-wise allocation. SMM now allocates the receipts to RMs.",
+        ("smm", PannaiProposalStatus.Draft) => "The State MDO has not submitted the region-wise proposal yet. You can review and finalise it once it is submitted.",
+        ("smm", PannaiProposalStatus.Submitted) => "Review the proposal. Change a region's Final Qty if needed (prefilled with the proposed quantity), then finalise. Receipts can be allocated to RMs only after finalisation, never above a region's Final Qty.",
+        ("smm", PannaiProposalStatus.Finalized) => "Finalised. Allocate receipts to the RMs of each region from Receipt Management - each region is capped at its Final Qty.",
+        _ => null
+    };
+
+    // ---- totals ----
+
+    private int PerBook => Selected?.ReceiptsPerBook is int n && n > 0 ? n : 50;
+    private int ProposedTotal => _rows.Sum(r => Math.Max(0, r.Proposed));
+    private int FinalTotal => _rows.Sum(r => Math.Max(0, r.Final));
+    private int RunningTotal => ShowFinal ? FinalTotal : ProposedTotal;
+
+    private string BooksText(int forms)
+    {
+        if (forms <= 0) return "-";
+        var books = forms / PerBook;
+        var rest = forms % PerBook;
+        return rest == 0 ? $"{books} Books" : $"{books} Books + {rest} Forms";
+    }
+
+    private void ResetFinal()
+    {
+        foreach (var r in _rows) r.Final = r.Proposed;
+    }
+
+    // ---- actions ----
+
+    private async Task SaveAsync(bool submit)
+    {
+        if (_selectedId is not int id || !CanEditProposed) return;
+        if (_rows.Any(r => r.Proposed < 0)) { Toast.Warning("Quantities cannot be negative."); return; }
+        if (submit)
+        {
+            var ok = await Toast.ConfirmAsync("Submit to SMM",
+                $"Submit the region-wise proposal of {ProposedTotal:N0} receipt forms to SMM? It cannot be changed after submission.", "Submit to SMM");
+            if (!ok) return;
+        }
+        _busy = true;
+        var dto = new PsProposalSaveDto
+        {
+            Remarks = string.IsNullOrWhiteSpace(_remarks) ? null : _remarks.Trim(),
+            Lines = _rows.Select(r => new PsProposalLineInput { RegionId = r.RegionId, Qty = r.Proposed }).ToList()
+        };
+        var saved = await Api.SaveProposalAsync(id, dto, submit);
+        _busy = false;
+        if (saved is null) return;
+        Toast.Success(submit ? "Region-wise proposal submitted to SMM." : "Draft saved.");
+        _proposals[id] = saved;
+        PickAllocation(id, false);
+    }
+
+    private async Task FinalizeAsync()
+    {
+        if (_selectedId is not int id || !CanEditFinal) return;
+        if (_rows.Any(r => r.Final < 0)) { Toast.Warning("Quantities cannot be negative."); return; }
+        var changed = _rows.Count(r => r.Final != r.Proposed);
+        var ok = await Toast.ConfirmAsync("Finalise region-wise allocation",
+            $"Finalise {FinalTotal:N0} receipt forms across {_rows.Count(r => r.Final > 0)} region(s)" + (changed > 0 ? $" ({changed} changed from the proposal)" : "") + "? After this you can allocate to RMs.", "Finalise");
+        if (!ok) return;
+        _busy = true;
+        var dto = new PsProposalSaveDto
+        {
+            Remarks = string.IsNullOrWhiteSpace(_remarks) ? null : _remarks.Trim(),
+            Lines = _rows.Select(r => new PsProposalLineInput { RegionId = r.RegionId, Qty = r.Final }).ToList()
+        };
+        var saved = await Api.FinalizeProposalAsync(id, dto);
+        _busy = false;
+        if (saved is null) return;
+        Toast.Success("Region-wise allocation finalised. You can now allocate to RMs.");
+        _proposals[id] = saved;
+        PickAllocation(id, false);
+    }
+}

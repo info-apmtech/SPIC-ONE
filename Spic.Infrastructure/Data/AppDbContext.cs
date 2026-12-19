@@ -498,6 +498,70 @@ namespace Spic.Infrastructure.Data
             });
             builder.Entity<PublicityDeliveryAddress>(entity => entity.HasIndex(x => x.IsActive));
 
+            // Pannai Seithi (docs/pannai-seithi-audit.md) - new tables only.
+            builder.Entity<PannaiPlan>(entity =>
+            {
+                entity.Property(x => x.Price).HasPrecision(12, 2);
+                entity.HasIndex(x => new { x.FyStartYear, x.Years }).IsUnique();
+            });
+            builder.Entity<PannaiReceiptStock>(entity =>
+            {
+                entity.HasIndex(x => x.StockNo).IsUnique();
+                entity.HasIndex(x => new { x.ReceiptCode, x.ReceiptFrom });
+                entity.HasOne(x => x.Plan).WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<PannaiAllocation>(entity =>
+            {
+                entity.HasIndex(x => x.AllocationNo).IsUnique();
+                entity.HasIndex(x => x.ParentId);
+                entity.HasIndex(x => x.ToUserId);
+                entity.HasIndex(x => new { x.Level, x.StateId, x.RegionId });
+                entity.HasOne(x => x.Stock).WithMany().HasForeignKey(x => x.StockId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(x => x.Parent).WithMany().HasForeignKey(x => x.ParentId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<PannaiRegionProposal>(entity =>
+            {
+                entity.HasIndex(x => x.StateAllocationId).IsUnique();
+                entity.HasOne(x => x.StateAllocation).WithMany().HasForeignKey(x => x.StateAllocationId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasMany(x => x.Lines).WithOne().HasForeignKey(l => l.ProposalId).OnDelete(DeleteBehavior.Cascade);
+            });
+            builder.Entity<PannaiRegionProposalLine>(entity => entity.HasIndex(x => new { x.ProposalId, x.RegionId }).IsUnique());
+            builder.Entity<PannaiSubmission>(entity =>
+            {
+                entity.HasIndex(x => x.SubmissionNo).IsUnique();
+                entity.HasIndex(x => x.AllocationId);
+                entity.HasIndex(x => new { x.RegionId, x.Status });
+                entity.Property(x => x.CollectionAmount).HasPrecision(12, 2);
+                entity.HasOne(x => x.Allocation).WithMany().HasForeignKey(x => x.AllocationId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasMany(x => x.Files).WithOne().HasForeignKey(f => f.SubmissionId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<PannaiFile>(entity => entity.HasIndex(x => x.SubmissionId));
+            builder.Entity<PannaiRegistrationCounter>(entity => entity.HasKey(x => new { x.FyStartYear, x.RegionId }));
+            builder.Entity<PannaiSubscriber>(entity => entity.HasIndex(x => x.Mobile));
+            builder.Entity<PannaiSubscription>(entity =>
+            {
+                entity.HasIndex(x => x.RegistrationNo).IsUnique();
+                entity.HasIndex(x => x.SubmissionId);
+                entity.HasIndex(x => x.SubscriberId);
+                entity.HasIndex(x => new { x.RegionId, x.EntryStatus });
+                entity.HasOne(x => x.Submission).WithMany().HasForeignKey(x => x.SubmissionId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(x => x.Plan).WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasOne(x => x.Subscriber).WithMany().HasForeignKey(x => x.SubscriberId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<PannaiIssue>(entity => entity.HasIndex(x => x.IssueMonth).IsUnique());
+            builder.Entity<PannaiDispatchBatch>(entity =>
+            {
+                entity.HasIndex(x => new { x.IssueId, x.RegionId }).IsUnique();
+                entity.HasOne(x => x.Issue).WithMany().HasForeignKey(x => x.IssueId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<PannaiDispatchExclusion>(entity => entity.HasIndex(x => new { x.BatchId, x.SubscriptionId }).IsUnique());
+            builder.Entity<PannaiDispatchLabel>(entity =>
+            {
+                entity.HasIndex(x => new { x.IssueId, x.SubscriptionId }).IsUnique();
+                entity.HasIndex(x => x.BatchId);
+                entity.HasOne(x => x.Subscription).WithMany().HasForeignKey(x => x.SubscriptionId).OnDelete(DeleteBehavior.Restrict);
+            });
+
             // Farmer Portal (docs/farmer-portal.md): OTP challenges and the farmer's own profile.
             builder.Entity<FarmerOtpChallenge>(entity =>
             {
@@ -1571,6 +1635,22 @@ namespace Spic.Infrastructure.Data
         public DbSet<PublicityNotification> PublicityNotifications { get; set; }
         public DbSet<PublicityRegionFinalization> PublicityRegionFinalizations { get; set; }
         public DbSet<PublicityDeliveryAddress> PublicityDeliveryAddresses { get; set; }
+
+        //// Pannai Seithi
+        public DbSet<PannaiPlan> PannaiPlans { get; set; }
+        public DbSet<PannaiReceiptStock> PannaiReceiptStocks { get; set; }
+        public DbSet<PannaiAllocation> PannaiAllocations { get; set; }
+        public DbSet<PannaiRegionProposal> PannaiRegionProposals { get; set; }
+        public DbSet<PannaiRegionProposalLine> PannaiRegionProposalLines { get; set; }
+        public DbSet<PannaiSubmission> PannaiSubmissions { get; set; }
+        public DbSet<PannaiFile> PannaiFiles { get; set; }
+        public DbSet<PannaiRegistrationCounter> PannaiRegistrationCounters { get; set; }
+        public DbSet<PannaiSubscriber> PannaiSubscribers { get; set; }
+        public DbSet<PannaiSubscription> PannaiSubscriptions { get; set; }
+        public DbSet<PannaiIssue> PannaiIssues { get; set; }
+        public DbSet<PannaiDispatchBatch> PannaiDispatchBatches { get; set; }
+        public DbSet<PannaiDispatchExclusion> PannaiDispatchExclusions { get; set; }
+        public DbSet<PannaiDispatchLabel> PannaiDispatchLabels { get; set; }
 
         //// Help Desk translation review
         public DbSet<HelpReviewItem> HelpReviewItems { get; set; }

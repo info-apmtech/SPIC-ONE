@@ -1,0 +1,244 @@
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@inject PannaiSeithiApi Api
+@inject FileDownloadService Downloads
+
+@*
+    RM - "Employee Receipt Details": one MO / RMDO / JMDO's allocations from this RM, each expandable to
+    its collection & courier submissions. Read only (verification is the Office ID's job). Opened from
+    Receipt Management with ?employee=<userId>; the allocations come from the page (already RM-scoped by
+    the API) and the submissions from GET submissions (same scope).
+*@
+
+@if (Allocations.Count == 0)
+{
+    <PageHeader Title="Employee Receipt Details">
+        <Actions>
+            <a class="pub-btn pub-btn--line" href="@ListHref"><i class="bi bi-arrow-left"></i> Back to Receipt Management</a>
+        </Actions>
+    </PageHeader>
+    <EmptyState Icon="bi-person-x" Title="No allocations for this employee" Message="This employee has no receipt allocation from you, or it is outside your scope." />
+}
+else
+{
+    var first = Allocations.OrderBy(x => x.AllocatedAt).First();
+    var last = Allocations.OrderBy(x => x.AllocatedAt).Last();
+    var perBook = first.ReceiptsPerBook;
+    var allocated = Allocations.Sum(x => x.TotalReceipts);
+    var collected = Allocations.Sum(x => x.Collected);
+    var balance = Allocations.Sum(x => x.Pending);
+
+    <PageHeader Title="Employee Receipt Details" Subtitle="Review collection, payment and courier submissions from RMDO / MO / JMDO employees.">
+        <Actions>
+            <a class="pub-btn pub-btn--line" href="@ListHref"><i class="bi bi-arrow-left"></i> Back to Receipt Management</a>
+        </Actions>
+    </PageHeader>
+
+    <div class="psa-kpis">
+        <div class="psa-kpi psa-person">
+            <span class="psa-kpi__icon pub-tint--blue psa-person__icon"><i class="bi bi-person-vcard"></i></span>
+            <div>
+                <b class="psa-person__name">@first.ToName</b>
+                <span class="psa-person__meta">
+                    @if (!string.IsNullOrWhiteSpace(first.ToRole))
+                    {
+                        <span class="pub-pill @PsAllocUi.RoleTone(first.ToRole)">@first.ToRole</span>
+                    }
+                    @(string.Join(" / ", new[] { first.RegionName, first.HqName }.Where(s => !string.IsNullOrWhiteSpace(s))))
+                </span>
+            </div>
+        </div>
+        @* One FY per receipt code: an employee can hold allocations of several codes / years, so a
+           single FY is shown only when every allocation shares it. *@
+        <PsAllocKpi Label="Receipt Code (FY)" Value="@CodesText" Unit="@SingleFyText" Tone="violet" Icon="bi-upc" />
+        <PsAllocKpi Label="First Allocation" Value="@PsAllocUi.Date(first.AllocatedAt)" Tone="green" Icon="bi-calendar-event" />
+        <PsAllocKpi Label="Last Allocation" Value="@PsAllocUi.Date(last.AllocatedAt)" Tone="green" Icon="bi-calendar-check" />
+    </div>
+
+    <div class="psa-kpis">
+        <PsAllocKpi Label="Allocated" Value="@allocated.ToString("N0")" Unit="@($"Receipts ({PsAllocUi.Books(allocated, perBook)})")" Tone="green" Icon="bi-journal-arrow-down" />
+        <PsAllocKpi Label="Collected & Submitted" Value="@collected.ToString("N0")" Unit="@($"Receipts ({PsAllocUi.Books(collected, perBook)})")" Tone="blue" Icon="bi-send-check" />
+        <PsAllocKpi Label="Balance" Value="@balance.ToString("N0")" Unit="@($"Receipts ({PsAllocUi.Books(balance, perBook)})")" Tone="amber" Icon="bi-hourglass-split" />
+        <PsAllocKpi Label="Total Allocations" Value="@Allocations.Count.ToString()" Unit="(Ranges)" Tone="violet" Icon="bi-list-ol" />
+    </div>
+
+    <section class="pub-card">
+        <div class="pub-section-head">
+            <h3 class="pub-h3">Receipt Allocations & Courier Submissions</h3>
+            <div class="psa-tools">
+                <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search range, submission, courier..." @bind="_q" @bind:event="oninput" aria-label="Search allocations" /></div>
+                <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="ExportAsync"><i class="bi bi-box-arrow-up-right"></i> Export</button>
+            </div>
+        </div>
+        @if (_loading)
+        {
+            <Skeleton Variant="table" Rows="4" />
+        }
+        else
+        {
+            var rows = Rows;
+            var page = _page.Slice(rows);
+            @if (rows.Count == 0)
+            {
+                <p class="pub-muted psa-gap">Nothing matches the search.</p>
+            }
+            else
+            {
+                <div class="pub-table-wrap psa-gap">
+                    <table class="pub-table">
+                        <thead>
+                            <tr><th>Sl. No</th><th>Allocated Receipt Range</th><th>Receipts</th><th>Books</th><th>Submitted</th><th>Balance</th><th>Status</th><th>Received Date</th><th>Action</th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var (al, i) in page.Select((x, n) => (x, n)))
+                            {
+                                var alloc = al;
+                                var open = _open.Contains(alloc.Id);
+                                var subs = SubsOf(alloc.Id);
+                                <tr>
+                                    <td>@((_page.Page - 1) * _page.Size + i + 1)</td>
+                                    <td><b>@alloc.ReceiptFrom - @alloc.ReceiptTo</b><br /><small class="pub-muted">@alloc.AllocationNo · @alloc.ReceiptCode (@PsAllocUi.Fy(alloc.FyStartYear))</small></td>
+                                    <td>@alloc.TotalReceipts.ToString("N0")</td>
+                                    <td>@alloc.Books</td>
+                                    <td>@alloc.Collected.ToString("N0")</td>
+                                    <td>@alloc.Pending.ToString("N0")</td>
+                                    <td><span class="pub-pill @PannaiSeithiApi.ProgressTone(alloc.ProgressStatus)">@alloc.ProgressStatus</span></td>
+                                    <td>@PsAllocUi.Date(alloc.AllocatedAt)</td>
+                                    <td><button type="button" class="pub-btn-chevron" aria-expanded="@open" aria-label="Show submissions of @alloc.AllocationNo" @onclick="() => Toggle(alloc.Id)"><i class="bi bi-chevron-@(open ? "up" : "down")"></i></button></td>
+                                </tr>
+                                @if (open)
+                                {
+                                    <tr class="pub-subrow">
+                                        <td colspan="9">
+                                            <div class="pub-inner-wrap">
+                                                @if (subs.Count == 0)
+                                                {
+                                                    <p class="pub-muted">No collection submitted on @alloc.AllocationNo yet.</p>
+                                                }
+                                                else
+                                                {
+                                                    <div class="pub-table-wrap">
+                                                        <table class="pub-table pub-table--inner">
+                                                            <thead>
+                                                                <tr><th>S:No</th><th>Submission No.</th><th>Submitted On</th><th>Collected Receipt Range</th><th>Qty</th><th>Payment Method</th><th>Amount (₹)</th><th>Courier No.</th><th>Status</th><th>Action</th></tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                @foreach (var (s, j) in subs.Select((x, n) => (x, n)))
+                                                                {
+                                                                    <tr>
+                                                                        <td>@(j + 1)</td>
+                                                                        <td>@s.SubmissionNo</td>
+                                                                        <td>@PsAllocUi.Date(s.SubmittedAt)</td>
+                                                                        <td>@s.CollectedRange</td>
+                                                                        <td>@s.CollectedQty</td>
+                                                                        <td><span class="pub-pill @PsAllocUi.PaymentTone(s.PaymentMethod)">@PsAllocUi.PaymentShort(s.PaymentMethod)</span></td>
+                                                                        <td>@PannaiSeithiApi.Money(s.CollectionAmount)</td>
+                                                                        <td>@s.CourierNumber</td>
+                                                                        <td><span class="pub-pill @PannaiSeithiApi.StatusTone(s.Status)">@PannaiSeithiApi.StatusLabel(s.Status)</span></td>
+                                                                        <td><a class="pub-icon-btn" href="@($"/PannaiSeithiSubmissionDetails?id={s.Id}")" title="View submission" aria-label="View submission @s.SubmissionNo"><i class="bi bi-eye"></i></a></td>
+                                                                    </tr>
+                                                                }
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                }
+                                            </div>
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <PsAllocPager State="_page" Total="rows.Count" Changed="@(() => { })" />
+            }
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public string UserId { get; set; } = "";
+    /// <summary>This employee's field allocations made by the caller (RM).</summary>
+    [Parameter] public List<PsAllocationDto> Allocations { get; set; } = new();
+    [Parameter] public string ListHref { get; set; } = "/PannaiSeithiAllocations";
+
+    private string? _loadedFor;
+    private bool _loading = true;
+    private List<PsSubmissionDto> _subs = new();
+    private readonly HashSet<int> _open = new();
+    private readonly PsPageState _page = new();
+    private string _q = "";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = UserId + "|" + string.Join(",", Allocations.Select(a => a.Id));
+        if (_loadedFor == key) return;
+        _loadedFor = key;
+        _loading = true;
+        var ids = Allocations.Select(a => a.Id).ToHashSet();
+        _subs = ids.Count == 0 ? new() : (await Api.SubmissionsAsync() ?? new()).Where(s => ids.Contains(s.AllocationId)).ToList();
+        // The first allocation opens by default, as in the design.
+        if (_open.Count == 0 && Allocations.Count > 0) _open.Add(Allocations.OrderBy(a => a.AllocatedAt).First().Id);
+        _loading = false;
+    }
+
+    /// <summary>Each receipt code with its own FY when the allocations span more than one FY; the codes alone otherwise.</summary>
+    private string CodesText
+    {
+        get
+        {
+            var codes = Allocations.Select(a => (a.ReceiptCode, a.FyStartYear)).Distinct().OrderBy(c => c.FyStartYear).ThenBy(c => c.ReceiptCode).ToList();
+            return SingleFyText is null
+                ? string.Join(", ", codes.Select(c => $"{c.ReceiptCode} ({PsAllocUi.Fy(c.FyStartYear)})"))
+                : string.Join(", ", codes.Select(c => c.ReceiptCode).Distinct());
+        }
+    }
+
+    /// <summary>The FY, only when every allocation belongs to the same one.</summary>
+    private string? SingleFyText
+    {
+        get
+        {
+            var years = Allocations.Select(a => a.FyStartYear).Distinct().ToList();
+            return years.Count == 1 ? PsAllocUi.Fy(years[0]) : null;
+        }
+    }
+
+    private List<PsSubmissionDto> SubsOf(int allocationId) => _subs.Where(s => s.AllocationId == allocationId).OrderByDescending(s => s.SubmittedAt).ToList();
+
+    private void Toggle(int id)
+    {
+        if (!_open.Remove(id)) _open.Add(id);
+    }
+
+    private List<PsAllocationDto> Rows
+    {
+        get
+        {
+            var all = Allocations.OrderBy(a => a.AllocatedAt).ToList();
+            if (string.IsNullOrWhiteSpace(_q)) return all;
+            var q = _q.Trim();
+            return all.Where(a => $"{a.ReceiptFrom} - {a.ReceiptTo}".Contains(q) || a.AllocationNo.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || SubsOf(a.Id).Any(s => s.SubmissionNo.Contains(q, StringComparison.OrdinalIgnoreCase) || s.CourierNumber.Contains(q, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+        }
+    }
+
+    private async Task ExportAsync()
+    {
+        var headers = new[] { "Allocation No", "Allocated Receipt Range", "Receipts", "Books", "Submitted", "Balance", "Status", "Received Date",
+            "Submission No.", "Submitted On", "Collected Receipt Range", "Qty", "Payment Method", "Amount", "Courier No.", "Submission Status" };
+        var rows = new List<IEnumerable<string>>();
+        foreach (var a in Rows)
+        {
+            var head = new[] { a.AllocationNo, $"{a.ReceiptFrom} - {a.ReceiptTo}", a.TotalReceipts.ToString(), a.Books.ToString(), a.Collected.ToString(), a.Pending.ToString(), a.ProgressStatus, PsAllocUi.Date(a.AllocatedAt) };
+            var subs = SubsOf(a.Id);
+            if (subs.Count == 0) rows.Add(head.Concat(Enumerable.Repeat("", 8)));
+            foreach (var s in subs)
+                rows.Add(head.Concat(new[] { s.SubmissionNo, PsAllocUi.Date(s.SubmittedAt), s.CollectedRange, s.CollectedQty.ToString(),
+                    PannaiSeithiApi.PaymentLabel(s.PaymentMethod), s.CollectionAmount.ToString("0.##"), s.CourierNumber, PannaiSeithiApi.StatusLabel(s.Status) }));
+        }
+        var name = Allocations.FirstOrDefault()?.ToName ?? "Employee";
+        await Downloads.SaveAsync($"PannaiSeithi_{name.Replace(' ', '_')}_Receipts.csv", "text/csv", PsAllocUi.Csv(headers, rows));
+    }
+}

@@ -1,0 +1,377 @@
+@page "/PannaiSeithiPaymentReport"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.MauiBlazorApp.Shared.Components.Shell
+@using SPIC.MauiBlazorApp.Shared.Services
+@inject PannaiSeithiApi Api
+@inject NavigationManager Nav
+
+@*
+    Subscription Payment & Registration Report (design "Subscription Payment & Registration Report",
+    with corrections D3/D3a from docs/pannai-seithi-audit.md): plans read "N Years (M Issues)", never
+    books; Current Issue Labels and Dispatch Status cards added; no Books Allocation / Total Books
+    cards. One row per collection submission. The Receipt Code is shown once above the table, not on
+    every row. Without an issue chosen the server reports the latest issue up to today.
+    Design filters (Date Range, Employee, Role / Designation, HQ, Dispatch Status) are applied by the
+    server, so the cards follow them too. The design's "Period (1-15)" column is not shown: the rule
+    behind it has not been confirmed.
+*@
+
+<div class="pub-page">
+    <PageHeader Title="Subscription Payment & Registration Report" Subtitle="Track collection submissions, received forms, payments, registration numbers and dispatch status." BackHref="/PannaiSeithiDashboard">
+        <Actions>
+            @if (_me?.IsOffice == true)
+            {
+                <button type="button" class="pub-btn pub-btn--primary" @onclick="@(() => Nav.NavigateTo("/PannaiSeithiDispatch"))"><i class="bi bi-truck"></i> Proceed for Dispatch</button>
+            }
+        </Actions>
+    </PageHeader>
+
+    <div class="ppr-regions" role="tablist" aria-label="Region">
+        <button type="button" role="tab" class="ppr-region @(_regionId is null ? "is-active" : "")" aria-selected="@(_regionId is null)" @onclick="@(() => SetRegionAsync(null))">All Regions</button>
+        @foreach (var r in _regions)
+        {
+            var id = r.Id;
+            <button type="button" role="tab" class="ppr-region @(_regionId == id ? "is-active" : "")" aria-selected="@(_regionId == id)" @onclick="@(() => SetRegionAsync(id))">@r.Name</button>
+        }
+    </div>
+
+    <section class="pub-card pub-card--flush pub-filters">
+        <button type="button" class="pub-card__band pub-band--green pub-collapse" aria-expanded="@_filtersOpen" @onclick="() => _filtersOpen = !_filtersOpen">
+            <span class="pub-h3"><i class="bi bi-funnel"></i> Filters</span>
+            <i class="bi bi-chevron-@(_filtersOpen ? "up" : "down")"></i>
+        </button>
+        @if (_filtersOpen)
+        {
+            <div class="pub-card__body">
+                <div class="pub-form pub-form--4">
+                    <div class="pub-field">
+                        <label class="pub-label">Date Range <span class="pub-muted">(Submitted On)</span></label>
+                        <div class="ppr-dates">
+                            <input class="pub-input" type="date" aria-label="Submitted from" @bind="_from" />
+                            <input class="pub-input" type="date" aria-label="Submitted to" @bind="_to" />
+                        </div>
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label" for="ppr-emp">Employee</label>
+                        <select id="ppr-emp" class="pub-input" @bind="_employee">
+                            <option value="">All Employees</option>
+                            @foreach (var e in _employees)
+                            {
+                                <option value="@e.UserId">@e.Name@(string.IsNullOrWhiteSpace(e.Role) ? "" : $" ({e.Role})")</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label" for="ppr-role">Role / Designation</label>
+                        <select id="ppr-role" class="pub-input" @bind="_role">
+                            <option value="">All Roles</option>
+                            @foreach (var (role, label) in PannaiSeithiApi.FieldRoles)
+                            {
+                                <option value="@role">@label</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label" for="ppr-hq">HQ</label>
+                        <select id="ppr-hq" class="pub-input" @bind="_hq">
+                            <option value="">All HQ</option>
+                            @foreach (var h in Hqs)
+                            {
+                                <option value="@h.Id">@h.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label" for="ppr-issue">Issue</label>
+                        <select id="ppr-issue" class="pub-input" @bind="_issueText">
+                            <option value="">Current issue</option>
+                            @foreach (var i in _issues)
+                            {
+                                <option value="@i.Id">@i.Label</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label" for="ppr-dispatch">Dispatch Status</label>
+                        <select id="ppr-dispatch" class="pub-input" @bind="_dispatchStatus">
+                            <option value="">All Status</option>
+                            @foreach (var d in DispatchStatuses)
+                            {
+                                <option value="@d">@d</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="pub-field pub-field--actions">
+                        <button type="button" class="pub-btn pub-btn--line" @onclick="ClearAsync"><i class="bi bi-x-lg"></i> Clear All</button>
+                        <button type="button" class="pub-btn pub-btn--primary" disabled="@_loading" @onclick="LoadAsync"><i class="bi bi-funnel"></i> Apply Filters</button>
+                    </div>
+                </div>
+            </div>
+        }
+    </section>
+
+    @{ var rep = _report; }
+    <div class="pub-kpis">
+        <div class="pub-kpi">
+            <span class="pub-kpi__label">Total Submissions</span>
+            <span class="pub-kpi__value">@(rep?.TotalSubmissions ?? 0)</span>
+            <span class="pub-kpi__hint">Collection & courier submissions</span>
+            <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-send-check"></i></span>
+        </div>
+        <div class="pub-kpi">
+            <span class="pub-kpi__label">Total Forms</span>
+            <span class="pub-kpi__value">@(rep?.FormsSubmitted ?? 0)</span>
+            <span class="pub-kpi__hint">Forms submitted (collected)</span>
+            <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-receipt"></i></span>
+        </div>
+        <div class="pub-kpi">
+            <span class="pub-kpi__label">Verified Receipts</span>
+            <span class="pub-kpi__value">@(rep?.VerifiedReceipts ?? 0)</span>
+            <span class="pub-kpi__hint">@PannaiSeithiApi.Percent(rep?.VerifiedReceipts ?? 0, rep?.FormsSubmitted ?? 0)% of forms · Office-confirmed</span>
+            <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-patch-check"></i></span>
+        </div>
+        <div class="pub-kpi">
+            <span class="pub-kpi__label">Collection Value (Submitted)</span>
+            <span class="pub-kpi__value">@PannaiSeithiApi.Money(rep?.CollectionValue ?? 0)</span>
+            <span class="pub-kpi__hint">As submitted by employees</span>
+            <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-cash-coin"></i></span>
+        </div>
+        <div class="pub-kpi">
+            <span class="pub-kpi__label">Payment Received</span>
+            <span class="pub-kpi__value">@PannaiSeithiApi.Money(rep?.PaymentReceived ?? 0)</span>
+            <span class="pub-kpi__hint">Verified submissions</span>
+            <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-bank"></i></span>
+        </div>
+        <div class="pub-kpi">
+            <span class="pub-kpi__label">Subscriber Entries Completed</span>
+            <span class="pub-kpi__value">@(rep?.EntriesCompleted ?? 0)</span>
+            <span class="pub-kpi__hint">@PannaiSeithiApi.Percent(rep?.EntriesCompleted ?? 0, rep?.VerifiedReceipts ?? 0)% of verified receipts (New / Additional / Renewal)</span>
+            <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-person-check"></i></span>
+        </div>
+        <div class="pub-kpi">
+            <span class="pub-kpi__label">Current Issue Labels</span>
+            <span class="pub-kpi__value">@(rep?.CurrentIssueLabels ?? 0)</span>
+            <span class="pub-kpi__hint">@(rep?.Issue is null ? "No issue in the calendar yet" : rep.Issue.Label)</span>
+            <span class="pub-kpi__icon pub-tint--cyan"><i class="bi bi-tags"></i></span>
+        </div>
+        <div class="pub-kpi">
+            <span class="pub-kpi__label">Dispatch Status</span>
+            <span class="pub-kpi__value">@(rep?.DispatchDispatched ?? 0) <small class="ppr-kpi-small">dispatched</small></span>
+            <span class="pub-kpi__hint">@(rep?.DispatchLabelsGenerated ?? 0) labels generated · @(rep?.DispatchPending ?? 0) pending dispatch</span>
+            <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-truck"></i></span>
+        </div>
+    </div>
+
+    <section class="pub-card">
+        <SpicDataTable TItem="PsPaymentRegistrationRowDto"
+                       Items="Rows"
+                       Title="Submission Details"
+                       FileName="PannaiSeithiPaymentRegistration"
+                       ExportColumns="GetExportColumns()"
+                       SearchText="@_q"
+                       IsLoading="_loading"
+                       InitialPageSize="16"
+                       PageSizeOptions="new[] { 16, 32, 50 }"
+                       ShowEntriesText="true"
+                       EmptyTitle="No submissions"
+                       EmptyMessage="Nothing matches these filters.">
+            <FilterControls>
+                @if (ReceiptCodes.Count > 0)
+                {
+                    <span class="pub-chip">Receipt Code: <b>@(string.Join(", ", ReceiptCodes))</b></span>
+                }
+                @if (rep?.Issue is not null)
+                {
+                    <span class="pub-chip">Issue: <b>@rep.Issue.Label</b></span>
+                }
+                <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search..." @bind="_q" @bind:event="oninput" aria-label="Search submissions" /></div>
+            </FilterControls>
+            <TableHeader>
+                <th>Submission No</th>
+                <th>Region</th>
+                <th>Employee Name</th>
+                <th>Role</th>
+                <th>District / HQ</th>
+                <th>Month</th>
+                <th>Submitted</th>
+                <th>Received</th>
+                <th>Verified</th>
+                <th>Receipt Range</th>
+                <th>Subscription Plan</th>
+                <th>Registration Numbers</th>
+                <th>Label Generated</th>
+                <th>Dispatch Status</th>
+                <th>Mail Received Date</th>
+                <th>Payment Received</th>
+                <th>Payment Date</th>
+                <th>Transaction No / UTR</th>
+                <th>Bank</th>
+                <th>Payment By</th>
+                <th>Total Forms</th>
+                @if (_me?.IsOffice == true)
+                {
+                    <th>Action</th>
+                }
+            </TableHeader>
+            <TableRow Context="row">
+                @{ var s = row.Submission; var verified = s.Status == PannaiSubmissionStatus.Verified; }
+                <td><b>@s.SubmissionNo</b><br /><span class="pub-muted ppr-small">@s.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy")</span></td>
+                <td>@(s.RegionName ?? "-")</td>
+                <td>@s.SubmittedByName</td>
+                <td>@if (!string.IsNullOrWhiteSpace(s.SubmittedByRole)) { <span class="pub-pill @PannaiSeithiApi.RoleTone(s.SubmittedByRole) ppr-role">@s.SubmittedByRole</span> } else { <span>-</span> }</td>
+                <td>@(s.HqName ?? "-")</td>
+                <td>@s.SubmittedAt.ToLocalTime().ToString("MMM yyyy")</td>
+                <td>@s.CollectedQty</td>
+                <td>@(s.ReceivedQty?.ToString() ?? "-")</td>
+                <td>@(verified ? row.VerifiedQty.ToString() : "-")<br /><span class="pub-pill @PannaiSeithiApi.StatusTone(s.Status) ppr-small">@PannaiSeithiApi.StatusLabel(s.Status)</span></td>
+                <td>@s.CollectedRange</td>
+                <td>@s.PlanLabel</td>
+                <td>@RegRange(s)</td>
+                <td>@(row.CurrentIssueLabels > 0 ? row.CurrentIssueLabels.ToString() : "-")</td>
+                <td><span class="pub-pill @DispatchTone(row.DispatchStatus)">@row.DispatchStatus</span></td>
+                <td>@(s.ReceivedDate?.ToString("dd MMM yyyy") ?? "-")</td>
+                <td>@(verified ? PannaiSeithiApi.Money(s.CollectionAmount) : "-")</td>
+                <td>@s.PaymentDate.ToString("dd MMM yyyy")</td>
+                <td>@(s.PaymentReference ?? "-")<br /><span class="pub-muted ppr-small">@PannaiSeithiApi.PaymentLabel(s.PaymentMethod)</span></td>
+                <td>@(s.BankName ?? "-")</td>
+                <td>@(s.PaymentBy ?? "-")</td>
+                <td>@FormsCompleted(row)</td>
+                @if (_me?.IsOffice == true)
+                {
+                    <td class="pub-row-actions">
+                        <button type="button" class="pub-icon-btn" title="View submission" aria-label="View submission @s.SubmissionNo" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiVerification?submissionId={s.Id}"))"><i class="bi bi-eye"></i></button>
+                    </td>
+                }
+            </TableRow>
+            <CardActions Context="row">
+                @if (_me?.IsOffice == true)
+                {
+                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiVerification?submissionId={row.Submission.Id}"))"><i class="bi bi-eye"></i> View</button>
+                }
+            </CardActions>
+        </SpicDataTable>
+    </section>
+</div>
+
+@code {
+    private static readonly string[] DispatchStatuses = { "Pending Verification", "Pending Dispatch", "Label Generated", "Dispatched" };
+
+    private PsMeDto? _me;
+    private List<PsOption> _regions = new();
+    private List<PsIssueDto> _issues = new();
+    private PsPaymentRegistrationDto? _report;
+    private int? _regionId;
+    private string _issueText = "";
+    private string _dispatchStatus = "";
+    private string _q = "";
+    private bool _loading;
+    private bool _filtersOpen = true;
+    private DateOnly? _from;
+    private DateOnly? _to;
+    private string _employee = "";
+    private string _role = "";
+    private string _hq = "";
+    private List<PsOfficeEmployeeRowDto> _employees = new();
+    private Dictionary<int, int> _rowNo = new();
+
+    private int RowNo(PsPaymentRegistrationRowDto r) => _rowNo.GetValueOrDefault(r.Submission.Id);
+
+    private List<(int Id, string Name)> Hqs => _employees.Where(e => e.HqId != null)
+        .Select(e => (Id: e.HqId!.Value, Name: e.HqName ?? "-")).Distinct().OrderBy(h => h.Name).ToList();
+
+    private IEnumerable<PsPaymentRegistrationRowDto> Rows => _report?.Rows ?? Enumerable.Empty<PsPaymentRegistrationRowDto>();
+
+    private List<string> ReceiptCodes => Rows.Select(r => r.Submission.ReceiptCode)
+        .Where(c => !string.IsNullOrWhiteSpace(c)).Distinct().OrderBy(c => c).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _me = await Api.MeAsync();
+        _regions = await Api.RegionsAsync() ?? new();
+        _issues = (await Api.IssuesAsync() ?? new()).OrderByDescending(i => i.IssueMonth).ToList();
+        _employees = (await Api.OfficeEmployeesAsync())?.Rows.OrderBy(e => e.Name).ToList() ?? new();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+        int? issueId = int.TryParse(_issueText, out var iid) ? iid : null;
+        _report = await Api.PaymentRegistrationFilteredAsync(issueId, _regionId, string.IsNullOrWhiteSpace(_dispatchStatus) ? null : _dispatchStatus,
+            _from, _to, string.IsNullOrWhiteSpace(_employee) ? null : _employee,
+            Enum.TryParse<AppRole>(_role, out var ro) ? ro : null, int.TryParse(_hq, out var hq) ? hq : null);
+        _rowNo = (_report?.Rows ?? new()).Select((r, i) => (r.Submission.Id, No: i + 1)).ToDictionary(x => x.Id, x => x.No);
+        _loading = false;
+    }
+
+    private async Task SetRegionAsync(int? regionId)
+    {
+        if (regionId == _regionId) return;
+        _regionId = regionId;
+        await LoadAsync();
+    }
+
+    private async Task ClearAsync()
+    {
+        _issueText = "";
+        _dispatchStatus = "";
+        _from = null;
+        _to = null;
+        _employee = "";
+        _role = "";
+        _hq = "";
+        _q = "";
+        await LoadAsync();
+    }
+
+    private static string RegRange(PsSubmissionDto s) =>
+        string.IsNullOrWhiteSpace(s.RegistrationFrom) ? "-"
+        : s.RegistrationFrom == s.RegistrationTo ? s.RegistrationFrom! : $"{s.RegistrationFrom} - {s.RegistrationTo}";
+
+    private static string FormsCompleted(PsPaymentRegistrationRowDto row)
+    {
+        if (row.Submission.Status != PannaiSubmissionStatus.Verified) return "-";
+        var total = row.Submission.EntriesTotal > 0 ? row.Submission.EntriesTotal : row.VerifiedQty;
+        return $"{row.FormsCompleted}/{total}";
+    }
+
+    private static string DispatchTone(string status) => status switch
+    {
+        "Dispatched" => "pub-pill--green",
+        "Label Generated" => "pub-pill--cyan",
+        "Pending Dispatch" => "pub-pill--amber",
+        _ => "pub-pill--grey"
+    };
+
+    private List<ExportColumn<PsPaymentRegistrationRowDto>> GetExportColumns() => new()
+    {
+        new() { Header = "S:No", ValueSelector = r => RowNo(r).ToString() },
+        new() { Header = "Submission No", ValueSelector = r => r.Submission.SubmissionNo },
+        new() { Header = "Submitted On", ValueSelector = r => r.Submission.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy"), HideInCard = true },
+        new() { Header = "Region", ValueSelector = r => r.Submission.RegionName ?? "" },
+        new() { Header = "Employee Name", ValueSelector = r => r.Submission.SubmittedByName },
+        new() { Header = "Role", ValueSelector = r => r.Submission.SubmittedByRole ?? "", HideInCard = true },
+        new() { Header = "District / HQ", ValueSelector = r => r.Submission.HqName ?? "", HideInCard = true },
+        new() { Header = "Month", ValueSelector = r => r.Submission.SubmittedAt.ToLocalTime().ToString("MMM yyyy"), HideInCard = true },
+        new() { Header = "Submitted", ValueSelector = r => r.Submission.CollectedQty.ToString() },
+        new() { Header = "Received", ValueSelector = r => r.Submission.ReceivedQty?.ToString() ?? "" },
+        new() { Header = "Verified", ValueSelector = r => r.Submission.Status == PannaiSubmissionStatus.Verified ? r.VerifiedQty.ToString() : "" },
+        new() { Header = "Verification", ValueSelector = r => PannaiSeithiApi.StatusLabel(r.Submission.Status) },
+        new() { Header = "Receipt Range", ValueSelector = r => r.Submission.CollectedRange },
+        new() { Header = "Subscription Plan", ValueSelector = r => r.Submission.PlanLabel },
+        new() { Header = "Registration Numbers", ValueSelector = r => RegRange(r.Submission) },
+        new() { Header = "Label Generated", ValueSelector = r => r.CurrentIssueLabels.ToString() },
+        new() { Header = "Dispatch Status", ValueSelector = r => r.DispatchStatus },
+        new() { Header = "Mail Received Date", ValueSelector = r => r.Submission.ReceivedDate?.ToString("dd MMM yyyy") ?? "", HideInCard = true },
+        new() { Header = "Collection Amount", ValueSelector = r => PannaiSeithiApi.Money(r.Submission.CollectionAmount), NumericSelector = r => r.Submission.CollectionAmount },
+        new() { Header = "Payment Received", ValueSelector = r => r.Submission.Status == PannaiSubmissionStatus.Verified ? PannaiSeithiApi.Money(r.Submission.CollectionAmount) : "", HideInCard = true },
+        new() { Header = "Payment Method", ValueSelector = r => PannaiSeithiApi.PaymentLabel(r.Submission.PaymentMethod), HideInCard = true },
+        new() { Header = "Payment Date", ValueSelector = r => r.Submission.PaymentDate.ToString("dd MMM yyyy"), HideInCard = true },
+        new() { Header = "Transaction No / UTR", ValueSelector = r => r.Submission.PaymentReference ?? "", HideInCard = true },
+        new() { Header = "Bank", ValueSelector = r => r.Submission.BankName ?? "", HideInCard = true },
+        new() { Header = "Payment By", ValueSelector = r => r.Submission.PaymentBy ?? "", HideInCard = true },
+        new() { Header = "Total Forms", ValueSelector = r => FormsCompleted(r) },
+    };
+}
