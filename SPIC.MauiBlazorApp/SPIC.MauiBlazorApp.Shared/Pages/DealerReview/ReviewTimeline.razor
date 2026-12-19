@@ -38,10 +38,19 @@
 
                         @if (!string.IsNullOrWhiteSpace(item.Remarks))
                         {
-                            <div class="timeline-remarks">
-                                <i class="bi bi-chat-left-text me-1"></i>
-                                @item.Remarks
-                            </div>
+                            var parsed = DealerReviewFormat.ParseRemarks(item.Remarks);
+                            var remarkText = parsed.IsStructured
+                                ? (!string.IsNullOrWhiteSpace(parsed.Reason)
+                                    ? parsed.Reason
+                                    : string.Join(Environment.NewLine, parsed.ExtraLines))
+                                : parsed.PlainText;
+
+                            if (!string.IsNullOrWhiteSpace(remarkText))
+                            {
+                                <div class="timeline-remarks">
+                                    <i class="bi bi-chat-left-text me-1"></i><strong>Remarks:</strong> <span style="white-space: pre-line;">@remarkText</span>
+                                </div>
+                            }
                         }
                     </div>
                 </div>

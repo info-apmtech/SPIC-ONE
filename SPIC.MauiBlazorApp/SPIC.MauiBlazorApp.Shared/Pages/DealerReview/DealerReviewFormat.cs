@@ -220,6 +220,112 @@ namespace SPIC.MauiBlazorApp.Shared.Pages.DealerReview
 
             builder.CloseElement();
         };
+
+        public sealed record ParsedRemarks(
+            bool IsStructured,
+            string? Reason,
+            string? Priority,
+            IReadOnlyList<string> Sections,
+            string? TargetRole,
+            IReadOnlyList<string> ExtraLines,
+            string PlainText
+        );
+
+        /// <summary>
+        /// Parses DealerApprovalHistory.Remarks into structured Send Back fields when present,
+        /// while preserving any extra/historical lines and plain approval remarks unchanged.
+        /// </summary>
+        public static ParsedRemarks ParseRemarks(string? remarks)
+        {
+            if (string.IsNullOrWhiteSpace(remarks))
+                return new ParsedRemarks(false, null, null, Array.Empty<string>(), null, Array.Empty<string>(), "");
+
+            var normalized = remarks.Trim();
+            var rawLines = normalized
+                .Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .Where(l => l.Length > 0)
+                .ToList();
+
+            string? reason = null;
+            string? priority = null;
+            var sections = new List<string>();
+            string? targetRole = null;
+            var extraLines = new List<string>();
+
+            var reasonLines = new List<string>();
+            bool inReason = false;
+            int matchedKeys = 0;
+
+            foreach (var line in rawLines)
+            {
+                if (TryExtractPrefix(line, "Reason:", out var reasonVal))
+                {
+                    matchedKeys++;
+                    inReason = true;
+                    if (!string.IsNullOrWhiteSpace(reasonVal))
+                        reasonLines.Add(reasonVal);
+                }
+                else if (TryExtractPrefix(line, "Priority:", out var priorityVal))
+                {
+                    matchedKeys++;
+                    inReason = false;
+                    if (!string.IsNullOrWhiteSpace(priorityVal))
+                        priority = priorityVal;
+                }
+                else if (TryExtractPrefix(line, "Sections:", out var sectionsVal))
+                {
+                    matchedKeys++;
+                    inReason = false;
+                    if (!string.IsNullOrWhiteSpace(sectionsVal))
+                    {
+                        foreach (var sec in sectionsVal.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        {
+                            if (!string.IsNullOrWhiteSpace(sec))
+                                sections.Add(sec);
+                        }
+                    }
+                }
+                else if (TryExtractPrefix(line, "TargetRole:", out var targetVal) ||
+                         TryExtractPrefix(line, "Target Role:", out targetVal))
+                {
+                    matchedKeys++;
+                    inReason = false;
+                    if (!string.IsNullOrWhiteSpace(targetVal))
+                        targetRole = targetVal;
+                }
+                else if (inReason)
+                {
+                    reasonLines.Add(line);
+                }
+                else
+                {
+                    extraLines.Add(line);
+                }
+            }
+
+            if (reasonLines.Count > 0)
+                reason = string.Join(Environment.NewLine, reasonLines);
+
+            // Treat as structured Send Back when at least two structured keys are present
+            // (or Sections + any other metadata), avoiding false positives on free-text notes.
+            bool isStructured = matchedKeys >= 2 || (sections.Count > 0 && matchedKeys >= 1);
+            if (!isStructured)
+                return new ParsedRemarks(false, null, null, Array.Empty<string>(), null, rawLines, normalized);
+
+            return new ParsedRemarks(true, reason, priority, sections, targetRole, extraLines, normalized);
+        }
+
+        private static bool TryExtractPrefix(string line, string prefix, out string value)
+        {
+            if (line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                value = line.Substring(prefix.Length).Trim();
+                return true;
+            }
+            value = string.Empty;
+            return false;
+        }
     }
 
     /// <summary>One card in the review Timeline. Moved out of SavedDealerReview unchanged.</summary>
