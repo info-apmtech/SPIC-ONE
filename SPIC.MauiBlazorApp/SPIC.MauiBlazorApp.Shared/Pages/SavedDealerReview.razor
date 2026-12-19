@@ -1,4 +1,4 @@
-﻿@page "/SavedDealerReview"
+@page "/SavedDealerReview"
 @using System.Net.Http.Json
 @using Microsoft.AspNetCore.Components
 @using DR = SPIC.Core.Entities
@@ -106,6 +106,7 @@
     private List<DR.DealerCreditLimitSalesPerformance> _creditSales = new();
     private DR.DealerRegistrationDocuments? _documents;
     private List<DR.DealerApprovalHistory> _approvalHistory = new();
+    private List<DR.CreditLimitHistory> _creditLimitHistories = new();
     private List<DR.DealerCreditLimitSales> _creditLimitSalesData = new();
     private List<DR.Competitor> _competitors = new();
     private Dictionary<string, string> _competitorNames = new();
@@ -115,11 +116,14 @@
     private Dictionary<string, string> _cropNames = new();
     private Dictionary<int, string> _financialYearNames = new();
 
+    private string? _submittedById;
     private string? _submittedByName;
     private string? _submittedByRole;
     private string SubmittedByRoleDisplay => string.IsNullOrWhiteSpace(_submittedByRole) ? "-" : _submittedByRole!;
     private Dictionary<string, string> _userNames = new();
+    private Dictionary<string, string> _employeeRoles = new(StringComparer.OrdinalIgnoreCase);
     private List<UserInfoDto> _users = new();
+    private bool _employeeLoginsLoaded;
 
     private decimal? _rmCreditLimitSpic;
     private decimal? _rmCreditLimitGfl;
@@ -234,8 +238,10 @@
             var t17 = Http.GetFromJsonAsync<List<DR.DealerOwnershipInfo>>($"api/DealerOwnershipInfo/byDealer/{id}").ContinueWith(t => { if (t.Status == TaskStatus.RanToCompletion && t.Result != null) { _ownershipList = t.Result; _ownership = _ownershipList.FirstOrDefault(); } });
             var t18 = Http.GetFromJsonAsync<List<DR.DealerCreditLimitProposal>>($"api/DealerCreditLimitProposal/byDealer/{id}").ContinueWith(t => { if (t.Status == TaskStatus.RanToCompletion && t.Result != null) _creditProposal = t.Result.FirstOrDefault(); });
             var t19 = Http.GetFromJsonAsync<List<DR.DealerApprovalHistory>>($"api/DealerApprovalHistory/byDealer/{id}").ContinueWith(t => { if (t.Status == TaskStatus.RanToCompletion && t.Result != null) _approvalHistory = t.Result.OrderByDescending(h => h.ApprovedAt).ToList(); });
+            _creditLimitHistories = new();
+            var t20 = Http.GetFromJsonAsync<List<DR.CreditLimitHistory>>($"api/CreditLimitHistory/byDealer/{id}").ContinueWith(t => { if (t.Status == TaskStatus.RanToCompletion && t.Result != null) _creditLimitHistories = t.Result; });
 
-            await Task.WhenAll(t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19);
+            await Task.WhenAll(t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19, t20);
 
             await LoadSubmittedByName();
             await LoadApprovalUserNames();
@@ -339,131 +345,217 @@
         {
             if (_dealer == null) return;
 
-            // The first "Submitted" action belongs to the dealer creator.
-            // Do not use UpdatedBy here because later approval actions can change UpdatedBy.
-            var id = !string.IsNullOrWhiteSpace(_dealer.CreatedBy)
-                ? _dealer.CreatedBy
-                : _dealer.UpdatedBy;
+            _submittedById = null;
+            _submittedByName = null;
+            _submittedByRole = null;
+
+            // Load UserInfo (names) and Employeelogin (AppRole) lists.
+            // This is display-only; approval permissions/flow are unchanged.
+            await Task.WhenAll(LoadAllUsersIfNeeded(), LoadEmployeeRolesIfNeeded());
+
+            var userRoles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            var createdId = string.IsNullOrWhiteSpace(_dealer.CreatedBy) ? null : _dealer.CreatedBy.Trim();
+            var updatedId = string.IsNullOrWhiteSpace(_dealer.UpdatedBy) ? null : _dealer.UpdatedBy.Trim();
+
+            if (!string.IsNullOrWhiteSpace(createdId))
+            {
+                var (_, createdRole) = ResolveUserDisplay(createdId);
+                if (!string.IsNullOrWhiteSpace(createdRole))
+                    userRoles[createdId] = createdRole;
+            }
+
+            // When Admin/System created the record (e.g. bulk upload) and a different user submitted it,
+            // inspect UpdatedBy (and CreditLimitHistory creators if UpdatedBy was later overwritten by an approver/Admin)
+            // so Top Card, Timeline, and Action History all show the submitting user consistently.
+            if (string.IsNullOrWhiteSpace(createdId) || IsAdminOrSystemCreator(createdId, userRoles.GetValueOrDefault(createdId)))
+            {
+                if (!string.IsNullOrWhiteSpace(updatedId) && !userRoles.ContainsKey(updatedId))
+                {
+                    var (_, updatedRole) = ResolveUserDisplay(updatedId);
+                    if (!string.IsNullOrWhiteSpace(updatedRole))
+                        userRoles[updatedId] = updatedRole;
+                }
+
+                if (_creditLimitHistories != null && _creditLimitHistories.Count > 0)
+                {
+                    foreach (var clUserId in _creditLimitHistories
+                        .Select(c => c.CreatedBy?.Trim())
+                        .Where(u => !string.IsNullOrWhiteSpace(u))
+                        .Distinct(StringComparer.OrdinalIgnoreCase))
+                    {
+                        if (userRoles.ContainsKey(clUserId!)) continue;
+                        var (_, clRole) = ResolveUserDisplay(clUserId!);
+                        if (!string.IsNullOrWhiteSpace(clRole))
+                            userRoles[clUserId!] = clRole;
+                    }
+                }
+            }
+
+            var id = SelectSubmitterUserId(
+                _dealer,
+                uid => userRoles.GetValueOrDefault(uid),
+                _approvalHistory,
+                _creditLimitHistories);
 
             if (string.IsNullOrWhiteSpace(id)) return;
 
-            // Load the same UserInfo list already used by this page.
-            // This is display-only; approval permissions/flow are unchanged.
-            await LoadAllUsersIfNeeded();
-
-            var cachedUser = _users.FirstOrDefault(u =>
-                !string.IsNullOrWhiteSpace(u.Id) &&
-                string.Equals(u.Id, id, StringComparison.OrdinalIgnoreCase));
-
-            if (cachedUser?.Role.HasValue == true)
-                _submittedByRole = cachedUser.Role.Value.ToString();
-
-            if (_userNames.TryGetValue(id, out var cachedName))
-                _submittedByName = cachedName;
-
-            // If the role was not included by UserInfo/all, try the existing per-user endpoint.
-            if (string.IsNullOrWhiteSpace(_submittedByName) || string.IsNullOrWhiteSpace(_submittedByRole))
-            {
-                try
-                {
-                    var resp = await Http.GetAsync($"api/User/{id}");
-                    if (resp.IsSuccessStatusCode)
-                    {
-                        var json = await resp.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-                        if (json.ValueKind != System.Text.Json.JsonValueKind.Undefined)
-                        {
-                            if (string.IsNullOrWhiteSpace(_submittedByName) && TryGetJsonProperty(json, "Name", out var nameValue))
-                            {
-                                var nm = nameValue.ValueKind == System.Text.Json.JsonValueKind.String
-                                    ? nameValue.GetString()
-                                    : nameValue.ToString();
-
-                                if (!string.IsNullOrWhiteSpace(nm))
-                                {
-                                    _submittedByName = nm;
-                                    _userNames[id] = nm;
-                                }
-                            }
-
-                            if (string.IsNullOrWhiteSpace(_submittedByRole))
-                                _submittedByRole = TryResolveUserRole(json);
-                        }
-                    }
-                }
-                catch { }
-            }
-
-            // Safe fallback only when the creator is the currently logged-in user.
-            // This fixes Admin-created registrations without incorrectly using the viewer's role
-            // when another user (RM/SMM/AVP/etc.) opens the same application later.
-            if (string.IsNullOrWhiteSpace(_submittedByRole) &&
-                !string.IsNullOrWhiteSpace(LoginState.UserId) &&
-                string.Equals(id, LoginState.UserId, StringComparison.OrdinalIgnoreCase))
-            {
-                var currentRole = LoginState.UserRole?.ToString();
-                if (!string.IsNullOrWhiteSpace(currentRole))
-                    _submittedByRole = currentRole;
-            }
+            var (resolvedName, resolvedRole) = ResolveUserDisplay(id);
+            _submittedById = id;
+            _submittedByName = resolvedName;
+            _submittedByRole = resolvedRole;
         }
         catch { }
     }
 
-    private static bool TryGetJsonProperty(System.Text.Json.JsonElement json, string propertyName, out System.Text.Json.JsonElement value)
+    /// <summary>
+    /// Maps each UserId from Employeelogin rows to its actual AppRole name (MO, MDO, JMDO, etc.),
+    /// preferring active logins when multiple rows exist.
+    /// </summary>
+    public static Dictionary<string, string> BuildEmployeeRoleMap(
+        IEnumerable<DR.EmployeeRegistration.Employeelogin>? logins)
     {
-        value = default;
-        if (json.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (logins == null) return map;
 
-        foreach (var property in json.EnumerateObject())
+        foreach (var login in logins
+            .Where(l => !string.IsNullOrWhiteSpace(l.UserId))
+            .OrderByDescending(l => l.IsActive)
+            .ThenByDescending(l => l.Id))
         {
-            if (string.Equals(property.Name, propertyName, StringComparison.OrdinalIgnoreCase))
-            {
-                value = property.Value;
-                return true;
-            }
+            var userId = login.UserId.Trim();
+            if (!map.ContainsKey(userId))
+                map[userId] = login.Role.ToString();
         }
 
-        return false;
+        return map;
     }
 
-    private static string? TryResolveUserRole(System.Text.Json.JsonElement json)
+    private (string? Name, string? Role) ResolveUserDisplay(string id)
     {
-        // Different user endpoints/DTOs may expose the same value under different names.
-        // Read only for display; do not use this helper for authorization decisions.
-        foreach (var propertyName in new[] { "Role", "UserRole", "RoleName" })
+        string? name = null;
+        string? role = null;
+
+        var cachedUser = _users.FirstOrDefault(u =>
+            !string.IsNullOrWhiteSpace(u.Id) &&
+            string.Equals(u.Id, id, StringComparison.OrdinalIgnoreCase));
+
+        if (cachedUser?.Role.HasValue == true)
+            role = cachedUser.Role.Value.ToString();
+
+        if (string.IsNullOrWhiteSpace(role) && _employeeRoles.TryGetValue(id, out var empRole))
+            role = empRole;
+
+        if (_userNames.TryGetValue(id, out var cachedName))
+            name = cachedName;
+
+        // Safe fallback when the resolved user is the currently logged-in user.
+        if (string.IsNullOrWhiteSpace(role) &&
+            !string.IsNullOrWhiteSpace(LoginState.UserId) &&
+            string.Equals(id, LoginState.UserId, StringComparison.OrdinalIgnoreCase))
         {
-            if (!TryGetJsonProperty(json, propertyName, out var roleValue))
-                continue;
-
-            if (roleValue.ValueKind == System.Text.Json.JsonValueKind.String)
-            {
-                var roleText = roleValue.GetString();
-                if (!string.IsNullOrWhiteSpace(roleText))
-                    return roleText;
-            }
-
-            if (roleValue.ValueKind == System.Text.Json.JsonValueKind.Number &&
-                roleValue.TryGetInt32(out var roleNumber) &&
-                Enum.IsDefined(typeof(DR.AppRole), roleNumber))
-            {
-                return ((DR.AppRole)roleNumber).ToString();
-            }
+            var currentRole = LoginState.UserRole?.ToString();
+            if (!string.IsNullOrWhiteSpace(currentRole))
+                role = currentRole;
         }
 
-        if (TryGetJsonProperty(json, "Roles", out var rolesValue) &&
-            rolesValue.ValueKind == System.Text.Json.JsonValueKind.Array)
-        {
-            foreach (var roleItem in rolesValue.EnumerateArray())
-            {
-                if (roleItem.ValueKind == System.Text.Json.JsonValueKind.String)
-                {
-                    var roleText = roleItem.GetString();
-                    if (!string.IsNullOrWhiteSpace(roleText))
-                        return roleText;
-                }
-            }
-        }
+        // Seeded Admin/SuperAdmin accounts have no Employeelogin row; identify them from UserInfo
+        // when viewed by non-Admin reviewers (RM/SMM/AVP) so bulk-uploaded CreatedBy is recognized.
+        if (string.IsNullOrWhiteSpace(role) && cachedUser != null)
+            role = ResolveNonEmployeeAdminRole(cachedUser.UserName, cachedUser.Name);
+
+        return (name, role);
+    }
+
+    private static string? ResolveNonEmployeeAdminRole(string? userName, string? fullName)
+    {
+        var un = userName?.Trim();
+        var fn = fullName?.Trim();
+        if (string.Equals(un, "admin", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(fn, "Admin User", StringComparison.OrdinalIgnoreCase))
+            return nameof(DR.AppRole.Admin);
+
+        if (string.Equals(un, "SuperAdmin", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(un, "APMSuperAdmin", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(fn, "APM SuperAdmin", StringComparison.OrdinalIgnoreCase))
+            return nameof(DR.AppRole.SuperAdmin);
 
         return null;
+    }
+
+    private static bool IsAdminOrSystemCreator(string userId, string? role) =>
+        string.Equals(userId, "System", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(userId, "Admin", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, nameof(DR.AppRole.Admin), StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, nameof(DR.AppRole.SuperAdmin), StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, nameof(DR.AppRole.CorporateAdmin), StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsApproverRole(string? role) =>
+        string.Equals(role, nameof(DR.AppRole.RM), StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, nameof(DR.AppRole.RMD), StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, nameof(DR.AppRole.SMM), StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, nameof(DR.AppRole.SMD), StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, nameof(DR.AppRole.AVP), StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, nameof(DR.AppRole.Director), StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, nameof(DR.AppRole.Admin), StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, nameof(DR.AppRole.SuperAdmin), StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(role, nameof(DR.AppRole.CorporateAdmin), StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsNonApproverSubmitter(
+        string? userId,
+        Func<string, string?> resolveRole,
+        IEnumerable<DR.DealerApprovalHistory>? history)
+    {
+        if (string.IsNullOrWhiteSpace(userId)) return false;
+        var trimmed = userId.Trim();
+        var role = resolveRole(trimmed);
+        if (IsAdminOrSystemCreator(trimmed, role) || IsApproverRole(role))
+            return false;
+
+        return history == null || !history.Any(h =>
+            !string.IsNullOrWhiteSpace(h.ApprovedBy) &&
+            string.Equals(h.ApprovedBy.Trim(), trimmed, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Chooses which persisted user id represents the MO/application submitter for display:
+    /// prefers CreatedBy unless CreatedBy is Admin/System (bulk upload), in which case it
+    /// resolves the non-approver submitter from UpdatedBy or CreditLimitHistory.
+    /// </summary>
+    public static string? SelectSubmitterUserId(
+        DR.DealerRegistration? dealer,
+        Func<string, string?> resolveRole,
+        IEnumerable<DR.DealerApprovalHistory>? history = null,
+        IEnumerable<DR.CreditLimitHistory>? creditHistories = null)
+    {
+        if (dealer == null) return null;
+
+        var createdBy = string.IsNullOrWhiteSpace(dealer.CreatedBy) ? null : dealer.CreatedBy.Trim();
+        var updatedBy = string.IsNullOrWhiteSpace(dealer.UpdatedBy) ? null : dealer.UpdatedBy.Trim();
+
+        if (createdBy != null && !IsAdminOrSystemCreator(createdBy, resolveRole(createdBy)))
+            return createdBy;
+
+        if (updatedBy != null &&
+            !string.Equals(createdBy, updatedBy, StringComparison.OrdinalIgnoreCase) &&
+            IsNonApproverSubmitter(updatedBy, resolveRole, history))
+        {
+            return updatedBy;
+        }
+
+        if (creditHistories != null)
+        {
+            var creditSubmitter = creditHistories
+                .OrderBy(c => c.CreatedAt)
+                .ThenBy(c => c.Id)
+                .Select(c => c.CreatedBy?.Trim())
+                .FirstOrDefault(uid => IsNonApproverSubmitter(uid, resolveRole, history));
+
+            if (!string.IsNullOrWhiteSpace(creditSubmitter))
+                return creditSubmitter;
+        }
+
+        return createdBy ?? updatedBy;
     }
 
     private async Task LoadApprovalUserNames()
@@ -471,29 +563,23 @@
         try
         {
             if (_approvalHistory == null || !_approvalHistory.Any()) return;
-            var ids = _approvalHistory.Select(h => h.ApprovedBy).Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
 
-            // Load full user list first (like EmployeeManagement page) to avoid many per-id calls
+            // Load full user list first (like EmployeeManagement page)
             await LoadAllUsersIfNeeded();
+        }
+        catch { }
+    }
 
-            foreach (var id in ids)
-            {
-                if (string.IsNullOrEmpty(id) || _userNames.ContainsKey(id)) continue;
-                // try to get from cached list
-                if (_userNames.ContainsKey(id)) continue;
-                try
-                {
-                    var resp = await Http.GetAsync($"api/User/{id}");
-                    if (!resp.IsSuccessStatusCode) continue;
-                    var json = await resp.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-                    if (json.ValueKind != System.Text.Json.JsonValueKind.Undefined && json.TryGetProperty("Name", out var nameProp))
-                    {
-                        var nm = nameProp.GetString();
-                        if (!string.IsNullOrEmpty(nm)) _userNames[id] = nm;
-                    }
-                }
-                catch { }
-            }
+    private async Task LoadEmployeeRolesIfNeeded()
+    {
+        if (_employeeLoginsLoaded)
+            return;
+        try
+        {
+            var logins = await Http.GetFromJsonAsync<List<DR.EmployeeRegistration.Employeelogin>>("api/Employeelogin/all");
+            if (logins != null)
+                _employeeRoles = BuildEmployeeRoleMap(logins);
+            _employeeLoginsLoaded = true;
         }
         catch { }
     }
@@ -538,9 +624,18 @@
         }
 
         var submitUser = "System";
-        var submitterId = _dealer.UpdatedBy ?? _dealer.CreatedBy;
-        if (!string.IsNullOrEmpty(submitterId))
-            submitUser = _userNames.TryGetValue(submitterId, out var submitName) ? submitName : submitterId;
+        if (!string.IsNullOrWhiteSpace(_submittedByName))
+        {
+            submitUser = _submittedByName!;
+        }
+        else
+        {
+            var submitterId = !string.IsNullOrWhiteSpace(_submittedById)
+                ? _submittedById
+                : SelectSubmitterUserId(_dealer, uid => _employeeRoles.GetValueOrDefault(uid), _approvalHistory, _creditLimitHistories);
+            if (!string.IsNullOrEmpty(submitterId))
+                submitUser = _userNames.TryGetValue(submitterId, out var submitName) ? submitName : submitterId;
+        }
 
         var submitDate = _dealer.UpdatedAt.Year > 2000 ? _dealer.UpdatedAt : _dealer.CreatedAt;
         var submitDateText = submitDate.ToString("dd-MMM-yyyy hh:mm tt");
