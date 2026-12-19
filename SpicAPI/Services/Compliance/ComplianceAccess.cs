@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Spic.Infrastructure.Data;
 using SPIC.Core.Compliance;
 using SPIC.Core.Entities;
+using static SPIC.Core.Entities.EmployeeRegistration;
 
 namespace SpicAPI.Services.Compliance;
 
@@ -13,6 +14,7 @@ public sealed class ComplianceCaller
     public string UserId { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public bool IsAdmin { get; init; }
+    public bool IsComplianceBlocked { get; init; }
     public int? DesignationId { get; init; }
     /// <summary>Claim spic:state_id; 0 = no state.</summary>
     public int StateId { get; init; }
@@ -43,7 +45,18 @@ public sealed class ComplianceAccess
         ?? user.Identity?.Name
         ?? "System";
 
-    public static bool IsAdminPrincipal(ClaimsPrincipal user) => user.IsInRole("Admin") || user.IsInRole("SuperAdmin");
+    // Compliance-only privilege. Do not use a username or designation label as a role.
+    public static bool IsAdminPrincipal(ClaimsPrincipal user) =>
+        HasAuthenticatedRole(user, nameof(AppRole.SpecialAdmin)) ||
+        HasAuthenticatedRole(user, ((int)AppRole.SpecialAdmin).ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    private static bool HasAuthenticatedRole(ClaimsPrincipal user, string role) =>
+        user.Identities.Where(i => i.IsAuthenticated)
+            .SelectMany(i => i.FindAll(i.RoleClaimType))
+            .Any(c => string.Equals(c.Value, role, StringComparison.Ordinal));
+
+    internal static bool IsBlockedPrincipal(ClaimsPrincipal user) => !IsAdminPrincipal(user) &&
+        (HasAuthenticatedRole(user, "Admin") || HasAuthenticatedRole(user, "SuperAdmin"));
 
     private static List<int> ParseIds(string? csv) =>
         string.IsNullOrWhiteSpace(csv)
@@ -73,7 +86,7 @@ public sealed class ComplianceAccess
         var stages = new List<ComplianceStage>();
         foreach (var stage in new[] { ComplianceStage.State, ComplianceStage.Central, ComplianceStage.Government })
         {
-            if (ComplianceWorkflow.CanActOnStage(stage, stageDesignationId, isAdmin,
+            if (!IsBlockedPrincipal(user) && ComplianceWorkflow.CanActOnStage(stage, stageDesignationId, isAdmin,
                     settings?.StateApproverDesignationId, settings?.CentralApproverDesignationId,
                     settings?.GovernmentApproverDesignationId))
                 stages.Add(stage);
@@ -86,17 +99,19 @@ public sealed class ComplianceAccess
             UserId = userId,
             Name = info?.Name ?? info?.UserName ?? user.Identity?.Name ?? userId,
             IsAdmin = isAdmin,
+            IsComplianceBlocked = IsBlockedPrincipal(user),
             DesignationId = designationId,
             StateId = stateId,
             AssignedStateIds = ParseIds(user.FindFirst("spic:assigned_state_ids")?.Value),
             Stages = stages,
-            IsWatcher = !isAdmin && stageDesignationId is not null && settings?.WatcherDesignationId == stageDesignationId,
+            IsWatcher = !IsBlockedPrincipal(user) && !isAdmin && stageDesignationId is not null && settings?.WatcherDesignationId == stageDesignationId,
             StateApproverLimit = settings?.LimitStates.Select(s => s.StateId).ToList() ?? new List<int>()
         };
     }
 
     public async Task<bool> HasPageAsync(ClaimsPrincipal user, PagePermission page, string action)
     {
+        if (IsBlockedPrincipal(user)) return false;
         if (IsAdminPrincipal(user)) return true;
 
         var userId = UserIdOf(user);
@@ -132,9 +147,10 @@ public sealed class ComplianceAccess
         PagePermission.ComplianceApprovals, PagePermission.ComplianceReports
     };
 
-    /// <summary>Admin/SuperAdmin, View on any Compliance page, watcher, or holder of an approver stage.</summary>
+    /// <summary>SpecialAdmin, View on any Compliance page, watcher, or holder of an approver stage.</summary>
     public async Task<bool> HasAnyComplianceAccessAsync(ClaimsPrincipal user)
     {
+        if (IsBlockedPrincipal(user)) return false;
         if (IsAdminPrincipal(user)) return true;
         foreach (var p in CompliancePages)
             if (await HasPageAsync(user, p, "View")) return true;
@@ -149,6 +165,7 @@ public sealed class ComplianceAccess
     /// </summary>
     private static Expression<Func<ComplianceCertificate, bool>> VisiblePredicate(ComplianceCaller c, bool canEntry)
     {
+        if (c.IsComplianceBlocked) return x => false;
         if (c.IsAdmin || c.IsWatcher) return x => true;
 
         var uid = c.UserId;

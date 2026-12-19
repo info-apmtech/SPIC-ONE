@@ -96,6 +96,7 @@ public sealed class ComplianceInsightsService
     public static List<string> AvailableViews(ComplianceCaller c, CmpRights r)
     {
         var views = new List<string>();
+        if (c.IsComplianceBlocked) return views;
         if (c.IsAdmin || c.IsWatcher) views.Add(ViewManagement);
         if (c.IsAdmin || c.Stages.Count > 0) views.Add(ViewApprover);
         if (r.EditRight) views.Add(ViewCreator);

@@ -1705,7 +1705,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<ComplianceNotification> ComplianceNotifications => Set<ComplianceNotification>();
 
         public DbSet<CmpDocumentTypeRole> CmpDocumentTypeRoles => Set<CmpDocumentTypeRole>();
-
+        public DbSet<ComplianceRenewalReceiptAttachment> ComplianceRenewalReceiptAttachments => Set<ComplianceRenewalReceiptAttachment>();
         //// Notifications
         public DbSet<NotificationMessage> NotificationMessages => Set<NotificationMessage>();
         public DbSet<NotificationAttachment> NotificationAttachments => Set<NotificationAttachment>();

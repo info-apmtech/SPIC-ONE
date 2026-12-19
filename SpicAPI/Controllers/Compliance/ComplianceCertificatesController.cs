@@ -35,6 +35,11 @@ namespace SpicAPI.Controllers.Compliance
 
         private Task<CmpRights> RightsAsync() => _svc.RightsAsync(User);
 
+        private bool IsStateSmm(ComplianceCaller caller) => !caller.IsAdmin &&
+            ComplianceDocumentTypeRoleAccess.HasRole(User, AppRole.SMM);
+
+        private IQueryable<int> EndorsementTypeIds() => ComplianceDocumentTypeRoleAccess.EndorsementTypeIds(_db);
+
         private IQueryable<ComplianceCertificate> VisibleRecords(ComplianceCaller caller, CmpRights rights) =>
             ComplianceDocumentTypeRoleAccess.ForRecords(_db, User, caller,
                 _access.VisibleCertificates(caller, rights.EditRight));
@@ -303,21 +308,138 @@ namespace SpicAPI.Controllers.Compliance
             return Conflict(new { message = "Use Compliance Renewal Tracking to record the receipt and upload the renewed document." });
         }
 
+        private const string ProductEndorsementName = "New Product Endorsement";
+
+        public sealed class ProductEndorsementRequest
+        {
+            public string? ProductName { get; set; }
+            public List<int>? StateIds { get; set; }
+            public int? ReminderDays { get; set; }
+            public string? Remarks { get; set; }
+        }
+
+        [HttpPost("product-endorsement")]
+        public async Task<IActionResult> CreateProductEndorsement([FromBody] ProductEndorsementRequest dto)
+        {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
+            var rights = await RightsAsync();
+            if (!rights.Entry) return Forbid();
+            var caller = await _access.CallerAsync(User);
+            if (dto is null || string.IsNullOrWhiteSpace(dto.ProductName) || dto.ProductName.Trim().Length > 150 ||
+                dto.StateIds is null || dto.StateIds.Count == 0 || dto.StateIds.Count > 100 || dto.StateIds.Any(x => x <= 0) ||
+                dto.ReminderDays is null or < 0 or > 3650 || dto.Remarks?.Length > 1000)
+                return BadRequest(new { message = "Enter a product name, valid states, cut-off days (0 to 3650) and remarks up to 1000 characters." });
+
+            var stateIds = dto.StateIds.Distinct().ToArray();
+            var scopedStates = ComplianceCertificateService.MyStates(caller);
+            if (IsStateSmm(caller) && scopedStates.Count == 0) return Forbid();
+            if (!caller.IsAdmin && scopedStates.Count > 0 && stateIds.Any(id => !scopedStates.Contains(id))) return Forbid();
+
+            await using var tx = await _db.Database.BeginTransactionAsync();
+            if (await _db.States.CountAsync(s => s.IsActive && stateIds.Contains(s.Id)) != stateIds.Length)
+                return BadRequest(new { message = "One or more selected states are invalid or inactive." });
+
+            // The UI never obtains the fixed option from the master. Keep a server-managed backing
+            // document type solely to preserve the existing certificate FK, reports and renewal pipeline.
+            // PostgreSQL transaction-scoped lock serializes first-time provisioning by this endpoint.
+            await _db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(682041297113::bigint)");
+            var types = await _db.ComplianceDocumentTypes
+                .Where(t => t.Name.ToLower() == "new product endorsement").ToListAsync();
+            if (types.Count > 1)
+                return Conflict(new { message = "Duplicate backing document types exist; contact your administrator." });
+            var backing = types.SingleOrDefault();
+            if (backing is null)
+            {
+                backing = new ComplianceDocumentType
+                {
+                    Name = ProductEndorsementName,
+                    IsActive = true,
+                    DefaultReminderDays = 0,
+                    RequiresStateApproval = false,
+                    RequiresCentralApproval = false,
+                    RequiresGovernmentApproval = false,
+                    CreatedBy = caller.UserId,
+                    CreatedAt = DateTime.Now
+                };
+                _db.ComplianceDocumentTypes.Add(backing);
+                await _db.SaveChangesAsync();
+            }
+            else if (!backing.IsActive || backing.Name != ProductEndorsementName)
+            {
+                backing.IsActive = true;
+                backing.Name = ProductEndorsementName;
+                backing.UpdatedBy = caller.UserId;
+                backing.UpdatedAt = DateTime.Now;
+                await _db.SaveChangesAsync();
+            }
+            var typeId = backing.Id;
+            // All supported application roles are eligible for this fixed option, but the existing
+            // page Entry right, state scope and certificate visibility checks remain mandatory.
+            var roleIds = Enum.GetValues<AppRole>().Select(r => (int)r).Distinct().ToArray();
+            var mapped = await _db.CmpDocumentTypeRoles.Where(r => r.DocumentTypeId == typeId)
+                .Select(r => r.RoleId).ToListAsync();
+            _db.CmpDocumentTypeRoles.AddRange(roleIds.Where(r => !mapped.Contains(r))
+                .Select(r => new CmpDocumentTypeRole { DocumentTypeId = typeId, RoleId = r }));
+            await _db.SaveChangesAsync();
+            if (!await ComplianceDocumentTypeRoleAccess.CanSelectAsync(_db, User, caller, typeId)) return Forbid();
+
+            var now = DateTime.Now;
+            var rows = stateIds.Select(stateId => new ComplianceCertificate
+            {
+                CertificateGroupId = Guid.NewGuid(),
+                VersionNo = 1,
+                IsCurrent = true,
+                DocumentTypeId = typeId,
+                StateId = stateId,
+                EntityName = dto.ProductName.Trim(),
+                ReminderDays = dto.ReminderDays,
+                Remarks = dto.Remarks?.Trim(),
+                Status = ComplianceStatus.DirectPending,
+                ReqState = false,
+                ReqCentral = false,
+                ReqGovernment = false,
+                CreatedByUserId = caller.UserId,
+                CreatedByName = caller.Name,
+                CreatedBy = caller.UserId,
+                CreatedAt = now
+            }).ToList();
+            _db.ComplianceCertificates.AddRange(rows);
+            await _db.SaveChangesAsync();
+            // Creation and state processing are separate rights. A central creator can assign
+            // records to SMMs without gaining permission to read or update those records.
+            var ids = rows.Select(c => c.Id).ToArray();
+            foreach (var row in rows)
+                _svc.AddHistory(row, caller, ComplianceHistoryAction.Created, null, "New product endorsement requested; pending receipt.");
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Ok(new { status = "Pending", count = rows.Count, certificateIds = ids });
+        }
+
+        private static bool IsInitialEndorsement(ComplianceCertificate c, ICollection<int> endorsementTypeIds) =>
+            endorsementTypeIds.Contains(c.DocumentTypeId) && c.VersionNo == 1 && !c.IsRenewal && c.DateOfExpiry == null;
+
         // Direct renewal tracking: independent of the existing approval-based renewal route.
         private static bool DirectRenewalEligibleStatus(ComplianceStatus status) =>
             status is ComplianceStatus.PendingState or ComplianceStatus.PendingCentral
                 or ComplianceStatus.PendingGovernment or ComplianceStatus.Approved
                  or ComplianceStatus.DirectPending or ComplianceStatus.DirectInProcess;
 
-        private static bool DirectRenewalDue(ComplianceCertificate c) =>
+        private static bool DirectRenewalDue(ComplianceCertificate c, bool initialEndorsement = false) =>
             DirectRenewalEligibleStatus(c.Status) && c.IsCurrent &&
-            ComplianceWorkflow.DaysLeft(c.DateOfExpiry, ComplianceCertificateService.Today()) is int days &&
-            days <= (c.ReminderDays ?? 0);
+            ((initialEndorsement && c.Status == ComplianceStatus.DirectPending) ||
+             (ComplianceWorkflow.DaysLeft(c.DateOfExpiry, ComplianceCertificateService.Today()) is int days &&
+              days <= (c.ReminderDays ?? 0)));
 
-        private bool CanDirectRenew(ComplianceCaller caller, CmpRights rights, ComplianceCertificate c) =>
-            rights.Entry && _access.CanSee(caller, c, rights.EditRight) &&
-            (caller.IsAdmin || c.StateId is null || ComplianceCertificateService.MyStates(caller).Count == 0 ||
-             ComplianceCertificateService.MyStates(caller).Contains(c.StateId.Value));
+        private bool CanDirectRenew(ComplianceCaller caller, CmpRights rights, ComplianceCertificate c,
+            bool endorsement = false)
+        {
+            if (caller.IsComplianceBlocked) return false;
+            if (endorsement && IsStateSmm(caller))
+                return c.StateId is int stateId && ComplianceCertificateService.MyStates(caller).Contains(stateId);
+            return rights.Entry && _access.CanSee(caller, c, rights.EditRight) &&
+                (caller.IsAdmin || c.StateId is null || ComplianceCertificateService.MyStates(caller).Count == 0 ||
+                 ComplianceCertificateService.MyStates(caller).Contains(c.StateId.Value));
+        }
 
         [HttpGet("renewal-tracking")]
         public async Task<IActionResult> DirectRenewalList()
@@ -327,13 +449,16 @@ namespace SpicAPI.Controllers.Compliance
             var rights = await RightsAsync();
             var visible = VisibleRecords(caller, rights);
             var today = ComplianceCertificateService.Today();
-            var due = visible.Where(c => c.IsCurrent && c.DateOfExpiry != null &&
+            var endorsementTypeIds = await EndorsementTypeIds().ToListAsync();
+            var due = visible.Where(c => c.IsCurrent && (c.DateOfExpiry != null ||
+                (endorsementTypeIds.Contains(c.DocumentTypeId) && c.VersionNo == 1 && !c.IsRenewal &&
+                 (c.Status == ComplianceStatus.DirectPending || c.Status == ComplianceStatus.DirectInProcess))) &&
                 (c.Status == ComplianceStatus.PendingState || c.Status == ComplianceStatus.PendingCentral ||
                  c.Status == ComplianceStatus.PendingGovernment || c.Status == ComplianceStatus.Approved ||
                  c.Status == ComplianceStatus.DirectPending || c.Status == ComplianceStatus.DirectInProcess));
             var candidates = await due.Concat(visible.Where(c => !c.IsCurrent && c.DirectRenewalCompletedAt != null))
                 .AsNoTracking().OrderBy(c => c.DateOfExpiry).ThenBy(c => c.Id).ToListAsync();
-            var records = candidates.Where(c => c.DirectRenewalCompletedAt != null || c.DirectRenewalReceiptDate != null || DirectRenewalDue(c)).ToList();
+            var records = candidates.Where(c => c.DirectRenewalCompletedAt != null || c.DirectRenewalReceiptDate != null || DirectRenewalDue(c, IsInitialEndorsement(c, endorsementTypeIds))).ToList();
             var names = await _svc.NamesAsync(records);
             // The existing batch helper only considers approved versions. Include pending originals too.
             var active = records.Where(c => c.IsCurrent && c.DirectRenewalCompletedAt == null).ToList();
@@ -347,6 +472,11 @@ namespace SpicAPI.Controllers.Compliance
             var renewed = await visible.AsNoTracking().Include(c => c.Files)
                 .Where(c => c.PreviousVersionId.HasValue && oldIds.Contains(c.PreviousVersionId.Value) && c.Status == ComplianceStatus.Approved)
                 .ToListAsync();
+            var receiptIds = records.Select(c => c.Id).ToList();
+            var receiptMetadata = await _db.Set<ComplianceRenewalReceiptAttachment>().AsNoTracking()
+                .Where(a => receiptIds.Contains(a.CertificateId))
+                .Select(a => new { a.CertificateId, a.FileName, SizeBytes = a.FileData.Length })
+                .ToDictionaryAsync(a => a.CertificateId);
             return Ok(records.Select(c =>
             {
                 var next = renewed.FirstOrDefault(n => n.Id == c.DirectRenewalNewCertificateId);
@@ -357,6 +487,7 @@ namespace SpicAPI.Controllers.Compliance
                     DocumentTypeId = c.DocumentTypeId,
                     StateId = c.StateId,
                     EntityName = c.EntityName,
+                    IsInitialEndorsement = IsInitialEndorsement(c, endorsementTypeIds),
                     CreatedByName = c.CreatedByName ?? names.Users.GetValueOrDefault(c.CreatedByUserId),
                     DateOfIssue = c.DateOfIssue,
                     CompletedAt = c.DirectRenewalCompletedAt,
@@ -367,7 +498,9 @@ namespace SpicAPI.Controllers.Compliance
                     ReminderDate = c.DateOfExpiry?.AddDays(-(c.ReminderDays ?? 0)),
                     DaysLeft = ComplianceWorkflow.DaysLeft(c.DateOfExpiry, today),
                     Status = completed ? "Approved" : c.DirectRenewalReceiptDate != null ? "In Process" : "Pending",
-                    CanUpdate = !completed && c.IsCurrent && CanDirectRenew(caller, rights, c) && !open.Contains(c.Id),
+                    CanUpdate = !completed && c.IsCurrent && CanDirectRenew(caller, rights, c, endorsementTypeIds.Contains(c.DocumentTypeId)) && !open.Contains(c.Id),
+                    ReceiptFileName = receiptMetadata.GetValueOrDefault(c.Id)?.FileName,
+                    ReceiptFileSize = receiptMetadata.GetValueOrDefault(c.Id)?.SizeBytes,
                     ReceiptAmount = c.DirectRenewalReceiptAmount,
                     ReceiptDate = c.DirectRenewalReceiptDate,
                     Remarks = c.DirectRenewalRemarks,
@@ -380,38 +513,90 @@ namespace SpicAPI.Controllers.Compliance
         }
 
         [HttpPost("renewal-tracking/{id:int}/receipt")]
-        public async Task<IActionResult> SaveDirectRenewalReceipt(int id, [FromBody] CmpDirectRenewalReceiptDto dto)
+        [Consumes("application/json")]
+        public Task<IActionResult> SaveDirectRenewalReceipt(int id, [FromBody] CmpDirectRenewalReceiptDto dto) =>
+            SaveDirectRenewalReceiptCore(id, dto, null);
+
+        [HttpPost("renewal-tracking/{id:int}/receipt")]
+        [Consumes("multipart/form-data")]
+        [RequestSizeLimit(12L * 1024 * 1024)]
+        [RequestFormLimits(MultipartBodyLengthLimit = 12L * 1024 * 1024)]
+        public Task<IActionResult> SaveDirectRenewalReceiptWithFile(int id,
+            [FromForm] decimal? receiptAmount, [FromForm] DateTime? receiptDate,
+            [FromForm] string? remarks, [FromForm] IFormFile? file) =>
+            SaveDirectRenewalReceiptCore(id, new CmpDirectRenewalReceiptDto
+            { ReceiptAmount = receiptAmount, ReceiptDate = receiptDate, Remarks = remarks }, file);
+
+        private async Task<IActionResult> SaveDirectRenewalReceiptCore(int id, CmpDirectRenewalReceiptDto dto, IFormFile? file)
         {
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var rights = await RightsAsync();
-            if (!rights.Entry) return Forbid();
             var caller = await _access.CallerAsync(User);
+            if (!rights.Entry && !IsStateSmm(caller)) return Forbid();
             var snapshot = await VisibleAsync(id, caller, rights);
             if (snapshot is null) return NotFound(NotFoundBody);
-            if (!CanDirectRenew(caller, rights, snapshot)) return Forbid();
-            if (dto.ReceiptAmount is null || dto.ReceiptAmount < 0 || dto.ReceiptAmount > 9999999999999999.99m ||
+            if (!CanDirectRenew(caller, rights, snapshot,
+                await EndorsementTypeIds().ContainsAsync(snapshot.DocumentTypeId))) return Forbid();
+            if (dto is null || dto.ReceiptAmount is null || dto.ReceiptAmount < 0 || dto.ReceiptAmount > 9999999999999999.99m ||
                 decimal.Round(dto.ReceiptAmount.Value, 2) != dto.ReceiptAmount.Value || dto.ReceiptDate is null ||
                 DateOnly.FromDateTime(dto.ReceiptDate.Value) > ComplianceCertificateService.Today() || dto.Remarks?.Length > 1000)
                 return BadRequest(new { message = "Enter a valid receipt amount, date (not future) and remarks (up to 1000 characters)." });
+            ComplianceRenewalReceiptAttachment? attachment = null;
+            if (file is not null)
+            {
+                var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+                if (!InlineExt.Contains(extension) || file.Length <= 0 || file.Length > 10L * 1024 * 1024)
+                    return BadRequest(new { message = "Choose a PDF or image file up to 10 MB." });
+                var fileError = ComplianceCertificateService.FileError(file) ?? await ComplianceCertificateService.ContentErrorAsync(file);
+                if (fileError is not null) return BadRequest(new { message = fileError });
+                await using var buffer = new MemoryStream();
+                await file.CopyToAsync(buffer);
+                attachment = new ComplianceRenewalReceiptAttachment
+                {
+                    CertificateId = id,
+                    FileName = DisplayName(file.FileName),
+                    ContentType = ComplianceCertificateService.ContentTypeFor("receipt" + extension),
+                    FileData = buffer.ToArray()
+                };
+            }
             await using var tx = await _db.Database.BeginTransactionAsync();
             var old = await _svc.LockAsync(id);
             if (old is null || !await CanAccessRecordAsync(id, caller, rights)) return NotFound(NotFoundBody);
-            if (!CanDirectRenew(caller, rights, old)) return Forbid();
-            if (!DirectRenewalDue(old) || old.DirectRenewalReceiptDate != null || old.DirectRenewalCompletedAt != null ||
+            if (!CanDirectRenew(caller, rights, old,
+                    await EndorsementTypeIds().ContainsAsync(old.DocumentTypeId))) return Forbid();
+            // Resolve the special type under the same transaction; no expiry exception for other types.
+            var type = await _svc.LoadTypeAsync(old.DocumentTypeId);
+            var initialEndorsement = type?.Name == ProductEndorsementName && old.VersionNo == 1 && !old.IsRenewal && old.DateOfExpiry == null;
+            if (!DirectRenewalDue(old, initialEndorsement) || old.DirectRenewalReceiptDate != null || old.DirectRenewalCompletedAt != null ||
                 await _svc.HasOpenRenewalAsync(old))
                 return Conflict(new { message = "Renewal is not due or is already started. Refresh the list." });
-            var type = await _svc.LoadTypeAsync(old.DocumentTypeId);
             if (type is null || !type.IsActive) return BadRequest(InactiveTypeBody);
             if (old.Status == ComplianceStatus.DirectPending) old.Status = ComplianceStatus.DirectInProcess;
             old.DirectRenewalReceiptAmount = dto.ReceiptAmount;
             old.DirectRenewalReceiptDate = DateTime.SpecifyKind(dto.ReceiptDate.Value.Date, DateTimeKind.Unspecified);
             old.DirectRenewalRemarks = dto.Remarks?.Trim();
+            if (attachment is not null)
+                _db.Set<ComplianceRenewalReceiptAttachment>().Add(attachment);
             old.UpdatedBy = caller.UserId;
             old.UpdatedAt = DateTime.Now;
             _svc.AddHistory(old, caller, ComplianceHistoryAction.RenewalStarted, null, "Direct renewal receipt recorded; In Progress.");
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
             return Ok(new { status = "In Process" });
+        }
+
+        [HttpGet("renewal-tracking/{id:int}/receipt-file")]
+        public async Task<IActionResult> DownloadDirectRenewalReceipt(int id)
+        {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
+            var caller = await _access.CallerAsync(User);
+            if (!await CanAccessRecordAsync(id, caller, await RightsAsync())) return NotFound(NotFoundBody);
+            var attachment = await _db.Set<ComplianceRenewalReceiptAttachment>().AsNoTracking()
+                .SingleOrDefaultAsync(a => a.CertificateId == id);
+            if (attachment is null) return NotFound(FileNotFoundBody);
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
+            Response.Headers["Cache-Control"] = "no-store";
+            return File(attachment.FileData, attachment.ContentType, attachment.FileName);
         }
 
         [HttpPost("renewal-tracking/{id:int}/complete")]
@@ -422,11 +607,12 @@ namespace SpicAPI.Controllers.Compliance
         {
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             var rights = await RightsAsync();
-            if (!rights.Entry) return Forbid();
             var caller = await _access.CallerAsync(User);
+            if (!rights.Entry && !IsStateSmm(caller)) return Forbid();
             var snapshot = await VisibleAsync(id, caller, rights);
             if (snapshot is null) return NotFound(NotFoundBody);
-            if (!CanDirectRenew(caller, rights, snapshot)) return Forbid();
+            if (!CanDirectRenew(caller, rights, snapshot,
+                await EndorsementTypeIds().ContainsAsync(snapshot.DocumentTypeId))) return Forbid();
             if (startDate is null || expiryDate is null || expiryDate.Value.Date <= startDate.Value.Date ||
                 expiryDate.Value.Date <= snapshot.DateOfExpiry?.Date || file is null)
                 return BadRequest(new { message = "Upload a new file and enter valid dates. New expiry must extend the previous expiry." });
@@ -438,7 +624,8 @@ namespace SpicAPI.Controllers.Compliance
             {
                 var old = await _svc.LockAsync(id);
                 if (old is null || !await CanAccessRecordAsync(id, caller, rights)) return NotFound(NotFoundBody);
-                if (!CanDirectRenew(caller, rights, old)) return Forbid();
+                if (!CanDirectRenew(caller, rights, old,
+                    await EndorsementTypeIds().ContainsAsync(old.DocumentTypeId))) return Forbid();
                 if (!DirectRenewalEligibleStatus(old.Status) || !old.IsCurrent || old.DirectRenewalReceiptDate is null ||
                     old.DirectRenewalCompletedAt != null || expiryDate.Value.Date <= old.DateOfExpiry?.Date || await _svc.HasOpenRenewalAsync(old))
                     return Conflict(new { message = "Receipt is missing or certificate has changed. Refresh the list." });
