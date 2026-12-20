@@ -40,6 +40,13 @@ namespace SPIC.Ifms.Automation.Alerts
 		/// </summary>
 		public bool IsConfigurationProblem { get; init; }
 
+		/// <summary>
+		/// True when the run did not sign in because the OTP relay phone was
+		/// offline. The schedule then waits for the phone to come back and runs
+		/// once it does, instead of leaving the day for someone to press Run now.
+		/// </summary>
+		public bool RelayOffline { get; init; }
+
 		public List<ReportSummary> Reports { get; init; } = new();
 
 		public TimeSpan Duration => CompletedAtLocal - StartedAtLocal;

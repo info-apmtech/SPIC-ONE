@@ -503,8 +503,31 @@ namespace SpicAPI.Controllers
 		/// </summary>
 		[Authorize]
 		[HttpPost("runs/queue")]
-		public async Task<IActionResult> QueueRun(
+		public Task<IActionResult> QueueRun(
 			[FromBody] IfmsQueueRunDto? dto,
+			CancellationToken cancellationToken) =>
+			QueueRunCoreAsync(dto?.ReportDate, User.FindFirstValue(ClaimTypes.Name) ?? "Portal", cancellationToken);
+
+		/// <summary>
+		/// "Run now" from the paired relay phone, so the person checking the phone
+		/// can start the download there instead of signing in to SPIC ONE as well.
+		/// Authenticated with the phone's own device token, like the SMS relay, and
+		/// it can do nothing more than the web button: queue yesterday's run.
+		/// </summary>
+		[AllowAnonymous]
+		[HttpPost("devices/run-now")]
+		public async Task<IActionResult> QueueRunFromDevice(CancellationToken cancellationToken)
+		{
+			if (!await IsKnownDeviceAsync("run-now", cancellationToken))
+				return Unauthorized(new { Success = false, Message = "Unrecognised device." });
+
+			var by = $"Relay phone {_callingDevice?.DeviceName}".Trim();
+			return await QueueRunCoreAsync(null, by.Length > 120 ? by[..120] : by, cancellationToken);
+		}
+
+		private async Task<IActionResult> QueueRunCoreAsync(
+			DateTime? requestedReportDate,
+			string queuedBy,
 			CancellationToken cancellationToken)
 		{
 			var busy = await _db.IfmsAutomationRuns
@@ -521,7 +544,9 @@ namespace SpicAPI.Controllers
 				});
 			}
 
-			var reportDate = (dto?.ReportDate ?? DateTime.Today.AddDays(-1)).Date;
+			// Yesterday in India, whatever zone the API host runs in: on a UTC host
+			// "today" before 05:30 IST is still the day before.
+			var reportDate = (requestedReportDate ?? DateTime.UtcNow.AddHours(5.5).Date.AddDays(-1)).Date;
 
 			var run = new IfmsAutomationRun
 			{
@@ -532,7 +557,7 @@ namespace SpicAPI.Controllers
 				Attempt = 1,
 				CreatedAt = DateTime.UtcNow,
 				UpdatedAt = DateTime.UtcNow,
-				UpdatedBy = User.FindFirstValue(ClaimTypes.Name) ?? "Portal"
+				UpdatedBy = queuedBy
 			};
 
 			_db.IfmsAutomationRuns.Add(run);
