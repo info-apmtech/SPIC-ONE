@@ -3170,13 +3170,20 @@ namespace SpicAPI.Controllers
                     x.IsSubmittedForReview,
                     x.IsFinalAmountSettled,
                     x.UpdatedAt,
-                    DateOfAppointment = x.DateOfAppointment.Year > 1 ? x.DateOfAppointment : (DateTime?)null,
-                    GreenstarDateOfAppointment = x.GreenstarDateOfAppointment is { Year: > 1 } gfl ? gfl : (DateTime?)null
+                    DateOfAppointment = NormalizeExportAppointmentDate(x.DateOfAppointment),
+                    GreenstarDateOfAppointment = NormalizeExportAppointmentDate(x.GreenstarDateOfAppointment)
                 };
             }).ToList();
 
             return Ok(exportRows);
         }
+
+        private static readonly DateTime DealerMasterExcelMinDate = new(1900, 1, 1);
+
+        private static DateTime? NormalizeExportAppointmentDate(DateTime? value) =>
+            value is { } dt && dt >= DealerMasterExcelMinDate && dt < DateTime.MaxValue
+                ? dt
+                : null;
 
         private async Task<List<int>> GetZoneStateIdsAsync()
         {

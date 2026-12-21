@@ -955,17 +955,27 @@
 
                 SetTextCell(rowNum, 30, d.MatchedUsername ?? "");
                 SetTextCell(rowNum, 31, "");
+                SetDateCell(rowNum, 32, d.DateOfAppointment);
+                SetDateCell(rowNum, 33, d.GreenstarDateOfAppointment);
+            }
 
-                if (d.DateOfAppointment is { Year: > 1 } spicAppointmentDate)
+            void SetDateCell(int row, int col, DateTime? value)
+            {
+                if (!TryNormalizeExcelDate(value, out var validDate))
+                    return;
+
+                try
                 {
-                    ws.Cell(rowNum, 32).Value = spicAppointmentDate;
-                    ws.Cell(rowNum, 32).Style.DateFormat.Format = "dd-MM-yyyy";
+                    // ClosedXML converts DateTime via DateTime.ToOADate(), which throws
+                    // OverflowException ("Not a legal OleAut date.") below year 0100, and
+                    // Excel's 1900 date system only supports dates from 1900-01-01 to 9999-12-31.
+                    _ = validDate.ToOADate();
+                    ws.Cell(row, col).Value = validDate;
+                    ws.Cell(row, col).Style.DateFormat.Format = "dd-MM-yyyy";
                 }
-
-                if (d.GreenstarDateOfAppointment is { Year: > 1 } greenstarAppointmentDate)
+                catch (OverflowException)
                 {
-                    ws.Cell(rowNum, 33).Value = greenstarAppointmentDate;
-                    ws.Cell(rowNum, 33).Style.DateFormat.Format = "dd-MM-yyyy";
+                    // Leave unsupported/out-of-range dates blank so the dealer row still exports.
                 }
             }
 
@@ -1220,6 +1230,20 @@
     {
         try { return await Http.GetFromJsonAsync<TItem>(url); }
         catch { return null; }
+    }
+
+    private static readonly DateTime ExcelMinSupportedDate = new(1900, 1, 1);
+
+    private static bool TryNormalizeExcelDate(DateTime? value, out DateTime normalized)
+    {
+        if (value is { } dt && dt >= ExcelMinSupportedDate && dt < DateTime.MaxValue)
+        {
+            normalized = dt;
+            return true;
+        }
+
+        normalized = default;
+        return false;
     }
 
     private static string FirstNonEmpty(params string?[] values) =>

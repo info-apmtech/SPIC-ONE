@@ -735,7 +735,7 @@ namespace SpicAPI.Controllers
                 parentId = payload.ParentCategoryId;
             }
 
-            var clash = await FindCategoryClashAsync(payload.Kind, name!, exceptId: null);
+            var clash = await FindCategoryClashAsync(payload.Kind, name!, parentId, exceptId: null);
             if (clash is not null) return Conflict(new { Success = false, Message = clash });
 
             var sortOrder = payload.SortOrder ?? (await _db.LibraryCategories
@@ -784,19 +784,40 @@ namespace SpicAPI.Controllers
             var (name, error) = CleanCategoryName(payload.Name, entity.Kind);
             if (error is not null) return BadRequest(new { Success = false, Message = error });
 
+            var oldParentId = entity.ParentCategoryId;
+            int? parentId = null;
             if (entity.Kind == LibraryCategoryKind.SubCategory)
             {
                 var parentError = await ValidateParentAsync(payload.ParentCategoryId);
                 if (parentError is not null) return BadRequest(new { Success = false, Message = parentError });
-                entity.ParentCategoryId = payload.ParentCategoryId;
+                parentId = payload.ParentCategoryId;
             }
 
-            var clash = await FindCategoryClashAsync(entity.Kind, name!, exceptId: entity.Id);
+            var clash = await FindCategoryClashAsync(entity.Kind, name!, parentId, exceptId: entity.Id);
             if (clash is not null) return Conflict(new { Success = false, Message = clash });
 
             var oldName = entity.Name;
             var renamed = !string.Equals(oldName, name, StringComparison.Ordinal);
 
+            // Content stores category and sub-category names, not master IDs.
+            var parentChanged = entity.Kind == LibraryCategoryKind.SubCategory && oldParentId != parentId;
+            string? oldParentName = null;
+            string? newParentName = null;
+            if (entity.Kind == LibraryCategoryKind.SubCategory)
+            {
+                oldParentName = await _db.LibraryCategories.Where(c => c.Id == oldParentId)
+                    .Select(c => c.Name).FirstOrDefaultAsync();
+                newParentName = await _db.LibraryCategories.Where(c => c.Id == parentId)
+                    .Select(c => c.Name).FirstOrDefaultAsync();
+                if ((renamed || parentChanged) && (oldParentName is null || newParentName is null))
+                    return Conflict(new { Success = false, Message = "The parent category could not be resolved." });
+                // Avoid silently moving existing content to another main category.
+                if (parentChanged && await _db.LibraryContents.AnyAsync(c =>
+                    c.Category != null && c.Category.ToLower() == oldParentName!.ToLower() &&
+                    c.SubCategory != null && c.SubCategory.ToLower() == oldName.ToLower()))
+                    return Conflict(new { Success = false, Message = "This sub-category is in use. Reassign its library items before moving it to another category." });
+                entity.ParentCategoryId = parentId;
+            }
             entity.Name = name!;
             if (payload.SortOrder.HasValue) entity.SortOrder = payload.SortOrder.Value;
             entity.UpdatedBy = CurrentUserName;
@@ -817,7 +838,8 @@ namespace SpicAPI.Controllers
                         .Where(c => c.Category != null && c.Category.ToLower() == oldLower)
                         .ExecuteUpdateAsync(s => s.SetProperty(c => c.Category, name))
                     : await _db.LibraryContents
-                        .Where(c => c.SubCategory != null && c.SubCategory.ToLower() == oldLower)
+                        .Where(c => c.Category != null && c.Category.ToLower() == oldParentName!.ToLower()
+                            && c.SubCategory != null && c.SubCategory.ToLower() == oldLower)
                         .ExecuteUpdateAsync(s => s.SetProperty(c => c.SubCategory, name));
             }
 
@@ -861,7 +883,7 @@ namespace SpicAPI.Controllers
             var lower = entity.Name.ToLower();
             var inUse = entity.Kind == LibraryCategoryKind.Category
                 ? await _db.LibraryContents.CountAsync(c => !c.IsDeleted && c.Category != null && c.Category.ToLower() == lower)
-                : await _db.LibraryContents.CountAsync(c => !c.IsDeleted && c.SubCategory != null && c.SubCategory.ToLower() == lower);
+                : await CountSubCategoryUsageAsync(entity.ParentCategoryId, lower);
 
             var noun = entity.Kind == LibraryCategoryKind.Category ? "category" : "sub-category";
             if (inUse > 0)
@@ -904,7 +926,7 @@ namespace SpicAPI.Controllers
                 .ToListAsync();
 
             Dictionary<string, int> catUse = new(StringComparer.OrdinalIgnoreCase);
-            Dictionary<string, int> subUse = new(StringComparer.OrdinalIgnoreCase);
+            Dictionary<(string Category, string SubCategory), int> subUse = new();
             if (withUsage)
             {
                 var used = await _db.LibraryContents
@@ -914,7 +936,8 @@ namespace SpicAPI.Controllers
                     .ToListAsync();
                 foreach (var g in used.Where(u => !string.IsNullOrWhiteSpace(u.Category)).GroupBy(u => u.Category!.Trim(), StringComparer.OrdinalIgnoreCase))
                     catUse[g.Key] = g.Count();
-                foreach (var g in used.Where(u => !string.IsNullOrWhiteSpace(u.SubCategory)).GroupBy(u => u.SubCategory!.Trim(), StringComparer.OrdinalIgnoreCase))
+                foreach (var g in used.Where(u => !string.IsNullOrWhiteSpace(u.Category) && !string.IsNullOrWhiteSpace(u.SubCategory))
+                    .GroupBy(u => (u.Category!.Trim().ToLowerInvariant(), u.SubCategory!.Trim().ToLowerInvariant())))
                     subUse[g.Key] = g.Count();
             }
 
@@ -927,7 +950,7 @@ namespace SpicAPI.Controllers
             foreach (var sub in all.Where(c => c.Kind == LibraryCategoryKind.SubCategory))
             {
                 if (sub.ParentCategoryId is int pid && byId.TryGetValue(pid, out var parent))
-                    parent.SubCategories.Add(MapCategory(sub, parent.Name, subUse.GetValueOrDefault(sub.Name)));
+                    parent.SubCategories.Add(MapCategory(sub, parent.Name, subUse.GetValueOrDefault((parent.Name.Trim().ToLowerInvariant(), sub.Name.Trim().ToLowerInvariant()))));
             }
 
             return categories;
@@ -944,7 +967,7 @@ namespace SpicAPI.Controllers
             var lower = entity.Name.ToLower();
             var usage = entity.Kind == LibraryCategoryKind.Category
                 ? await _db.LibraryContents.CountAsync(c => !c.IsDeleted && c.Category != null && c.Category.ToLower() == lower)
-                : await _db.LibraryContents.CountAsync(c => !c.IsDeleted && c.SubCategory != null && c.SubCategory.ToLower() == lower);
+                : await CountSubCategoryUsageAsync(entity.ParentCategoryId, lower);
 
             var dto = MapCategory(entity, entity.ParentCategory?.Name, usage);
             if (entity.Kind == LibraryCategoryKind.Category)
@@ -990,20 +1013,33 @@ namespace SpicAPI.Controllers
             return ok ? null : "The chosen parent category does not exist.";
         }
 
-        private async Task<string?> FindCategoryClashAsync(LibraryCategoryKind kind, string name, int? exceptId)
+        private async Task<int> CountSubCategoryUsageAsync(int? parentId, string lower)
+        {
+            var parentName = await _db.LibraryCategories.AsNoTracking()
+                .Where(c => c.Id == parentId).Select(c => c.Name).FirstOrDefaultAsync();
+            if (parentName is null) return 0;
+            var parentLower = parentName.ToLower();
+            return await _db.LibraryContents.CountAsync(c => !c.IsDeleted &&
+                c.Category != null && c.Category.ToLower() == parentLower &&
+                c.SubCategory != null && c.SubCategory.ToLower() == lower);
+        }
+
+        private async Task<string?> FindCategoryClashAsync(LibraryCategoryKind kind, string name, int? parentId, int? exceptId)
         {
             var lower = name.ToLower();
             var clash = await _db.LibraryCategories
                 .AsNoTracking()
-                .Where(c => c.Kind == kind && c.Name.ToLower() == lower && (exceptId == null || c.Id != exceptId))
+                .Where(c => c.Kind == kind && c.Name.ToLower() == lower && (exceptId == null || c.Id != exceptId)
+                    && (kind != LibraryCategoryKind.SubCategory || c.ParentCategoryId == parentId))
                 .Select(c => new { c.Name, c.IsActive })
                 .FirstOrDefaultAsync();
             if (clash is null) return null;
 
             var noun = kind == LibraryCategoryKind.Category ? "category" : "sub-category";
+            var scope = kind == LibraryCategoryKind.SubCategory ? " under the selected category" : "";
             return clash.IsActive
-                ? $"A {noun} named \"{clash.Name}\" already exists."
-                : $"A {noun} named \"{clash.Name}\" already exists but is inactive. Reactivate it instead.";
+                ? $"A {noun} named \"{clash.Name}\" already exists{scope}."
+                : $"A {noun} named \"{clash.Name}\" already exists{scope} but is inactive. Reactivate it instead.";
         }
     }
 }
