@@ -22,7 +22,10 @@ namespace SPIC.Ifms.Automation.Options
 		/// stored session is still alive. Never the login page: opening that
 		/// starts a fresh portal session and drops the one being tested.
 		/// </summary>
-		public string SessionProbePath { get; set; } = "/mFMS/home.action";
+		// A report page, opened with the page's struts token the way every report is.
+		// home.action answered "not authorised" on every check since 1 Dec, even on a
+		// live session, so each check spent an OTP SMS on a needless re-login.
+		public string SessionProbePath { get; set; } = "/mFMS/viewRetailerWeeklyStock.action?saleType=1";
 
 		/// <summary>
 		/// Cheap URL hit used to decide "is the site up yet" before a real login.

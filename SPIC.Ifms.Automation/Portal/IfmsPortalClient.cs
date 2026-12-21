@@ -968,41 +968,27 @@ namespace SPIC.Ifms.Automation.Portal
 		}
 
 		/// <summary>
-		/// Opens <paramref name="url"/> and reads the session state from the answer.
-		/// Only the portal's own "session is expired" page (or the login page) counts
-		/// as a lapsed session. "Not authorised" is the portal refusing a stale token:
-		/// a report request that fails with the portal's "Internal Server Error" spends
-		/// the token, and every link after it is refused while the login is still
-		/// alive. Runs 337 and 341 read that as a logout and spent an OTP SMS on each
-		/// needless re-login. So for anything but a clear answer, open the portal's
-		/// own start page (the "Click Here" link on both pages) before deciding: a
-		/// live session shows the menu there, with a fresh token. If it does not, the
-		/// caller signs in again, which is what it did before this check.
+		/// Opens <paramref name="url"/> (Ifms:SessionProbePath, a report page) and reads
+		/// the session state from the answer. Only the signed-in menu counts as alive.
+		///
+		/// Do not "repair" a doubtful answer by opening the portal's start page
+		/// (/mFMS/): that is the login page, which reads as logged out whatever the
+		/// session's state and may end a live one. Run 366 did that after every
+		/// check and spent seven OTP SMS.
 		/// </summary>
 		private async Task<PortalPageState> CheckSessionAsync(string probeUrl, CancellationToken cancellationToken)
 		{
 			var state = await OpenAndReadStateAsync(probeUrl, cancellationToken);
 
-			if (state is PortalPageState.SignedIn or PortalPageState.Expired)
-				return state;
-
-			await CaptureDiagnosticAsync("session-probe", cancellationToken);
-			_logger.LogInformation(
-				"The session check was answered with {State}, not with an expired-session page; " +
-				"opening the portal start page before deciding.", state);
-
-			var restored = await OpenAndReadStateAsync(Absolute("/mFMS/"), cancellationToken);
-
-			if (restored == PortalPageState.SignedIn)
+			if (state == PortalPageState.SignedIn)
 			{
-				_logger.LogInformation(
-					"The portal start page shows the signed-in menu: the session is alive, no new login needed.");
-				return PortalPageState.SignedIn;
+				_logger.LogInformation("The session check found the signed-in menu: the login is still good.");
+				return state;
 			}
 
-			await CaptureDiagnosticAsync("session-start-page", cancellationToken);
-			_logger.LogInformation("The portal start page shows {State}; a new login is needed.", restored);
-			return restored == PortalPageState.Expired ? PortalPageState.Expired : state;
+			await CaptureDiagnosticAsync("session-probe", cancellationToken);
+			_logger.LogInformation("The session check was answered with {State}; a new login is needed.", state);
+			return state;
 		}
 
 		private async Task<PortalPageState> OpenAndReadStateAsync(string url, CancellationToken cancellationToken)
@@ -1636,9 +1622,8 @@ namespace SPIC.Ifms.Automation.Portal
 
 				// Probe a page behind the login. The login page itself would
 				// start a new portal session and silently discard this one. A
-				// fresh browser has no struts token, so a live session answers
-				// this bare link with "not authorised"; CheckSessionAsync then
-				// tries the portal start page before giving the session up.
+				// fresh browser has no struts token to carry, so a live session
+				// may still answer "not authorised" here and cost a full login.
 				var state = await CheckSessionAsync(Absolute(_options.SessionProbePath), cancellationToken);
 
 				if (state == PortalPageState.SignedIn)
