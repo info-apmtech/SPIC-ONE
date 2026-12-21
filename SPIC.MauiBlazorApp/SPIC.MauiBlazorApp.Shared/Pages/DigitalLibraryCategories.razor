@@ -417,30 +417,85 @@ else
     private async Task SaveDialogAsync()
     {
         if (_busy) return;
+
         _dlgError = null;
-        if (string.IsNullOrWhiteSpace(_dlgName)) { _dlgError = "Enter a name."; return; }
-        if (_dlgKind == LibraryCategoryKind.SubCategory && _dlgParent <= 0) { _dlgError = "Choose the category it belongs to."; return; }
-        if (!TryParseSort(_dlgSort, out var sort)) { _dlgError = "Sort order must be a whole number of 0 or more."; return; }
+
+        if (string.IsNullOrWhiteSpace(_dlgName))
+        {
+            _dlgError = "Enter a name.";
+            return;
+        }
+
+        if (_dlgKind == LibraryCategoryKind.SubCategory &&
+            _dlgParent <= 0)
+        {
+            _dlgError = "Choose the category it belongs to.";
+            return;
+        }
+
+        if (!TryParseSort(_dlgSort, out var sort))
+        {
+            _dlgError = "Sort order must be a whole number of 0 or more.";
+            return;
+        }
+
+        var name = _dlgName.Trim();
+
+        // Validate sub-category within the selected parent only.
+        if (_dlgKind == LibraryCategoryKind.SubCategory)
+        {
+            var parent = _tree.FirstOrDefault(c => c.Id == _dlgParent);
+
+            if (parent == null)
+            {
+                _dlgError = "Select a valid category.";
+                return;
+            }
+
+            var exists = parent.SubCategories.Any(s =>
+                string.Equals(
+                    s.Name.Trim(),
+                    name,
+                    StringComparison.OrdinalIgnoreCase));
+
+            if (exists)
+            {
+                _dlgError =
+                    $"A sub-category named \"{name}\" already exists under \"{parent.Name}\".";
+                return;
+            }
+        }
 
         _busy = true;
-        var created = await Api.CreateCategoryAsync(new LibraryCategoryUpsertDto
-        {
-            Kind = _dlgKind,
-            Name = _dlgName.Trim(),
-            ParentCategoryId = _dlgKind == LibraryCategoryKind.SubCategory ? _dlgParent : null,
-            SortOrder = sort
-        });
+
+        var created = await Api.CreateCategoryAsync(
+            new LibraryCategoryUpsertDto
+            {
+                Kind = _dlgKind,
+                Name = name,
+                ParentCategoryId =
+                    _dlgKind == LibraryCategoryKind.SubCategory
+                        ? _dlgParent
+                        : null,
+                SortOrder = sort
+            });
+
         _busy = false;
 
         if (created is null)
         {
-            _dlgError = Api.LastError ?? "The category could not be saved.";
+            _dlgError = Api.LastError ??
+                        "The category could not be saved.";
             return;
         }
 
         _dialogOpen = false;
+
         Toast.Success($"\"{created.Name}\" was added.");
-        if (created.ParentCategoryId is int pid) _expanded.Add(pid);
+
+        if (created.ParentCategoryId is int pid)
+            _expanded.Add(pid);
+
         await LoadAsync();
     }
 
@@ -457,28 +512,78 @@ else
     private async Task SaveEditAsync(LibraryCategoryDto x)
     {
         if (_busy) return;
-        if (string.IsNullOrWhiteSpace(_editName)) { Toast.Warning("Enter a name."); return; }
-        if (!TryParseSort(_editSort, out var sort)) { Toast.Warning("Order must be a whole number of 0 or more."); return; }
+
+        if (string.IsNullOrWhiteSpace(_editName))
+        {
+            Toast.Warning("Enter a name.");
+            return;
+        }
+
+        if (!TryParseSort(_editSort, out var sort))
+        {
+            Toast.Warning("Order must be a whole number of 0 or more.");
+            return;
+        }
+
+        var name = _editName.Trim();
+
+        // Validate sub-category within the selected parent only.
+        if (x.Kind == LibraryCategoryKind.SubCategory)
+        {
+            var parent = _tree.FirstOrDefault(c => c.Id == _editParent);
+
+            if (parent == null)
+            {
+                Toast.Warning("Select a valid category.");
+                return;
+            }
+
+            var exists = parent.SubCategories.Any(s =>
+                s.Id != x.Id &&
+                string.Equals(
+                    s.Name.Trim(),
+                    name,
+                    StringComparison.OrdinalIgnoreCase));
+
+            if (exists)
+            {
+                Toast.Warning(
+                    $"A sub-category named \"{name}\" already exists under \"{parent.Name}\".");
+                return;
+            }
+        }
 
         _busy = true;
-        var saved = await Api.UpdateCategoryAsync(x.Id, new LibraryCategoryUpsertDto
-        {
-            Kind = x.Kind,
-            Name = _editName.Trim(),
-            ParentCategoryId = x.Kind == LibraryCategoryKind.SubCategory ? _editParent : null,
-            SortOrder = sort ?? x.SortOrder
-        });
+
+        var saved = await Api.UpdateCategoryAsync(
+            x.Id,
+            new LibraryCategoryUpsertDto
+            {
+                Kind = x.Kind,
+                Name = name,
+                ParentCategoryId =
+                    x.Kind == LibraryCategoryKind.SubCategory
+                        ? _editParent
+                        : null,
+                SortOrder = sort ?? x.SortOrder
+            });
+
         _busy = false;
 
         if (saved is null)
         {
-            Toast.Error(Api.LastError ?? "The change could not be saved.");
+            Toast.Error(Api.LastError ??
+                        "The change could not be saved.");
             return;
         }
 
         _editId = null;
+
         Toast.Success($"\"{saved.Name}\" was saved.");
-        if (saved.ParentCategoryId is int pid) _expanded.Add(pid);
+
+        if (saved.ParentCategoryId is int pid)
+            _expanded.Add(pid);
+
         await LoadAsync();
     }
 

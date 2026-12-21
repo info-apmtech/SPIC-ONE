@@ -11682,7 +11682,12 @@ namespace Spic.Infrastructure.Migrations
                     b.HasIndex("ParentCategoryId");
 
                     b.HasIndex("Kind", "NormalizedName")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"ParentCategoryId\" IS NULL");
+
+                    b.HasIndex("Kind", "ParentCategoryId", "NormalizedName")
+                        .IsUnique()
+                        .HasFilter("\"ParentCategoryId\" IS NOT NULL");
 
                     b.ToTable("LibraryCategories");
                 });

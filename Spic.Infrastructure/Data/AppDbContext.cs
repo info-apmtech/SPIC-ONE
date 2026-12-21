@@ -158,6 +158,7 @@ namespace Spic.Infrastructure.Data
 
             // Category master (V5r). Unique per Kind ignoring case: the stored generated column
             // NormalizedName = lower(Name) carries the unique index (the API also checks in code).
+          
             builder.Entity<LibraryCategory>(entity =>
             {
                 entity.HasKey(x => x.Id);
@@ -165,7 +166,14 @@ namespace Spic.Infrastructure.Data
                 entity.Property<string>("NormalizedName")
                     .HasMaxLength(150)
                     .HasComputedColumnSql("lower(\"Name\")", stored: true);
-                entity.HasIndex("Kind", "NormalizedName").IsUnique();
+                // Main category: prevent duplicate category names.
+                entity.HasIndex("Kind", "NormalizedName")
+                    .IsUnique()
+                    .HasFilter("\"ParentCategoryId\" IS NULL");
+                // Sub-category: prevent duplicates within the same parent.
+                entity.HasIndex("Kind", "ParentCategoryId", "NormalizedName")
+                    .IsUnique()
+                    .HasFilter("\"ParentCategoryId\" IS NOT NULL");
                 entity.HasIndex(x => x.ParentCategoryId);
                 entity.HasOne(x => x.ParentCategory)
                     .WithMany()
