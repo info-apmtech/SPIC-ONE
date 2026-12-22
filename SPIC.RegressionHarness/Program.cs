@@ -16,6 +16,8 @@ internal static class Program
 		Console.WriteLine();
 		MissingMasterCollectorTests.Run();
 		Console.WriteLine();
+		IfmsDealerIdentityAndDuplicateTests.Run();
+		Console.WriteLine();
 
 		// Role -> authorization model, the bypass sets and the OpenAccess list: pure
 		// data, so the Designation-based access rules can be asserted without a server.
