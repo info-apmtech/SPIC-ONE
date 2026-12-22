@@ -209,8 +209,8 @@ namespace SpicAPI.Controllers
             if (!await IsAdminSasAsync()) return Forbid();
             var error = ValidatePlan(dto);
             if (error != null) return Bad(error);
-            if (await _db.PannaiPlans.AnyAsync(p => p.FyStartYear == dto.FyStartYear && p.Years == dto.Years))
-                return Problem409($"A {dto.Years}-year plan already exists for FY {dto.FyStartYear}.");
+            if (await _db.PannaiPlans.AnyAsync(p => p.FyStartYear == dto.FyStartYear))
+                return Problem409($"A subscription plan already exists for FY {dto.FyStartYear}-{(dto.FyStartYear + 1) % 100:00}. Only one plan is allowed per financial year — edit or delete it instead.");
             var plan = new PannaiPlan
             {
                 FyStartYear = dto.FyStartYear, Years = dto.Years, Issues = dto.Years * 6, Price = dto.Price,
@@ -234,8 +234,8 @@ namespace SpicAPI.Controllers
             // active flag may change, so existing receipts and subscriptions never change meaning.
             if (used && (plan.Years != dto.Years || plan.FyStartYear != dto.FyStartYear || plan.Price != dto.Price))
                 return Problem409("This plan is already used by receipt stock. Only its Active flag can be changed.");
-            if (await _db.PannaiPlans.AnyAsync(p => p.Id != id && p.FyStartYear == dto.FyStartYear && p.Years == dto.Years))
-                return Problem409($"A {dto.Years}-year plan already exists for FY {dto.FyStartYear}.");
+            if (await _db.PannaiPlans.AnyAsync(p => p.Id != id && p.FyStartYear == dto.FyStartYear))
+                return Problem409($"A subscription plan already exists for FY {dto.FyStartYear}-{(dto.FyStartYear + 1) % 100:00}. Only one plan is allowed per financial year — edit or delete it instead.");
             plan.FyStartYear = dto.FyStartYear;
             plan.Years = dto.Years;
             plan.Issues = dto.Years * 6;
@@ -243,6 +243,23 @@ namespace SpicAPI.Controllers
             plan.IsActive = dto.IsActive;
             await _db.SaveChangesAsync();
             return Ok(new PsPlanDto { Id = plan.Id, FyStartYear = plan.FyStartYear, Years = plan.Years, Issues = plan.Issues, Price = plan.Price, IsActive = plan.IsActive });
+        }
+
+        [HttpDelete("plans/{id:int}")]
+        public async Task<IActionResult> DeletePlan(int id)
+        {
+            if (!await IsAdminSasAsync()) return Forbid();
+            var plan = await _db.PannaiPlans.FirstOrDefaultAsync(p => p.Id == id);
+            if (plan is null) return Missing("Plan");
+            var stockCount = await _db.PannaiReceiptStocks.CountAsync(s => s.PlanId == id);
+            if (stockCount > 0)
+                return Problem409($"Cannot delete this plan because it is referenced by {stockCount} receipt stock record(s). Deactivate it instead.");
+            var subCount = await _db.PannaiSubscriptions.CountAsync(s => s.PlanId == id);
+            if (subCount > 0)
+                return Problem409($"Cannot delete this plan because it is referenced by {subCount} subscription(s). Deactivate it instead.");
+            _db.PannaiPlans.Remove(plan);
+            await _db.SaveChangesAsync();
+            return Ok(new { Success = true });
         }
 
         private static string? ValidatePlan(PsPlanUpsertDto dto)
@@ -253,33 +270,89 @@ namespace SpicAPI.Controllers
             return null;
         }
 
-        [HttpGet("issues")]
-        public async Task<IActionResult> Issues() =>
-            Ok(await _db.PannaiIssues.AsNoTracking().OrderByDescending(i => i.IssueMonth)
-                .Select(i => new PsIssueDto { Id = i.Id, IssueMonth = i.IssueMonth, Title = i.Title }).ToListAsync());
+        private const string IssueCalendarLockKey = "pannai-seithi-issue-calendar";
 
-        [HttpPost("issues")]
-        public async Task<IActionResult> CreateIssue([FromBody] PsIssueCreateDto dto)
+        [HttpGet("issues")]
+        public async Task<IActionResult> Issues()
         {
-            if (!await IsAdminSasAsync()) return Forbid();
-            var month = new DateOnly(dto.IssueMonth.Year, dto.IssueMonth.Month, 1);
-            if (month.Year < 2000) return Bad("Enter the issue month.");
-            if (await _db.PannaiIssues.AnyAsync(i => i.IssueMonth == month)) return Problem409($"An issue for {month:MMM yyyy} already exists.");
-            // One issue every two months: refuse an issue closer than two months to an existing one.
-            var tooClose = await _db.PannaiIssues.AsNoTracking()
-                .Where(i => i.IssueMonth > month.AddMonths(-2) && i.IssueMonth < month.AddMonths(2)).Select(i => i.IssueMonth).FirstOrDefaultAsync();
-            if (tooClose != default) return Problem409($"Issues are bi-monthly - {tooClose:MMM yyyy} is less than two months away.");
-            var issue = new PannaiIssue { IssueMonth = month, Title = (dto.Title ?? "").Trim(), CreatedByName = await MyNameAsync() };
-            _db.PannaiIssues.Add(issue);
-            await _db.SaveChangesAsync();
-            return Ok(new PsIssueDto { Id = issue.Id, IssueMonth = issue.IssueMonth, Title = issue.Title });
+            await EnsureIssueMonthsInOwnTransactionAsync(new[] { new DateOnly(Today.Year, Today.Month, 1) });
+            return Ok(await _db.PannaiIssues.AsNoTracking().OrderByDescending(i => i.IssueMonth)
+                .Select(i => new PsIssueDto { Id = i.Id, IssueMonth = i.IssueMonth, Title = i.Title }).ToListAsync());
         }
 
-        /// <summary>Regions the caller works with (for filters and the State MDO proposal).</summary>
+        /// <summary>Normalizes a subscription Start Month to the 1st of its calendar month.</summary>
+        internal static DateOnly NormalizeIssueMonth(DateOnly date) => new(date.Year, date.Month, 1);
+
+        /// <summary>Per-subscriber bi-monthly schedule: first issue in the Office ID-selected Start Month,
+        /// then every 2 calendar months for exactly <paramref name="planIssues"/> (6 / 12 / 18) issues.</summary>
+        internal static List<DateOnly> ScheduledIssueMonths(DateOnly startMonth, int planIssues)
+        {
+            var start = NormalizeIssueMonth(startMonth);
+            var count = Math.Max(0, planIssues);
+            var months = new List<DateOnly>(count);
+            for (var i = 0; i < count; i++)
+                months.Add(start.AddMonths(i * 2));
+            return months;
+        }
+
+        /// <summary>Evaluates whether a subscription is scheduled for <paramref name="issueMonth"/> under
+        /// its own Start Month bi-monthly cadence (odd or even). Returns null when eligible, otherwise the
+        /// exact reason it is skipped.</summary>
+        internal static string? IssueScheduleSkipReason(DateOnly startMonth, int planIssues, DateOnly issueMonth)
+        {
+            var start = NormalizeIssueMonth(startMonth);
+            var issue = NormalizeIssueMonth(issueMonth);
+            var monthsOffset = (issue.Year - start.Year) * 12 + (issue.Month - start.Month);
+            if (monthsOffset < 0) return "Starts after this issue";
+            if (monthsOffset >= planIssues * 2) return "Expired before this issue";
+            if (monthsOffset % 2 != 0) return "Not scheduled for this issue";
+            return null;
+        }
+
+        /// <summary>Ensures every requested issue month exists in PannaiIssues (supports both odd-month
+        /// and even-month subscriber schedules without altering or renumbering any existing rows).</summary>
+        private async Task EnsureIssueMonthsAsync(IEnumerable<DateOnly> months)
+        {
+            await LockAsync(IssueCalendarLockKey);
+            var targets = months.Select(NormalizeIssueMonth).Distinct().OrderBy(m => m).ToList();
+            if (targets.Count == 0) return;
+            var existing = (await _db.PannaiIssues.AsNoTracking().Select(i => i.IssueMonth).ToListAsync()).ToHashSet();
+            var createdBy = await MyNameAsync();
+            var added = false;
+            foreach (var month in targets)
+            {
+                if (!existing.Add(month)) continue;
+                _db.PannaiIssues.Add(new PannaiIssue { IssueMonth = month, Title = "", CreatedByName = createdBy });
+                added = true;
+            }
+            if (added) await _db.SaveChangesAsync();
+        }
+
+        private async Task EnsureIssueMonthsInOwnTransactionAsync(IEnumerable<DateOnly> months)
+        {
+            await using var tx = await _db.Database.BeginTransactionAsync();
+            await EnsureIssueMonthsAsync(months);
+            await tx.CommitAsync();
+        }
+
+        /// <summary>Exact approved state code for Pannai Seithi (Tamil Nadu only).</summary>
+        private const string ApprovedTnStateCode = "TN";
+
+        /// <summary>Exact six approved Tamil Nadu regions for Pannai Seithi, in the approved tab order.</summary>
+        private static readonly string[] ApprovedTnRegionCodes = { "VLRE", "VPRM", "TRPL", "MDUI", "CMBR", "SALM" };
+
+        private async Task<List<int>> TamilNaduStateIdsAsync() =>
+            await _db.States.AsNoTracking()
+                .Where(s => s.IsActive && s.StateCode == ApprovedTnStateCode)
+                .Select(s => s.Id)
+                .ToListAsync();
+
+        /// <summary>Regions the caller works with (restricted to the exact six approved Tamil Nadu regions,
+        /// preserving per-role ReadableRegionIdsAsync / IsField scope).</summary>
         [HttpGet("regions")]
         public async Task<IActionResult> Regions([FromQuery] int? stateId)
         {
-            var q = _db.Regions.AsNoTracking().Where(r => r.IsActive);
+            var q = _db.Regions.AsNoTracking().Where(r => r.IsActive && r.RegionCode != null && ApprovedTnRegionCodes.Contains(r.RegionCode));
             if (stateId is > 0) q = q.Where(r => r.StateId == stateId);
             var readable = await ReadableRegionIdsAsync();
             if (readable != null)
@@ -287,12 +360,15 @@ namespace SpicAPI.Controllers
                 var fieldRegion = IsField() ? MyRegionIds() : new List<int>();
                 q = q.Where(r => readable.Contains(r.Id) || fieldRegion.Contains(r.Id));
             }
-            return Ok(await q.OrderBy(r => r.RegionName).Select(r => new PsOption { Id = r.Id, Name = r.RegionName, Code = r.RegionCode }).ToListAsync());
+            var rows = await q.Select(r => new PsOption { Id = r.Id, Name = r.RegionName, Code = r.RegionCode }).ToListAsync();
+            return Ok(rows.OrderBy(r => Array.IndexOf(ApprovedTnRegionCodes, r.Code ?? "")).ThenBy(r => r.Name).ToList());
         }
 
         [HttpGet("states")]
         public async Task<IActionResult> States() =>
-            Ok(await _db.States.AsNoTracking().Where(s => s.IsActive).OrderBy(s => s.StateName)
+            Ok(await _db.States.AsNoTracking()
+                .Where(s => s.IsActive && s.StateCode == ApprovedTnStateCode)
+                .OrderBy(s => s.StateName)
                 .Select(s => new PsOption { Id = s.Id, Name = s.StateName, Code = s.StateCode }).ToListAsync());
 
         /// <summary>People the caller may allocate receipts to at the given level - the server applies
@@ -321,7 +397,8 @@ namespace SpicAPI.Controllers
             {
                 case PannaiLevel.State:
                     if (!(await IsHodAsync() || IsSuper())) return new();
-                    logins = logins.Where(e => e.Role == AppRole.SMD);
+                    var tnStates = await TamilNaduStateIdsAsync();
+                    logins = logins.Where(e => e.Role == AppRole.SMD && tnStates.Contains(e.StateId));
                     break;
                 case PannaiLevel.Rm:
                     if (!(IsSmm() || IsSuper())) return new();
@@ -399,13 +476,32 @@ namespace SpicAPI.Controllers
             return Ok(stocks.Select(s => ToStock(s, allocated.GetValueOrDefault(s.Id))).ToList());
         }
 
+        /// <summary>Receipt serials for newly-created stock must never start below this baseline.
+        /// Pre-existing dev/test stock created before this rule (IDs 1-2, ranges 1-50 and 1001-1030
+        /// under code SPC26) stays exactly as persisted - this only gates new rows going forward.</summary>
+        private const int ReceiptSerialBaseline = 10001;
+
+        [HttpGet("stocks/next-serial")]
+        public async Task<IActionResult> NextStockSerial([FromQuery] int fyStartYear)
+        {
+            if (!await IsAdminSasAsync()) return Forbid();
+            var code = StockReceiptCode(fyStartYear);
+            var maxTo = await _db.PannaiReceiptStocks.AsNoTracking().Where(s => s.ReceiptCode == code)
+                .Select(s => (int?)s.ReceiptTo).MaxAsync() ?? 0;
+            return Ok(new { receiptCode = code, nextFrom = Math.Max(ReceiptSerialBaseline, maxTo + 1) });
+        }
+
+        /// <summary>Receipt code is derived from the financial year, not user-entered (e.g. SPC26 for FY2026-27).
+        /// This also defines the numbering namespace that the 10001 baseline / overlap checks are scoped to.</summary>
+        private static string StockReceiptCode(int fyStartYear) => $"SPC{fyStartYear % 100:00}";
+
         [HttpPost("stocks")]
         public async Task<IActionResult> CreateStock([FromBody] PsStockCreateDto dto)
         {
             if (!await IsAdminSasAsync()) return Forbid();
-            var code = (dto.ReceiptCode ?? "").Trim().ToUpperInvariant();
-            if (code.Length is < 2 or > 20) return Bad("Enter the receipt code (for example SPC26).");
+            var code = StockReceiptCode(dto.FyStartYear);
             if (dto.ReceiptFrom <= 0 || dto.ReceiptTo < dto.ReceiptFrom) return Bad("Enter a valid receipt range.");
+            if (dto.ReceiptFrom < ReceiptSerialBaseline) return Bad($"New receipt stock must start numbering from {ReceiptSerialBaseline}.");
             if (dto.ReceiptTo - dto.ReceiptFrom + 1 > 1_000_000) return Bad("A single stock entry can hold at most 10,00,000 receipts.");
             if (dto.ReceiptsPerBook is < 1 or > 1000) return Bad("Enter receipts per book.");
             var plan = await _db.PannaiPlans.AsNoTracking().FirstOrDefaultAsync(p => p.Id == dto.PlanId);
@@ -431,6 +527,77 @@ namespace SpicAPI.Controllers
             await tx.CommitAsync();
             stock.Plan = plan;
             return Ok(ToStock(stock, 0));
+        }
+
+        [HttpPut("stocks/{id:int}")]
+        public async Task<IActionResult> UpdateStock(int id, [FromBody] PsStockCreateDto dto)
+        {
+            if (!await IsAdminSasAsync()) return Forbid();
+            await using var tx = await _db.Database.BeginTransactionAsync();
+            await LockAsync(AllocationLockKey);
+            var stock = await _db.PannaiReceiptStocks.FirstOrDefaultAsync(s => s.Id == id);
+            if (stock is null) return Missing("Receipt stock");
+
+            var allocated = await _db.PannaiAllocations.AsNoTracking()
+                .Where(a => a.Level == PannaiLevel.Hod && a.StockId == id)
+                .SumAsync(a => (int?)(a.ReceiptTo - a.ReceiptFrom + 1)) ?? 0;
+            var hasAnyAlloc = await _db.PannaiAllocations.AsNoTracking().AnyAsync(a => a.StockId == id);
+
+            if (hasAnyAlloc && (stock.FyStartYear != dto.FyStartYear || stock.PlanId != dto.PlanId ||
+                stock.ReceiptFrom != dto.ReceiptFrom || stock.ReceiptTo != dto.ReceiptTo || stock.ReceiptsPerBook != dto.ReceiptsPerBook))
+                return Problem409("This receipt stock has existing allocations. Only Remarks can be updated.");
+
+            if (!hasAnyAlloc)
+            {
+                var code = StockReceiptCode(dto.FyStartYear);
+                if (dto.ReceiptFrom <= 0 || dto.ReceiptTo < dto.ReceiptFrom) return Bad("Enter a valid receipt range (From must not be greater than To).");
+                if (dto.ReceiptFrom < ReceiptSerialBaseline && stock.ReceiptFrom >= ReceiptSerialBaseline)
+                    return Bad($"New receipt stock must start numbering from {ReceiptSerialBaseline}.");
+                if (dto.ReceiptTo - dto.ReceiptFrom + 1 > 1_000_000) return Bad("A single stock entry can hold at most 10,00,000 receipts.");
+                if (dto.ReceiptsPerBook is < 1 or > 1000) return Bad("Enter receipts per book.");
+                var plan = await _db.PannaiPlans.AsNoTracking().FirstOrDefaultAsync(p => p.Id == dto.PlanId);
+                if (plan is null || !plan.IsActive) return Bad("Choose an active subscription plan.");
+                if (plan.FyStartYear != dto.FyStartYear) return Bad("The plan belongs to a different financial year.");
+
+                var overlap = await _db.PannaiReceiptStocks.AsNoTracking()
+                    .Where(s => s.Id != id && s.ReceiptCode == code && s.ReceiptFrom <= dto.ReceiptTo && dto.ReceiptFrom <= s.ReceiptTo)
+                    .Select(s => s.StockNo).FirstOrDefaultAsync();
+                if (overlap != null) return Problem409($"Receipts {dto.ReceiptFrom} - {dto.ReceiptTo} under {code} overlap stock {overlap}.");
+
+                stock.FyStartYear = dto.FyStartYear;
+                stock.ReceiptCode = code;
+                stock.PlanId = plan.Id;
+                stock.ReceiptFrom = dto.ReceiptFrom;
+                stock.ReceiptTo = dto.ReceiptTo;
+                stock.ReceiptsPerBook = dto.ReceiptsPerBook;
+                stock.Plan = plan;
+            }
+            else
+            {
+                stock.Plan = await _db.PannaiPlans.AsNoTracking().FirstOrDefaultAsync(p => p.Id == stock.PlanId);
+            }
+
+            stock.Remarks = Clean(dto.Remarks);
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Ok(ToStock(stock, allocated));
+        }
+
+        [HttpDelete("stocks/{id:int}")]
+        public async Task<IActionResult> DeleteStock(int id)
+        {
+            if (!await IsAdminSasAsync()) return Forbid();
+            await using var tx = await _db.Database.BeginTransactionAsync();
+            await LockAsync(AllocationLockKey);
+            var stock = await _db.PannaiReceiptStocks.FirstOrDefaultAsync(s => s.Id == id);
+            if (stock is null) return Missing("Receipt stock");
+            var allocCount = await _db.PannaiAllocations.AsNoTracking().CountAsync(a => a.StockId == id);
+            if (allocCount > 0)
+                return Problem409($"Cannot delete stock {stock.StockNo} because it has {allocCount} allocation record(s).");
+            _db.PannaiReceiptStocks.Remove(stock);
+            await _db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return Ok(new { Success = true });
         }
 
         private static PsStockDto ToStock(PannaiReceiptStock s, int allocated)
@@ -646,6 +813,7 @@ namespace SpicAPI.Controllers
                 {
                     var parent = line.ParentId is int pid ? await _db.PannaiAllocations.AsNoTracking().FirstOrDefaultAsync(a => a.Id == pid) : null;
                     if (parent is null || (int)parent.Level != (int)dto.Level - 1) return Bad(prefix + "Choose the allocation these receipts come from.");
+                    row.TargetDate = parent.TargetDate ?? line.TargetDate;
                     var target = await (from e in _db.Employeelogins.AsNoTracking()
                                         join u in _db.Users.AsNoTracking() on e.UserId equals u.Id
                                         where e.UserId == line.ToUserId && e.IsActive && u.IsActive
@@ -654,8 +822,9 @@ namespace SpicAPI.Controllers
                     {
                         case PannaiLevel.State:
                             if (!(IsSuper() || (await IsHodAsync() && parent.ToUserId == me))) return Forbid();
-                            var smd = target.FirstOrDefault(t => t.Role == AppRole.SMD && t.StateId > 0);
-                            if (smd is null) return Bad(prefix + "The receiver must be a State MDO with a state assigned.");
+                            var tnStateIds = await TamilNaduStateIdsAsync();
+                            var smd = target.FirstOrDefault(t => t.Role == AppRole.SMD && t.StateId > 0 && tnStateIds.Contains(t.StateId));
+                            if (smd is null) return Bad(prefix + "Pannai Seithi is only for Tamil Nadu. Choose a Tamil Nadu State MDO.");
                             row.ToName = smd.Name ?? smd.UserName ?? line.ToUserId;
                             row.ToRole = AppRole.SMD;
                             row.StateId = smd.StateId;

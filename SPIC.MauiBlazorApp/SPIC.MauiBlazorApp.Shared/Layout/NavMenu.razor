@@ -77,58 +77,6 @@
         </NavLink>
     }
 
-    @* Pannai Seithi (2026-12-19): one collapsible group; items come from PannaiSeithiAccess.Menu, the
-       same rule table RouteAccess uses for direct URLs, so menu and route guard never disagree. *@
-    @if (PannaiMenu.Count > 0)
-    {
-        <div class="settings-menu-wrapper">
-            <a href="javascript:void(0);"
-               class="nav-link mt-2 @(ShowPannaiExpanded ? "active" : "") @MatchClass("Pannai Seithi")"
-               @onclick="() => ShowPannaiExpanded = !ShowPannaiExpanded">
-                <i class="bi bi-newspaper SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                Pannai Seithi
-                <i class="bi @(ShowPannaiExpanded ? "bi-chevron-up" : "bi-chevron-down") chevron-icon"></i>
-            </a>
-
-            @if (ShowPannaiExpanded)
-            {
-                <ul class="submenu-list">
-                    @foreach (var item in PannaiMenu)
-                    {
-                        <li class="submenu-item">
-                            <NavLink href="@item.Href" class="@SubmenuLinkClass(item.Label)" Match="NavLinkMatch.Prefix">
-                                <i class="bi @item.Icon SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                                @item.Label
-                            </NavLink>
-                        </li>
-                    }
-                </ul>
-            }
-        </div>
-    }
-
-    @* Publicity Material Tracking: RMDO requests and the reviewer / MD CS side, grouped under one
-       collapsible "Publicity" parent (page-permission gated per child, pure union like DemoDocumentation). *@
-    @if (AnyPublicityAccessible)
-    {
-        <div class="settings-menu-wrapper">
-            <a href="javascript:void(0);"
-               class="nav-link mt-2 @(ShowPublicityExpanded ? "active" : "") @MatchClass("Publicity")"
-               @onclick="TogglePublicityMenu">
-                <i class="bi bi-megaphone SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                Publicity
-                <i class="bi @(ShowPublicityExpanded ? "bi-chevron-up" : "bi-chevron-down") chevron-icon"></i>
-            </a>
-
-            @if (ShowPublicityExpanded)
-            {
-                <ul class="submenu-list">
-                    @PublicityMenuItems
-                </ul>
-            }
-        </div>
-    }
-
     @* Compliance (2026-12-11): collapsible group, pure union of its six children's CanSeeMenu (each child
        follows its own PagePermission). Mirrored in MobileSidebar.razor and ShellNavigation.cs. *@
     @if (AnyComplianceAccessible)
@@ -1245,7 +1193,11 @@
         }
     }
 
-    @if (loginState.IsAdmin && AnyFarmAccessible)
+    @* SAS (2026-12-21): parent group for Farm / Pannai Seithi / Publicity, each an independently
+       expandable child. Visible whenever the caller is authorized for at least one child - moving a
+       module under SAS must never, by itself, grant access to the others (each child keeps its own
+       existing CanSeeMenu/PannaiSeithiAccess/AnyPublicityAccessible gate, unchanged). *@
+    @if (AnySasAccessible)
     {
         <div class="settings-menu-wrapper">
             <a href="javascript:void(0);"
@@ -1259,29 +1211,74 @@
             @if (ShowSasExpanded)
             {
                 <ul class="submenu-list">
-                    <li class="submenu-item">
-                        <a href="javascript:void(0);"
-                           class="@SubmenuLinkClass("Farm")"
-                           @onclick="ToggleFarmMenu">
-                            <i class="bi bi-tree SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                            Farm
-                            <i class="bi @(ShowFarmExpanded ? "bi-chevron-up" : "bi-chevron-down") chevron-icon"></i>
-                        </a>
+                    @if (AnyFarmAccessible)
+                    {
+                        <li class="submenu-item">
+                            <a href="javascript:void(0);"
+                               class="@SubmenuLinkClass("Farm")"
+                               @onclick="ToggleFarmMenu">
+                                <i class="bi bi-tree SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                                Farm
+                                <i class="bi @(ShowFarmExpanded ? "bi-chevron-up" : "bi-chevron-down") chevron-icon"></i>
+                            </a>
 
-                        @if (ShowFarmExpanded)
-                        {
-                            <ul class="submenu-list">
-                                @FarmMenuItems
-                            </ul>
-                        }
-                    </li>
+                            @if (ShowFarmExpanded)
+                            {
+                                <ul class="submenu-list">
+                                    @FarmMenuItems
+                                </ul>
+                            }
+                        </li>
+                    }
+                    @if (PannaiMenu.Count > 0)
+                    {
+                        <li class="submenu-item">
+                            <a href="javascript:void(0);"
+                               class="@SubmenuLinkClass("Pannai Seithi")"
+                               @onclick="TogglePannaiMenu">
+                                <i class="bi bi-newspaper SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                                Pannai Seithi
+                                <i class="bi @(ShowPannaiExpanded ? "bi-chevron-up" : "bi-chevron-down") chevron-icon"></i>
+                            </a>
+
+                            @if (ShowPannaiExpanded)
+                            {
+                                <ul class="submenu-list">
+                                    @foreach (var item in PannaiMenu)
+                                    {
+                                        <li class="submenu-item">
+                                            <NavLink href="@item.Href" class="@SubmenuLinkClass(item.Label)" Match="NavLinkMatch.Prefix">
+                                                <i class="bi @item.Icon SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                                                @item.Label
+                                            </NavLink>
+                                        </li>
+                                    }
+                                </ul>
+                            }
+                        </li>
+                    }
+                    @if (AnyPublicityAccessible)
+                    {
+                        <li class="submenu-item">
+                            <a href="javascript:void(0);"
+                               class="@SubmenuLinkClass("Publicity")"
+                               @onclick="TogglePublicityMenu">
+                                <i class="bi bi-megaphone SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                                Publicity
+                                <i class="bi @(ShowPublicityExpanded ? "bi-chevron-up" : "bi-chevron-down") chevron-icon"></i>
+                            </a>
+
+                            @if (ShowPublicityExpanded)
+                            {
+                                <ul class="submenu-list">
+                                    @PublicityMenuItems
+                                </ul>
+                            }
+                        </li>
+                    }
                 </ul>
             }
         </div>
-    }
-    else
-    {
-        @FarmMenuLinks
     }
     @* User Profile - hidden from the left menu for now. Route, page, permission and all
        authorization stay untouched. *@
@@ -1474,70 +1471,6 @@
         var match = MatchClass(label);
         return string.IsNullOrEmpty(match) ? "submenu-link" : $"submenu-link {match}";
     }
-
-    private RenderFragment FarmMenuLinks =>
-    @<text>
-        @if (loginState.CanSeeMenu(PagePermission.FarmDashboard))
-        {
-            <NavLink class="@NavLinkClass("Farm Operations")" href="/FarmDashboard" Match="NavLinkMatch.Prefix">
-                <i class="bi bi-speedometer2 SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                Farm Operations
-            </NavLink>
-        }
-        @if (loginState.CanSeeMenu(PagePermission.productRateManagement))
-        {
-            <NavLink class="@NavLinkClass("Product & Rate Management")" href="/ProductRateManagement" Match="NavLinkMatch.Prefix">
-                <i class="bi bi-tags SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                Product & Rate Management
-            </NavLink>
-        }
-        @if (loginState.CanSeeMenu(PagePermission.ProductRateApprovals))
-        {
-            <NavLink class="@NavLinkClass("Pending Approvals")" href="/ProductRateApprovals" Match="NavLinkMatch.Prefix">
-                <i class="bi bi-check2-square SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                Pending Approvals
-            </NavLink>
-        }
-        @if (loginState.CanSeeMenu(PagePermission.FarmProductMaster))
-        {
-            <NavLink class="@NavLinkClass("Product Master")" href="/FarmProductMaster" Match="NavLinkMatch.Prefix">
-                <i class="bi bi-box-seam SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                Product Master
-            </NavLink>
-        }
-        @if (loginState.CanSeeMenu(PagePermission.FifteenDaysEntry))
-        {
-            <NavLink class="@NavLinkClass("15-Day Report")" href="/FifteenDaysEntry" Match="NavLinkMatch.Prefix">
-                <i class="bi bi-journal-text SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                15-Day Report
-            </NavLink>
-            <NavLink class="@NavLinkClass("Finance Summary")" href="/FinanceSummary" Match="NavLinkMatch.Prefix">
-                <i class="bi bi-graph-up-arrow SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                Finance Summary
-            </NavLink>
-        }
-        @if (loginState.CanSeeMenu(PagePermission.InventorySummary))
-        {
-            <NavLink class="@NavLinkClass("Inventory Summary")" href="/InventorySummary" Match="NavLinkMatch.Prefix">
-                <i class="bi bi-boxes SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                Inventory Summary
-            </NavLink>
-        }
-        @if (loginState.CanSeeMenu(PagePermission.IncomeSummary))
-        {
-            <NavLink class="@NavLinkClass("Income Summary")" href="/IncomeSummary" Match="NavLinkMatch.Prefix">
-                <i class="bi bi-cash-stack SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                Income Summary
-            </NavLink>
-        }
-        @if (loginState.CanSeeMenu(PagePermission.ExpenseSummary))
-        {
-            <NavLink class="@NavLinkClass("Expense Summary")" href="/ExpenseSummary" Match="NavLinkMatch.Prefix">
-                <i class="bi bi-receipt SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
-                Expense Summary
-            </NavLink>
-        }
-    </text>;
 
     private RenderFragment FarmMenuItems =>
     @<text>
@@ -2025,6 +1958,13 @@
         || SearchState.Matches("SAS")
         || SearchState.Matches("Farm");
 
+    // SAS parent (2026-12-21): visible whenever at least one of its three children - Farm, Pannai
+    // Seithi, Publicity - is itself accessible. Each child keeps its own pre-existing gate
+    // (AnyFarmAccessible / PannaiMenu.Count>0 / AnyPublicityAccessible) unchanged; this is a pure
+    // union, same shape as AnyComplianceAccessible, so nesting under SAS never widens who can see a
+    // given child - it only changes where that child's entry point renders.
+    private bool AnySasAccessible => AnyFarmAccessible || PannaiMenu.Count > 0 || AnyPublicityAccessible;
+
     private bool ShowSasExpanded => isSasOpen || AnyFarmItemMatches;
     private bool ShowFarmExpanded => isFarmOpen || AnyFarmItemMatches;
 
@@ -2043,6 +1983,19 @@
             isSasOpen = true;
 
         isFarmOpen = !isFarmOpen;
+    }
+
+    // Pannai Seithi and Publicity, as SAS children (2026-12-21): each keeps its own pre-existing
+    // ShowXExpanded toggle, independent of its siblings (Farm/Pannai Seithi/Publicity collapse
+    // independently, per the client's requirement) - opening one here only also opens the SAS
+    // parent itself, exactly like ToggleFarmMenu already does, so the child becomes visible.
+    private void TogglePannaiMenu()
+    {
+        isSalesAuditOpen = false;
+        if (!isSasOpen)
+            isSasOpen = true;
+
+        ShowPannaiExpanded = !ShowPannaiExpanded;
     }
 
     private bool IsFarmSectionActive()
@@ -2272,6 +2225,10 @@
 
     private void TogglePublicityMenu()
     {
+        isSalesAuditOpen = false;
+        if (!isSasOpen)
+            isSasOpen = true;
+
         ShowPublicityExpanded = !ShowPublicityExpanded;
     }
 

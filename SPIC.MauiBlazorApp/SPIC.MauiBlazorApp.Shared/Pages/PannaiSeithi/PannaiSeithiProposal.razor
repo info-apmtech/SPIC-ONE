@@ -392,13 +392,7 @@
     private int FinalTotal => _rows.Sum(r => Math.Max(0, r.Final));
     private int RunningTotal => ShowFinal ? FinalTotal : ProposedTotal;
 
-    private string BooksText(int forms)
-    {
-        if (forms <= 0) return "-";
-        var books = forms / PerBook;
-        var rest = forms % PerBook;
-        return rest == 0 ? $"{books} Books" : $"{books} Books + {rest} Forms";
-    }
+    private string BooksText(int forms) => forms <= 0 ? "-" : PsAllocUi.Books(forms, PerBook);
 
     private void ResetFinal()
     {

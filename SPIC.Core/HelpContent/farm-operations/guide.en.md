@@ -18,7 +18,7 @@ Keep the accounts of the SPIC farm in one place. Set the products and their rate
 
 - products | icon: bi-tags | color: #15803d
   title: Products and rates
-  text: The Farm Office asks for a new product or a new rate. The Farm Admin approves it.
+  text: The Office ID asks for a new product or a new rate. The SAS Admin approves it.
 - report | icon: bi-journal-text | color: #d97706
   title: A report every 15 days
   text: For 1 to 15 and 16 to the month end, enter the inventory, income and expense, then submit.
@@ -34,23 +34,23 @@ kind: flow
 Each row is a role and each box is a step. Tap a step to see what happens there.
 
 - office | type: lane | color: #15803d
-  title: Farm Office
+  title: Office ID
   sub: Requests and 15-day reports
 - admin | type: lane | color: #ea580c
-  title: Farm Admin
+  title: SAS Admin
   sub: Approvals and Product Master
 - request | lane: office | col: 1 | icon: bi-tags | color: #d97706 | next: approve | screen: product-rates
   title: Ask for a product or rate
   status: Pending
-  text: On **Product & Rate Management**, request a new product or a rate change. It waits for the Farm Admin.
+  text: On **Product & Rate Management**, request a new product or a rate change. It waits for the SAS Admin.
 - approve | lane: admin | col: 2 | icon: bi-patch-check | color: #16a34a | next: entry | return: request | screen: rate-approvals
   title: Approve the rate
   status: Approved
-  text: The Farm Admin checks the price and unit and approves it. The product and rate are then used in the 15-day report.
+  text: The SAS Admin checks the price and unit and approves it. The product and rate are then used in the 15-day report.
 - rejected | lane: admin | col: 3 | icon: bi-x-octagon | color: #dc2626 | kind: exception | from: approve | to: request | screen: rate-approvals
   title: Request rejected
   status: Rejected
-  text: The Farm Admin rejects it with a reason. The Farm Office can edit the request and press **Resubmit Request**.
+  text: The SAS Admin rejects it with a reason. The Office ID can edit the request and press **Resubmit Request**.
 - entry | lane: office | col: 3 | icon: bi-journal-text | color: #64748b | next: submit | screen: fifteen-day-entry
   title: Fill the 15-day report
   status: Draft
@@ -73,13 +73,13 @@ kind: statuses
   text: The product has no request. It uses its current rate.
 - pending | color: #d97706
   label: Pending
-  text: The request is waiting for the Farm Admin.
+  text: The request is waiting for the SAS Admin.
 - approved | color: #16a34a
   label: Approved
-  text: The Farm Admin approved it. The new product or rate is in use.
+  text: The SAS Admin approved it. The new product or rate is in use.
 - rejected | color: #dc2626
   label: Rejected
-  text: The Farm Admin refused it. Read the reason, edit and resubmit.
+  text: The SAS Admin refused it. Read the reason, edit and resubmit.
 - active | color: #15803d
   label: Active
   text: The product is in use in the Product Master.
@@ -113,12 +113,12 @@ kind: roles
 You only see the screens your designation allows.
 
 - office | color: #15803d
-  title: Farm Office
+  title: Office ID
   - Request new products and rate changes
   - Fill and submit the 15-day report
   - Check the finance, inventory, income and expense summaries
 - admin | color: #ea580c
-  title: Farm Admin
+  title: SAS Admin
   - Approve or reject product and rate requests
   - Correct products and rates in the Product Master
   - See the rate history of each product
@@ -130,7 +130,7 @@ kind: faq
 
 - no-product | popular: true
   q: A product is missing in my 15-day report
-  a: Only approved products appear. Request it on **Product & Rate Management** and wait until the Farm Admin approves it.
+  a: Only approved products appear. Request it on **Product & Rate Management** and wait until the SAS Admin approves it.
 - change-submitted | popular: true
   q: I submitted the report and found a mistake
   a: A submitted report cannot be edited. Ask your admin to reopen it.
@@ -138,11 +138,11 @@ kind: faq
   q: I cannot type in the Sold column on the inventory step
   a: **Sold** comes from the **Sold Quantity** you enter on the **Income** step. Change it there.
 - no-approvals
-  q: The Pending Approvals list is empty, but the Farm Office sent requests
+  q: The Pending Approvals list is empty, but the Office ID sent requests
   a: The **From Date** and **To Date** filters start at today. Choose earlier dates and press **Apply Filters**.
 - cannot-edit
   q: "This product is still awaiting approval - you can't edit it yet."
-  a: A new product cannot be changed until the Farm Admin approves it. Wait for the decision.
+  a: A new product cannot be changed until the SAS Admin approves it. Wait for the decision.
 :::
 
 ::: section farm-dashboard
@@ -179,7 +179,7 @@ minutes: 3
 tour: 1 > [data-help=fo-prm-tabs] | 2 > [data-help=fo-prm-status] | 3 > [data-help=fo-prm-search] | 4 > [data-help=fo-prm-actions] | 5 > [data-help=fo-prm-new]
 
 **What this screen is for**
-**Product & Rate Management** lists every farm product with its current rate and its latest request. Use it to ask the Farm Admin for a new product or a new rate.
+**Product & Rate Management** lists every farm product with its current rate and its latest request. Use it to ask the SAS Admin for a new product or a new rate.
 
 1. Choose a tab: **All Product**, **Livestock** or **Orchard**.
 2. Tap **Pending** or **Approved** to see only those requests. **All** shows every product.
@@ -198,12 +198,12 @@ tour: 1 > [data-help=fo-prm-tabs] | 2 > [data-help=fo-prm-status] | 3 > [data-he
 | **Product** | The product name, for example Sheep. Required. |
 | **UOM** | Kg, Unit, Litre or Nos. Required. |
 | **Price** | The rate per unit in rupees. Must be more than zero. |
-| **Reason (Optional)** | Why you need it. Helps the Farm Admin decide. |
+| **Reason (Optional)** | Why you need it. Helps the SAS Admin decide. |
 
 ## Common problems
 
 - **"Enter a valid rate."** Enter a price above zero.
-- **"This product is still awaiting approval - you can't edit it yet."** Wait for the Farm Admin to approve the new product.
+- **"This product is still awaiting approval - you can't edit it yet."** Wait for the SAS Admin to approve the new product.
 - **My request shows Rejected.** Open it with the eye to read the **Rejection Reason**. Tap the pencil, correct it and press **Resubmit Request**.
 - **I do not see Request New Product.** Your designation can only view this screen.
 :::
@@ -215,7 +215,7 @@ minutes: 3
 screenshot: rate-approvals.png
 
 **What this screen is for**
-**Pending Approvals** lists the new product and rate change requests from the Farm Office that are waiting for a decision. A decided request leaves this list.
+**Pending Approvals** lists the new product and rate change requests from the Office ID that are waiting for a decision. A decided request leaves this list.
 
 1. Open **Filters**. Choose **From Date**, **To Date**, **Request Type**, **Product Group** or **Product**, then press **Apply Filters**. **Clear All** resets them.
 2. Choose a tab: **All Request**, **New Product** or **Rate Change**. The numbers show how many are waiting.
@@ -241,7 +241,7 @@ minutes: 2
 screenshot: product-master.png
 
 **What this screen is for**
-**Product Master** is the list of all farm products, their units and current rates. Approved requests are added here. The Farm Admin can also correct a product directly.
+**Product Master** is the list of all farm products, their units and current rates. Approved requests are added here. The SAS Admin can also correct a product directly.
 
 1. Choose a tab: **All Product**, **Livestock** or **Orchard**, or search a product.
 2. Check the **Current Rate** and the **Status** (**Active** or **Inactive**).

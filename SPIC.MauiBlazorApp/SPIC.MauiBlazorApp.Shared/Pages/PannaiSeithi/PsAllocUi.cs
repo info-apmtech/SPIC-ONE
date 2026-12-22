@@ -23,7 +23,7 @@ public sealed class PsPageState
 /// <summary>Where an allocation's receipts come from: ADMIN SAS stock (IsStock) or an allocation the
 /// caller received. Free = the free sub-ranges, listed separately (never merged).</summary>
 public sealed record PsAllocSource(int Id, bool IsStock, string No, string Code, int Fy, string Plan, int From, int To,
-    int Available, int PerBook, List<PsRange> Free, DateTime? Date, int? StateId);
+    int Available, int PerBook, List<PsRange> Free, DateTime? Date, int? StateId, DateOnly? TargetDate = null);
 
 /// <summary>
 /// Presentation helpers shared by the Receipt Management screens (PannaiSeithiAllocations and its

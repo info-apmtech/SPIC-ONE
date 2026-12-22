@@ -21,7 +21,24 @@
 <div class="pub-page psd">
     @if (_loading && _dash is null)
     {
-        <section class="pub-card"><p class="pub-hint">Loading the dashboard...</p></section>
+        var skelClass = IsOffice || IsAdmin || _view is null ? "psd-kpis--admin" : IsStockView ? "pub-kpis--5" : "pub-kpis--3";
+        var skelCount = IsOffice ? 4 : IsStockView ? 5 : IsAdmin || _view is null ? 8 : 6;
+        <div class="psd-head">
+            <div class="psd-head__text">
+                <Skeleton Variant="text" Rows="2" Height="16px" LoadingText="Loading the dashboard..." />
+            </div>
+        </div>
+        <div class="pub-kpis @skelClass">
+            @for (var i = 0; i < skelCount; i++)
+            {
+                <Skeleton Variant="card" Rows="1" Height="12px" LoadingText="Loading KPIs..." />
+            }
+        </div>
+        <div class="psd-row">
+            <section class="pub-card"><Skeleton Variant="card" Rows="1" Height="22px" LoadingText="Loading chart..." /></section>
+            <section class="pub-card"><Skeleton Variant="card" Rows="1" Height="22px" LoadingText="Loading overall progress..." /></section>
+        </div>
+        <section class="pub-card"><Skeleton Variant="table" Rows="5" LoadingText="Loading summary..." /></section>
     }
     else if (_views.Count == 0)
     {
@@ -95,7 +112,7 @@
             </section>
         }
 
-        <div class="pub-kpis @(IsOffice ? "" : IsStockView ? "pub-kpis--5" : "pub-kpis--3")">
+        <div class="pub-kpis @(IsOffice ? "" : IsAdmin ? "psd-kpis--admin" : IsStockView ? "pub-kpis--5" : "pub-kpis--3")">
             @foreach (var k in PrimaryKpis)
             {
                 <div class="pub-kpi @(k.Books is null ? "" : "psd-kpi--books")">
@@ -440,6 +457,7 @@
     private int? _stateId;
 
     private bool IsOffice => _view == "office";
+    private bool IsAdmin => _view == "admin";
 
     /// <summary>SMM / RM: the stock dashboards of the approved designs (five stock cards with book
     /// footers, "Overall Submission" donut on the receipts allocated onward).</summary>
@@ -473,21 +491,26 @@
     private async Task LoadAsync()
     {
         _loading = true;
-        _me ??= await Api.MeAsync();
-        _views = PannaiSeithiApi.Views(_me);
-        var requested = View?.Trim().ToLowerInvariant();
-        _view = _views.Any(v => v.View == requested) ? requested : PannaiSeithiApi.DefaultView(_me);
-        if (_view is null || _views.Count == 0)
+        try
         {
-            _dash = null;
-            _loading = false;
-            return;
+            _me ??= await Api.MeAsync();
+            _views = PannaiSeithiApi.Views(_me);
+            var requested = View?.Trim().ToLowerInvariant();
+            _view = _views.Any(v => v.View == requested) ? requested : PannaiSeithiApi.DefaultView(_me);
+            if (_view is null || _views.Count == 0)
+            {
+                _dash = null;
+                return;
+            }
+            if (_view != "smm") { _receiptCode = null; _stateId = null; }
+            _dash = _receiptCode is null && _stateId is null
+                ? await Api.DashboardAsync(_view)
+                : await Api.DashboardAsync(_view, _receiptCode, _stateId);
         }
-        if (_view != "smm") { _receiptCode = null; _stateId = null; }
-        _dash = _receiptCode is null && _stateId is null
-            ? await Api.DashboardAsync(_view)
-            : await Api.DashboardAsync(_view, _receiptCode, _stateId);
-        _loading = false;
+        finally
+        {
+            _loading = false;
+        }
     }
 
     private async Task OnReceiptCodeChanged(ChangeEventArgs e)

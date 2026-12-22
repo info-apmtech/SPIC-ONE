@@ -2,6 +2,7 @@
 @using SPIC.Core.Entities
 @inject PannaiSeithiApi Api
 @inject FileDownloadService Downloads
+@inject IJSRuntime JSRuntime
 
 @*
     One RM-level allocation (SMM -> RM) as a full page, two designs:
@@ -177,8 +178,14 @@ else
                 <h3 class="pub-h3">Employee - wise submissions</h3>
                 <div class="psa-tools">
                     <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search employee, HQ, range..." @bind="_q" @bind:event="oninput" aria-label="Search employees" /></div>
-                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="ExportSubmissionsAsync"><i class="bi bi-box-arrow-up-right"></i> Export</button>
                 </div>
+            </div>
+            <div class="export-buttons mb-3 d-flex flex-wrap gap-2">
+                <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportSubmissionsCopyAsync"><i class="bi bi-front"></i> <span class="d-none d-sm-inline">Copy</span></button>
+                <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportSubmissionsCsvAsync"><i class="bi bi-filetype-csv"></i> <span class="d-none d-sm-inline">CSV</span></button>
+                <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportSubmissionsExcelAsync"><i class="bi bi-file-earmark-excel"></i> <span class="d-none d-sm-inline">Excel</span></button>
+                <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportSubmissionsPdfAsync"><i class="bi bi-filetype-pdf"></i> <span class="d-none d-sm-inline">PDF</span></button>
+                <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportSubmissionsPrintAsync"><i class="bi bi-printer"></i> <span class="d-none d-sm-inline">Print</span></button>
             </div>
             @{
                 var rows = SearchedChildren;
@@ -364,12 +371,13 @@ else
         new() { Header = "Status", ValueSelector = c => c.ProgressStatus },
     };
 
-    private async Task ExportSubmissionsAsync()
+    private static readonly string[] SubmissionsExportHeaders = { "Employee Name", "Role", "HQ", "Allocation No", "Receipt Serial Range", "Books", "Submitted", "Balance",
+        "Submission ID", "Submission Date", "Collected Receipt Range", "Qty", "Payment Method", "Amount", "Courier No.", "Status" };
+
+    private List<IEnumerable<string>> SubmissionsExportRows()
     {
-        if (_detail is null) return;
-        var headers = new[] { "Employee Name", "Role", "HQ", "Allocation No", "Receipt Serial Range", "Books", "Submitted", "Balance",
-            "Submission ID", "Submission Date", "Collected Receipt Range", "Qty", "Payment Method", "Amount", "Courier No.", "Status" };
         var rows = new List<IEnumerable<string>>();
+        if (_detail is null) return rows;
         foreach (var c in SearchedChildren)
         {
             var head = new[] { c.ToName, c.ToRole ?? "", c.HqName ?? "", c.AllocationNo, $"{c.ReceiptFrom} - {c.ReceiptTo}", c.Books.ToString(), c.Collected.ToString(), c.Pending.ToString() };
@@ -379,6 +387,13 @@ else
                 rows.Add(head.Concat(new[] { s.SubmissionNo, PsAllocUi.Date(s.SubmittedAt), s.CollectedRange, s.CollectedQty.ToString(),
                     PannaiSeithiApi.PaymentLabel(s.PaymentMethod), s.CollectionAmount.ToString("0.##"), s.CourierNumber, PannaiSeithiApi.StatusLabel(s.Status) }));
         }
-        await Downloads.SaveAsync($"PannaiSeithi_{_detail.Allocation.AllocationNo}_Submissions.csv", "text/csv", PsAllocUi.Csv(headers, rows));
+        return rows;
     }
+
+    private string SubmissionsExportFileName => $"PannaiSeithi_{_detail?.Allocation.AllocationNo}_Submissions";
+    private Task ExportSubmissionsCopyAsync() => PsExport.CopyAsync(JSRuntime, SubmissionsExportHeaders, SubmissionsExportRows());
+    private Task ExportSubmissionsCsvAsync() => PsExport.CsvAsync(Downloads, SubmissionsExportFileName, SubmissionsExportHeaders, SubmissionsExportRows());
+    private Task ExportSubmissionsExcelAsync() => PsExport.ExcelAsync(Downloads, SubmissionsExportFileName, SubmissionsExportHeaders, SubmissionsExportRows());
+    private Task ExportSubmissionsPdfAsync() => PsExport.PdfAsync(Downloads, JSRuntime, SubmissionsExportFileName, SubmissionsExportHeaders, SubmissionsExportRows());
+    private Task ExportSubmissionsPrintAsync() => PsExport.PrintAsync(JSRuntime, SubmissionsExportFileName, SubmissionsExportHeaders, SubmissionsExportRows());
 }

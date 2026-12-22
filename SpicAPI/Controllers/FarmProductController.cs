@@ -8,11 +8,11 @@ using System.Security.Claims;
 namespace SpicAPI.Controllers
 {
     /// <summary>
-    /// Farm Operations: livestock/orchard product catalog + the Farm Office -> Farm Admin
+    /// Farm Operations: livestock/orchard product catalog + the Office ID -> SAS Admin
     /// request/approval workflow. Three client pages consume this:
-    ///   - ProductRateManagement.razor (Farm Office): submit/track requests, needs productRateManagement.Entry
-    ///   - ProductRateApprovals.razor (Farm Admin): approve/reject, needs ProductRateApprovals.Update
-    ///   - FarmProductMaster.razor (Farm Admin): manage the master catalog, needs FarmProductMaster.Update
+    ///   - ProductRateManagement.razor (Office ID): submit/track requests, needs productRateManagement.Entry
+    ///   - ProductRateApprovals.razor (SAS Admin): approve/reject, needs ProductRateApprovals.Update
+    ///   - FarmProductMaster.razor (SAS Admin): manage the master catalog, needs FarmProductMaster.Update
     /// Every write is enforced server-side via the SAME Designation.RoleAccess primitive the rest of
     /// the API already uses for this purpose (see WelfareSchemeApprovalController.
     /// UserHasDesignationPermissionAsync, GuestHouseMasterController's access filter) -
@@ -131,7 +131,7 @@ namespace SpicAPI.Controllers
                 return Forbidden();
 
             var query = _db.FarmProducts.AsNoTracking().AsQueryable();
-            // Only the Product Master page (Farm Admin) may see deactivated products.
+            // Only the Product Master page (SAS Admin) may see deactivated products.
             if (!includeInactive || !await UserHasAnyAsync(PagePermission.FarmProductMaster))
                 query = query.Where(p => p.IsActive);
             if (!string.IsNullOrWhiteSpace(group) && Enum.TryParse<FarmProductGroup>(group, true, out var g))
@@ -142,7 +142,7 @@ namespace SpicAPI.Controllers
         }
 
         // =====================================================================
-        //  GET requests (filtered list for both Farm Office's own tracking and Farm Admin's queue)
+        //  GET requests (filtered list for both Office ID's own tracking and SAS Admin's queue)
         // =====================================================================
 
         [HttpGet("requests")]
@@ -190,7 +190,7 @@ namespace SpicAPI.Controllers
         }
 
         // =====================================================================
-        //  POST requests - Farm Office submits (needs productRateManagement.Entry)
+        //  POST requests - Office ID submits (needs productRateManagement.Entry)
         // =====================================================================
 
         [HttpPost("requests")]
@@ -252,7 +252,7 @@ namespace SpicAPI.Controllers
         }
 
         // =====================================================================
-        //  PUT requests/{id} - Farm Office editing their own still-pending request
+        //  PUT requests/{id} - Office ID editing their own still-pending request
         //  (needs productRateManagement.Entry; the request must still be Pending)
         // =====================================================================
 
@@ -322,7 +322,7 @@ namespace SpicAPI.Controllers
         }
 
         // =====================================================================
-        //  Approve / Reject - Farm Admin (needs ProductRateApprovals.Update)
+        //  Approve / Reject - SAS Admin (needs ProductRateApprovals.Update)
         // =====================================================================
 
         [HttpPost("requests/{id:int}/approve")]
@@ -407,7 +407,7 @@ namespace SpicAPI.Controllers
         [HttpDelete("requests/{id:int}")]
         public async Task<IActionResult> DeleteRequest(int id)
         {
-            // Farm Office deleting their own still-pending request, or Farm Admin cleaning up the queue.
+            // Office ID deleting their own still-pending request, or SAS Admin cleaning up the queue.
             if (!await UserHasActionAsync(PagePermission.productRateManagement, "Delete")
                 && !await UserHasActionAsync(PagePermission.productRateManagement, "Entry")
                 && !await UserHasActionAsync(PagePermission.ProductRateApprovals, "Update"))
@@ -422,7 +422,7 @@ namespace SpicAPI.Controllers
         }
 
         // =====================================================================
-        //  Product Master - Farm Admin direct edit (needs FarmProductMaster.Update)
+        //  Product Master - SAS Admin direct edit (needs FarmProductMaster.Update)
         // =====================================================================
 
         [HttpPut("products/{id:int}")]
