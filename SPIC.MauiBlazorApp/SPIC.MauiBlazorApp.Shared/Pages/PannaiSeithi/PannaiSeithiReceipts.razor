@@ -24,7 +24,19 @@
 
     @if (_all is null)
     {
-        <section class="pub-card"><p class="pub-hint">@(_loading ? "Loading your receipt allocations..." : "Your receipt allocations could not be loaded.")</p></section>
+        if (_loading)
+        {
+            <div class="pub-kpis pub-kpis--3">
+                <Skeleton Variant="card" Rows="1" Height="12px" LoadingText="Loading receipt totals..." />
+                <Skeleton Variant="card" Rows="1" Height="12px" LoadingText="Loading receipt totals..." />
+                <Skeleton Variant="card" Rows="1" Height="12px" LoadingText="Loading receipt totals..." />
+            </div>
+            <section class="pub-card"><Skeleton Variant="table" Rows="5" LoadingText="Loading your receipt allocations..." /></section>
+        }
+        else
+        {
+            <section class="pub-card"><p class="pub-hint">Your receipt allocations could not be loaded.</p></section>
+        }
     }
     else
     {

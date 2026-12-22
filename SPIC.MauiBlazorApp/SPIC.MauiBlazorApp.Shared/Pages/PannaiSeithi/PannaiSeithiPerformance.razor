@@ -118,7 +118,14 @@
                     <tbody>
                         @if (RegionTotals.Count == 0)
                         {
-                            <tr><td colspan="5" class="pub-muted">@(_loading ? "Loading..." : "No allocations.")</td></tr>
+                            if (_loading)
+                            {
+                                <tr><td colspan="5"><Skeleton Variant="table" Rows="4" LoadingText="Loading region totals..." /></td></tr>
+                            }
+                            else
+                            {
+                                <tr><td colspan="5" class="pub-muted">No allocations.</td></tr>
+                            }
                         }
                         @foreach (var g in RegionTotals)
                         {
@@ -139,7 +146,7 @@
 
     <nav class="pub-tabs pub-tabs--inset ppf-regions" role="tablist" aria-label="Region">
         <button type="button" role="tab" class="pub-tab @(_regionId is null ? "is-active" : "")" aria-selected="@(_regionId is null)" @onclick="@(() => SetRegionAsync(null))">All Regions (@(_data?.Regions.Sum(r => r.Count) ?? 0))</button>
-        @foreach (var r in _data?.Regions ?? new())
+        @foreach (var r in RegionTabs)
         {
             var id = r.Id;
             <button type="button" role="tab" class="pub-tab @(_regionId == id ? "is-active" : "")" aria-selected="@(_regionId == id)" @onclick="@(() => SetRegionAsync(id))">@r.Name (@r.Count)</button>
@@ -193,6 +200,7 @@
     private PsOfficeEmployeesDto? _data;
     private List<PsOfficeEmployeeRowDto> _employeeOptions = new();
     private List<PsCountOption> _allRegions = new();
+    private List<PsOption> _approvedRegions = new();
     private List<int> _fyOptions = new();
     private bool _loading;
     private bool _filtersOpen = true;
@@ -212,11 +220,17 @@
         .Select(g => new RegionTotal(g.Key, g.Sum(r => (long)r.Allocated), g.Sum(r => (long)r.Collected)))
         .OrderBy(g => g.Name).ToList();
 
+    private List<PsCountOption> RegionTabs => _approvedRegions.Count > 0
+        ? _approvedRegions.Select(r => new PsCountOption { Id = r.Id, Name = r.Name, Count = _data?.Regions.FirstOrDefault(x => x.Id == r.Id)?.Count ?? 0 }).ToList()
+        : (_data?.Regions ?? new());
+
     protected override async Task OnInitializedAsync()
     {
+        var regionsTask = Api.RegionsAsync();
         await LoadAsync();
+        _approvedRegions = await regionsTask ?? new();
         _employeeOptions = Rows.OrderBy(r => r.Name).ToList();
-        _allRegions = _data?.Regions ?? new();
+        _allRegions = RegionTabs;
         _fyOptions = Rows.SelectMany(r => r.FyStartYears).Distinct().OrderByDescending(y => y).ToList();
     }
 

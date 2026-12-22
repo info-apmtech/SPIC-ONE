@@ -89,10 +89,15 @@ public sealed class PsStockDto
     public string? Remarks { get; set; }
 }
 
+public sealed class PsNextSerialDto
+{
+    public string ReceiptCode { get; set; } = "";
+    public int NextFrom { get; set; }
+}
+
 public sealed class PsStockCreateDto
 {
     public int FyStartYear { get; set; }
-    public string ReceiptCode { get; set; } = "";
     public int PlanId { get; set; }
     public int ReceiptFrom { get; set; }
     public int ReceiptTo { get; set; }
@@ -108,11 +113,6 @@ public sealed class PsIssueDto
     public string Label => string.IsNullOrWhiteSpace(Title) ? IssueMonth.ToString("MMM yyyy") : $"{Title} ({IssueMonth:MMM yyyy})";
 }
 
-public sealed class PsIssueCreateDto
-{
-    public DateOnly IssueMonth { get; set; }
-    public string Title { get; set; } = "";
-}
 
 // ---------------------------------------------------------------- allocations
 

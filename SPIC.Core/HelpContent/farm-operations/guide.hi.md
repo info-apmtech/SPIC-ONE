@@ -23,7 +23,7 @@ SPIC फ़ार्म का पूरा हिसाब-किताब ए�
 
 - products | icon: bi-tags | color: #15803d
   title: प्रोडक्ट और रेट
-  text: Farm Office नया प्रोडक्ट या नया रेट माँगता है। Farm Admin उसे मंज़ूरी देता है।
+  text: Office ID नया प्रोडक्ट या नया रेट माँगता है। SAS Admin उसे मंज़ूरी देता है।
 - report | icon: bi-journal-text | color: #d97706
   title: हर 15 दिन में एक रिपोर्ट
   text: 1 से 15 और 16 से महीने के आख़िर तक, इन्वेंटरी, कमाई और खर्च भरें, फिर सबमिट करें।
@@ -45,23 +45,23 @@ confidence: ok
 हर लाइन एक रोल है और हर बॉक्स एक स्टेप है। किसी स्टेप पर टैप करके देखें कि वहाँ क्या होता है।
 
 - office | type: lane | color: #15803d
-  title: Farm Office
+  title: Office ID
   sub: रिक्वेस्ट और 15 दिन की रिपोर्ट
 - admin | type: lane | color: #ea580c
-  title: Farm Admin
+  title: SAS Admin
   sub: मंज़ूरियाँ और Product Master
 - request | lane: office | col: 1 | icon: bi-tags | color: #d97706 | next: approve | screen: product-rates
   title: प्रोडक्ट या रेट माँगें
   status: Pending
-  text: **Product & Rate Management** पर नया प्रोडक्ट या रेट में बदलाव माँगें। रिक्वेस्ट Farm Admin के पास रुकी रहती है।
+  text: **Product & Rate Management** पर नया प्रोडक्ट या रेट में बदलाव माँगें। रिक्वेस्ट SAS Admin के पास रुकी रहती है।
 - approve | lane: admin | col: 2 | icon: bi-patch-check | color: #16a34a | next: entry | return: request | screen: rate-approvals
   title: रेट को मंज़ूरी दें
   status: Approved
-  text: Farm Admin कीमत और यूनिट जाँचकर मंज़ूरी देता है। फिर वह प्रोडक्ट और रेट 15 दिन की रिपोर्ट में इस्तेमाल होते हैं।
+  text: SAS Admin कीमत और यूनिट जाँचकर मंज़ूरी देता है। फिर वह प्रोडक्ट और रेट 15 दिन की रिपोर्ट में इस्तेमाल होते हैं।
 - rejected | lane: admin | col: 3 | icon: bi-x-octagon | color: #dc2626 | kind: exception | from: approve | to: request | screen: rate-approvals
   title: रिक्वेस्ट रिजेक्ट हुई
   status: Rejected
-  text: Farm Admin कारण लिखकर इसे रिजेक्ट करता है। Farm Office रिक्वेस्ट बदलकर **Resubmit Request** दबा सकता है।
+  text: SAS Admin कारण लिखकर इसे रिजेक्ट करता है। Office ID रिक्वेस्ट बदलकर **Resubmit Request** दबा सकता है।
 - entry | lane: office | col: 3 | icon: bi-journal-text | color: #64748b | next: submit | screen: fifteen-day-entry
   title: 15 दिन की रिपोर्ट भरें
   status: Draft
@@ -90,13 +90,13 @@ confidence: ok
   text: इस प्रोडक्ट की कोई रिक्वेस्ट नहीं है। इसका मौजूदा रेट ही चलता है।
 - pending | color: #d97706
   label: Pending
-  text: रिक्वेस्ट Farm Admin के पास रुकी है।
+  text: रिक्वेस्ट SAS Admin के पास रुकी है।
 - approved | color: #16a34a
   label: Approved
-  text: Farm Admin ने मंज़ूरी दे दी। नया प्रोडक्ट या रेट इस्तेमाल में है।
+  text: SAS Admin ने मंज़ूरी दे दी। नया प्रोडक्ट या रेट इस्तेमाल में है।
 - rejected | color: #dc2626
   label: Rejected
-  text: Farm Admin ने मना कर दिया। कारण पढ़ें, बदलाव करें और फिर से सबमिट करें।
+  text: SAS Admin ने मना कर दिया। कारण पढ़ें, बदलाव करें और फिर से सबमिट करें।
 - active | color: #15803d
   label: Active
   text: यह प्रोडक्ट Product Master में इस्तेमाल में है।
@@ -136,12 +136,12 @@ confidence: ok
 आपको सिर्फ़ वही स्क्रीन दिखती हैं जिनकी आपका पद (डेज़िग्नेशन) इजाज़त देता है।
 
 - office | color: #15803d
-  title: Farm Office
+  title: Office ID
   - नए प्रोडक्ट और रेट में बदलाव माँगना
   - 15 दिन की रिपोर्ट भरना और सबमिट करना
   - फ़ाइनेंस, इन्वेंटरी, कमाई और खर्च के सारांश देखना
 - admin | color: #ea580c
-  title: Farm Admin
+  title: SAS Admin
   - प्रोडक्ट और रेट की रिक्वेस्ट मंज़ूर या रिजेक्ट करना
   - Product Master में प्रोडक्ट और रेट ठीक करना
   - हर प्रोडक्ट के रेट का इतिहास देखना
@@ -159,7 +159,7 @@ confidence: ok
 
 - no-product | popular: true
   q: मेरी 15 दिन की रिपोर्ट में एक प्रोडक्ट नहीं दिख रहा
-  a: सिर्फ़ मंज़ूर हुए प्रोडक्ट ही दिखते हैं। **Product & Rate Management** पर उसे माँगें और Farm Admin की मंज़ूरी तक इंतज़ार करें।
+  a: सिर्फ़ मंज़ूर हुए प्रोडक्ट ही दिखते हैं। **Product & Rate Management** पर उसे माँगें और SAS Admin की मंज़ूरी तक इंतज़ार करें।
 - change-submitted | popular: true
   q: मैंने रिपोर्ट सबमिट कर दी और बाद में उसमें गलती मिली
   a: सबमिट की गई रिपोर्ट बदली नहीं जा सकती। अपने एडमिन से उसे दोबारा खोलने को कहें।
@@ -167,11 +167,11 @@ confidence: ok
   q: इन्वेंटरी स्टेप पर मैं Sold कॉलम में टाइप नहीं कर पा रहा
   a: **Sold** का आँकड़ा उस **Sold Quantity** से आता है जो आप **Income** स्टेप पर भरते हैं। उसे वहीं बदलें।
 - no-approvals
-  q: Pending Approvals की लिस्ट खाली है, जबकि Farm Office ने रिक्वेस्ट भेजी हैं
+  q: Pending Approvals की लिस्ट खाली है, जबकि Office ID ने रिक्वेस्ट भेजी हैं
   a: **From Date** और **To Date** फ़िल्टर आज की तारीख से शुरू होते हैं। पहले की तारीखें चुनें और **Apply Filters** दबाएँ।
 - cannot-edit
   q: "This product is still awaiting approval - you can't edit it yet." (यह प्रोडक्ट अभी मंज़ूरी के इंतज़ार में है, अभी बदला नहीं जा सकता) दिख रहा है
-  a: Farm Admin की मंज़ूरी से पहले नया प्रोडक्ट बदला नहीं जा सकता। उनके फ़ैसले का इंतज़ार करें।
+  a: SAS Admin की मंज़ूरी से पहले नया प्रोडक्ट बदला नहीं जा सकता। उनके फ़ैसले का इंतज़ार करें।
 :::
 
 ::: section farm-dashboard
@@ -216,7 +216,7 @@ source-hash: e137e022776b0912
 confidence: ok
 
 **यह स्क्रीन किस काम की है**
-**Product & Rate Management** पर फ़ार्म का हर प्रोडक्ट अपने मौजूदा रेट और अपनी आख़िरी रिक्वेस्ट के साथ दिखता है। Farm Admin से नया प्रोडक्ट या नया रेट माँगने के लिए इसका इस्तेमाल करें।
+**Product & Rate Management** पर फ़ार्म का हर प्रोडक्ट अपने मौजूदा रेट और अपनी आख़िरी रिक्वेस्ट के साथ दिखता है। SAS Admin से नया प्रोडक्ट या नया रेट माँगने के लिए इसका इस्तेमाल करें।
 
 1. एक टैब चुनें: **All Product**, **Livestock** या **Orchard**।
 2. सिर्फ़ वही रिक्वेस्ट देखने के लिए **Pending** या **Approved** पर टैप करें। **All** में हर प्रोडक्ट दिखता है।
@@ -235,12 +235,12 @@ confidence: ok
 | **Product** | प्रोडक्ट का नाम, जैसे भेड़। ज़रूरी है। |
 | **UOM** | Kg, Unit, Litre या Nos। ज़रूरी है। |
 | **Price** | एक यूनिट का रेट, रुपये में। ज़ीरो से ज़्यादा होना चाहिए। |
-| **Reason (Optional)** | आपको इसकी ज़रूरत क्यों है। इससे Farm Admin को फ़ैसला लेने में मदद मिलती है। |
+| **Reason (Optional)** | आपको इसकी ज़रूरत क्यों है। इससे SAS Admin को फ़ैसला लेने में मदद मिलती है। |
 
 ## आम दिक्कतें
 
 - **"Enter a valid rate."** (सही रेट डालें) ज़ीरो से ज़्यादा कीमत डालें।
-- **"This product is still awaiting approval - you can't edit it yet."** (यह प्रोडक्ट अभी मंज़ूरी के इंतज़ार में है) Farm Admin के नए प्रोडक्ट को मंज़ूरी देने तक इंतज़ार करें।
+- **"This product is still awaiting approval - you can't edit it yet."** (यह प्रोडक्ट अभी मंज़ूरी के इंतज़ार में है) SAS Admin के नए प्रोडक्ट को मंज़ूरी देने तक इंतज़ार करें।
 - **मेरी रिक्वेस्ट पर Rejected दिख रहा है।** **Rejection Reason** पढ़ने के लिए उसे आँख वाले आइकन से खोलें। पेंसिल पर टैप करें, गलती ठीक करें और **Resubmit Request** दबाएँ।
 - **मुझे Request New Product नहीं दिख रहा।** आपका पद यह स्क्रीन सिर्फ़ देख सकता है।
 :::
@@ -256,7 +256,7 @@ source-hash: 0eac09c794e59c9c
 confidence: ok
 
 **यह स्क्रीन किस काम की है**
-**Pending Approvals** पर Farm Office से आई वे नए प्रोडक्ट और रेट बदलाव की रिक्वेस्ट दिखती हैं जो फ़ैसले का इंतज़ार कर रही हैं। जिस रिक्वेस्ट पर फ़ैसला हो जाता है, वह इस लिस्ट से हट जाती है।
+**Pending Approvals** पर Office ID से आई वे नए प्रोडक्ट और रेट बदलाव की रिक्वेस्ट दिखती हैं जो फ़ैसले का इंतज़ार कर रही हैं। जिस रिक्वेस्ट पर फ़ैसला हो जाता है, वह इस लिस्ट से हट जाती है।
 
 1. **Filters** खोलें। **From Date**, **To Date**, **Request Type**, **Product Group** या **Product** चुनें, फिर **Apply Filters** दबाएँ। **Clear All** दबाने से फ़िल्टर हट जाते हैं।
 2. एक टैब चुनें: **All Request**, **New Product** या **Rate Change**। नंबर बताते हैं कि कितनी रिक्वेस्ट रुकी हैं।
@@ -286,7 +286,7 @@ source-hash: 858235a42d5c0ca1
 confidence: ok
 
 **यह स्क्रीन किस काम की है**
-**Product Master** फ़ार्म के सभी प्रोडक्ट, उनकी यूनिट और मौजूदा रेट की लिस्ट है। मंज़ूर हुई रिक्वेस्ट यहाँ जुड़ जाती हैं। Farm Admin यहाँ सीधे किसी प्रोडक्ट को ठीक भी कर सकता है।
+**Product Master** फ़ार्म के सभी प्रोडक्ट, उनकी यूनिट और मौजूदा रेट की लिस्ट है। मंज़ूर हुई रिक्वेस्ट यहाँ जुड़ जाती हैं। SAS Admin यहाँ सीधे किसी प्रोडक्ट को ठीक भी कर सकता है।
 
 1. एक टैब चुनें: **All Product**, **Livestock** या **Orchard**, या कोई प्रोडक्ट खोजें।
 2. **Current Rate** और **Status** (**Active** या **Inactive**) देखें।

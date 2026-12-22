@@ -22,7 +22,7 @@ namespace SPIC.Core.Entities
     }
 
     /// <summary>
-    /// The livestock/orchard product catalog used by Farm Operations (Farm Admin / Farm Office).
+    /// The livestock/orchard product catalog used by Farm Operations (SAS Admin / Office ID).
     /// Deliberately separate from Product/ProductGroup in Settings.cs, which is the unrelated
     /// fertilizer/dealer product catalog - do not merge these.
     /// </summary>
@@ -40,7 +40,7 @@ namespace SPIC.Core.Entities
     }
 
     /// <summary>
-    /// A Farm Office request to either add a new FarmProduct or change an existing one's rate.
+    /// An Office ID request to either add a new FarmProduct or change an existing one's rate.
     /// Approving a RateChange updates FarmProduct.CurrentRate immediately (no scheduled/future-dated
     /// activation). Approving a NewProduct creates the FarmProduct row and links FarmProductId back
     /// onto this request for audit/rate-history purposes.

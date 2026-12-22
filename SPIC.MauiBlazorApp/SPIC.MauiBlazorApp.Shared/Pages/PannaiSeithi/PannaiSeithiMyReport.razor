@@ -34,7 +34,12 @@
 
     @if (_loading)
     {
-        <section class="pub-card"><p class="pub-hint">Loading your report...</p></section>
+        <div class="pub-kpis pub-kpis--3">
+            <Skeleton Variant="card" Rows="1" Height="12px" LoadingText="Loading report summary..." />
+            <Skeleton Variant="card" Rows="1" Height="12px" LoadingText="Loading report summary..." />
+            <Skeleton Variant="card" Rows="1" Height="12px" LoadingText="Loading report summary..." />
+        </div>
+        <section class="pub-card"><Skeleton Variant="table" Rows="5" LoadingText="Loading your report..." /></section>
     }
     else if (_allocations is null || _submissions is null)
     {
@@ -538,7 +543,7 @@
                         <h3 class="pub-h3">Payment Proof</h3>
                         @if (_paymentLoading)
                         {
-                            <p class="pub-hint">Loading the proof files...</p>
+                            <Skeleton Variant="text" Rows="2" LoadingText="Loading the proof files..." />
                         }
                         else if (_paymentFiles.Count == 0)
                         {
