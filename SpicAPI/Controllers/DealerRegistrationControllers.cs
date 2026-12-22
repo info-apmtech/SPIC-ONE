@@ -1303,10 +1303,19 @@ namespace SpicAPI.Controllers
                     var existingUserDesignationId = await ResolveDealerDesignationIdAsync();
                     if (existingUserDesignationId != null)
                     {
-                        existingAppUser.DesignationId = existingUserDesignationId;
-                        existingAppUser.UpdatedAt = DateTime.UtcNow;
-                        existingAppUser.UpdatedBy = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "System";
-                        await _userManager.UpdateAsync(existingAppUser);
+                        // existingAppUser comes from a no-tracking query. UserManager.UpdateAsync
+                        // validates the user name by loading the same user as a tracked entity and
+                        // then attaches the instance it was given, so passing the untracked copy
+                        // throws "another instance with the same key value is already being tracked".
+                        // Update the tracked instance instead.
+                        var trackedUser = await _userManager.FindByIdAsync(existingAppUser.Id);
+                        if (trackedUser != null)
+                        {
+                            trackedUser.DesignationId = existingUserDesignationId;
+                            trackedUser.UpdatedAt = DateTime.UtcNow;
+                            trackedUser.UpdatedBy = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "System";
+                            await _userManager.UpdateAsync(trackedUser);
+                        }
                     }
                 }
 
