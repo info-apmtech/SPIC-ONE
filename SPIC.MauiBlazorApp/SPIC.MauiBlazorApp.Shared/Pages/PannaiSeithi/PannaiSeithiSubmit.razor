@@ -139,15 +139,15 @@
                     </div>
                     <div class="pub-field">
                         <label class="pub-label pub-req">From Collected Receipt No.</label>
-                        <input class="pub-input" type="number" min="@_allocation.ReceiptFrom" max="@_allocation.ReceiptTo" @bind="_form.CollectedFrom" />
+                        <input class="pub-input" type="number" min="@_allocation.ReceiptFrom" max="@_allocation.ReceiptTo" @bind="_form.CollectedFrom" @bind:after="RecalculateAmount" />
                     </div>
                     <div class="pub-field">
                         <label class="pub-label pub-req">To Collected Receipt No.</label>
-                        <input class="pub-input" type="number" min="@_allocation.ReceiptFrom" max="@_allocation.ReceiptTo" @bind="_form.CollectedTo" />
+                        <input class="pub-input" type="number" min="@_allocation.ReceiptFrom" max="@_allocation.ReceiptTo" @bind="_form.CollectedTo" @bind:after="RecalculateAmount" />
                     </div>
                     <div class="pub-field">
                         <label class="pub-label pub-req">Collection Amount (₹)</label>
-                        <input class="pub-input" type="number" min="0" step="0.01" @bind="_form.CollectionAmount" />
+                        <input class="pub-input pub-input--readonly" type="number" min="0" step="0.01" readonly @bind="_form.CollectionAmount" />
                         @if (_allocation.PlanPrice > 0)
                         {
                             <span class="pub-hint">Expected: @CollectedQty × @PannaiSeithiApi.Money(_allocation.PlanPrice) = <b>@PannaiSeithiApi.Money(ExpectedAmount)</b></span>
@@ -424,6 +424,7 @@
             _form.CollectedFrom = next ?? _allocation.ReceiptFrom;
             _form.CollectedTo = _form.CollectedFrom;
             _form.PaymentBy = _allocation.ToName is { Length: > 0 } n ? n : LoginState.UserName ?? "";
+            RecalculateAmount();
         }
     }
 
@@ -433,6 +434,13 @@
 
     private int CollectedQty =>Math.Max(0, _form.CollectedTo - _form.CollectedFrom + 1);
     private decimal ExpectedAmount => CollectedQty * (_allocation?.PlanPrice ?? 0);
+
+    /// <summary>The Collection Amount field is calculated, not typed - a plain @bind on its own input
+    /// never picked up ExpectedAmount, so the field stayed 0 even though the helper text showed the
+    /// right number. Recomputing here (on load for a new submission, and on every From/To edit)
+    /// keeps the Blazor model and the visible input in sync; editing an existing submission keeps its
+    /// saved amount until the collector actually touches the range, per the approved workflow.</summary>
+    private void RecalculateAmount() => _form.CollectionAmount = ExpectedAmount;
 
     private IEnumerable<string> CourierOptions =>
         string.IsNullOrWhiteSpace(_form.CourierService) || DefaultCouriers.Contains(_form.CourierService)
