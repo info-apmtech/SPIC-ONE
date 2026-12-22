@@ -116,8 +116,11 @@ namespace SpicAPI.Controllers
         private bool _officeRegionsLoaded;
 
         /// <summary>Regions an Office ID user works on: null = all regions, granted ONLY to ADMIN SAS /
-        /// Admin / SuperAdmin. Otherwise the user's own region claims, else the regions of their state
-        /// claim, else NONE - a Office ID login with no location set sees nothing until one is set.</summary>
+        /// Admin / SuperAdmin. A region/state claim (if ever set on an Office ID account) narrows the
+        /// scope to just that location. Office ID is otherwise a CENTRALIZED verification role with no
+        /// location of its own (StateId/RegionId/HeadquartersId all 0, by design, per the approved
+        /// workflow) - such an account gets every approved Tamil Nadu region, not none, since collections
+        /// from all six regions are routed to the one centralized Office ID account.</summary>
         private async Task<List<int>?> OfficeRegionIdsAsync()
         {
             if (_officeRegionsLoaded) return _officeRegions;
@@ -126,7 +129,14 @@ namespace SpicAPI.Controllers
             var regions = MyRegionIds();
             if (regions.Count > 0) return _officeRegions = regions;
             var state = MyStateId();
-            if (state > 0) return _officeRegions = await _db.Regions.AsNoTracking().Where(r => r.StateId == state).Select(r => r.Id).ToListAsync();
+            if (state <= 0)
+            {
+                var tnStates = await TamilNaduStateIdsAsync();
+                state = tnStates.FirstOrDefault();
+            }
+            if (state > 0) return _officeRegions = await _db.Regions.AsNoTracking()
+                .Where(r => r.StateId == state && r.IsActive && r.RegionCode != null && ApprovedTnRegionCodes.Contains(r.RegionCode))
+                .Select(r => r.Id).ToListAsync();
             return _officeRegions = new List<int>();
         }
 
@@ -152,7 +162,9 @@ namespace SpicAPI.Controllers
             if ((IsStateMdo() || IsSmm()) && MyStateId() > 0)
             {
                 var state = MyStateId();
-                set.UnionWith(await _db.Regions.AsNoTracking().Where(r => r.StateId == state).Select(r => r.Id).ToListAsync());
+                set.UnionWith(await _db.Regions.AsNoTracking()
+                    .Where(r => r.StateId == state && r.IsActive && r.RegionCode != null && ApprovedTnRegionCodes.Contains(r.RegionCode))
+                    .Select(r => r.Id).ToListAsync());
             }
             if (IsRm()) set.UnionWith(MyRegionIds());
             return set.ToList();
@@ -898,7 +910,11 @@ namespace SpicAPI.Controllers
         private async Task<PsProposalDto> ProposalDtoAsync(PannaiAllocation stateAllocation, AllocContext ctx)
         {
             var p = await _db.PannaiRegionProposals.AsNoTracking().Include(x => x.Lines).FirstOrDefaultAsync(x => x.StateAllocationId == stateAllocation.Id);
-            var regions = ctx.Names.Regions.Where(r => r.Value.StateId == stateAllocation.StateId).OrderBy(r => r.Value.Name).ToList();
+            // Only the 6 approved Tamil Nadu sales regions, in the approved order - not every row in the
+            // Regions table for this state (which also holds the state-level "Tamil Nadu" placeholder,
+            // an inactive "SAST" row, and stray test regions like "Dindugal"/"testregion").
+            var regions = ctx.Names.Regions.Where(r => r.Value.StateId == stateAllocation.StateId && r.Value.Code != null && ApprovedTnRegionCodes.Contains(r.Value.Code))
+                .OrderBy(r => Array.IndexOf(ApprovedTnRegionCodes, r.Value.Code!)).ToList();
             var toRm = ctx.Children[stateAllocation.Id].Where(c => c.RegionId != null).GroupBy(c => c.RegionId!.Value)
                 .ToDictionary(g => g.Key, g => g.Sum(c => c.ReceiptTo - c.ReceiptFrom + 1));
             return new PsProposalDto
@@ -935,7 +951,11 @@ namespace SpicAPI.Controllers
                 _db.PannaiRegionProposals.Add(p);
             }
             p.Remarks = Clean(dto.Remarks);
-            p.Lines.Clear();
+            // Only replace lines for the region IDs submitted here (the 6 approved regions, enforced by
+            // ValidateProposalLinesAsync above) - a blanket Clear() would also silently wipe any line
+            // belonging to a region the page doesn't submit, which is not this save's business.
+            var submittedIds = dto.Lines.Select(l => l.RegionId).ToHashSet();
+            foreach (var stale in p.Lines.Where(l => submittedIds.Contains(l.RegionId)).ToList()) p.Lines.Remove(stale);
             foreach (var l in dto.Lines.Where(l => l.Qty > 0)) p.Lines.Add(new PannaiRegionProposalLine { RegionId = l.RegionId, ProposedQty = l.Qty });
             if (submit) { p.Status = PannaiProposalStatus.Submitted; p.SubmittedAt = DateTime.UtcNow; }
             await _db.SaveChangesAsync();
@@ -989,8 +1009,10 @@ namespace SpicAPI.Controllers
             if (lines.Any(l => l.Qty < 0)) return "Quantities cannot be negative.";
             if (lines.GroupBy(l => l.RegionId).Any(g => g.Count() > 1)) return "Each region can appear only once.";
             var ids = lines.Select(l => l.RegionId).ToList();
-            var valid = await _db.Regions.AsNoTracking().Where(r => ids.Contains(r.Id) && r.StateId == stateAllocation.StateId).CountAsync();
-            if (valid != ids.Count) return "Every region must belong to this state.";
+            var valid = await _db.Regions.AsNoTracking()
+                .Where(r => ids.Contains(r.Id) && r.StateId == stateAllocation.StateId && r.IsActive && r.RegionCode != null && ApprovedTnRegionCodes.Contains(r.RegionCode))
+                .CountAsync();
+            if (valid != ids.Count) return "Every region must be one of the approved Tamil Nadu sales regions.";
             var total = stateAllocation.ReceiptTo - stateAllocation.ReceiptFrom + 1;
             if (lines.Sum(l => l.Qty) > total) return $"The regions add up to {lines.Sum(l => l.Qty)}, more than the state's {total} receipts.";
             return null;

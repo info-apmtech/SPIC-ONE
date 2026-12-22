@@ -188,19 +188,19 @@
                     <td><span class="pub-pill @PannaiSeithiApi.StatusTone(s.Status)">@PannaiSeithiApi.StatusLabel(s.Status)</span></td>
                     <td>@RegistrationLabel(s)</td>
                     <td class="pub-row-actions">
-                        <button type="button" class="pub-icon-btn" aria-label="View submission @s.SubmissionNo" title="View" @onclick="() => ViewSubmission(s)"><i class="bi bi-eye"></i></button>
+                        <button type="button" class="pub-icon-btn" aria-label="View submission @s.SubmissionNo" title="View" @onclick="() => ViewSubmission(s)" @onclick:stopPropagation="true"><i class="bi bi-eye"></i></button>
                         @if (CanEdit(s))
                         {
-                            <button type="button" class="pub-icon-btn pub-icon-btn--violet" aria-label="Edit submission @s.SubmissionNo" title="Edit Collection Details" @onclick="() => EditSubmission(s)"><i class="bi bi-pencil"></i></button>
+                            <button type="button" class="pub-icon-btn pub-icon-btn--violet" aria-label="Edit submission @s.SubmissionNo" title="Edit Collection Details" @onclick="() => EditSubmission(s)" @onclick:stopPropagation="true"><i class="bi bi-pencil"></i></button>
                         }
                     </td>
                 </TableRow>
 
                 <CardActions Context="s">
-                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => ViewSubmission(s)"><i class="bi bi-eye"></i> View</button>
+                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => ViewSubmission(s)" @onclick:stopPropagation="true"><i class="bi bi-eye"></i> View</button>
                     @if (CanEdit(s))
                     {
-                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => EditSubmission(s)"><i class="bi bi-pencil"></i> Edit</button>
+                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => EditSubmission(s)" @onclick:stopPropagation="true"><i class="bi bi-pencil"></i> Edit</button>
                     }
                 </CardActions>
             </SpicDataTable>

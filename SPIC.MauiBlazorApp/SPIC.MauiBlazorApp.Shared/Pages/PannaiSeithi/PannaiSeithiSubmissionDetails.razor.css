@@ -64,10 +64,11 @@
     margin-top: 20px;
 }
 
-/* Office Verification Details: timeline card + Verified Remarks card side by side (designs). */
+/* Office Verification Details: timeline card + Verified Remarks card side by side (designs). Flex
+   (not grid) so a lone timeline card sizes to its content instead of stretching to fill the row. */
 .pssd-verify {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 16px;
     margin-bottom: 16px;
 }
@@ -77,12 +78,14 @@
 }
 
 .pssd-verify__timeline {
+    flex: 0 1 480px;
     padding: 14px;
     border: 1px solid #e3e8e5;
     border-radius: 10px;
 }
 
 .pssd-remarks {
+    flex: 1 1 280px;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -96,6 +99,216 @@
 
 .pssd-remarks i {
     font-size: 26px;
+}
+
+/* Collection Details: flat icon + label + value row (approved Figma design) - no per-item card
+   border, just a small tinted icon badge ahead of each label/value pair. */
+.pssd-coll {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.pssd-coll > div {
+    display: grid;
+    grid-template-columns: 34px 1fr;
+    grid-template-rows: auto auto;
+    column-gap: 10px;
+    align-items: center;
+}
+
+.pssd-coll__icon {
+    grid-row: 1 / span 2;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+}
+
+.pssd-coll__label {
+    font-size: 12px;
+    color: #5b6b63;
+}
+
+.pssd-coll b {
+    font-size: 16px;
+}
+
+/* Submission summary strip: small tinted icon ahead of each cell's label/value. The label+value content
+   sits in a plain wrapping <div> (no class of its own) - without an explicit column layout here, the
+   <span class="pub-strip__cap"> and <b> inside it are both inline-level, so they ran together on one
+   line ("Submission IDPSC00001") instead of stacking the label above the bold value. */
+.pssd-strip__cell {
+    flex-direction: row !important;
+    align-items: flex-start;
+    gap: 10px;
+}
+
+/* The general read-only view has only 4 strip cells (no Subscription Plan field) - override the
+   base .pub-strip 5-column template so the 4 cells fill the row evenly instead of leaving the
+   5th column's width empty on the right. */
+.pssd-strip--4 {
+    grid-template-columns: repeat(4, 1fr);
+}
+
+.pssd-strip__cell > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.pssd-strip__icon {
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+}
+
+.pssd-strip__sub {
+    display: block;
+    font-size: 12px;
+    margin-top: 2px;
+}
+
+/* Payment/Courier cards: key-value table beside a compact proof preview. */
+.pssd-kv-proof {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 180px;
+    gap: 16px;
+    align-items: start;
+}
+
+@media (max-width: 991.98px) {
+    .pssd-coll {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 767.98px) {
+    .pssd-coll,
+    .pssd-kv-proof {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* Receipt Verification Details (Office ID, inline) - duplicated from PannaiSeithiVerification's
+   .psv-verify-form/.psv-match recipe for the same Blazor-CSS-isolation reason as .pssd-coll above. */
+.pssd-verify-form {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.pssd-dates {
+    display: flex;
+    gap: 6px;
+}
+
+.pssd-dates .pub-input {
+    min-width: 0;
+}
+
+.pssd-span-3 {
+    grid-column: span 3;
+}
+
+.pssd-span-4 {
+    grid-column: span 4;
+}
+
+.pssd-remarks-textarea {
+    resize: vertical;
+    min-height: 68px;
+    line-height: 1.4;
+}
+
+.pssd-match {
+    margin-top: 16px;
+    border: 1px solid #cfe8d8;
+    border-radius: 10px;
+    background: #f6fbf8;
+    padding: 12px;
+}
+
+.pssd-match.is-bad {
+    border-color: #f8e1bd;
+    background: #fffaf2;
+}
+
+.pssd-match__head {
+    display: flex;
+    width: 100%;
+    gap: 10px;
+    align-items: flex-start;
+    margin-bottom: 10px;
+    background: none;
+    border: 0;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+    color: inherit;
+}
+
+.pssd-match__head > i:first-child {
+    font-size: 22px;
+    color: #0b6b3a;
+}
+
+.pssd-match.is-bad .pssd-match__head > i:first-child {
+    color: #e0750b;
+}
+
+.pssd-match__head > span {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.pssd-match__chev {
+    margin-left: auto;
+}
+
+.pssd-match__table {
+    color: inherit;
+    font-size: 13px;
+    border-collapse: collapse;
+    background: #fff;
+}
+
+.pssd-match__table th,
+.pssd-match__table td {
+    padding: 8px 12px;
+    border-bottom: 1px solid #edf0f2;
+    text-align: left;
+}
+
+.pssd-match__table th {
+    background: #f4f6f7;
+    font-weight: 600;
+}
+
+@media (max-width: 991.98px) {
+    .pssd-verify-form {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 767.98px) {
+    .pssd-verify-form {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .pssd-span-3,
+    .pssd-span-4 {
+        grid-column: auto;
+    }
 }
 
 .pssd-remarks span {
