@@ -1,0 +1,133 @@
+@* Text input with Tamil phonetic transliteration ("type amma -> அம்ம" as the user types) plus an
+   on-screen Tamil keyboard for corrections. Used by the Pannai Seithi Subscriber Data Entry form's
+   name/address fields. Native OS Tamil keyboards still work normally: the transliteration JS only
+   acts on plain ASCII a-z/A-Z keystrokes and leaves any already-Tamil input untouched. *@
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<div class="tti">
+    <input @ref="_inputRef" id="@Id" class="pub-input tti__input @CssClass" lang="ta"
+           maxlength="@MaxLength" disabled="@Disabled" placeholder="@Placeholder"
+           value="@Value" @oninput="OnNativeInputAsync" />
+    <div class="tti__tools">
+        <button type="button" class="tti__btn @(_translitOn ? "is-on" : "")" disabled="@Disabled"
+                title="@(_translitOn ? "Tamil auto-type is ON - type English letters, they convert to Tamil as you type" : "Tamil auto-type is OFF - click to turn on")"
+                @onclick="ToggleTranslitAsync">
+            <i class="bi bi-translate"></i>
+        </button>
+        <button type="button" class="tti__btn @(_kbOpen ? "is-on" : "")" disabled="@Disabled"
+                title="Tamil keyboard (for corrections)" @onclick="@(() => _kbOpen = !_kbOpen)">
+            <i class="bi bi-keyboard"></i>
+        </button>
+    </div>
+
+    @if (_kbOpen)
+    {
+        <div class="tti__kb" @onmousedown:preventDefault="true">
+            <div class="tti__kb-row">
+                @foreach (var v in Vowels)
+                {
+                    <button type="button" class="tti__key" @onclick="@(() => InsertKeyAsync(v, isMatra: false))">@v</button>
+                }
+            </div>
+            <div class="tti__kb-row">
+                @foreach (var c in Consonants)
+                {
+                    <button type="button" class="tti__key" @onclick="@(() => InsertKeyAsync(c, isMatra: false))">@c</button>
+                }
+            </div>
+            <div class="tti__kb-row">
+                @foreach (var m in Matras)
+                {
+                    <button type="button" class="tti__key tti__key--matra" title="Vowel sign - attaches to the previous consonant" @onclick="@(() => InsertKeyAsync(m, isMatra: true))">◌@m</button>
+                }
+            </div>
+            <div class="tti__kb-row">
+                <button type="button" class="tti__key tti__key--wide" @onclick="@(() => InsertKeyAsync(" ", isMatra: false))">Space</button>
+                <button type="button" class="tti__key tti__key--wide" @onclick="BackspaceAsync"><i class="bi bi-backspace"></i> Backspace</button>
+                <button type="button" class="tti__key tti__key--wide" @onclick="@(() => _kbOpen = false)">Done</button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+    [Parameter] public string? Placeholder { get; set; }
+    [Parameter] public int? MaxLength { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public string? CssClass { get; set; }
+
+    private static readonly string[] Vowels = { "அ", "ஆ", "இ", "ஈ", "உ", "ஊ", "எ", "ஏ", "ஐ", "ஒ", "ஓ", "ஔ" };
+    private static readonly string[] Consonants = { "க்", "ங்", "ச்", "ஞ்", "ட்", "ண்", "த்", "ந்", "ப்", "ம்", "ய்", "ர்", "ல்", "வ்", "ழ்", "ள்", "ற்", "ன்", "ஜ்", "ஷ்", "ஸ்", "ஹ்" };
+    private static readonly string[] Matras = { "ா", "ி", "ீ", "ு", "ூ", "ெ", "ே", "ை", "ொ", "ோ", "ௌ" };
+
+    private ElementReference _inputRef;
+    private DotNetObjectReference<TamilTextInput>? _dotNetRef;
+    private bool _translitOn = true;
+    private bool _kbOpen;
+    private bool _attached;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _dotNetRef = DotNetObjectReference.Create(this);
+        }
+        if (_translitOn && !_attached)
+        {
+            await JS.InvokeVoidAsync("tamilTranslit.attach", Id, _dotNetRef);
+            _attached = true;
+        }
+    }
+
+    private async Task OnNativeInputAsync(ChangeEventArgs e)
+    {
+        // While transliteration is attached, tamil-translit.js owns value changes for this element
+        // and reports them back via OnJsValueChanged - applying the untouched raw event value here
+        // too would stomp the Tamil conversion it just wrote into the DOM.
+        if (_translitOn) return;
+        Value = e.Value?.ToString();
+        await ValueChanged.InvokeAsync(Value);
+    }
+
+    [JSInvokable]
+    public async Task OnJsValueChanged(string newValue)
+    {
+        Value = newValue;
+        await ValueChanged.InvokeAsync(Value);
+        StateHasChanged();
+    }
+
+    private async Task ToggleTranslitAsync()
+    {
+        _translitOn = !_translitOn;
+        if (_translitOn)
+        {
+            await JS.InvokeVoidAsync("tamilTranslit.attach", Id, _dotNetRef);
+            _attached = true;
+        }
+        else
+        {
+            await JS.InvokeVoidAsync("tamilTranslit.detach", Id);
+            _attached = false;
+        }
+    }
+
+    private Task InsertKeyAsync(string key, bool isMatra) =>
+        JS.InvokeVoidAsync("tamilTranslit.insertKey", Id, key, isMatra, _dotNetRef).AsTask();
+
+    private Task BackspaceAsync() =>
+        JS.InvokeVoidAsync("tamilTranslit.backspace", Id, _dotNetRef).AsTask();
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_attached)
+        {
+            try { await JS.InvokeVoidAsync("tamilTranslit.detach", Id); } catch { /* circuit may already be gone */ }
+        }
+        _dotNetRef?.Dispose();
+    }
+}

@@ -99,17 +99,91 @@
 
         @if (_editing is not null)
         {
-            <div class="pub-note pub-note--amber pub-picker-note">
-                <i class="bi bi-pencil-square"></i>
-                <div>
-                    <b>Editing @_editing.SubmissionNo</b> (@PannaiSeithiApi.StatusLabel(_editing.Status)).
-                    Saving sends it back to Office ID as <b>Pending Verification</b>.
+            @if (_editing.Status == PannaiSubmissionStatus.Clarification || HasOfficeReceivedDetails(_editing))
+            {
+                <section class="pub-card" style="border: 1px solid #fde68a; border-left: 4px solid #d97706; padding: 18px 20px;">
+                    <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
+                        <div>
+                            <h3 class="pub-h3" style="margin:0; display:flex; align-items:center; gap:8px;">
+                                <i class="bi bi-exclamation-circle-fill" style="color:#d97706;"></i>
+                                Clarification Requested · @_editing.SubmissionNo
+                            </h3>
+                            <p class="pub-muted" style="margin:4px 0 0 0; font-size:13px;">
+                                Review the office feedback below, add your remarks, update the required details, and resubmit for verification.
+                            </p>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(_editing.ReviewedByName))
+                        {
+                            <span class="pub-pill pub-pill--amber" style="font-weight:500;">
+                                <i class="bi bi-person"></i> @_editing.ReviewedByName@(_editing.ReviewedAt is DateTime rat ? $" · {rat.ToLocalTime():dd MMM yyyy, hh:mm tt}" : "")
+                            </span>
+                        }
+                    </div>
+
                     @if (!string.IsNullOrWhiteSpace(_editing.OfficeRemarks))
                     {
-                        <br /><span>Office remarks: @_editing.OfficeRemarks</span>
+                        <div style="display:flex; align-items:flex-start; gap:10px; background:#fffbeb; border:1px solid #fef3c7; border-radius:8px; padding:10px 14px; margin-bottom:14px;">
+                            <i class="bi bi-chat-left-text-fill" style="color:#d97706; margin-top:2px; flex-shrink:0;"></i>
+                            <div style="font-size:13.5px; color:#78350f; line-height:1.45;">
+                                <b style="margin-right:6px;">Office Remark:</b>@_editing.OfficeRemarks
+                            </div>
+                        </div>
                     }
+
+                    <div class="pub-table-wrap" style="margin-bottom:14px; border:1px solid #e5e7eb; border-radius:8px; overflow:hidden;">
+                        <table class="pub-table" style="margin:0;">
+                            <thead>
+                                <tr>
+                                    <th style="text-align:left; padding:9px 14px;">Field</th>
+                                    <th style="text-align:left; padding:9px 14px;">Submitted</th>
+                                    <th style="text-align:left; padding:9px 14px;">Received by Office ID</th>
+                                    <th style="text-align:left; padding:9px 14px; width:130px;">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var m in ClarificationRows(_editing))
+                                {
+                                    var rowBg = m.Ok == false ? "background:#fef2f2;" : "";
+                                    <tr style="@rowBg">
+                                        <td style="text-align:left; padding:9px 14px; font-weight:500;">@m.Field</td>
+                                        <td style="text-align:left; padding:9px 14px;">@m.Submitted</td>
+                                        <td style="text-align:left; padding:9px 14px; font-weight:@(m.Ok == false ? "600" : "400");">@m.Received</td>
+                                        <td style="text-align:left; padding:9px 14px;">
+                                            @if (m.Ok is bool ok)
+                                            {
+                                                <span class="pub-pill @(ok ? "pub-pill--green" : "pub-pill--red")">
+                                                    <i class="bi @(ok ? "bi-check-lg" : "bi-x-lg")"></i> @(ok ? "Match" : "Mismatch")
+                                                </span>
+                                            }
+                                            else
+                                            {
+                                                <span class="pub-pill pub-pill--grey"><i class="bi bi-info-circle"></i> Reference</span>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="pub-field" style="margin:0;">
+                        <label class="pub-label pub-req" for="pss-emp-remarks">Your Remarks / Clarification Reply</label>
+                        <textarea id="pss-emp-remarks" class="pub-textarea pub-textarea--sm" rows="2" maxlength="1000"
+                                  placeholder="Explain what caused the issue or what you corrected before resubmitting..."
+                                  @bind="_form.EmployeeRemarks" @bind:event="oninput"></textarea>
+                    </div>
+                </section>
+            }
+            else
+            {
+                <div class="pub-note pub-note--amber pub-picker-note">
+                    <i class="bi bi-pencil-square"></i>
+                    <div>
+                        <b>Editing @_editing.SubmissionNo</b> (@PannaiSeithiApi.StatusLabel(_editing.Status)).
+                        Saving sends it back to Office ID as <b>Pending Verification</b>.
+                    </div>
                 </div>
-            </div>
+            }
         }
 
         <section class="pub-card pub-strip">
@@ -191,8 +265,13 @@
                         }
                     </div>
                 }
+                <label class="pub-label pub-req" style="margin-bottom: 6px; display: block;">@UploadLabel</label>
                 <PubDrop Compact="true" Multiple="false" Accept="@PannaiSeithiApi.Accept" Formats="PDF, JPG, PNG, WEBP"
                          Title="@UploadLabel" Subtitle="" Files="_paymentFiles" FilesChanged="OnPaymentFilesChanged" />
+                @if (_submittedAttempt && !HasPaymentProof)
+                {
+                    <p class="pub-error"><i class="bi bi-exclamation-circle"></i> Please upload the payment proof.</p>
+                }
 
                 <div class="pub-form pub-form--3">
                     <div class="pub-field">
@@ -233,8 +312,13 @@
                         }
                     </div>
                 }
+                <label class="pub-label pub-req" style="margin-bottom: 6px; display: block;">Courier Proof</label>
                 <PubDrop Compact="true" Multiple="false" Accept="@PannaiSeithiApi.Accept" Formats="PDF, JPG, PNG, WEBP"
                          Title="Upload Courier Proof" Subtitle="" Files="_courierFiles" FilesChanged="OnCourierFilesChanged" />
+                @if (_submittedAttempt && !HasCourierProof)
+                {
+                    <p class="pub-error"><i class="bi bi-exclamation-circle"></i> Please upload the courier proof.</p>
+                }
 
                 <div class="pub-form pub-form--3">
                     <div class="pub-field">
@@ -344,6 +428,7 @@
         public string CourierService { get; set; } = "";
         public string CourierNumber { get; set; } = "";
         public DateOnly? CourierDate { get; set; } = DateOnly.FromDateTime(DateTime.Today);
+        public string? EmployeeRemarks { get; set; }
     }
 
     private static readonly string[] DefaultCouriers = { "DTDC", "Blue Dart", "India Post", "Professional Couriers" };
@@ -361,6 +446,7 @@
     private string? _uploadWarning;
     private bool _showConfirm;
     private bool _busy;
+    private bool _submittedAttempt;
     private PsSubmissionDto? _saved;
     private (int? Allocation, int? Submission) _loadedFor = (-1, -1);
 
@@ -379,6 +465,7 @@
         _form = new();
         _paymentFiles = new();
         _courierFiles = new();
+        _submittedAttempt = false;
 
         var allocationId = AllocationId;
         if (SubmissionId is int sid)
@@ -415,7 +502,8 @@
                 CollectionAmount = e.CollectionAmount, PaymentMethod = e.PaymentMethod, PaymentDate = e.PaymentDate,
                 PaymentReference = e.PaymentReference ?? "", BankName = e.BankName ?? "", PaymentBy = e.PaymentBy ?? "",
                 AccountedInFavourOf = e.AccountedInFavourOf ?? "", CourierService = e.CourierService,
-                CourierNumber = e.CourierNumber, CourierDate = e.CourierDate
+                CourierNumber = e.CourierNumber, CourierDate = e.CourierDate,
+                EmployeeRemarks = e.EmployeeRemarks
             };
         }
         else
@@ -529,16 +617,47 @@
         return null;
     }
 
+    private bool HasPaymentProof => ExistingFiles(PannaiFileKind.PaymentProof).Count > 0 || _paymentFiles.Count > 0;
+    private bool HasCourierProof => ExistingFiles(PannaiFileKind.CourierProof).Count > 0 || _courierFiles.Count > 0;
+
+    private static bool HasOfficeReceivedDetails(PsSubmissionDto s) =>
+        !string.IsNullOrWhiteSpace(s.ReceivedCourierNo) || s.ReceivedDate is not null || s.ReceivedFrom is not null || s.ReceivedTo is not null;
+
+    private sealed record MatchRow(string Field, string Submitted, string Received, bool? Ok);
+
+    private static List<MatchRow> ClarificationRows(PsSubmissionDto s)
+    {
+        var recCourier = string.IsNullOrWhiteSpace(s.ReceivedCourierNo) ? "-" : s.ReceivedCourierNo;
+        var recDate = s.ReceivedDate?.ToString("dd MMM yyyy") ?? "-";
+        var recRange = s.ReceivedFrom is int rf && s.ReceivedTo is int rt ? $"{rf} - {rt}" : "-";
+        var recQty = s.ReceivedQty?.ToString() ?? "-";
+        var courierOk = !string.IsNullOrWhiteSpace(s.ReceivedCourierNo)
+            && string.Equals(s.CourierNumber?.Trim(), s.ReceivedCourierNo.Trim(), StringComparison.OrdinalIgnoreCase);
+        var rangeOk = s.ReceivedFrom == s.CollectedFrom && s.ReceivedTo == s.CollectedTo;
+        var qtyOk = s.ReceivedQty == s.CollectedQty;
+        return new()
+        {
+            new("Courier Number", string.IsNullOrWhiteSpace(s.CourierNumber) ? "-" : s.CourierNumber, recCourier, courierOk),
+            new("Courier Date / Received Date", s.CourierDate?.ToString("dd MMM yyyy") ?? "-", recDate, null),
+            new("Receipt Range", s.CollectedRange, recRange, rangeOk),
+            new("Quantity", s.CollectedQty.ToString(), recQty, qtyOk)
+        };
+    }
+
     private string? ValidateForm()
     {
+        if (_editing?.Status == PannaiSubmissionStatus.Clarification && string.IsNullOrWhiteSpace(_form.EmployeeRemarks))
+            return "Enter your remarks explaining the clarification before resubmitting.";
         if (_form.BooksCollected < 0) return "No. of books collected cannot be negative.";
         if (_form.CollectionAmount <= 0) return "Enter the collection amount.";
+        if (!HasPaymentProof) return $"Upload the {UploadLabel.ToLowerInvariant().Replace("upload ", "")}.";
         if (_form.PaymentDate == default) return $"Enter the {DateLabel.ToLowerInvariant()}.";
         if (_form.PaymentDate > DateOnly.FromDateTime(DateTime.Today)) return $"The {DateLabel.ToLowerInvariant()} cannot be in the future.";
         if (string.IsNullOrWhiteSpace(_form.PaymentReference)) return $"Enter the {ReferenceLabel}.";
         if (string.IsNullOrWhiteSpace(_form.BankName)) return "Enter the bank name.";
         if (string.IsNullOrWhiteSpace(_form.PaymentBy)) return "Enter who made the payment (account holder name).";
         if (string.IsNullOrWhiteSpace(_form.AccountedInFavourOf)) return "Enter whom the payment is accounted in favour of.";
+        if (!HasCourierProof) return "Upload the courier proof.";
         if (string.IsNullOrWhiteSpace(_form.CourierService)) return "Select the courier service.";
         if (string.IsNullOrWhiteSpace(_form.CourierNumber)) return "Enter the courier number.";
         if (_form.CourierDate is null) return "Enter the courier date.";
@@ -547,6 +666,7 @@
 
     private void OpenConfirm()
     {
+        _submittedAttempt = true;
         _rangeError = ValidateRange();
         _formError = _rangeError is null ? ValidateForm() : null;
         if (_rangeError is null && _formError is null) _showConfirm = true;
@@ -574,7 +694,8 @@
                 AccountedInFavourOf = _form.AccountedInFavourOf.Trim(),
                 CourierService = _form.CourierService.Trim(),
                 CourierNumber = _form.CourierNumber.Trim(),
-                CourierDate = _form.CourierDate
+                CourierDate = _form.CourierDate,
+                EmployeeRemarks = string.IsNullOrWhiteSpace(_form.EmployeeRemarks) ? null : _form.EmployeeRemarks.Trim()
             };
 
             var saved = _editing is null ? await Api.CreateSubmissionAsync(dto) : await Api.UpdateSubmissionAsync(_editing.Id, dto);

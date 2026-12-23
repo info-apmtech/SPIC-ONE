@@ -303,6 +303,7 @@ public sealed class PsSubmissionDto
     public int? ReceivedTo { get; set; }
     public int? ReceivedQty => ReceivedFrom is int f && ReceivedTo is int t ? t - f + 1 : null;
     public string? OfficeRemarks { get; set; }
+    public string? EmployeeRemarks { get; set; }
     public string? ReviewedByName { get; set; }
     public DateTime? ReviewedAt { get; set; }
     public DateTime? VerifiedAt { get; set; }
@@ -334,6 +335,7 @@ public sealed class PsSubmissionCreateDto
     public string CourierService { get; set; } = "";
     public string CourierNumber { get; set; } = "";
     public DateOnly? CourierDate { get; set; }
+    public string? EmployeeRemarks { get; set; }
 }
 
 public enum PsReviewAction { SaveDraft = 0, Verify = 1, Clarification = 2 }
@@ -530,6 +532,8 @@ public sealed class PsLabelDto
 {
     public int Id { get; set; }
     public int SubscriptionId { get; set; }
+    public int RegionId { get; set; }
+    public string? RegionName { get; set; }
     public string RegistrationNo { get; set; } = "";
     public string Name { get; set; } = "";
     public string? FatherName { get; set; }
