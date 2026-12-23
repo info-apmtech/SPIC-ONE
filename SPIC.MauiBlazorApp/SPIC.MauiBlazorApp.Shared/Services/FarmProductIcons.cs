@@ -5,7 +5,7 @@ namespace SPIC.MauiBlazorApp.Shared.Services
 {
     // Shared between ProductRateManagement, ProductRateApprovals and FarmProductMaster so the
     // three pages show the exact same icon for the same product. Only a handful of catalog
-    // products have a hand-drawn SVG; Farm Office can request ANY product name though, so an
+    // products have a hand-drawn SVG; Office ID can request ANY product name though, so an
     // unrecognized name (e.g. "Camel") falls back to a letter-monogram badge instead of a
     // mismatched generic icon.
     public static class FarmProductIcons

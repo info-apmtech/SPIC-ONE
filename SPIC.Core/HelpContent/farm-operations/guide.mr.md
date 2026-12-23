@@ -23,7 +23,7 @@ SPIC फार्मचा सगळा हिशोब एकाच ठिक�
 
 - products | icon: bi-tags | color: #15803d
   title: प्रॉडक्ट आणि दर
-  text: Farm Office नवीन प्रॉडक्ट किंवा नवीन दर मागते. Farm Admin त्याला मंजुरी देतात.
+  text: Office ID नवीन प्रॉडक्ट किंवा नवीन दर मागते. SAS Admin त्याला मंजुरी देतात.
 - report | icon: bi-journal-text | color: #d97706
   title: दर 15 दिवसांनी एक रिपोर्ट
   text: 1 ते 15 आणि 16 ते महिन्याच्या शेवटपर्यंत, इन्व्हेंटरी, उत्पन्न आणि खर्च भरा, मग सबमिट करा.
@@ -45,23 +45,23 @@ confidence: ok
 प्रत्येक ओळ एक रोल आहे आणि प्रत्येक बॉक्स एक टप्पा आहे. तिथे काय होते ते पाहण्यासाठी टप्पा टॅप करा.
 
 - office | type: lane | color: #15803d
-  title: Farm Office
+  title: Office ID
   sub: विनंत्या आणि 15 दिवसांचे रिपोर्ट
 - admin | type: lane | color: #ea580c
-  title: Farm Admin
+  title: SAS Admin
   sub: मंजुऱ्या आणि Product Master
 - request | lane: office | col: 1 | icon: bi-tags | color: #d97706 | next: approve | screen: product-rates
   title: प्रॉडक्ट किंवा दर मागा
   status: Pending
-  text: **Product & Rate Management** वर नवीन प्रॉडक्ट किंवा दरात बदल मागा. ती विनंती Farm Admin कडे थांबते.
+  text: **Product & Rate Management** वर नवीन प्रॉडक्ट किंवा दरात बदल मागा. ती विनंती SAS Admin कडे थांबते.
 - approve | lane: admin | col: 2 | icon: bi-patch-check | color: #16a34a | next: entry | return: request | screen: rate-approvals
   title: दराला मंजुरी द्या
   status: Approved
-  text: Farm Admin किंमत आणि युनिट तपासतात आणि मंजुरी देतात. मग तो प्रॉडक्ट आणि दर 15 दिवसांच्या रिपोर्टमध्ये वापरले जातात.
+  text: SAS Admin किंमत आणि युनिट तपासतात आणि मंजुरी देतात. मग तो प्रॉडक्ट आणि दर 15 दिवसांच्या रिपोर्टमध्ये वापरले जातात.
 - rejected | lane: admin | col: 3 | icon: bi-x-octagon | color: #dc2626 | kind: exception | from: approve | to: request | screen: rate-approvals
   title: विनंती नाकारली
   status: Rejected
-  text: Farm Admin कारण लिहून ती नाकारतात. Farm Office विनंती बदलून **Resubmit Request** दाबू शकते.
+  text: SAS Admin कारण लिहून ती नाकारतात. Office ID विनंती बदलून **Resubmit Request** दाबू शकते.
 - entry | lane: office | col: 3 | icon: bi-journal-text | color: #64748b | next: submit | screen: fifteen-day-entry
   title: 15 दिवसांचा रिपोर्ट भरा
   status: Draft
@@ -90,13 +90,13 @@ confidence: ok
   text: या प्रॉडक्टसाठी कोणतीही विनंती नाही. त्याचा सध्याचा दरच वापरला जातो.
 - pending | color: #d97706
   label: Pending
-  text: विनंती Farm Admin कडे थांबलेली आहे.
+  text: विनंती SAS Admin कडे थांबलेली आहे.
 - approved | color: #16a34a
   label: Approved
-  text: Farm Admin ने मंजुरी दिली. नवीन प्रॉडक्ट किंवा दर वापरात आहे.
+  text: SAS Admin ने मंजुरी दिली. नवीन प्रॉडक्ट किंवा दर वापरात आहे.
 - rejected | color: #dc2626
   label: Rejected
-  text: Farm Admin ने नाकारली. कारण वाचा, बदल करा आणि परत सबमिट करा.
+  text: SAS Admin ने नाकारली. कारण वाचा, बदल करा आणि परत सबमिट करा.
 - active | color: #15803d
   label: Active
   text: हा प्रॉडक्ट Product Master मध्ये वापरात आहे.
@@ -136,12 +136,12 @@ confidence: ok
 तुमचे डेझिग्नेशन परवानगी देते त्याच स्क्रीन तुम्हाला दिसतात.
 
 - office | color: #15803d
-  title: Farm Office
+  title: Office ID
   - नवीन प्रॉडक्ट आणि दरातले बदल मागा
   - 15 दिवसांचा रिपोर्ट भरा आणि सबमिट करा
   - फायनान्स, इन्व्हेंटरी, उत्पन्न आणि खर्चाचे सारांश तपासा
 - admin | color: #ea580c
-  title: Farm Admin
+  title: SAS Admin
   - प्रॉडक्ट आणि दराच्या विनंत्या मंजूर करा किंवा नाकारा
   - Product Master मध्ये प्रॉडक्ट आणि दर दुरुस्त करा
   - प्रत्येक प्रॉडक्टच्या दराचा इतिहास पाहा
@@ -159,7 +159,7 @@ confidence: ok
 
 - no-product | popular: true
   q: माझ्या 15 दिवसांच्या रिपोर्टमध्ये एक प्रॉडक्ट दिसत नाही
-  a: फक्त मंजूर झालेले प्रॉडक्टच दिसतात. **Product & Rate Management** वर तो मागा आणि Farm Admin मंजुरी देईपर्यंत थांबा.
+  a: फक्त मंजूर झालेले प्रॉडक्टच दिसतात. **Product & Rate Management** वर तो मागा आणि SAS Admin मंजुरी देईपर्यंत थांबा.
 - change-submitted | popular: true
   q: मी रिपोर्ट सबमिट केला आणि नंतर त्यात चूक सापडली
   a: सबमिट केलेला रिपोर्ट बदलता येत नाही. तुमच्या ॲडमिनला तो परत उघडायला सांगा.
@@ -167,11 +167,11 @@ confidence: ok
   q: इन्व्हेंटरी टप्प्यावर मला Sold कॉलममध्ये टाइप करता येत नाही
   a: **Sold** हा आकडा तुम्ही **Income** टप्प्यावर भरलेल्या **Sold Quantity** मधून येतो. तिथेच तो बदला.
 - no-approvals
-  q: Pending Approvals ची लिस्ट रिकामी आहे, पण Farm Office ने विनंत्या पाठवल्या आहेत
+  q: Pending Approvals ची लिस्ट रिकामी आहे, पण Office ID ने विनंत्या पाठवल्या आहेत
   a: **From Date** आणि **To Date** फिल्टर आजच्या तारखेपासून सुरू होतात. आधीच्या तारखा निवडा आणि **Apply Filters** दाबा.
 - cannot-edit
   q: "This product is still awaiting approval - you can't edit it yet." (हा प्रॉडक्ट अजून मंजुरीच्या प्रतीक्षेत आहे, आत्ता बदलता येणार नाही) असे दिसते
-  a: Farm Admin मंजुरी देईपर्यंत नवीन प्रॉडक्ट बदलता येत नाही. त्यांच्या निर्णयाची वाट पाहा.
+  a: SAS Admin मंजुरी देईपर्यंत नवीन प्रॉडक्ट बदलता येत नाही. त्यांच्या निर्णयाची वाट पाहा.
 :::
 
 ::: section farm-dashboard
@@ -216,7 +216,7 @@ source-hash: e137e022776b0912
 confidence: ok
 
 **ही स्क्रीन कशासाठी आहे**
-**Product & Rate Management** वर फार्मचा प्रत्येक प्रॉडक्ट त्याच्या सध्याच्या दरासह आणि त्याच्या शेवटच्या विनंतीसह दिसतो. Farm Admin कडे नवीन प्रॉडक्ट किंवा नवीन दर मागण्यासाठी ही स्क्रीन वापरा.
+**Product & Rate Management** वर फार्मचा प्रत्येक प्रॉडक्ट त्याच्या सध्याच्या दरासह आणि त्याच्या शेवटच्या विनंतीसह दिसतो. SAS Admin कडे नवीन प्रॉडक्ट किंवा नवीन दर मागण्यासाठी ही स्क्रीन वापरा.
 
 1. एक टॅब निवडा: **All Product**, **Livestock** किंवा **Orchard**.
 2. फक्त त्याच विनंत्या पाहण्यासाठी **Pending** किंवा **Approved** टॅप करा. **All** मध्ये सगळे प्रॉडक्ट दिसतात.
@@ -235,12 +235,12 @@ confidence: ok
 | **Product** | प्रॉडक्टचे नाव, उदा. मेंढी. भरणे आवश्यक. |
 | **UOM** | Kg, Unit, Litre किंवा Nos. भरणे आवश्यक. |
 | **Price** | एका युनिटचा दर, रुपयांमध्ये. शून्यापेक्षा जास्त असावा. |
-| **Reason (Optional)** | तुम्हाला याची गरज का आहे. Farm Admin ला निर्णय घ्यायला मदत होते. |
+| **Reason (Optional)** | तुम्हाला याची गरज का आहे. SAS Admin ला निर्णय घ्यायला मदत होते. |
 
 ## नेहमीच्या अडचणी
 
 - **"Enter a valid rate."** (योग्य दर टाका) शून्यापेक्षा जास्त किंमत टाका.
-- **"This product is still awaiting approval - you can't edit it yet."** (हा प्रॉडक्ट अजून मंजुरीच्या प्रतीक्षेत आहे) Farm Admin नवीन प्रॉडक्टला मंजुरी देईपर्यंत थांबा.
+- **"This product is still awaiting approval - you can't edit it yet."** (हा प्रॉडक्ट अजून मंजुरीच्या प्रतीक्षेत आहे) SAS Admin नवीन प्रॉडक्टला मंजुरी देईपर्यंत थांबा.
 - **माझ्या विनंतीवर Rejected दिसते.** **Rejection Reason** वाचण्यासाठी डोळ्याच्या आयकॉनने ती उघडा. पेन्सिल टॅप करा, दुरुस्ती करा आणि **Resubmit Request** दाबा.
 - **मला Request New Product दिसत नाही.** तुमच्या डेझिग्नेशनला ही स्क्रीन फक्त पाहता येते.
 :::
@@ -256,7 +256,7 @@ source-hash: 0eac09c794e59c9c
 confidence: ok
 
 **ही स्क्रीन कशासाठी आहे**
-**Pending Approvals** वर Farm Office कडून आलेल्या आणि निर्णयाची वाट पाहणाऱ्या नवीन प्रॉडक्ट आणि दरातल्या बदलाच्या विनंत्या दिसतात. निर्णय झालेली विनंती या लिस्टमधून निघून जाते.
+**Pending Approvals** वर Office ID कडून आलेल्या आणि निर्णयाची वाट पाहणाऱ्या नवीन प्रॉडक्ट आणि दरातल्या बदलाच्या विनंत्या दिसतात. निर्णय झालेली विनंती या लिस्टमधून निघून जाते.
 
 1. **Filters** उघडा. **From Date**, **To Date**, **Request Type**, **Product Group** किंवा **Product** निवडा, मग **Apply Filters** दाबा. **Clear All** ने फिल्टर निघतात.
 2. एक टॅब निवडा: **All Request**, **New Product** किंवा **Rate Change**. आकड्यांवरून किती विनंत्या थांबल्या आहेत ते कळते.
@@ -286,7 +286,7 @@ source-hash: 858235a42d5c0ca1
 confidence: ok
 
 **ही स्क्रीन कशासाठी आहे**
-**Product Master** म्हणजे फार्मचे सगळे प्रॉडक्ट, त्यांची युनिट आणि सध्याचे दर यांची लिस्ट. मंजूर झालेल्या विनंत्या इथे जोडल्या जातात. Farm Admin इथे थेट प्रॉडक्ट दुरुस्तही करू शकतात.
+**Product Master** म्हणजे फार्मचे सगळे प्रॉडक्ट, त्यांची युनिट आणि सध्याचे दर यांची लिस्ट. मंजूर झालेल्या विनंत्या इथे जोडल्या जातात. SAS Admin इथे थेट प्रॉडक्ट दुरुस्तही करू शकतात.
 
 1. एक टॅब निवडा: **All Product**, **Livestock** किंवा **Orchard**, किंवा प्रॉडक्ट शोधा.
 2. **Current Rate** आणि **Status** (**Active** किंवा **Inactive**) तपासा.

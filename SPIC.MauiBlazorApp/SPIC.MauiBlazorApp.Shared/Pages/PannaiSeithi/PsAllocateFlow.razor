@@ -110,11 +110,15 @@ else
         @if (View != "rm")
         {
             <div class="psa-kpis">
-                <PsAllocKpi Label="Available Stock" Value="@SourcesAvailable.ToString("N0")" Unit="Receipts" Foot="@PsAllocUi.Books(SourcesAvailable, PerBook)" FootNote="@($"({PerBook} Receipts / Book)")" Tone="green" Icon="bi-journal-bookmark" />
-                <PsAllocKpi Label="Allocated" Value="@AllocatedTotal.ToString("N0")" Unit="Receipts" Foot="@PsAllocUi.Books(AllocatedTotal, PerBook)" Tone="blue" Icon="bi-diagram-3" />
-                <PsAllocKpi Label="To be Allocated" Value="@BatchForms.ToString("N0")" Unit="Receipts" Foot="@PsAllocUi.Books(BatchForms, PerBook)" Tone="amber" Icon="bi-hourglass-split" />
-                <PsAllocKpi Label="Total Allocations" Value="@(_lines.Select(l => l.ToUserId).Distinct().Count().ToString())" Unit="@ReceiverShort(2)" Foot="@ReceiverLong" Tone="violet" Icon="bi-people" />
+                <PsAllocKpi Label="Available (Selected Stock)" Value="@SelectedAvailable.ToString("N0")" Unit="Receipts" Foot="@PsAllocUi.Books(SelectedAvailable, PerBook)" FootNote="@($"({PerBook} Receipts / Book)")" Tone="green" Icon="bi-journal-bookmark" />
+                <PsAllocKpi Label="Allocated (Selected Stock)" Value="@SelectedAllocated.ToString("N0")" Unit="Receipts" Foot="@PsAllocUi.Books(SelectedAllocated, PerBook)" Tone="blue" Icon="bi-diagram-3" />
+                <PsAllocKpi Label="To be Allocated" Value="@SelectedPending.ToString("N0")" Unit="Receipts" Foot="@PsAllocUi.Books(SelectedPending, PerBook)" Tone="amber" Icon="bi-hourglass-split" />
+                <PsAllocKpi Label="Remaining After Pending" Value="@SelectedRemaining.ToString("N0")" Unit="Receipts" Foot="@PsAllocUi.Books(SelectedRemaining, PerBook)" Tone="violet" Icon="bi-check2-circle" />
             </div>
+            @if (Current is null)
+            {
+                <p class="pub-hint"><i class="bi bi-info-circle"></i> Select a receipt stock below to see its available / allocated / remaining figures.</p>
+            }
         }
         else
         {
@@ -176,19 +180,23 @@ else
                     </select>
                 </div>
                 <div class="pub-field">
-                    <label class="pub-label" for="psa-books">No. of Books</label>
-                    <input id="psa-books" class="pub-input" type="number" min="1" value="@_books" @oninput="OnBooks" disabled="@(Current is null)" />
-                </div>
-                <div class="pub-field">
                     <label class="pub-label" for="psa-from">Receipt Range <span class="pub-req"></span></label>
                     <div class="psa-range">
                         <input id="psa-from" class="pub-input" type="number" placeholder="From" aria-label="Receipt from" value="@_from" @oninput="OnFrom" disabled="@(Current is null)" />
                         <input class="pub-input" type="number" placeholder="To" aria-label="Receipt to" value="@_to" @oninput="OnTo" disabled="@(Current is null)" />
                     </div>
+                    @if (FormQty > 0)
+                    {
+                        <span class="pub-hint">@FormQty.ToString("N0") Receipts - @PsAllocUi.Books(FormQty, PerBook)</span>
+                    }
                 </div>
                 <div class="pub-field">
                     <label class="pub-label" for="psa-target">Target Date</label>
-                    <input id="psa-target" class="pub-input" type="date" @bind="_target" disabled="@(Current is null)" />
+                    <input id="psa-target" class="pub-input" type="date" @bind="_target" disabled="@(Current is null || Current.TargetDate is not null)" />
+                    @if (Current?.TargetDate is not null)
+                    {
+                        <span class="pub-hint">Set by Admin — applies to all levels.</span>
+                    }
                 </div>
                 <div class="pub-field">
                     <label class="pub-label" for="psa-rem">Remarks</label>
@@ -328,8 +336,6 @@ else
     [Parameter] public int? InitialSourceId { get; set; }
     /// <summary>SMM: finalised region proposals by State allocation id (caps per region).</summary>
     [Parameter] public IReadOnlyDictionary<int, PsProposalDto> Proposals { get; set; } = new Dictionary<int, PsProposalDto>();
-    /// <summary>Receipt forms the caller has already allocated onward (KPI card).</summary>
-    [Parameter] public int AllocatedTotal { get; set; }
     [Parameter] public string ListHref { get; set; } = "/PannaiSeithiAllocations";
     [Parameter] public EventCallback<List<PsAllocationDto>> OnSaved { get; set; }
     [Parameter] public EventCallback OnViewAllocations { get; set; }
@@ -362,7 +368,6 @@ else
     private int? _sourceId;
     private int? _regionId;
     private string _toUserId = "";
-    private int? _books;
     private int? _from;
     private int? _to;
     private DateOnly? _target;
@@ -454,9 +459,16 @@ else
 
     private PsAllocSource? Current => _sourceId is int id ? Sources.FirstOrDefault(s => s.Id == id) : null;
     private int PerBook => Current?.PerBook ?? Sources.FirstOrDefault()?.PerBook ?? 50;
-    private int SourcesAvailable => Sources.Sum(s => s.Available);
     private int BatchForms => _lines.Sum(l => l.Forms);
     private int FormQty => _from is int f && _to is int t && t >= f ? t - f + 1 : 0;
+
+    // ---- KPI figures: always the currently SELECTED stock, never an all-stock aggregate, so the
+    // KPI row and the pending list it sits above always reconcile with each other. ----
+    private int SelectedAvailable => Current?.Available ?? 0;
+    private int SelectedTotal => Current is { } c ? c.To - c.From + 1 : 0;
+    private int SelectedAllocated => Math.Max(0, SelectedTotal - SelectedAvailable);
+    private int SelectedPending => Current is { } c ? _lines.Where(l => l.SourceId == c.Id).Sum(l => l.Forms) : 0;
+    private int SelectedRemaining => Math.Max(0, SelectedAvailable - SelectedPending);
 
     /// <summary>Free forms of every source the batch touches (plus the chosen one), minus the batch.</summary>
     private int BalanceForms
@@ -534,7 +546,8 @@ else
             _peopleLoading = false;
         }
         _people = people;
-        SuggestRange(src, _books ?? 1);
+        _target = src.TargetDate;
+        SuggestRange(src, src.PerBook);
     }
 
     private void OnRegionChanged(ChangeEventArgs e)
@@ -545,40 +558,21 @@ else
         if (only.Count == 1) _toUserId = only[0].UserId;
     }
 
-    /// <summary>Next free receipt of the chosen source (after the batch), for the given number of books.</summary>
-    private void SuggestRange(PsAllocSource src, int books)
+    /// <summary>Next free receipt of the chosen source (after the batch), sized to the given number
+    /// of forms - the range determines the quantity, never the other way round (no book-count input).</summary>
+    private void SuggestRange(PsAllocSource src, int forms)
     {
         var free = FreeAfterBatch(src);
-        if (free.Count == 0) { _from = null; _to = null; _books = null; return; }
+        if (free.Count == 0) { _from = null; _to = null; return; }
         var r = free[0];
-        _books = Math.Max(1, books);
+        var qty = Math.Max(1, forms);
         _from = r.From;
-        _to = Math.Min(r.To, r.From + _books.Value * Math.Max(1, src.PerBook) - 1);
+        _to = Math.Min(r.To, r.From + qty - 1);
     }
 
-    private void OnBooks(ChangeEventArgs e)
-    {
-        _books = int.TryParse(e.Value?.ToString(), out var b) && b > 0 ? b : null;
-        if (Current is { } src && _books is int books && _from is int f)
-            _to = f + books * Math.Max(1, src.PerBook) - 1;
-    }
+    private void OnFrom(ChangeEventArgs e) => _from = int.TryParse(e.Value?.ToString(), out var v) ? v : null;
 
-    private void OnFrom(ChangeEventArgs e)
-    {
-        _from = int.TryParse(e.Value?.ToString(), out var v) ? v : null;
-        SyncBooks();
-    }
-
-    private void OnTo(ChangeEventArgs e)
-    {
-        _to = int.TryParse(e.Value?.ToString(), out var v) ? v : null;
-        SyncBooks();
-    }
-
-    private void SyncBooks()
-    {
-        if (FormQty > 0) _books = PsAllocUi.BookCount(FormQty, PerBook);
-    }
+    private void OnTo(ChangeEventArgs e) => _to = int.TryParse(e.Value?.ToString(), out var v) ? v : null;
 
     private void ClearForm()
     {
@@ -587,11 +581,11 @@ else
         _editOriginal = null;
         _toUserId = "";
         _regionId = null;
-        _target = null;
+        _target = Current?.TargetDate;
         _remarks = null;
         _error = null;
-        if (Current is { } src) SuggestRange(src, 1);
-        else { _from = null; _to = null; _books = null; }
+        if (Current is { } src) SuggestRange(src, src.PerBook);
+        else { _from = null; _to = null; }
     }
 
     private void ClearAllocations()
@@ -613,7 +607,6 @@ else
         _toUserId = line.ToUserId;
         _from = line.From;
         _to = line.To;
-        _books = PsAllocUi.BookCount(line.Forms, line.PerBook);
         _target = line.Target;
         _remarks = line.Remarks;
     }
@@ -645,19 +638,19 @@ else
         var person = _people.FirstOrDefault(p => p.UserId == _toUserId);
         _error = Validate(src, person);
         if (_error is not null || person is null) return;
+        var forms = FormQty;
         _lines.Add(new Line
         {
             SourceId = src.Id, SourceNo = src.No, IsStock = src.IsStock, PerBook = src.PerBook,
             ToUserId = person.UserId, Name = person.Name, Role = person.Role, RegionId = person.RegionId, RegionName = person.RegionName,
-            From = _from!.Value, To = _to!.Value, Target = _target, Remarks = string.IsNullOrWhiteSpace(_remarks) ? null : _remarks.Trim()
+            From = _from!.Value, To = _to!.Value, Target = src.TargetDate ?? _target, Remarks = string.IsNullOrWhiteSpace(_remarks) ? null : _remarks.Trim()
         });
         _editing = false;
         _editOriginal = null;
-        var books = _books ?? 1;
         _toUserId = "";
         _remarks = null;
         _error = null;
-        SuggestRange(src, books);
+        SuggestRange(src, forms);
     }
 
     private async Task SaveAsync()

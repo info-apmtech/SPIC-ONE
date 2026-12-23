@@ -93,7 +93,8 @@ namespace SpicAPI.Controllers
             var alloc = await _db.PannaiAllocations.AsNoTracking().FirstOrDefaultAsync(a => a.Id == dto.AllocationId && a.Level == PannaiLevel.Field);
             if (alloc is null) return Missing("Allocation");
             if (alloc.ToUserId != Uid()) return Forbid();
-            var error = ValidateSubmission(dto, alloc);
+            var planPrice = await PlanPriceAsync(alloc.StockId);
+            var error = ValidateSubmission(dto, alloc, planPrice);
             if (error != null) return Bad(error);
 
             await using var tx = await _db.Database.BeginTransactionAsync();
@@ -127,7 +128,8 @@ namespace SpicAPI.Controllers
             if (s.Status == PannaiSubmissionStatus.Verified) return Problem409("A verified submission cannot be changed.");
             var alloc = await _db.PannaiAllocations.AsNoTracking().FirstAsync(a => a.Id == s.AllocationId);
             dto.AllocationId = alloc.Id;
-            var error = ValidateSubmission(dto, alloc);
+            var planPrice = await PlanPriceAsync(alloc.StockId);
+            var error = ValidateSubmission(dto, alloc, planPrice);
             if (error != null) return Bad(error);
             var clash = await CollectedClashAsync(alloc.Id, dto.CollectedFrom, dto.CollectedTo, s.Id);
             if (clash != null) return Problem409(clash);
@@ -138,13 +140,23 @@ namespace SpicAPI.Controllers
             return Ok((await SubmissionDtosAsync(_db.PannaiSubmissions.AsNoTracking().Where(x => x.Id == s.Id)))[0]);
         }
 
-        private static string? ValidateSubmission(PsSubmissionCreateDto dto, PannaiAllocation alloc)
+        private async Task<decimal> PlanPriceAsync(int stockId) =>
+            await _db.PannaiReceiptStocks.AsNoTracking().Where(s => s.Id == stockId).Select(s => (decimal?)s.Plan.Price).FirstOrDefaultAsync() ?? 0;
+
+        private static string? ValidateSubmission(PsSubmissionCreateDto dto, PannaiAllocation alloc, decimal planPrice)
         {
             if (dto.CollectedFrom <= 0 || dto.CollectedTo < dto.CollectedFrom) return "Enter a valid collected receipt range (From must not be greater than To).";
             if (dto.CollectedFrom < alloc.ReceiptFrom || dto.CollectedTo > alloc.ReceiptTo)
                 return $"The collected receipt range must be within your allocation {alloc.ReceiptFrom} - {alloc.ReceiptTo}.";
             if (dto.BooksCollected < 0) return "Receipt books collected cannot be negative.";
             if (dto.CollectionAmount <= 0) return "Enter the collection amount.";
+            if (planPrice > 0)
+            {
+                var qty = dto.CollectedTo - dto.CollectedFrom + 1;
+                var expected = qty * planPrice;
+                if (Math.Abs(dto.CollectionAmount - expected) > 0.01m)
+                    return $"The collection amount must be {expected:0.00} ({qty} receipt(s) x {planPrice:0.00} per receipt).";
+            }
             if (dto.PaymentDate == default) return "Enter the payment date.";
             if (dto.PaymentDate > DateOnly.FromDateTime(DateTime.Today)) return "The payment date cannot be in the future.";
             if (string.IsNullOrWhiteSpace(dto.PaymentReference)) return "Enter the transaction / cheque / DD number.";

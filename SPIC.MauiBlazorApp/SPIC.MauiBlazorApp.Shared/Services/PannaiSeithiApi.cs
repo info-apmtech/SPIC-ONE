@@ -58,10 +58,13 @@ public sealed partial class PannaiSeithiApi : ApiClientBase, IDisposable
     public Task<List<PsPlanDto>?> PlansAsync() => GetAsync<List<PsPlanDto>>("plans", "the subscription plans");
     public Task<PsPlanDto?> CreatePlanAsync(PsPlanUpsertDto dto) => SendAsync<PsPlanDto>(HttpMethod.Post, "plans", dto, "save the plan");
     public Task<PsPlanDto?> UpdatePlanAsync(int id, PsPlanUpsertDto dto) => SendAsync<PsPlanDto>(HttpMethod.Put, $"plans/{id}", dto, "save the plan");
+    public Task<bool> DeletePlanAsync(int id) => SendAsync(HttpMethod.Delete, $"plans/{id}", null, "delete the plan");
     public Task<List<PsIssueDto>?> IssuesAsync() => GetAsync<List<PsIssueDto>>("issues", "the issue calendar");
-    public Task<PsIssueDto?> CreateIssueAsync(PsIssueCreateDto dto) => SendAsync<PsIssueDto>(HttpMethod.Post, "issues", dto, "add the issue");
     public Task<List<PsStockDto>?> StocksAsync() => GetAsync<List<PsStockDto>>("stocks", "the receipt stock");
     public Task<PsStockDto?> CreateStockAsync(PsStockCreateDto dto) => SendAsync<PsStockDto>(HttpMethod.Post, "stocks", dto, "save the receipt stock");
+    public Task<PsStockDto?> UpdateStockAsync(int id, PsStockCreateDto dto) => SendAsync<PsStockDto>(HttpMethod.Put, $"stocks/{id}", dto, "update the receipt stock");
+    public Task<bool> DeleteStockAsync(int id) => SendAsync(HttpMethod.Delete, $"stocks/{id}", null, "delete the receipt stock");
+    public Task<PsNextSerialDto?> NextStockSerialAsync(int fyStartYear) => GetAsync<PsNextSerialDto>($"stocks/next-serial?fyStartYear={fyStartYear}", "the next receipt serial");
 
     // ---- lookups ----------------------------------------------------------------------------
 

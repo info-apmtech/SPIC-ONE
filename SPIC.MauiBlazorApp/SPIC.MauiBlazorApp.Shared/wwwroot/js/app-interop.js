@@ -12,6 +12,51 @@ window.setIndeterminate = (el, value) => {
 };
 
 // ---------------------------------------------------------------------------
+// Digits-only text input (GuestDetails Phone Number) - a plain Razor
+// value="@field" + @oninput="Handler" round-trip is NOT enough to strip
+// invalid characters as the user types: Blazor's diff only re-writes the
+// DOM "value" when the render tree's value differs from what Blazor itself
+// last rendered, but the browser already mutated the real input's value the
+// moment the keystroke/paste landed. If the sanitized result equals a value
+// Blazor already believes is current (common after the FIRST invalid
+// keystroke, before any re-render happens), the diff sees "no change" and
+// never touches the DOM again - so the invalid character the user just
+// typed is still sitting in the visible textbox even though the C# model
+// is "clean". Writing directly to el.value here bypasses that diff
+// entirely, so the fix is immediate and reliable regardless of Blazor's
+// render timing.
+// Plain digits are kept in typed order, capped at maxLen, with the caret
+// repositioned so mid-string edits/backspace feel normal (same number of
+// digits before the caret are kept before it). A leading "+" (an
+// international dialling prefix, e.g. "+91 98765 43210") is handled
+// differently: the prefix digits are NOT part of the subscriber's number,
+// so keeping the first maxLen digits would silently keep part of the
+// country code instead - the LAST maxLen digits are kept instead, which is
+// the real local number regardless of the prefix's length.
+// ---------------------------------------------------------------------------
+window.sanitizeDigitsInput = (el, maxLen) => {
+    if (!el) return '';
+    var raw = el.value || '';
+    var hasIntlPrefix = /^\s*\+/.test(raw);
+    var digitsOnly = raw.replace(/[^0-9]/g, '');
+    var sanitized, caret;
+    if (hasIntlPrefix && digitsOnly.length > maxLen) {
+        sanitized = digitsOnly.slice(-maxLen);
+        caret = sanitized.length;
+    } else {
+        var caretInRaw = el.selectionStart != null ? el.selectionStart : raw.length;
+        var digitsBeforeCaret = raw.slice(0, caretInRaw).replace(/[^0-9]/g, '').length;
+        sanitized = digitsOnly.slice(0, maxLen);
+        caret = Math.min(digitsBeforeCaret, sanitized.length);
+    }
+    if (el.value !== sanitized) {
+        el.value = sanitized;
+        try { el.setSelectionRange(caret, caret); } catch (e) { /* input type doesn't support selection */ }
+    }
+    return sanitized;
+};
+
+// ---------------------------------------------------------------------------
 // Notification sound (Publicity live unread badge, MainLayout) - a short two-tone
 // chime synthesized with the Web Audio API, so no binary audio asset needs to
 // ship in the repo. Browsers block audio before the user has interacted with

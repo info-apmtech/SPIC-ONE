@@ -102,7 +102,7 @@
                         @if (!string.IsNullOrWhiteSpace(Shell.UserRole))
                         {
                             <div class="reference-user-role">
-                                @Shell.UserRole
+                                @RoleWithDesignation
                             </div>
                         }
 
@@ -713,6 +713,16 @@ pointer-events: none;
 
 
     private string GetUserInitial() => Shell.UserInitial;
+
+    /// <summary>"Role (Designation)" on the one existing role line - never a separate line.
+    /// LoginState.DesignationName is already loaded the same way as everywhere else it's used
+    /// (session-store restore on refresh, set fresh at login) and this component already
+    /// re-renders on LoginState.OnChange, so no new loading/caching logic is needed. Falls back
+    /// to the role alone (no empty parentheses) when the signed-in account has no designation.</summary>
+    private string RoleWithDesignation =>
+        string.IsNullOrWhiteSpace(LoginState.DesignationName)
+            ? Shell.UserRole
+            : $"{Shell.UserRole} ({LoginState.DesignationName})";
 
 
     private async Task ToggleUserMenu()

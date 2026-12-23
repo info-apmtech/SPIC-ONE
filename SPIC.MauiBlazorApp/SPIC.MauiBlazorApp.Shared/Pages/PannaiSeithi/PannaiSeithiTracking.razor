@@ -138,7 +138,7 @@
 
     <nav class="pub-tabs pub-tabs--inset prt-regions" role="tablist" aria-label="Region">
         <button type="button" role="tab" class="pub-tab @(_regionId is null ? "is-active" : "")" aria-selected="@(_regionId is null)" @onclick="@(() => SetRegionAsync(null))">All Regions (@(_data?.Regions.Sum(r => r.Count) ?? 0))</button>
-        @foreach (var r in _data?.Regions ?? new())
+        @foreach (var r in RegionTabs)
         {
             var id = r.Id;
             <button type="button" role="tab" class="pub-tab @(_regionId == id ? "is-active" : "")" aria-selected="@(_regionId == id)" @onclick="@(() => SetRegionAsync(id))">@r.Name (@r.Count)</button>
@@ -157,7 +157,14 @@
                 </div>
                 @if (rows.Count == 0)
                 {
-                    <p class="pub-muted">@(_loading ? "Loading..." : "No employees.")</p>
+                    if (_loading)
+                    {
+                        <Skeleton Variant="text" Rows="4" Height="18px" LoadingText="Loading employee chart..." />
+                    }
+                    else
+                    {
+                        <p class="pub-muted">No employees.</p>
+                    }
                 }
                 else
                 {
@@ -290,7 +297,7 @@
                     </nav>
                     @if (_flow is null)
                     {
-                        <p class="pub-muted"><i class="bi bi-hourglass-split"></i> Loading...</p>
+                        <section class="pub-card"><Skeleton Variant="table" Rows="5" LoadingText="Loading region summary..." /></section>
                     }
                     else if (_flow.Regions.Count == 0)
                     {
@@ -383,7 +390,14 @@
                 <div class="prt-drawer__body">
                     @if (_emp is null)
                     {
-                        <p class="pub-muted"><i class="bi bi-hourglass-split"></i> @(_empLoading ? "Loading..." : "This employee could not be loaded.")</p>
+                        if (_empLoading)
+                        {
+                            <Skeleton Variant="card" Rows="2" LoadingText="Loading employee details..." />
+                        }
+                        else
+                        {
+                            <p class="pub-muted">This employee could not be loaded.</p>
+                        }
                     }
                     else
                     {
@@ -452,6 +466,7 @@
     private PsOfficeEmployeesDto? _data;
     private List<PsOfficeEmployeeRowDto> _employeeOptions = new();
     private List<PsCountOption> _allRegions = new();
+    private List<PsOption> _approvedRegions = new();
     private string _view = "region";
     private bool _loading;
     private bool _filtersOpen = true;
@@ -490,12 +505,18 @@
     private long? RegionReceived => _flow is null ? null
         : _flow.Regions.Where(f => _regionId is null || f.RegionId == _regionId).Sum(f => (long)f.RmReceived);
 
+    private List<PsCountOption> RegionTabs => _approvedRegions.Count > 0
+        ? _approvedRegions.Select(r => new PsCountOption { Id = r.Id, Name = r.Name, Count = _data?.Regions.FirstOrDefault(x => x.Id == r.Id)?.Count ?? 0 }).ToList()
+        : (_data?.Regions ?? new());
+
     protected override async Task OnInitializedAsync()
     {
+        var regionsTask = Api.RegionsAsync();
         _me = await Api.MeAsync();
         await LoadAsync();
+        _approvedRegions = await regionsTask ?? new();
         _employeeOptions = (_data?.Rows ?? new()).OrderBy(r => r.Name).ToList();
-        _allRegions = _data?.Regions ?? new();
+        _allRegions = RegionTabs;
         _flow = await Api.AllocationFlowAsync();
     }
 

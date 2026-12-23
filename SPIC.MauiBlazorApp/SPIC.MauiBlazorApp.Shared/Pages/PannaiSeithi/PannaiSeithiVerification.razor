@@ -336,9 +336,16 @@
         <PageHeader Title="Employee Collection & Courier Details" Subtitle="Receipt allocations, submissions, payment and courier details for the selected employee." BackHref="/PannaiSeithiVerification" BackLabel="Back to Submissions" />
         if (_detail is null)
         {
-            <section class="pub-card psv-empty">
-                <span class="pub-muted"><i class="bi @(_loading ? "bi-hourglass-split" : "bi-exclamation-circle")"></i> @(_loading ? "Loading..." : "This employee could not be loaded.")</span>
-            </section>
+            if (_loading)
+            {
+                <section class="pub-card"><Skeleton Variant="card" Rows="2" LoadingText="Loading employee details..." /></section>
+            }
+            else
+            {
+                <section class="pub-card psv-empty">
+                    <span class="pub-muted"><i class="bi bi-exclamation-circle"></i> This employee could not be loaded.</span>
+                </section>
+            }
             return;
         }
         var e = _detail.Employee;
@@ -482,9 +489,16 @@
         if (_sel is null)
         {
             <PageHeader Title="Submission Details & Verification" BackHref="/PannaiSeithiVerification" BackLabel="Back to Submissions" />
-            <section class="pub-card psv-empty">
-                <span class="pub-muted"><i class="bi @(_loading ? "bi-hourglass-split" : "bi-exclamation-circle")"></i> @(_loading ? "Loading..." : "This submission could not be loaded.")</span>
-            </section>
+            if (_loading)
+            {
+                <section class="pub-card"><Skeleton Variant="card" Rows="2" LoadingText="Loading submission details..." /></section>
+            }
+            else
+            {
+                <section class="pub-card psv-empty">
+                    <span class="pub-muted"><i class="bi bi-exclamation-circle"></i> This submission could not be loaded.</span>
+                </section>
+            }
             return;
         }
         if (_justVerified)
@@ -516,15 +530,30 @@
         </PageHeader>
 
         <section class="pub-card pub-strip psv-strip psv-strip--top">
-            <div class="pub-strip__cell"><span class="pub-strip__cap">Submission ID</span><b>@s.SubmissionNo</b></div>
-            <div class="pub-strip__cell">
-                @* The separating space is part of the expression: Razor trims plain whitespace next to the @if block. *@
-                <b>@(s.SubmittedByName + (string.IsNullOrWhiteSpace(s.SubmittedByRole) ? "" : " "))@if (!string.IsNullOrWhiteSpace(s.SubmittedByRole)) { <span class="pub-pill @PannaiSeithiApi.RoleTone(s.SubmittedByRole) psv-role">@s.SubmittedByRole</span> }</b>
-                <span class="pub-muted">@(s.RegionName ?? "-") | @(s.HqName ?? "-")</span>
+            <div class="pub-strip__cell psv-strip__cell">
+                <span class="psv-strip__icon pub-tint--green"><i class="bi bi-journal-text"></i></span>
+                <div><span class="pub-strip__cap">Submission ID</span><b>@s.SubmissionNo</b></div>
             </div>
-            <div class="pub-strip__cell"><span class="pub-strip__cap">Financial Year</span><b>FY @s.FyStartYear - @(((s.FyStartYear + 1) % 100).ToString("00"))</b></div>
-            <div class="pub-strip__cell"><span class="pub-strip__cap">Receipt Code</span><b>@(string.IsNullOrWhiteSpace(s.ReceiptCode) ? "-" : s.ReceiptCode)</b></div>
-            <div class="pub-strip__cell"><span class="pub-strip__cap">Subscription Plan</span><b>@s.PlanLabel</b></div>
+            <div class="pub-strip__cell psv-strip__cell">
+                <span class="psv-strip__icon pub-tint--green"><i class="bi bi-person-badge"></i></span>
+                <div>
+                    @* The separating space is part of the expression: Razor trims plain whitespace next to the @if block. *@
+                    <b>@(s.SubmittedByName + (string.IsNullOrWhiteSpace(s.SubmittedByRole) ? "" : " "))@if (!string.IsNullOrWhiteSpace(s.SubmittedByRole)) { <span class="pub-pill @PannaiSeithiApi.RoleTone(s.SubmittedByRole) psv-role">@s.SubmittedByRole</span> }</b>
+                    <span class="pub-muted">@(s.RegionName ?? "-") | @(s.HqName ?? "-")</span>
+                </div>
+            </div>
+            <div class="pub-strip__cell psv-strip__cell">
+                <span class="psv-strip__icon pub-tint--green"><i class="bi bi-calendar3"></i></span>
+                <div><span class="pub-strip__cap">Financial Year</span><b>FY @s.FyStartYear - @(((s.FyStartYear + 1) % 100).ToString("00"))</b></div>
+            </div>
+            <div class="pub-strip__cell psv-strip__cell">
+                <span class="psv-strip__icon pub-tint--green"><i class="bi bi-upc"></i></span>
+                <div><span class="pub-strip__cap">Receipt Code</span><b>@(string.IsNullOrWhiteSpace(s.ReceiptCode) ? "-" : s.ReceiptCode)</b></div>
+            </div>
+            <div class="pub-strip__cell psv-strip__cell">
+                <span class="psv-strip__icon pub-tint--green"><i class="bi bi-award"></i></span>
+                <div><span class="pub-strip__cap">Subscription Plan</span><b>@s.PlanLabel</b></div>
+            </div>
         </section>
 
         <div class="pub-kpis pub-kpis--5">
@@ -550,11 +579,11 @@
         <section class="pub-card">
             <h3 class="pub-h3">Collection Details</h3>
             <div class="psv-coll">
-                <div><span>Total Allocated</span><b>@(s.AllocationTo - s.AllocationFrom + 1)</b></div>
-                <div><span>Total Collected (Till Date)</span><b>@s.AllocationCollectedTillDate</b></div>
-                <div><span>Current Submission Qty</span><b>@s.CollectedQty</b></div>
-                <div><span>Collected Receipt Range</span><b>@s.CollectedRange</b></div>
-                <div><span>Receipt Books Collected</span><b>@s.BooksCollected</b></div>
+                <div><span class="psv-coll__icon pub-tint--green"><i class="bi bi-boxes"></i></span><span>Total Allocated</span><b>@(s.AllocationTo - s.AllocationFrom + 1)</b></div>
+                <div><span class="psv-coll__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span><span>Total Collected (Till Date)</span><b>@s.AllocationCollectedTillDate</b></div>
+                <div><span class="psv-coll__icon pub-tint--violet"><i class="bi bi-journal-bookmark"></i></span><span>Current Submission Qty</span><b>@s.CollectedQty</b></div>
+                <div><span class="psv-coll__icon pub-tint--green"><i class="bi bi-arrows-angle-expand"></i></span><span>Collected Receipt Range</span><b>@s.CollectedRange</b></div>
+                <div><span class="psv-coll__icon pub-tint--green"><i class="bi bi-stack"></i></span><span>Receipt Books Collected</span><b>@s.BooksCollected</b></div>
             </div>
         </section>
 
@@ -644,9 +673,9 @@
                         <label class="pub-label">Received Quantity</label>
                         <input class="pub-input pub-input--readonly" readonly value="@(RecvQty?.ToString() ?? "-")" />
                     </div>
-                    <div class="pub-field psv-span-3">
+                    <div class="pub-field psv-span-4">
                         <label class="pub-label" for="psv-remarks">Remarks <span class="pub-muted">(Optional; required for clarification)</span></label>
-                        <input id="psv-remarks" class="pub-input" placeholder="Remarks" disabled="@readOnly" @bind="_remarks" @bind:event="oninput" />
+                        <textarea id="psv-remarks" class="pub-input psv-remarks-textarea" rows="2" placeholder="Remarks" disabled="@readOnly" @bind="_remarks" @bind:event="oninput"></textarea>
                     </div>
                 </div>
 

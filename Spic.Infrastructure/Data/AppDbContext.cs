@@ -1491,7 +1491,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<ProductGroup> ProductGroups { get; set; }
         public DbSet<Product> Products { get; set; }
 
-        // Farm Operations (Farm Admin / Farm Office) - livestock/orchard product catalog.
+        // Farm Operations (SAS Admin / Office ID) - livestock/orchard product catalog.
         // Deliberately separate from Product/ProductGroup above.
         public DbSet<FarmProduct> FarmProducts { get; set; }
         public DbSet<FarmProductRateRequest> FarmProductRateRequests { get; set; }

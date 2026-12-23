@@ -441,13 +441,14 @@
 
 .pub-page ::deep .psa-filters {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
     align-items: end;
     margin-top: 12px;
 }
 
 .pub-page ::deep .psa-filters__btns {
+    grid-column: 1 / -1;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
@@ -458,6 +459,11 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
+    min-width: 0;
+}
+
+.pub-page ::deep .psa-range .pub-input {
+    min-width: 0;
 }
 
 .pub-page ::deep .psa-tools {
@@ -811,6 +817,10 @@
     .pub-page ::deep .psa-sum {
         grid-template-columns: 1fr;
     }
+
+    .pub-page ::deep .psa-filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 
 @media (max-width: 575.98px) {
@@ -820,6 +830,18 @@
     .pub-page ::deep .psa-band--5,
     .pub-page ::deep .psa-sourcebar {
         grid-template-columns: 1fr;
+    }
+
+    .pub-page ::deep .psa-filters {
+        grid-template-columns: 1fr;
+    }
+
+    .pub-page ::deep .psa-filters__btns {
+        justify-content: stretch;
+    }
+
+    .pub-page ::deep .psa-filters__btns .pub-btn {
+        flex: 1 1 0;
     }
 
     .pub-page ::deep .psa-footer,

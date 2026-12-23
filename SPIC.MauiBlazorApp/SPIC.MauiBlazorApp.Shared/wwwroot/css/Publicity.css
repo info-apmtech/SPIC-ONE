@@ -22,6 +22,26 @@
     font-weight: 400;
 }
 
+/* SpicDataTable ships its .section-header/.table-controls with no desktop/tablet layout of their
+   own (only a phone media query) - every consuming page is expected to supply it. This is the
+   one shared rule for every .pub-page table (Publicity and Pannai Seithi both opt into this
+   vocabulary): heading on the left, filter/search controls on the right, wrapping together on
+   narrow widths instead of each page re-declaring the same flex row. */
+.pub-page .section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.pub-page .table-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
 .pub-muted {
     color: var(--pub-muted);
     font-size: 13px;

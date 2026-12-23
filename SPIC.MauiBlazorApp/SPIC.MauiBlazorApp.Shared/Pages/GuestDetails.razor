@@ -5,9 +5,11 @@
 @inject LoginState LoginState
 @inject SPIC.MauiBlazorApp.Shared.Services.GuestHouseBookingState BookingState
 @inject ToastService Toast
+@inject IJSRuntime JS
 
 @using System.Globalization
 @using System.IO
+@using System.Text.RegularExpressions
 @using Microsoft.AspNetCore.Components
 
 <style>
@@ -369,7 +371,7 @@
                     }
                     <div class="col-md-6">
                         <label class="form-label">Phone Number</label>
-                        <input type="text" class="form-control-custom" placeholder="Enter Phone Number" @bind="_form.PhoneNumber">
+                        <input type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="10" class="form-control-custom" placeholder="Enter Phone Number" value="@_form.PhoneNumber" @ref="_phoneNumberInputRef" @oninput="OnPhoneNumberInput">
                         <div class="form-check mt-1">
                             <input class="form-check-input" type="checkbox" id="ghWhatsAppConsent" @bind="_form.WhatsAppConsentGiven" />
                             <label class="form-check-label" for="ghWhatsAppConsent" style="font-size: 0.85rem; color: #475569;">
@@ -818,6 +820,24 @@
         _codeEditing = false;
     }
 
+    // Phone Number: digits only, capped at 10, as the user types or pastes. A plain Razor
+    // value="@field" + @oninput round-trip is not reliable here: Blazor's render diff only
+    // rewrites the DOM "value" when it differs from what Blazor itself last rendered, but the
+    // browser already mutated the real <input> the instant the keystroke/paste landed - so if the
+    // sanitized result happens to match what Blazor already believes is current, the diff sees "no
+    // change" and the invalid character the user just typed is left sitting in the visible
+    // textbox even though the C# model is clean. sanitizeDigitsInput (app-interop.js) writes
+    // straight to the DOM element, bypassing that diff, so the fix is immediate regardless of
+    // Blazor's render timing; its return value is what feeds the Blazor model so the two never
+    // disagree. See app-interop.js for the leading-"+" (international prefix) handling.
+    private static readonly Regex TenDigitPhone = new("^[0-9]{10}$", RegexOptions.Compiled);
+    private ElementReference _phoneNumberInputRef;
+
+    private async Task OnPhoneNumberInput(ChangeEventArgs e)
+    {
+        _form.PhoneNumber = await JS.InvokeAsync<string>("sanitizeDigitsInput", _phoneNumberInputRef, 10);
+    }
+
     // Number of Persons / Adults / Children: the shared GuestHouseGuestCounts rule (also applied by the API).
     // Runs whenever one of the three selects changes. Until the customer has picked a value for a field
     // there is nothing to complain about yet - an unfilled field is reported when they press Continue.
@@ -1192,6 +1212,7 @@
         if (string.IsNullOrWhiteSpace(_form.EmployeeOrDealerCode)) return "Employee ID / Dealer Code is required to continue.";
         if (string.IsNullOrWhiteSpace(_form.GuestName)) return "Guest Name is required to continue.";
         if (string.IsNullOrWhiteSpace(_form.PhoneNumber)) return "Phone Number is required to continue.";
+        if (!TenDigitPhone.IsMatch(_form.PhoneNumber.Trim())) return "Please enter a valid 10-digit phone number.";
         if (string.IsNullOrWhiteSpace(_form.Email)) return "Email ID is required to continue.";
         if (string.IsNullOrWhiteSpace(_form.Nationality)) return "Please select the Nationality.";
 
