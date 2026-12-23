@@ -2159,11 +2159,14 @@ namespace SpicAPI.Controllers
             {
                 using var ms = new MemoryStream();
                 await file.CopyToAsync(ms);
-                string text;
-                using (var engine = new TesseractEngine(@"./tessdata", "eng", EngineMode.Default))
-                using (var img = Pix.LoadFromMemory(ms.ToArray()))
-                using (var page = engine.Process(img))
-                    text = page.GetText() ?? "";
+                // One OCR at a time per replica (memory): see OcrGate.
+                var text = await SpicAPI.Services.OcrGate.RunAsync(() =>
+                {
+                    using var engine = new TesseractEngine(@"./tessdata", "eng", EngineMode.Default);
+                    using var img = Pix.LoadFromMemory(ms.ToArray());
+                    using var page = engine.Process(img);
+                    return page.GetText() ?? "";
+                }, HttpContext.RequestAborted);
                 var flat = Regex.Replace(text, @"\s+", " ");
                 var couriers = (await _db.SasCouriers.AsNoTracking().Select(c => c.Name).ToListAsync()).Concat(KnownCouriers);
                 result.Transporter = couriers.FirstOrDefault(c => flat.Contains(c.Split(' ')[0] + (c.Contains(' ') ? " " + c.Split(' ')[1] : ""), StringComparison.OrdinalIgnoreCase))

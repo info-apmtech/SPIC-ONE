@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SkiaSharp;
+using SpicAPI.Services;
 using Tesseract;
 using System.Text.RegularExpressions;
 
@@ -154,7 +155,7 @@ namespace SpicAPI.Controllers
 					await file.CopyToAsync(ms);
 					ms.Position = 0;
 
-					(extractedAadhaar, extractedPan, extractedGst, extractedTan, legalName, tradeName, gstConstitution) = OcrImageBytes(ms.ToArray());
+					(extractedAadhaar, extractedPan, extractedGst, extractedTan, legalName, tradeName, gstConstitution) = await OcrGate.RunAsync(() => OcrImageBytes(ms.ToArray()), HttpContext.RequestAborted);
 				}
 				else
 				{
@@ -169,7 +170,7 @@ namespace SpicAPI.Controllers
 						await using (var fs = new FileStream(tempFile, FileMode.Create))
 							await file.CopyToAsync(fs);
 
-						(extractedAadhaar, extractedPan, extractedGst, extractedTan, legalName, tradeName, gstConstitution) = ExtractFromPdf(tempFile);
+						(extractedAadhaar, extractedPan, extractedGst, extractedTan, legalName, tradeName, gstConstitution) = await OcrGate.RunAsync(() => ExtractFromPdf(tempFile), HttpContext.RequestAborted);
 					}
 					finally
 					{
@@ -349,7 +350,7 @@ namespace SpicAPI.Controllers
 					using var ms = new MemoryStream();
 					await file.CopyToAsync(ms);
 					ms.Position = 0;
-					(accountNumber, ifsc, branch, accountHolderName) = OcrChequeFromPng(ms.ToArray());
+					(accountNumber, ifsc, branch, accountHolderName) = await OcrGate.RunAsync(() => OcrChequeFromPng(ms.ToArray()), HttpContext.RequestAborted);
 				}
 				else
 				{
@@ -364,7 +365,7 @@ namespace SpicAPI.Controllers
 							await file.CopyToAsync(fs);
 
 						_logger.LogInformation("Cheque PDF saved to temp file: {TempFile}", tempFile);
-						(accountNumber, ifsc, branch, accountHolderName) = ExtractChequeFromPdf(tempFile);
+						(accountNumber, ifsc, branch, accountHolderName) = await OcrGate.RunAsync(() => ExtractChequeFromPdf(tempFile), HttpContext.RequestAborted);
 					}
 					finally
 					{
@@ -557,47 +558,52 @@ namespace SpicAPI.Controllers
 		//  OCR image preprocessing (SkiaSharp — comes transitively with PDFtoImage)
 		// =====================================================================
 
+		// Rec. 601 luminance (0.299 R + 0.587 G + 0.114 B) written to every colour channel.
+		private static readonly float[] LuminanceMatrix =
+		{
+			0.299f, 0.587f, 0.114f, 0, 0,
+			0.299f, 0.587f, 0.114f, 0, 0,
+			0.299f, 0.587f, 0.114f, 0, 0,
+			0,      0,      0,      1, 0,
+		};
+
+		// Scales the image, turns it grey and optionally binarizes it, working in one byte per pixel.
+		// The earlier version went through a 4-bytes-per-pixel bitmap plus two managed colour arrays of the
+		// same size (about 140 MB each for a 300 dpi page at scale 2); that is what filled the container.
 		private static byte[] PreprocessPng(byte[] src, double scale, float? threshold)
 		{
 			using var input = SKBitmap.Decode(src);
 			if (input == null) return src;
 
-			SKBitmap bmp;
-			if (Math.Abs(scale - 1.0) < 0.001)
+			// Keep what the OCR engine gets under OcrGate.MaxPixels; a 2x pass of a full page gains nothing past that.
+			double sourcePixels = (double)input.Width * input.Height;
+			if (sourcePixels * scale * scale > OcrGate.MaxPixels)
+				scale = Math.Sqrt(OcrGate.MaxPixels / sourcePixels);
+
+			int w = Math.Max(1, (int)(input.Width * scale));
+			int h = Math.Max(1, (int)(input.Height * scale));
+
+			using var gray = new SKBitmap(new SKImageInfo(w, h, SKColorType.Gray8, SKAlphaType.Opaque));
+			using (var canvas = new SKCanvas(gray))
+			using (var filter = SKColorFilter.CreateColorMatrix(LuminanceMatrix))
+			using (var paint = new SKPaint { ColorFilter = filter })
+			using (var image = SKImage.FromBitmap(input))
 			{
-				bmp = input;
-			}
-			else
-			{
-				int w = Math.Max(1, (int)(input.Width * scale));
-				int h = Math.Max(1, (int)(input.Height * scale));
-				var info = new SKImageInfo(w, h, input.ColorType, input.AlphaType);
-				bmp = input.Resize(info, SKFilterQuality.Medium) ?? input;  // SkiaSharp 2.88.x
+				canvas.Clear(SKColors.White);
+				canvas.DrawImage(image, new SKRect(0, 0, w, h),
+					new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
 			}
 
-			try
+			if (threshold.HasValue)
 			{
-				var pixels = bmp.Pixels; // SKColor[]
+				float cut = threshold.Value * 255f;
+				var pixels = gray.GetPixelSpan();
 				for (int i = 0; i < pixels.Length; i++)
-				{
-					var c = pixels[i];
-					int g = (c.Red * 299 + c.Green * 587 + c.Blue * 114) / 1000; // luminance
-					byte v = threshold.HasValue
-						? (byte)(g < threshold.Value * 255f ? 0 : 255)   // binarize
-						: (byte)g;                                       // grayscale only
-					pixels[i] = new SKColor(v, v, v);
-				}
-				bmp.Pixels = pixels;
+					pixels[i] = (byte)(pixels[i] < cut ? 0 : 255);   // binarize
+			}
 
-				using var image = SKImage.FromBitmap(bmp);
-				using var data = image.Encode(SKEncodedImageFormat.Png, 100);
-				return data.ToArray();
-			}
-			finally
-			{
-				if (!ReferenceEquals(bmp, input))
-					bmp.Dispose();
-			}
+			using var encoded = gray.Encode(SKEncodedImageFormat.Png, 100);
+			return encoded.ToArray();
 		}
 
 		// =====================================================================
