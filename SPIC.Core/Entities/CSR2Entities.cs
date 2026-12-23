@@ -56,6 +56,18 @@ public class CSR2
 
     public ICollection<CSR2ApprovalDetails> ApprovalDetails { get; set; }
        = new List<CSR2ApprovalDetails>();
+
+    [Column(TypeName = "date")]
+    public DateTime? NoteApprovalDate { get; set; }
+
+    [Column(TypeName = "numeric(18,2)")]
+    public decimal? NoteApprovalAmount { get; set; }
+
+    [MaxLength(255)]
+    public string? NoteApprovalFileName { get; set; }
+
+    [Column(TypeName = "bytea")]
+    public byte[]? NoteApprovalFileData { get; set; }
 }
 
 public class CSR2Products1

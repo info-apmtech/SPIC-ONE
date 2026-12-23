@@ -1,10 +1,12 @@
-﻿@page "/GuestHouseReport"
+﻿@page "/RoomBookingReport"
 @using System
 @using System.Collections.Generic
 @using System.Net.Http
 @using System.Net.Http.Json
+@using System.Threading
 @using System.Threading.Tasks
 @using Microsoft.JSInterop
+@implements IAsyncDisposable
 @inject HttpClient Http
 @inject IJSRuntime JS
 
@@ -17,11 +19,11 @@
     }
     @if (_loading)
     {
-        <p>Loading guest houses...</p>
+        <div role="status"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Loading guest houses...</div>
     }
     else if (!_loaded)
     {
-        <button class="btn btn-outline-success" @onclick="LoadAsync">Retry</button>
+        <button type="button" class="btn btn-outline-success" @onclick="LoadAsync">Retry</button>
     }
     else
     {
@@ -35,7 +37,7 @@
                                 <option value="0">All Guest Houses</option>
                                 @foreach (var house in _houses)
                                 {
-                                    <option value="@house.Id">@house.Name</option>
+                                    <option @key="house.Id" value="@house.Id">@house.Name</option>
                                 }
                             </select>
                         </div>
@@ -57,6 +59,12 @@
                             <i class="bi bi-file-earmark-spreadsheet"></i> Billing Report
                         </button>
                     </div>
+                    @if (_exporting)
+                    {
+                        <div class="text-muted mt-3" role="status" aria-live="polite">
+                            <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>@_exportLabel
+                        </div>
+                    }
                 </div>
             </div>
         </fieldset>
@@ -64,42 +72,108 @@
 </div>
 
 @code {
+    private const string Api = "api/GuestHouseReport/";
+    private const string DownloadModule = "./_content/SPIC.MauiBlazorApp.Shared/js/dealerClientReport.js";
     private sealed class HouseOption { public int Id { get; set; } public string Name { get; set; } = ""; }
+    private readonly CancellationTokenSource _lifetime = new();
     private List<HouseOption> _houses = new();
     private int _houseId;
     private DateTime? _fromDate, _toDate;
-    private bool _loading, _loaded, _exporting, _error;
+    private bool _loading, _loaded, _exporting, _error, _disposed;
     private string? _message;
+    private string _exportLabel = "";
+    private IJSObjectReference? _module;
+    private Task? _activeExport;
+    private Task? _activeLoad;
+
     protected override Task OnInitializedAsync() => LoadAsync();
-    private async Task LoadAsync()
+
+    private Task LoadAsync()
     {
-        _loading = true; _message = null; _loaded = false;
+        if (_disposed || _loading) return Task.CompletedTask;
+        return _activeLoad = LoadCoreAsync(_lifetime.Token);
+    }
+
+    private async Task LoadCoreAsync(CancellationToken ct)
+    {
+        _loading = true;
+        _loaded = false;
+        _message = null;
+        _error = false;
         try
         {
-            _houses = await Http.GetFromJsonAsync<List<HouseOption>>("api/GuestHouseReport/options") ?? throw new InvalidOperationException("No guest house options returned.");
+            var houses = await Http.GetFromJsonAsync<List<HouseOption>>(Api + "options", ct)
+                ?? throw new InvalidOperationException("No guest house options returned.");
+            ct.ThrowIfCancellationRequested();
+            _houses = houses;
             _loaded = true;
         }
-        catch (Exception ex) { _error = true; _message = ex.Message; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { if (!_disposed) { _error = true; _message = ex.Message; } }
         finally { _loading = false; }
     }
-    private async Task ExportAsync(bool bills)
+
+    private Task ExportAsync(bool bills)
     {
-        if (_exporting) return;
-        if (_fromDate.HasValue && _toDate.HasValue && _fromDate.Value.Date > _toDate.Value.Date)
-        { _error = true; _message = "From date must not exceed To date."; return; }
-        _exporting = true; _message = null;
+        if (_disposed || !_loaded || _exporting) return Task.CompletedTask;
+        if ((_fromDate.HasValue && _toDate.HasValue && _fromDate.Value.Date > _toDate.Value.Date)
+            || _toDate?.Date == DateTime.MaxValue.Date)
+        {
+            _error = true;
+            _message = "Invalid date range. From date must not exceed To date.";
+            return Task.CompletedTask;
+        }
+        return _activeExport = ExportCoreAsync(bills, _lifetime.Token);
+    }
+
+    private async Task ExportCoreAsync(bool bills, CancellationToken ct)
+    {
+        _exporting = true;
+        _error = false;
+        _message = null;
+        _exportLabel = bills ? "Generating Billing Report..." : "Generating Booking Report...";
         try
         {
-            using var response = await Http.PostAsJsonAsync(bills ? "api/GuestHouseReport/export-bills" : "api/GuestHouseReport/export", new { GuestHouseId = _houseId, FromDate = _fromDate, ToDate = _toDate });
+            using var request = new HttpRequestMessage(HttpMethod.Post, Api + (bills ? "export-bills" : "export"))
+            {
+                Content = JsonContent.Create(new { GuestHouseId = _houseId, FromDate = _fromDate, ToDate = _toDate })
+            };
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!response.IsSuccessStatusCode)
-            { _error = true; _message = $"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}"; return; }
-            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/SPIC.MauiBlazorApp.Shared/js/dealerClientReport.js");
-            await using var stream = await response.Content.ReadAsStreamAsync();
+            {
+                _error = true;
+                _message = $"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync(ct)}";
+                return;
+            }
+            ct.ThrowIfCancellationRequested();
+            // Cache only for this page instance; disposal awaits the active export.
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", DownloadModule);
+            ct.ThrowIfCancellationRequested();
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
             using var streamRef = new DotNetStreamReference(stream, leaveOpen: true);
-            await module.InvokeVoidAsync("downloadReport", (bills ? $"Guest_House_Billing_Report_{DateTime.Today:yyyyMMdd}.xlsx" : $"Guest_House_Booking_Report_{DateTime.Today:yyyyMMdd}.xlsx"), streamRef);
-            _error = false; _message = "Report generated. Download requested.";
+            var filename = bills ? $"Guest_House_Billing_Report_{DateTime.Today:yyyyMMdd}.xlsx"
+                                 : $"Guest_House_Booking_Report_{DateTime.Today:yyyyMMdd}.xlsx";
+            await _module.InvokeVoidAsync("downloadReport", filename, streamRef);
+            if (!_disposed) _message = "Report generated. Download requested.";
         }
-        catch (Exception ex) { _error = true; _message = $"Export failed: {ex.Message}"; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { if (!_disposed) { _error = true; _message = $"Export failed: {ex.Message}"; } }
         finally { _exporting = false; }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _lifetime.Cancel();
+        try
+        {
+            if (_activeLoad != null) await _activeLoad;
+            if (_activeExport != null) await _activeExport;
+            if (_module != null) await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+        catch (OperationCanceledException) { }
+        finally { _lifetime.Dispose(); }
     }
 }

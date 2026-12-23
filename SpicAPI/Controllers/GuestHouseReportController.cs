@@ -3,6 +3,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Spic.Infrastructure.Data;
+using SpicAPI.Services;
+using SPIC.Core.Entities;
+using System.Collections.Generic;
 using System;
 using System.IO;
 using System.Linq;
@@ -11,7 +14,7 @@ using System.Threading.Tasks;
 
 namespace SpicAPI.Controllers;
 
-[Authorize(Roles = "Admin,CorporateAdmin")]
+[Authorize]
 [ApiController]
 [Route("api/[controller]")]
 public class GuestHouseReportController : ControllerBase
@@ -19,10 +22,63 @@ public class GuestHouseReportController : ControllerBase
     private readonly AppDbContext _db;
     public GuestHouseReportController(AppDbContext db) => _db = db;
 
+    private static async Task<System.Collections.Generic.List<T>> LoadRelatedAsync<T>(IQueryable<T> query, bool hasRows, CancellationToken ct)
+        => hasRows ? await query.ToListAsync(ct) : new System.Collections.Generic.List<T>();
+
+    private static MemoryStream SaveWorkbook(XLWorkbook workbook)
+    {
+        var stream = new MemoryStream();
+        try
+        {
+            workbook.SaveAs(stream);
+            stream.Position = 0;
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    // Admin access is preserved; all other designations require the configured View action.
+    // Resolve designation once and apply the existing Receptionist state-scope rule.
+    private async Task<(bool Allowed, List<int>? Scope)> ResolveReportAccessAsync(CancellationToken ct)
+    {
+        if (User.Identity?.IsAuthenticated != true)
+            return (false, null);
+
+        if (User.IsInRole(nameof(AppRole.Admin)) || User.IsInRole(nameof(AppRole.CorporateAdmin)))
+            return (true, null);
+
+        var designation = await GuestHouseReceptionistScope.GetDesignationAsync(_db, User);
+        if (!GuestHouseReceptionistScope.HasAction(designation, PagePermission.RoomBookingReport, "View"))
+            return (false, null);
+
+        if (!GuestHouseReceptionistScope.IsReceptionist(designation!.Name))
+            return (true, null);
+
+        var stateId = int.TryParse(User.FindFirst("spic:state_id")?.Value, out var parsed) ? parsed : 0;
+        if (stateId <= 0)
+            return (true, new List<int>());
+
+        var scope = await _db.GuestHouses.AsNoTracking()
+            .Where(h => h.StateId == stateId)
+            .Select(h => h.Id).ToListAsync(ct);
+        return (true, scope);
+    }
+
     [HttpGet("options")]
-    public async Task<IActionResult> Options(CancellationToken ct) => Ok(
-        await _db.GuestHouses.AsNoTracking().OrderBy(x => x.Name)
+    public async Task<IActionResult> Options(CancellationToken ct)
+    {
+        var (allowed, scope) = await ResolveReportAccessAsync(ct);
+        if (!allowed) return Forbid();
+
+        var query = _db.GuestHouses.AsNoTracking().AsQueryable();
+        if (scope != null) query = scope.Count == 0 ? query.Where(h => false) : query.Where(h => scope.Contains(h.Id));
+        return Ok(await query.OrderBy(x => x.Name)
             .Select(x => new { x.Id, x.Name }).ToListAsync(ct));
+    }
 
     public sealed class ReportRequest
     {
@@ -34,9 +90,14 @@ public class GuestHouseReportController : ControllerBase
     [HttpPost("export")]
     public async Task<IActionResult> Export([FromBody] ReportRequest request, CancellationToken ct)
     {
+        var (allowed, scope) = await ResolveReportAccessAsync(ct);
+        if (!allowed) return Forbid();
+        if (scope != null && request.GuestHouseId > 0 && !scope.Contains(request.GuestHouseId))
+            return Forbid();
         if (request.GuestHouseId < 0 || (request.FromDate.HasValue && request.ToDate.HasValue && request.FromDate.Value.Date > request.ToDate.Value.Date) || request.ToDate?.Date == DateTime.MaxValue.Date)
             return BadRequest("Invalid report filters.");
         var query = _db.GuestHouseBookings.AsNoTracking().AsQueryable();
+        if (scope != null) query = scope.Count == 0 ? query.Where(x => false) : query.Where(x => scope.Contains(x.GuestHouseId));
         if (request.GuestHouseId > 0) query = query.Where(x => x.GuestHouseId == request.GuestHouseId);
         // Booking date is the saved creation date, not the bill date.
         if (request.FromDate is DateTime from) query = query.Where(x => x.CreatedAt >= from.Date);
@@ -45,22 +106,23 @@ public class GuestHouseReportController : ControllerBase
         if (bookings.Count > 1048575) return BadRequest("Excel row limit exceeded; narrow the date range.");
         var ids = bookings.Select(x => x.Id).ToArray();
         var roomIds = bookings.Select(x => x.GuestHouseRoomId).Distinct().ToArray();
-        var rooms = await _db.GuestHouseRooms.AsNoTracking().Where(x => roomIds.Contains(x.Id)).Select(x => new { x.Id, x.RoomType }).ToDictionaryAsync(x => x.Id, ct);
-        var guests = (await _db.GuestHouseBookingGuests.AsNoTracking().Where(x => ids.Contains(x.GuestHouseBookingId)).Select(x => new { x.GuestHouseBookingId, x.EmployeeOrDealerCode, x.GuestName, x.Address, x.Email, x.PhoneNumber, x.Nationality, x.NumberOfPersons }).ToListAsync(ct)).ToLookup(x => x.GuestHouseBookingId);
-        var bills = (await _db.GuestHouseBills.AsNoTracking().Where(x => ids.Contains(x.GuestHouseBookingId)).ToListAsync(ct)).ToLookup(x => x.GuestHouseBookingId);
-        var payments = (await _db.GuestHouseBookingPayments.AsNoTracking().Where(x => ids.Contains(x.GuestHouseBookingId)).Select(x => new { x.GuestHouseBookingId, x.TransactionId, x.PaymentReference }).ToListAsync(ct)).ToLookup(x => x.GuestHouseBookingId);
+        var rooms = (await LoadRelatedAsync(_db.GuestHouseRooms.AsNoTracking().Where(x => roomIds.Contains(x.Id)).Select(x => new { x.Id, x.RoomType }), roomIds.Length > 0, ct)).ToDictionary(x => x.Id);
+        var guests = (await LoadRelatedAsync(_db.GuestHouseBookingGuests.AsNoTracking().Where(x => ids.Contains(x.GuestHouseBookingId)).Select(x => new { x.GuestHouseBookingId, x.EmployeeOrDealerCode, x.GuestName, x.Address, x.Email, x.PhoneNumber, x.Nationality }), bookings.Count > 0, ct)).ToLookup(x => x.GuestHouseBookingId);
+        var bills = (await LoadRelatedAsync(_db.GuestHouseBills.AsNoTracking().Where(x => ids.Contains(x.GuestHouseBookingId)).Select(x => new { x.GuestHouseBookingId, x.BillNumber, x.TotalAmount }), bookings.Count > 0, ct)).ToLookup(x => x.GuestHouseBookingId);
+        var payments = (await LoadRelatedAsync(_db.GuestHouseBookingPayments.AsNoTracking().Where(x => ids.Contains(x.GuestHouseBookingId)).Select(x => new { x.GuestHouseBookingId, x.TransactionId, x.PaymentReference }), bookings.Count > 0, ct)).ToLookup(x => x.GuestHouseBookingId);
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add("Booking Report");
         string[] headers = { "BookingsID", "FBookingsID", "RoomType", "Bills", "DealerCode", "Name", "GuestName", "Address", "EmailID", "PhNumber", "NoOfPersons", "Nationality", "Aadhaar_Passport", "NonAC", "AC", "Dormitory", "Deluxe", "AddlnBeds", "CheckIn", "CheckInTime", "CheckOut", "CheckOutTime", "RoomNo", "Total", "PaymentID", "Status", "PriceNonAC", "PriceAC", "PriceDeluxe", "PriceDormitory", "PriceAddlnBeds", "DaysDiference", "CheckedIn", "CheckedOut", "FPNonAC", "FPAC", "FPDeluxe", "FPDormitory", "FPAddBeds", "FinalTotal", "RemainingPaymentMode", "BalancePaid", "BalanceRefund", "EditedID", "Timestamp" };
         for (int c = 0; c < headers.Length; c++) sheet.Cell(1, c + 1).Value = headers[c];
+        int[] priceColumns = { 27, 28, 30, 29 };
         int row = 2;
         foreach (var booking in bookings)
         {
             ct.ThrowIfCancellationRequested();
             void Text(int c, string? v) => sheet.Cell(row, c).Value = v ?? "";
             void Number(int c, decimal? v) { if (v.HasValue) sheet.Cell(row, c).Value = v.Value; }
-            void Date(int c, DateTime? v, string format = "dd-MM-yyyy") { if (v.HasValue && v.Value.Year > 1) { sheet.Cell(row, c).Value = v.Value; sheet.Cell(row, c).Style.DateFormat.Format = format; } }
-            void Time(int c, TimeSpan? v) { if (v.HasValue) { sheet.Cell(row, c).Value = v.Value; sheet.Cell(row, c).Style.DateFormat.Format = "hh:mm AM/PM"; } }
+            void Date(int c, DateTime? v) { if (v.HasValue && v.Value.Year > 1) { sheet.Cell(row, c).Value = v.Value; } }
+            void Time(int c, TimeSpan? v) { if (v.HasValue) { sheet.Cell(row, c).Value = v.Value; } }
             string? Unique(System.Collections.Generic.IEnumerable<string?> values) { var distinct = values.Where(v => !string.IsNullOrWhiteSpace(v)).Distinct().ToArray(); return distinct.Length == 1 ? distinct[0] : null; }
             var group = guests[booking.Id];
             rooms.TryGetValue(booking.GuestHouseRoomId, out var room);
@@ -78,17 +140,16 @@ public class GuestHouseReportController : ControllerBase
             if (slot >= 0)
             {
                 for (int n = 0; n < 4; n++) Number(14 + n, n == slot ? booking.NumberOfRooms : 0);
-                int[] priceColumns = { 27, 28, 30, 29 };
                 Number(priceColumns[slot], booking.RoomPrice);
             }
             Number(18, booking.ExtraCotQuantity); Date(19, booking.CheckInDate); Time(20, booking.CheckInTime);
             Date(21, booking.CheckOutDate); Time(22, booking.CheckOutTime); Text(23, booking.AllocatedRoomNumber);
             Number(24, booking.TotalAmount); Text(25, Unique(payments[booking.Id].Select(x => string.IsNullOrWhiteSpace(x.TransactionId) ? x.PaymentReference : x.TransactionId)));
             Text(26, booking.BookingStatus.ToString()); Number(31, booking.ExtraCotPrice); Number(32, booking.NumberOfNights);
-            Date(33, booking.ActualCheckInAt, "dd-MM-yyyy hh:mm AM/PM"); Date(34, booking.ActualCheckOutAt, "dd-MM-yyyy hh:mm AM/PM");
+            Date(33, booking.ActualCheckInAt); Date(34, booking.ActualCheckOutAt);
             if (savedBills.Count() == 1) Number(40, savedBills.Single().TotalAmount);
             // Legacy final-price, remaining payment, paid/refund fields are not inferred from balances.
-            Text(44, booking.UpdatedBy); Date(45, booking.CreatedAt, "dd-MM-yyyy hh:mm AM/PM");
+            Text(44, booking.UpdatedBy); Date(45, booking.CreatedAt);
             row++;
         }
         var header = sheet.Range(1, 1, 1, headers.Length);
@@ -96,30 +157,44 @@ public class GuestHouseReportController : ControllerBase
         sheet.SheetView.FreezeRows(1); sheet.Range(1, 1, Math.Max(1, row - 1), headers.Length).SetAutoFilter();
         for (int c = 1; c <= headers.Length; c++) sheet.Column(c).Width = 20;
         foreach (int c in new[] { 2, 4, 7, 8, 9, 25, 33, 34, 45 }) sheet.Column(c).Width = 32;
-        using var stream = new MemoryStream(); workbook.SaveAs(stream);
-        return File(stream.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"Guest_House_Booking_Report_{DateTime.Today:yyyyMMdd}.xlsx");
+        if (row > 2)
+        {
+            foreach (int c in new[] { 19, 21 }) sheet.Range(2, c, row - 1, c).Style.DateFormat.Format = "dd-MM-yyyy";
+            foreach (int c in new[] { 20, 22 }) sheet.Range(2, c, row - 1, c).Style.DateFormat.Format = "hh:mm AM/PM";
+            foreach (int c in new[] { 33, 34, 45 }) sheet.Range(2, c, row - 1, c).Style.DateFormat.Format = "dd-MM-yyyy hh:mm AM/PM";
+        }
+        ct.ThrowIfCancellationRequested();
+        var stream = SaveWorkbook(workbook);
+        return File(stream, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"Guest_House_Booking_Report_{DateTime.Today:yyyyMMdd}.xlsx");
     }
 
     [HttpPost("export-bills")]
     public async Task<IActionResult> ExportBills([FromBody] ReportRequest request, CancellationToken ct)
     {
+        var (allowed, scope) = await ResolveReportAccessAsync(ct);
+        if (!allowed) return Forbid();
+        if (scope != null && request.GuestHouseId > 0 && !scope.Contains(request.GuestHouseId))
+            return Forbid();
         if (request.GuestHouseId < 0 ||
             (request.FromDate.HasValue && request.ToDate.HasValue && request.FromDate.Value.Date > request.ToDate.Value.Date) ||
             request.ToDate?.Date == DateTime.MaxValue.Date)
             return BadRequest("Invalid report filters.");
         var bills = _db.GuestHouseBills.AsNoTracking().AsQueryable();
+        if (scope != null)
+            bills = scope.Count == 0 ? bills.Where(b => false)
+                : bills.Where(b => _db.GuestHouseBookings.Any(x => x.Id == b.GuestHouseBookingId && scope.Contains(x.GuestHouseId)));
         if (request.FromDate is DateTime from) bills = bills.Where(b => b.BillDate >= from.Date);
         if (request.ToDate is DateTime to) { var end = to.Date.AddDays(1); bills = bills.Where(b => b.BillDate < end); }
         if (request.GuestHouseId > 0)
             bills = bills.Where(b => _db.GuestHouseBookings.Any(x => x.Id == b.GuestHouseBookingId && x.GuestHouseId == request.GuestHouseId));
-        var records = await bills.OrderByDescending(b => b.BillDate).ThenByDescending(b => b.Id).ToListAsync(ct);
+        var records = await bills.OrderByDescending(b => b.BillDate).ThenByDescending(b => b.Id).Take(1048576).ToListAsync(ct);
         if (records.Count > 1048575) return BadRequest("Excel row limit exceeded; narrow the date range.");
         var bookingIds = records.Select(b => b.GuestHouseBookingId).Distinct().ToArray();
         var billIds = records.Select(b => b.Id).ToArray();
-        var guests = (await _db.GuestHouseBookingGuests.AsNoTracking().Where(g => bookingIds.Contains(g.GuestHouseBookingId))
-            .Select(g => new { g.GuestHouseBookingId, g.EmployeeOrDealerCode }).ToListAsync(ct)).ToLookup(g => g.GuestHouseBookingId);
-        var items = (await _db.GuestHouseBillLineItems.AsNoTracking().Where(i => billIds.Contains(i.GuestHouseBillId))
-            .OrderBy(i => i.Id).ToListAsync(ct)).ToLookup(i => i.GuestHouseBillId);
+        var guests = (await LoadRelatedAsync(_db.GuestHouseBookingGuests.AsNoTracking().Where(g => bookingIds.Contains(g.GuestHouseBookingId))
+            .Select(g => new { g.GuestHouseBookingId, g.EmployeeOrDealerCode }), records.Count > 0, ct)).ToLookup(g => g.GuestHouseBookingId);
+        var items = (await LoadRelatedAsync(_db.GuestHouseBillLineItems.AsNoTracking().Where(i => billIds.Contains(i.GuestHouseBillId))
+            .OrderBy(i => i.Id).Take(1048576), records.Count > 0, ct)).ToLookup(i => i.GuestHouseBillId);
         // The client layout assigns a fixed slot to each service category.
         string[] categories = { "NonAC", "AC", "Dormitory", "Deluxe", "Food Bill", "Additional Beds", "Laundry/Others" };
         string Normalize(string? value) => string.Concat((value ?? "").Trim().ToLowerInvariant()
@@ -163,7 +238,7 @@ public class GuestHouseReportController : ControllerBase
         {
             ct.ThrowIfCancellationRequested();
             void Text(int col, string? value) => sheet.Cell(row, col).Value = value ?? "";
-            void Date(int col, DateTime? value) { if (value.HasValue && value.Value.Year > 1) { sheet.Cell(row, col).Value = value.Value; sheet.Cell(row, col).Style.DateFormat.Format = "dd-MM-yyyy hh:mm AM/PM"; } }
+            void Date(int col, DateTime? value) { if (value.HasValue && value.Value.Year > 1) { sheet.Cell(row, col).Value = value.Value; } }
             void Number(int col, decimal? value) { if (value.HasValue) sheet.Cell(row, col).Value = value.Value; }
             // Current database IDs, not reconstructed legacy sequence numbers.
             Number(1, b.Id); Text(2, b.BillNumber); Number(3, b.GuestHouseBookingId);
@@ -237,7 +312,10 @@ public class GuestHouseReportController : ControllerBase
         detail.Range(1, 1, Math.Max(1, detailRow - 1), detailHeaders.Length).SetAutoFilter();
         for (int c = 1; c <= detailHeaders.Length; c++) detail.Column(c).Width = 20;
         detail.Column(4).Width = 36; detail.Column(6).Width = 45;
-        using var stream = new MemoryStream(); workbook.SaveAs(stream);
-        return File(stream.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"Guest_House_Bills_Report_{DateTime.Today:yyyyMMdd}.xlsx");
+        if (row > 2)
+            foreach (int c in new[] { 9, 10, 64 }) sheet.Range(2, c, row - 1, c).Style.DateFormat.Format = "dd-MM-yyyy hh:mm AM/PM";
+        ct.ThrowIfCancellationRequested();
+        var stream = SaveWorkbook(workbook);
+        return File(stream, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"Guest_House_Bills_Report_{DateTime.Today:yyyyMMdd}.xlsx");
     }
 }

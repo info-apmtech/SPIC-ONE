@@ -1,4 +1,4 @@
-﻿@page "/DealerClientReport"
+﻿@page "/SDWADealerReport"
 @using System
 @using System.Collections.Generic
 @using System.Linq
@@ -13,7 +13,7 @@
 
 <div class="container-fluid py-3">
     <h3>Dealer Master Report - Client Format</h3>
-    <p class="text-muted">Export one row per dealer using all 182 client report columns.</p>
+    <p class="text-muted">Export one row per dealer using 117 selected client report columns.</p>
 
     @if (!string.IsNullOrWhiteSpace(_message))
     {
@@ -91,79 +91,9 @@
                     </div>
                 </div>
             </div>
-            <div class="card mb-3">
-                <div class="card-body">
-                    <h5>Financial years</h5>
-                    <div class="row g-3">
-                        @for (int i = 0; i < 4; i++)
-                        {
-                            var index = i;
-                            var label = index == 3 ? "Current Year" : $"Previous Year {index + 1}";
-                            <div class="col-md-3">
-                                <label class="form-label" for="@($"report-year-{index}")">@label</label>
-                                <select id="@($"report-year-{index}")" class="form-select" @bind="_request.YearIds[index]">
-                                    <option value="0">Select year</option>
-                                    @foreach (var year in _options.Years)
-                                    {
-                                        <option value="@year.Id">@year.Name</option>
-                                    }
-                                </select>
-                            </div>
-                        }
-                    </div>
-                    <div class="row g-3 mt-1">
-                        <div class="col-md-4">
-                            <label for="report-measure" class="form-label">Sales measure</label>
-                            <select id="report-measure" class="form-select" @bind="_request.Measure">
-                                <option value="Quantity">Quantity (stored unit)</option>
-                                <option value="GrossAmount">Gross Amount (stored amount)</option>
-                            </select>
-                        </div>
-                        <div class="col-md-8 d-flex align-items-end">
-                            <div class="form-check mb-2">
-                                <input id="report-dbmemid" class="form-check-input" type="checkbox" @bind="_request.UseCurrentIdForDbmemid" />
-                                <label for="report-dbmemid" class="form-check-label">Use SPIC ONE registration ID for DBMEMID (not the original legacy ID)</label>
-                            </div>
-                        </div>
-                    </div>
-                    <small class="text-muted">Previous Year 1 is the oldest completed year; Previous Year 3 is the latest selected completed year. Current Year uses uploaded actual sales, not planned sales.</small>
-                </div>
-            </div>
-            <div class="card mb-3">
-                <div class="card-body">
-                    <h5>Product mapping</h5>
-                    <p class="text-muted mb-2">Assign each applicable product to its client report column group. Unmapped sales stay blank; incomplete totals also stay blank. Do not classify a product by guesswork.</p>
-                    <div class="mb-2">
-                        <label class="form-label" for="report-product-search">Find product</label>
-                        <input id="report-product-search" class="form-control" placeholder="Search product, group or category" @bind="_productSearch" @bind:event="oninput" />
-                    </div>
-                    <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
-                        <table class="table table-sm align-middle">
-                            <thead><tr><th>ID</th><th>Product</th><th>Product Group</th><th>Category</th><th>Client Report Group</th></tr></thead>
-                            <tbody>
-                                @foreach (var item in _options.Products.Where(MatchesProduct))
-                                {
-                                    <tr @key="item.Id">
-                                        <td>@item.Id</td>
-                                        <td>@item.Name</td>
-                                        <td>@item.Group</td>
-                                        <td>@item.Category</td>
-                                        <td>
-                                            <select class="form-select form-select-sm" aria-label="@($"Report group for {item.Name}")" value="@GetBucket(item.Id)" @onchange="e => SetBucket(item.Id, e.Value?.ToString())">
-                                                <option value="">Not mapped</option>
-                                                @foreach (var bucket in _options.Buckets)
-                                                {
-                                                    <option value="@bucket">@bucket</option>
-                                                }
-                                            </select>
-                                        </td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                    <div class="mt-2">Mapped products: @_request.ProductBuckets.Count</div>
-                </div>
+            <div class="form-check mb-3">
+                <input id="report-dbmemid" class="form-check-input" type="checkbox" @bind="_request.UseCurrentIdForDbmemid" />
+                <label for="report-dbmemid" class="form-check-label">Use SPIC ONE registration ID for DBMEMID (not the original legacy ID)</label>
             </div>
             <button type="button" class="btn btn-success" disabled="@_exporting" @onclick="ExportAsync">
                 @(_exporting ? "Generating report..." : "Export DealerInfo Excel")
@@ -177,7 +107,6 @@
     private readonly ExportRequest _request = new();
     private bool _loading, _exporting, _error;
     private string? _message;
-    private string _productSearch = "";
 
     protected override Task OnInitializedAsync() => LoadOptionsAsync();
 
@@ -188,14 +117,7 @@
         {
             _options = await Http.GetFromJsonAsync<OptionsDto>("api/DealerClientReport/options");
             if (_options == null) throw new InvalidOperationException("No report options returned.");
-            var today = DateTime.Today;
-            int startYear = today.Month >= 4 ? today.Year : today.Year - 1;
-            for (int i = 0; i < 4; i++)
-            {
-                int expected = startYear - 3 + i;
-                var matches = _options.Years.Where(y => y.StartDate.Date == new DateTime(expected, 4, 1) && y.EndDate.Date == new DateTime(expected + 1, 3, 31)).ToList();
-                _request.YearIds[i] = matches.Count == 1 ? matches[0].Id : 0;
-            }
+
         }
         catch (Exception ex) { _options = null; ShowError(ex.Message); }
         finally { _loading = false; }
@@ -210,14 +132,6 @@
     {
         _request.RegionId = int.TryParse(e.Value?.ToString(), out int id) ? id : 0;
         _request.HqId = 0;
-    }
-    private bool MatchesProduct(ProductOption p) => string.IsNullOrWhiteSpace(_productSearch) ||
-        $"{p.Id} {p.Name} {p.Group} {p.Category}".Contains(_productSearch.Trim(), StringComparison.OrdinalIgnoreCase);
-    private string GetBucket(int id) => _request.ProductBuckets.TryGetValue(id, out var value) ? value : "";
-    private void SetBucket(int id, string? bucket)
-    {
-        if (string.IsNullOrEmpty(bucket)) _request.ProductBuckets.Remove(id);
-        else _request.ProductBuckets[id] = bucket;
     }
     private void ShowError(string message) { _error = true; _message = message; }
 
@@ -395,8 +309,6 @@
     private async Task ExportAsync()
     {
         if (_exporting) return;
-        if (_request.YearIds.Any(x => x <= 0) || _request.YearIds.Distinct().Count() != 4)
-        { ShowError("Select four distinct financial years."); return; }
         _exporting = true; _message = null;
         try
         {
@@ -422,19 +334,13 @@
         public int StateId { get; set; }
         public int RegionId { get; set; }
         public int HqId { get; set; }
-        public int[] YearIds { get; set; } = new int[4];
-        public string Measure { get; set; } = "Quantity";
         public bool UseCurrentIdForDbmemid { get; set; }
-        public Dictionary<int, string> ProductBuckets { get; set; } = new();
     }
     private sealed class OptionsDto
     {
         public List<LocationOption> States { get; set; } = new();
         public List<LocationOption> Regions { get; set; } = new();
         public List<LocationOption> Headquarters { get; set; } = new();
-        public List<YearOption> Years { get; set; } = new();
-        public List<ProductOption> Products { get; set; } = new();
-        public List<string> Buckets { get; set; } = new();
     }
     private sealed class LocationOption
     {
@@ -442,19 +348,5 @@
         public string Name { get; set; } = "";
         public int StateId { get; set; }
         public int RegionId { get; set; }
-    }
-    private sealed class YearOption
-    {
-        public int Id { get; set; }
-        public string Name { get; set; } = "";
-        public DateTime StartDate { get; set; }
-        public DateTime EndDate { get; set; }
-    }
-    private sealed class ProductOption
-    {
-        public int Id { get; set; }
-        public string Name { get; set; } = "";
-        public string Group { get; set; } = "";
-        public string Category { get; set; } = "";
     }
 }
