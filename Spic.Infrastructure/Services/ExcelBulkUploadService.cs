@@ -748,6 +748,8 @@ namespace Spic.Infrastructure.Services
 					.Where(d => d.Name != null)
 					.ToListAsync(cancellationToken);
 
+				var ifmsDealerById = rawIfmsDealers.ToDictionary(d => d.Id);
+
 				var ifmsDealerByLocation = rawIfmsDealers
 					.GroupBy(d => DealerLocationKey(d.Name, d.StateId, d.DistrictId), StringComparer.Ordinal)
 					.ToDictionary(
@@ -782,14 +784,23 @@ namespace Spic.Infrastructure.Services
 						StringComparer.Ordinal);
 
 				/*
-				 * Since IfmsDealer has no external-ID column, this map keeps each Excel
-				 * dealer ID tied to one IFMS row during this import. The reverse map
-				 * prevents two different Excel IDs from collapsing into the same IFMS row.
+				 * Since IfmsDealer has no external-ID column, these maps hold:
+				 * 1) in-file external key -> IfmsDealer (scoped by StateId + DistrictId),
+				 * 2) persisted (ExternalId, StateId, DistrictId) -> IfmsDealerId affinity
+				 *    collected read-only from report tables for IDs in this upload, and
+				 * 3) IfmsDealer.Id -> verified persisted ExternalIds (prevents assigning
+				 *    another external dealer's existing IfmsDealer row by name alone).
 				 */
 				var ifmsDealerByUploadedExternalKey =
 					new Dictionary<string, IfmsDealer>(StringComparer.Ordinal);
 				var claimedIfmsDealers =
 					new Dictionary<IfmsDealer, string>(ReferenceComparer<IfmsDealer>.Instance);
+				var persistedDealerIdsByExternalScope =
+					new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+				var persistedLegacyDealerIdsByExternalScope =
+					new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
+				var persistedExternalKeysByDealerId =
+					new Dictionary<int, HashSet<string>>();
 
 				static bool SameIfmsDealer(IfmsDealer left, IfmsDealer right) =>
 					ReferenceEquals(left, right) ||
@@ -925,7 +936,22 @@ namespace Spic.Infrastructure.Services
 							return (registeredDealer.Id, null);
 						}
 
-						var mappedIfmsDealers = externalKeys
+						var scopedInFileKeys = externalKeys
+							.Select(k => ScopedExternalKey(k, dealerStateId, dealerDistrictId))
+							.ToList();
+						var primaryScopedKey = scopedInFileKeys[0];
+
+						bool IsOwnedByDifferentExternalKey(IfmsDealer candidate) =>
+							candidate.Id > 0 &&
+							persistedExternalKeysByDealerId.TryGetValue(candidate.Id, out var ownerKeys) &&
+							ownerKeys.Count > 0 &&
+							!externalKeys.Any(k => ownerKeys.Contains(k));
+
+						bool IsClaimedByOtherExternalKey(IfmsDealer candidate) =>
+							claimedIfmsDealers.TryGetValue(candidate, out var claimedBy) &&
+							!string.Equals(claimedBy, primaryScopedKey, StringComparison.Ordinal);
+
+						var mappedIfmsDealers = scopedInFileKeys
 							.Where(ifmsDealerByUploadedExternalKey.ContainsKey)
 							.Select(x => ifmsDealerByUploadedExternalKey[x])
 							.Distinct(ReferenceComparer<IfmsDealer>.Instance)
@@ -938,7 +964,7 @@ namespace Spic.Infrastructure.Services
 								"was mapped to multiple IFMS dealer rows during this upload.");
 						}
 
-						IfmsDealer? ifmsDealer;
+						IfmsDealer? ifmsDealer = null;
 						if (mappedIfmsDealers.Count == 1)
 						{
 							ifmsDealer = mappedIfmsDealers[0];
@@ -956,44 +982,181 @@ namespace Spic.Infrastructure.Services
 									$"Excel ID '{externalDealerId}' did not match DealerRegistration, so a valid name containing letters is required.");
 							}
 
-							var compositeKey = IfmsDealerCompositeKey(
-								cleanedDealerName,
-								dealerStateId,
-								dealerDistrictId,
-								mobileNo,
-								dealerTypeId,
-								dealerNatureId);
-
-							var candidates = ifmsDealerByComposite
-								.TryGetValue(compositeKey, out var exactRows)
-								? exactRows.OrderBy(x => x.Id == 0 ? int.MaxValue : x.Id).ToList()
-								: new List<IfmsDealer>();
-
-							if (candidates.Count == 0)
+							// Priority 3: Verified persisted External IFMS ID relationships in (ExternalId, StateId, DistrictId).
+							var persistedExactIds = new HashSet<int>();
+							foreach (var scopedKey in scopedInFileKeys)
 							{
-								var locationKey = DealerLocationKey(
-									cleanedDealerName,
-									dealerStateId,
-									dealerDistrictId);
-
-								if (ifmsDealerByLocation.TryGetValue(locationKey, out var locationRows))
+								if (persistedDealerIdsByExternalScope.TryGetValue(scopedKey, out var ids))
 								{
-									candidates = locationRows
-										.Where(x => string.IsNullOrWhiteSpace(mobileNo) ||
-											string.IsNullOrWhiteSpace(x.MobileNo) ||
-											string.Equals(x.MobileNo.Trim(), mobileNo, StringComparison.Ordinal))
-										.OrderBy(x => x.Id == 0 ? int.MaxValue : x.Id)
-										.ToList();
+									foreach (var id in ids)
+									{
+										if (ifmsDealerById.ContainsKey(id))
+											persistedExactIds.Add(id);
+									}
 								}
 							}
 
-							/*
-							 * Do not assign one IFMS row to two different Excel IDs in the same
-							 * file. This is what prevents same-name retailers from collapsing.
-							 */
-							ifmsDealer = candidates.FirstOrDefault(x =>
-								!claimedIfmsDealers.TryGetValue(x, out var claimedBy) ||
-								string.Equals(claimedBy, primaryExternalKey, StringComparison.Ordinal));
+							if (persistedExactIds.Count > 1)
+							{
+								throw new UploadValidationException(
+									$"Row {rowNumber}: External {roleName} ID '{externalDealerId}' has conflicting persisted IFMS dealer mappings " +
+									$"(IfmsDealerIds: {string.Join(", ", persistedExactIds.OrderBy(x => x))}) for StateId={dealerStateId?.ToString() ?? "null"}, DistrictId={dealerDistrictId?.ToString() ?? "null"}.");
+							}
+
+							if (persistedExactIds.Count == 1)
+							{
+								var candidate = ifmsDealerById[persistedExactIds.First()];
+								if (IsClaimedByOtherExternalKey(candidate))
+								{
+									throw new UploadValidationException(
+										$"Row {rowNumber}: IFMS dealer Id {candidate.Id} for external {roleName} ID '{externalDealerId}' is already claimed by another dealer ID in this upload.");
+								}
+
+								if (candidate.Id > 0 &&
+									persistedExternalKeysByDealerId.TryGetValue(candidate.Id, out var owners) &&
+									owners.Count > 1 &&
+									!owners.All(o => externalKeys.Contains(o)))
+								{
+									// Wait: if two distinct external keys share candidate.Id only when no conflict vs actual distinct dealers:
+									// check whether the shared owners are distinct from externalKeys (excluding leading-zero variants).
+									var distinctNormalizedOwners = owners
+										.Select(o => o.TrimStart('0'))
+										.Where(o => o.Length > 0)
+										.Distinct(StringComparer.Ordinal)
+										.ToList();
+									if (distinctNormalizedOwners.Count > 1)
+									{
+										throw new UploadValidationException(
+											$"Row {rowNumber}: Existing IFMS dealer Id {candidate.Id} is associated with multiple conflicting external IFMS IDs ({string.Join(", ", distinctNormalizedOwners)}).");
+									}
+								}
+
+								if (candidate.StateId == dealerStateId &&
+									(!dealerDistrictId.HasValue || !candidate.DistrictId.HasValue || candidate.DistrictId == dealerDistrictId))
+								{
+									ifmsDealer = candidate;
+								}
+							}
+							else if (dealerDistrictId.HasValue)
+							{
+								// Legacy NULL-DistrictId persisted external ID affinity:
+								// match only when DistrictId on both the persisted report and IfmsDealer is NULL.
+								var legacyIds = new HashSet<int>();
+								foreach (var extKey in externalKeys)
+								{
+									var legacyScope = ScopedExternalKey(extKey, dealerStateId, null);
+									if (persistedLegacyDealerIdsByExternalScope.TryGetValue(legacyScope, out var ids))
+									{
+										foreach (var id in ids)
+										{
+											if (ifmsDealerById.TryGetValue(id, out var d) &&
+												!d.DistrictId.HasValue &&
+												d.StateId == dealerStateId)
+											{
+												legacyIds.Add(id);
+											}
+										}
+									}
+								}
+
+								if (legacyIds.Count > 1)
+								{
+									throw new UploadValidationException(
+										$"Row {rowNumber}: External {roleName} ID '{externalDealerId}' has multiple conflicting historical NULL-District IFMS dealer mappings " +
+										$"(IfmsDealerIds: {string.Join(", ", legacyIds.OrderBy(x => x))}) for StateId={dealerStateId?.ToString() ?? "null"}.");
+								}
+
+								if (legacyIds.Count == 1)
+								{
+									var candidate = ifmsDealerById[legacyIds.First()];
+									if (!IsClaimedByOtherExternalKey(candidate) && !IsOwnedByDifferentExternalKey(candidate))
+									{
+										ifmsDealer = candidate;
+										if (!ifmsDealer.DistrictId.HasValue)
+										{
+											ifmsDealer.DistrictId = dealerDistrictId;
+											ifmsDealer.UpdatedAt = now;
+											ifmsDealer.UpdatedBy = currentUserId;
+											AddIfmsToIndexes(ifmsDealer);
+										}
+									}
+								}
+							}
+
+							// Priority 4: Safe existing IfmsDealer matching without external-ID affinity.
+							if (ifmsDealer is null)
+							{
+								var compositeKey = IfmsDealerCompositeKey(
+									cleanedDealerName,
+									dealerStateId,
+									dealerDistrictId,
+									mobileNo,
+									dealerTypeId,
+									dealerNatureId);
+
+								var candidates = ifmsDealerByComposite
+									.TryGetValue(compositeKey, out var exactRows)
+									? exactRows
+										.Where(x => !IsClaimedByOtherExternalKey(x) && !IsOwnedByDifferentExternalKey(x))
+										.OrderBy(x => x.Id == 0 ? int.MaxValue : x.Id)
+										.ToList()
+									: new List<IfmsDealer>();
+
+								if (candidates.Count == 0)
+								{
+									var locationKey = DealerLocationKey(
+										cleanedDealerName,
+										dealerStateId,
+										dealerDistrictId);
+
+									if (ifmsDealerByLocation.TryGetValue(locationKey, out var locationRows))
+									{
+										candidates = locationRows
+											.Where(x => !IsClaimedByOtherExternalKey(x) && !IsOwnedByDifferentExternalKey(x))
+											.Where(x => string.IsNullOrWhiteSpace(mobileNo) ||
+												string.IsNullOrWhiteSpace(x.MobileNo) ||
+												string.Equals(x.MobileNo.Trim(), mobileNo, StringComparison.Ordinal))
+											.OrderBy(x => x.Id == 0 ? int.MaxValue : x.Id)
+											.ToList();
+									}
+								}
+
+								// Fallback for un-linked legacy NULL-District IfmsDealer matching uniquely by Name+State+Mobile.
+								if (candidates.Count == 0 && dealerDistrictId.HasValue)
+								{
+									var legacyLocKey = DealerLocationKey(cleanedDealerName, dealerStateId, null);
+									if (ifmsDealerByLocation.TryGetValue(legacyLocKey, out var legacyLocRows))
+									{
+										var legacyCandidates = legacyLocRows
+											.Where(x => !x.DistrictId.HasValue &&
+												!IsClaimedByOtherExternalKey(x) &&
+												!IsOwnedByDifferentExternalKey(x))
+											.Where(x => string.IsNullOrWhiteSpace(mobileNo) ||
+												string.IsNullOrWhiteSpace(x.MobileNo) ||
+												string.Equals(x.MobileNo.Trim(), mobileNo, StringComparison.Ordinal))
+											.OrderBy(x => x.Id == 0 ? int.MaxValue : x.Id)
+											.ToList();
+
+										if (legacyCandidates.Count > 1)
+										{
+											throw new UploadValidationException(
+												$"Row {rowNumber}: Multiple legacy NULL-District IFMS dealer records match '{cleanedDealerName}' in StateId={dealerStateId?.ToString() ?? "null"}.");
+										}
+
+										if (legacyCandidates.Count == 1)
+										{
+											candidates = legacyCandidates;
+											var upgrade = legacyCandidates[0];
+											upgrade.DistrictId = dealerDistrictId;
+											upgrade.UpdatedAt = now;
+											upgrade.UpdatedBy = currentUserId;
+											AddIfmsToIndexes(upgrade);
+										}
+									}
+								}
+
+								ifmsDealer = candidates.FirstOrDefault();
+							}
 
 							if (ifmsDealer is null)
 							{
@@ -1015,12 +1178,12 @@ namespace Spic.Infrastructure.Services
 								result.NewMastersCreated.IfmsDealers++;
 							}
 
-							claimedIfmsDealers[ifmsDealer] = primaryExternalKey;
-							foreach (var externalKey in externalKeys)
-								ifmsDealerByUploadedExternalKey[externalKey] = ifmsDealer;
+							claimedIfmsDealers[ifmsDealer] = primaryScopedKey;
+							foreach (var scopedKey in scopedInFileKeys)
+								ifmsDealerByUploadedExternalKey[scopedKey] = ifmsDealer;
 						}
 
-						var trackingKey = "external:" + primaryExternalKey;
+						var trackingKey = "external:" + primaryScopedKey;
 						TrackUploadedMobile(
 							trackingKey,
 							displayDealerName,
@@ -1431,11 +1594,11 @@ namespace Spic.Infrastructure.Services
 				{
 					ResolveDistrict(prepared.DistrictName, prepared);
 
-					if (categoryId != "Four")
-						continue;
-
-					ResolveDistrict(prepared.SellerDistrictName, prepared);
-					ResolveDistrict(prepared.BuyerDistrictName, prepared);
+					if (categoryId == "Four")
+					{
+						ResolveDistrict(prepared.SellerDistrictName, prepared);
+						ResolveDistrict(prepared.BuyerDistrictName, prepared);
+					}
 
 					if (prepared.StateId is not int stateId)
 						continue;
@@ -1445,6 +1608,9 @@ namespace Spic.Infrastructure.Services
 					{
 						prepared.DistrictId = districtId;
 					}
+
+					if (categoryId != "Four")
+						continue;
 
 					if (!string.IsNullOrWhiteSpace(prepared.SellerDistrictName) &&
 						districtDict.TryGetValue($"{NormalizeKey(prepared.SellerDistrictName)}_{stateId}", out var sellerDistrictId))
@@ -1546,6 +1712,217 @@ namespace Spic.Infrastructure.Services
 					}
 				}
 
+				// Preload read-only External IFMS ID relationships from existing report tables
+				// strictly for external IDs and same-location candidate IfmsDealers present in
+				// this upload (avoids full historical table scans and per-row queries).
+				if (categoryId is "One" or "Two" or "Three" or "Four" or "Five")
+				{
+					var neededExtIds = new HashSet<int>();
+					var neededLocationDealerIds = new HashSet<int>();
+
+					void CollectExtKeys(string? rawId)
+					{
+						foreach (var key in ExternalDealerIdKeys(rawId))
+						{
+							if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+								neededExtIds.Add(parsed);
+						}
+					}
+
+					void CollectLocationCandidates(string? name, int? stId, int? distId)
+					{
+						var cleaned = CleanDealerName(name);
+						if (string.IsNullOrWhiteSpace(cleaned))
+							return;
+
+						if (ifmsDealerByLocation.TryGetValue(DealerLocationKey(cleaned, stId, distId), out var list))
+						{
+							foreach (var d in list)
+							{
+								if (d.Id > 0)
+									neededLocationDealerIds.Add(d.Id);
+							}
+						}
+
+						if (distId.HasValue &&
+							ifmsDealerByLocation.TryGetValue(DealerLocationKey(cleaned, stId, null), out var legacyList))
+						{
+							foreach (var d in legacyList)
+							{
+								if (d.Id > 0)
+									neededLocationDealerIds.Add(d.Id);
+							}
+						}
+					}
+
+					foreach (var prepared in activePreparedRows)
+					{
+						if (categoryId == "Four")
+						{
+							CollectExtKeys(prepared.DealerExternalId);
+							CollectExtKeys(prepared.WholesalerExternalId);
+							CollectLocationCandidates(prepared.DealerName, prepared.StateId, prepared.BuyerDistrictId);
+							CollectLocationCandidates(prepared.WholesalerName, prepared.StateId, prepared.SellerDistrictId);
+						}
+						else
+						{
+							CollectExtKeys(prepared.DealerExternalId);
+							CollectLocationCandidates(prepared.DealerName, prepared.StateId, prepared.DistrictId);
+						}
+					}
+
+					void RecordPersistedLink(int extIdInt, int? stId, int? distId, int ifmsDlrId)
+					{
+						foreach (var extKey in ExternalDealerIdKeys(extIdInt.ToString(CultureInfo.InvariantCulture)))
+						{
+							var scopeKey = ScopedExternalKey(extKey, stId, distId);
+							if (!persistedDealerIdsByExternalScope.TryGetValue(scopeKey, out var scopedSet))
+							{
+								scopedSet = new HashSet<int>();
+								persistedDealerIdsByExternalScope[scopeKey] = scopedSet;
+							}
+							scopedSet.Add(ifmsDlrId);
+
+							if (!distId.HasValue)
+							{
+								var legacyScopeKey = ScopedExternalKey(extKey, stId, null);
+								if (!persistedLegacyDealerIdsByExternalScope.TryGetValue(legacyScopeKey, out var legacySet))
+								{
+									legacySet = new HashSet<int>();
+									persistedLegacyDealerIdsByExternalScope[legacyScopeKey] = legacySet;
+								}
+								legacySet.Add(ifmsDlrId);
+							}
+
+							if (!persistedExternalKeysByDealerId.TryGetValue(ifmsDlrId, out var ownerSet))
+							{
+								ownerSet = new HashSet<string>(StringComparer.Ordinal);
+								persistedExternalKeysByDealerId[ifmsDlrId] = ownerSet;
+							}
+							ownerSet.Add(extKey);
+						}
+					}
+
+					void RecordOwnerOnly(int extIdInt, int ifmsDlrId)
+					{
+						foreach (var extKey in ExternalDealerIdKeys(extIdInt.ToString(CultureInfo.InvariantCulture)))
+						{
+							if (!persistedExternalKeysByDealerId.TryGetValue(ifmsDlrId, out var ownerSet))
+							{
+								ownerSet = new HashSet<string>(StringComparer.Ordinal);
+								persistedExternalKeysByDealerId[ifmsDlrId] = ownerSet;
+							}
+							ownerSet.Add(extKey);
+						}
+					}
+
+					foreach (var chunk in neededExtIds.Chunk(1000))
+					{
+						var keys = chunk.ToList();
+
+						var dptLinks = await _db.DptReports
+							.AsNoTracking()
+							.Where(x => x.IfmsDealerId.HasValue && x.IfmsId.HasValue && keys.Contains(x.IfmsId.Value))
+							.Select(x => new { ExtId = x.IfmsId!.Value, x.StateId, x.DistrictId, DealerId = x.IfmsDealerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var l in dptLinks) RecordPersistedLink(l.ExtId, l.StateId, l.DistrictId, l.DealerId);
+
+						var csLinks = await _db.SalesCompanySales
+							.AsNoTracking()
+							.Where(x => x.IfmsDealerId.HasValue && x.IfmsId.HasValue && keys.Contains(x.IfmsId.Value))
+							.Select(x => new { ExtId = x.IfmsId!.Value, x.StateId, x.DistrictId, DealerId = x.IfmsDealerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var l in csLinks) RecordPersistedLink(l.ExtId, l.StateId, l.DistrictId, l.DealerId);
+
+						var srLinks = await _db.SalesAndReceipts
+							.AsNoTracking()
+							.Where(x => x.IfmsDealerId.HasValue && x.IfmsId.HasValue && keys.Contains(x.IfmsId.Value))
+							.Select(x => new { ExtId = x.IfmsId!.Value, x.StateId, x.DistrictId, DealerId = x.IfmsDealerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var l in srLinks) RecordPersistedLink(l.ExtId, l.StateId, l.DistrictId, l.DealerId);
+
+						var wsStockLinks = await _db.WholesalerStockAsOnTodays
+							.AsNoTracking()
+							.Where(x => x.IfmsDealerId.HasValue && x.IfmsId.HasValue && keys.Contains(x.IfmsId.Value))
+							.Select(x => new { ExtId = x.IfmsId!.Value, x.StateId, x.DistrictId, DealerId = x.IfmsDealerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var l in wsStockLinks) RecordPersistedLink(l.ExtId, l.StateId, l.DistrictId, l.DealerId);
+
+						var wsBuyerLinks = await _db.SalesWholesalers
+							.AsNoTracking()
+							.Where(x => x.IfmsDealerId.HasValue && x.IfmsDealerSalesId.HasValue && keys.Contains(x.IfmsDealerSalesId.Value))
+							.Select(x => new { ExtId = x.IfmsDealerSalesId!.Value, x.StateId, DistrictId = x.BuyerDistrictId, DealerId = x.IfmsDealerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var l in wsBuyerLinks) RecordPersistedLink(l.ExtId, l.StateId, l.DistrictId, l.DealerId);
+
+						var wsSellerLinks = await _db.SalesWholesalers
+							.AsNoTracking()
+							.Where(x => x.IfmsWholesalerId.HasValue && x.IfmsWholesalerSalesId.HasValue && keys.Contains(x.IfmsWholesalerSalesId.Value))
+							.Select(x => new { ExtId = x.IfmsWholesalerSalesId!.Value, x.StateId, DistrictId = x.SellerDistrictId, DealerId = x.IfmsWholesalerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var l in wsSellerLinks) RecordPersistedLink(l.ExtId, l.StateId, l.DistrictId, l.DealerId);
+					}
+
+					foreach (var chunk in neededLocationDealerIds.Chunk(1000))
+					{
+						var dealerIds = chunk.ToList();
+
+						var dptOwners = await _db.DptReports
+							.AsNoTracking()
+							.Where(x => x.IfmsDealerId.HasValue && x.IfmsId.HasValue && dealerIds.Contains(x.IfmsDealerId.Value))
+							.Select(x => new { ExtId = x.IfmsId!.Value, DealerId = x.IfmsDealerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var o in dptOwners) RecordOwnerOnly(o.ExtId, o.DealerId);
+
+						var csOwners = await _db.SalesCompanySales
+							.AsNoTracking()
+							.Where(x => x.IfmsDealerId.HasValue && x.IfmsId.HasValue && dealerIds.Contains(x.IfmsDealerId.Value))
+							.Select(x => new { ExtId = x.IfmsId!.Value, DealerId = x.IfmsDealerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var o in csOwners) RecordOwnerOnly(o.ExtId, o.DealerId);
+
+						var srOwners = await _db.SalesAndReceipts
+							.AsNoTracking()
+							.Where(x => x.IfmsDealerId.HasValue && x.IfmsId.HasValue && dealerIds.Contains(x.IfmsDealerId.Value))
+							.Select(x => new { ExtId = x.IfmsId!.Value, DealerId = x.IfmsDealerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var o in srOwners) RecordOwnerOnly(o.ExtId, o.DealerId);
+
+						var wsStockOwners = await _db.WholesalerStockAsOnTodays
+							.AsNoTracking()
+							.Where(x => x.IfmsDealerId.HasValue && x.IfmsId.HasValue && dealerIds.Contains(x.IfmsDealerId.Value))
+							.Select(x => new { ExtId = x.IfmsId!.Value, DealerId = x.IfmsDealerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var o in wsStockOwners) RecordOwnerOnly(o.ExtId, o.DealerId);
+
+						var wsBuyerOwners = await _db.SalesWholesalers
+							.AsNoTracking()
+							.Where(x => x.IfmsDealerId.HasValue && x.IfmsDealerSalesId.HasValue && dealerIds.Contains(x.IfmsDealerId.Value))
+							.Select(x => new { ExtId = x.IfmsDealerSalesId!.Value, DealerId = x.IfmsDealerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var o in wsBuyerOwners) RecordOwnerOnly(o.ExtId, o.DealerId);
+
+						var wsSellerOwners = await _db.SalesWholesalers
+							.AsNoTracking()
+							.Where(x => x.IfmsWholesalerId.HasValue && x.IfmsWholesalerSalesId.HasValue && dealerIds.Contains(x.IfmsWholesalerId.Value))
+							.Select(x => new { ExtId = x.IfmsWholesalerSalesId!.Value, DealerId = x.IfmsWholesalerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var o in wsSellerOwners) RecordOwnerOnly(o.ExtId, o.DealerId);
+					}
+				}
+
 				var dealerResolutionByRow = new Dictionary<int, (int? RegistrationId, IfmsDealer? IfmsDealer)>();
 				var buyerResolutionByRow = new Dictionary<int, (int? RegistrationId, IfmsDealer? IfmsDealer)>();
 				var wholesalerResolutionByRow = new Dictionary<int, (int? RegistrationId, IfmsDealer? IfmsDealer)>();
@@ -1615,6 +1992,31 @@ namespace Spic.Infrastructure.Services
 				// same business key fail the file because row order must not decide the result.
 				var uploadedBusinessKeys = new Dictionary<string, string>(StringComparer.Ordinal);
 
+				var dptByExternalKey = new Dictionary<string, List<DptReport>>(StringComparer.Ordinal);
+				var dptLegacyNullByScope = new Dictionary<string, List<DptReport>>(StringComparer.Ordinal);
+				var claimedDptRecordIds = new HashSet<int>();
+
+				var stockByExternalKey = new Dictionary<string, List<WholesalerStockAsOnToday>>(StringComparer.Ordinal);
+				var stockLegacyNullByScope = new Dictionary<string, List<WholesalerStockAsOnToday>>(StringComparer.Ordinal);
+				var claimedStockRecordIds = new HashSet<int>();
+
+				var salesReceiptByExternalKey = new Dictionary<string, List<SalesAndReceipt>>(StringComparer.Ordinal);
+				var salesReceiptLegacyNullByScope = new Dictionary<string, List<SalesAndReceipt>>(StringComparer.Ordinal);
+				var claimedSalesReceiptRecordIds = new HashSet<int>();
+
+				var warehouseLegacyNullByScope = new Dictionary<string, List<WarehouseDistrictGlobalStockReconciliation>>(StringComparer.Ordinal);
+				var claimedWarehouseReconIds = new HashSet<int>();
+
+				static void AddToBucket<T>(IDictionary<string, List<T>> dict, string key, T item)
+				{
+					if (!dict.TryGetValue(key, out var list))
+					{
+						list = new List<T>();
+						dict[key] = list;
+					}
+					list.Add(item);
+				}
+
 				if (categoryId == "One")
 				{
 					var start = reportDateUtc!.Value;
@@ -1623,6 +2025,24 @@ namespace Spic.Infrastructure.Services
 						.Where(x => x.CreatedAt >= start && x.CreatedAt < end)
 						.ToListAsync(cancellationToken);
 					BuildLatest(existingRows, DptKey, x => x.UpdatedAt, dptByKey, result);
+					foreach (var row in existingRows)
+					{
+						if (row.IfmsId.HasValue)
+						{
+							var extScopeKey = ExternalReportKey(
+								row.IfmsId.Value, row.ProductId, row.IfmsProductId, null,
+								row.StateId, row.DistrictId, row.CompanyId, row.PlantId, row.CreatedAt);
+							AddToBucket(dptByExternalKey, extScopeKey, row);
+						}
+
+						if (!row.DistrictId.HasValue)
+						{
+							var legacyKey = LegacyNullDistrictReportScopeKey(
+								row.StateId, row.ProductId, row.IfmsProductId, null,
+								row.CompanyId, row.PlantId, row.CreatedAt);
+							AddToBucket(dptLegacyNullByScope, legacyKey, row);
+						}
+					}
 				}
 				else if (categoryId == "Three")
 				{
@@ -1632,6 +2052,24 @@ namespace Spic.Infrastructure.Services
 						.Where(x => x.CreatedAt >= start && x.CreatedAt < end)
 						.ToListAsync(cancellationToken);
 					BuildLatest(existingRows, SalesReceiptKey, x => x.UpdatedAt, salesReceiptByKey, result);
+					foreach (var row in existingRows)
+					{
+						if (row.IfmsId.HasValue)
+						{
+							var extScopeKey = ExternalReportKey(
+								row.IfmsId.Value, row.ProductId, row.IfmsProductId, null,
+								row.StateId, row.DistrictId, row.CompanyId, row.PlantId, row.CreatedAt);
+							AddToBucket(salesReceiptByExternalKey, extScopeKey, row);
+						}
+
+						if (!row.DistrictId.HasValue)
+						{
+							var legacyKey = LegacyNullDistrictReportScopeKey(
+								row.StateId, row.ProductId, row.IfmsProductId, null,
+								row.CompanyId, row.PlantId, row.CreatedAt);
+							AddToBucket(salesReceiptLegacyNullByScope, legacyKey, row);
+						}
+					}
 				}
 				else if (categoryId == "Five")
 				{
@@ -1646,6 +2084,24 @@ namespace Spic.Infrastructure.Services
 						.Where(x => x.StockDate >= start && x.StockDate < end)
 						.ToListAsync(cancellationToken);
 					BuildLatest(existingRows, WholesalerStockKey, x => x.UpdatedAt, stockByKey, result);
+					foreach (var row in existingRows)
+					{
+						if (row.IfmsId.HasValue)
+						{
+							var extScopeKey = ExternalReportKey(
+								row.IfmsId.Value, row.ProductId, row.IfmsProductId, null,
+								row.StateId, row.DistrictId, row.CompanyId, row.PlantId, row.StockDate);
+							AddToBucket(stockByExternalKey, extScopeKey, row);
+						}
+
+						if (!row.DistrictId.HasValue)
+						{
+							var legacyKey = LegacyNullDistrictReportScopeKey(
+								row.StateId, row.ProductId, row.IfmsProductId, null,
+								row.CompanyId, row.PlantId, row.StockDate);
+							AddToBucket(stockLegacyNullByScope, legacyKey, row);
+						}
+					}
 				}
 				else if (categoryId == "Two")
 				{
@@ -1700,6 +2156,16 @@ namespace Spic.Infrastructure.Services
 						.Where(x => x.CreatedAt >= start && x.CreatedAt < end)
 						.ToListAsync(cancellationToken);
 					BuildLatest(existingRows, WarehouseReconciliationKey, x => x.UpdatedAt, warehouseReconByKey, result);
+					foreach (var row in existingRows)
+					{
+						if (!row.DistrictId.HasValue && row.StateId.HasValue)
+						{
+							var legacyKey = WarehouseReconciliationKey(
+								row.WarehouseId, row.StateId, null, row.PlantId,
+								row.ProductId, row.IfmsProductId, null, row.CreatedAt);
+							AddToBucket(warehouseLegacyNullByScope, legacyKey, row);
+						}
+					}
 				}
 
 				if (result.ExistingDuplicateRowsDetected > 0)
@@ -1819,6 +2285,7 @@ namespace Spic.Infrastructure.Services
 								rowNumber,
 								"Closing Balance must equal Availability");
 
+							var parsedExternalId = ParseOptionalExternalId(preparedMaster.DealerExternalId);
 							var dptBusinessKey = DptKey(
 								dealerRegistrationId, ifmsDealerId, agencyNameStr,
 								productId, ifmsProductId, productStr, stateId, districtId, companyId, plantId,
@@ -1826,11 +2293,66 @@ namespace Spic.Infrastructure.Services
 							if (!ShouldProcessUploadedKey(uploadedBusinessKeys, dptBusinessKey, RowFingerprint(row), rowNumber, result))
 								continue;
 
-							if (!dptByKey.TryGetValue(dptBusinessKey, out var dptRecord))
+							DptReport? dptRecord = null;
+							if (dptByKey.TryGetValue(dptBusinessKey, out var exactDpt) &&
+								(exactDpt.Id == 0 || !claimedDptRecordIds.Contains(exactDpt.Id)))
+							{
+								dptRecord = exactDpt;
+							}
+							else if (parsedExternalId.HasValue)
+							{
+								var extScopeKey = ExternalReportKey(
+									parsedExternalId.Value, productId, ifmsProductId, productStr,
+									stateId, districtId, companyId, plantId, reportDateUtc.Value);
+								if (dptByExternalKey.TryGetValue(extScopeKey, out var extMatches))
+								{
+									var unclaimedExt = extMatches
+										.Where(x => x.Id == 0 || !claimedDptRecordIds.Contains(x.Id))
+										.ToList();
+									if (unclaimedExt.Count > 1)
+									{
+										throw new UploadValidationException(
+											$"Row {rowNumber}: Multiple existing Retail Stock records match external ID {parsedExternalId.Value} for the same product, plant, state, district and date.");
+									}
+									if (unclaimedExt.Count == 1)
+										dptRecord = unclaimedExt[0];
+								}
+							}
+
+							if (dptRecord is null && districtId.HasValue)
+							{
+								var legacyScopeKey = LegacyNullDistrictReportScopeKey(
+									stateId, productId, ifmsProductId, productStr,
+									companyId, plantId, reportDateUtc.Value);
+								if (dptLegacyNullByScope.TryGetValue(legacyScopeKey, out var legacyRows))
+								{
+									var normalizedDealerName = NormalizeDealerNameKey(agencyNameStr);
+									var legacyMatches = legacyRows
+										.Where(x => x.Id == 0 || !claimedDptRecordIds.Contains(x.Id))
+										.Where(x => IsLegacyDealerReportMatch(
+											x.IfmsId, x.IfmsDealerId, x.DealerRegistrationId, x.RetailerName,
+											parsedExternalId, ifmsDealerId, dealerRegistrationId, normalizedDealerName))
+										.ToList();
+									if (legacyMatches.Count > 1)
+									{
+										throw new UploadValidationException(
+											$"Row {rowNumber}: Multiple legacy NULL-District Retail Stock records match '{agencyNameStr}' in the same state, product, plant and date.");
+									}
+									if (legacyMatches.Count == 1)
+										dptRecord = legacyMatches[0];
+								}
+							}
+
+							if (dptRecord is null)
 							{
 								dptRecord = new DptReport
 								{
-									CreatedAt = reportDateUtc.Value
+									CreatedAt = reportDateUtc.Value,
+									StateId = stateId,
+									DistrictId = districtId,
+									SubDistrictId = subDistrictId,
+									DealerRegistrationId = dealerRegistrationId,
+									IfmsDealerId = ifmsDealerId
 								};
 								_db.DptReports.Add(dptRecord);
 								dptByKey[dptBusinessKey] = dptRecord;
@@ -1838,16 +2360,22 @@ namespace Spic.Infrastructure.Services
 							}
 							else
 							{
+								if (dptRecord.Id > 0)
+									claimedDptRecordIds.Add(dptRecord.Id);
+								if (!dptRecord.DistrictId.HasValue && districtId.HasValue)
+									dptRecord.DistrictId = districtId;
+								if (!dptRecord.SubDistrictId.HasValue && subDistrictId.HasValue)
+									dptRecord.SubDistrictId = subDistrictId;
+								if (!(dptRecord.IfmsDealerId.HasValue && !dptRecord.DealerRegistrationId.HasValue))
+								{
+									dptRecord.DealerRegistrationId = dealerRegistrationId;
+									dptRecord.IfmsDealerId = ifmsDealerId;
+								}
 								result.RowsUpdated++;
 							}
 
-							dptRecord.StateId = stateId;
-							dptRecord.DistrictId = districtId;
-							dptRecord.SubDistrictId = subDistrictId;
 							dptRecord.RetailerName = agencyNameStr;
-							dptRecord.DealerRegistrationId = dealerRegistrationId;
-							dptRecord.IfmsDealerId = ifmsDealerId;
-							dptRecord.IfmsId = ParseOptionalExternalId(preparedMaster.DealerExternalId);
+							dptRecord.IfmsId = parsedExternalId ?? dptRecord.IfmsId;
 							if (!string.IsNullOrWhiteSpace(mobileNoStr))
 								dptRecord.MobileNo = mobileNoStr;
 							dptRecord.DealershipNatureId = natureId;
@@ -1868,17 +2396,72 @@ namespace Spic.Infrastructure.Services
 							var stockValue = ParseDecimal(row, "stock", rowNumber);
 							var stockDate = ToUtcDate(ParseRequiredDate(row, "stockdate", rowNumber));
 							EnsureNonNegative(stockValue, rowNumber, "stock");
+							var parsedExternalId = ParseOptionalExternalId(preparedMaster.DealerExternalId);
 							var stockBusinessKey = WholesalerStockKey(
 								dealerRegistrationId, ifmsDealerId, agencyNameStr,
 								productId, ifmsProductId, productStr, stateId, districtId, companyId, plantId, stockDate);
 							if (!ShouldProcessUploadedKey(uploadedBusinessKeys, stockBusinessKey, RowFingerprint(row), rowNumber, result))
 								continue;
 
-							if (!stockByKey.TryGetValue(stockBusinessKey, out var stockRecord))
+							WholesalerStockAsOnToday? stockRecord = null;
+							if (stockByKey.TryGetValue(stockBusinessKey, out var exactStock) &&
+								(exactStock.Id == 0 || !claimedStockRecordIds.Contains(exactStock.Id)))
+							{
+								stockRecord = exactStock;
+							}
+							else if (parsedExternalId.HasValue)
+							{
+								var extScopeKey = ExternalReportKey(
+									parsedExternalId.Value, productId, ifmsProductId, productStr,
+									stateId, districtId, companyId, plantId, stockDate);
+								if (stockByExternalKey.TryGetValue(extScopeKey, out var extMatches))
+								{
+									var unclaimedExt = extMatches
+										.Where(x => x.Id == 0 || !claimedStockRecordIds.Contains(x.Id))
+										.ToList();
+									if (unclaimedExt.Count > 1)
+									{
+										throw new UploadValidationException(
+											$"Row {rowNumber}: Multiple existing Wholesaler Stock records match external ID {parsedExternalId.Value} for the same product, plant, state, district and date.");
+									}
+									if (unclaimedExt.Count == 1)
+										stockRecord = unclaimedExt[0];
+								}
+							}
+
+							if (stockRecord is null && districtId.HasValue)
+							{
+								var legacyScopeKey = LegacyNullDistrictReportScopeKey(
+									stateId, productId, ifmsProductId, productStr,
+									companyId, plantId, stockDate);
+								if (stockLegacyNullByScope.TryGetValue(legacyScopeKey, out var legacyRows))
+								{
+									var normalizedDealerName = NormalizeDealerNameKey(agencyNameStr);
+									var legacyMatches = legacyRows
+										.Where(x => x.Id == 0 || !claimedStockRecordIds.Contains(x.Id))
+										.Where(x => IsLegacyDealerReportMatch(
+											x.IfmsId, x.IfmsDealerId, x.DealerRegistrationId, x.AgencyName,
+											parsedExternalId, ifmsDealerId, dealerRegistrationId, normalizedDealerName))
+										.ToList();
+									if (legacyMatches.Count > 1)
+									{
+										throw new UploadValidationException(
+											$"Row {rowNumber}: Multiple legacy NULL-District Wholesaler Stock records match '{agencyNameStr}' in the same state, product, plant and date.");
+									}
+									if (legacyMatches.Count == 1)
+										stockRecord = legacyMatches[0];
+								}
+							}
+
+							if (stockRecord is null)
 							{
 								stockRecord = new WholesalerStockAsOnToday
 								{
-									CreatedAt = now
+									CreatedAt = now,
+									StateId = stateId,
+									DistrictId = districtId,
+									DealerRegistrationId = dealerRegistrationId,
+									IfmsDealerId = ifmsDealerId
 								};
 								_db.WholesalerStockAsOnTodays.Add(stockRecord);
 								stockByKey[stockBusinessKey] = stockRecord;
@@ -1886,14 +2469,19 @@ namespace Spic.Infrastructure.Services
 							}
 							else
 							{
+								if (stockRecord.Id > 0)
+									claimedStockRecordIds.Add(stockRecord.Id);
+								if (!stockRecord.DistrictId.HasValue && districtId.HasValue)
+									stockRecord.DistrictId = districtId;
+								if (!(stockRecord.IfmsDealerId.HasValue && !stockRecord.DealerRegistrationId.HasValue))
+								{
+									stockRecord.DealerRegistrationId = dealerRegistrationId;
+									stockRecord.IfmsDealerId = ifmsDealerId;
+								}
 								result.RowsUpdated++;
 							}
 
-							stockRecord.StateId = stateId;
-							stockRecord.DistrictId = districtId;
-							stockRecord.DealerRegistrationId = dealerRegistrationId;
-							stockRecord.IfmsDealerId = ifmsDealerId;
-							stockRecord.IfmsId = ParseOptionalExternalId(preparedMaster.DealerExternalId);
+							stockRecord.IfmsId = parsedExternalId ?? stockRecord.IfmsId;
 							stockRecord.AgencyName = agencyNameStr;
 							stockRecord.DealerTypeId = dealerTypeId;
 							stockRecord.DealershipNatureId = natureId;
@@ -1939,6 +2527,7 @@ namespace Spic.Infrastructure.Services
 							// field in this row - no non-negative check here on purpose.
 							EnsureNonNegative(totalAckToWs, rowNumber, "totalacktows");
 
+							var parsedExternalId = ParseOptionalExternalId(preparedMaster.DealerExternalId);
 							var salesReceiptBusinessKey = SalesReceiptKey(
 								dealerRegistrationId, ifmsDealerId, agencyNameStr,
 								productId, ifmsProductId, productStr, stateId, districtId, companyId, plantId,
@@ -1946,15 +2535,81 @@ namespace Spic.Infrastructure.Services
 							if (!ShouldProcessUploadedKey(uploadedBusinessKeys, salesReceiptBusinessKey, RowFingerprint(row), rowNumber, result))
 								continue;
 
-							if (!salesReceiptByKey.TryGetValue(salesReceiptBusinessKey, out var srRecord))
+							SalesAndReceipt? srRecord = null;
+							if (salesReceiptByKey.TryGetValue(salesReceiptBusinessKey, out var exactSr) &&
+								(exactSr.Id == 0 || !claimedSalesReceiptRecordIds.Contains(exactSr.Id)))
 							{
-								srRecord = new SalesAndReceipt { CreatedAt = reportDateUtc.Value };
+								srRecord = exactSr;
+							}
+							else if (parsedExternalId.HasValue)
+							{
+								var extScopeKey = ExternalReportKey(
+									parsedExternalId.Value, productId, ifmsProductId, productStr,
+									stateId, districtId, companyId, plantId, reportDateUtc.Value);
+								if (salesReceiptByExternalKey.TryGetValue(extScopeKey, out var extMatches))
+								{
+									var unclaimedExt = extMatches
+										.Where(x => x.Id == 0 || !claimedSalesReceiptRecordIds.Contains(x.Id))
+										.ToList();
+									if (unclaimedExt.Count > 1)
+									{
+										throw new UploadValidationException(
+											$"Row {rowNumber}: Multiple existing Sales & Receipt records match external ID {parsedExternalId.Value} for the same product, plant, state, district and date.");
+									}
+									if (unclaimedExt.Count == 1)
+										srRecord = unclaimedExt[0];
+								}
+							}
+
+							if (srRecord is null && districtId.HasValue)
+							{
+								var legacyScopeKey = LegacyNullDistrictReportScopeKey(
+									stateId, productId, ifmsProductId, productStr,
+									companyId, plantId, reportDateUtc.Value);
+								if (salesReceiptLegacyNullByScope.TryGetValue(legacyScopeKey, out var legacyRows))
+								{
+									var normalizedDealerName = NormalizeDealerNameKey(agencyNameStr);
+									var legacyMatches = legacyRows
+										.Where(x => x.Id == 0 || !claimedSalesReceiptRecordIds.Contains(x.Id))
+										.Where(x => IsLegacyDealerReportMatch(
+											x.IfmsId, x.IfmsDealerId, x.DealerRegistrationId, x.AgencyName,
+											parsedExternalId, ifmsDealerId, dealerRegistrationId, normalizedDealerName))
+										.ToList();
+									if (legacyMatches.Count > 1)
+									{
+										throw new UploadValidationException(
+											$"Row {rowNumber}: Multiple legacy NULL-District Sales & Receipt records match '{agencyNameStr}' in the same state, product, plant and date.");
+									}
+									if (legacyMatches.Count == 1)
+										srRecord = legacyMatches[0];
+								}
+							}
+
+							if (srRecord is null)
+							{
+								srRecord = new SalesAndReceipt
+								{
+									CreatedAt = reportDateUtc.Value,
+									StateId = stateId,
+									DistrictId = districtId,
+									DealerRegistrationId = dealerRegistrationId,
+									IfmsDealerId = ifmsDealerId
+								};
 								_db.SalesAndReceipts.Add(srRecord);
 								salesReceiptByKey[salesReceiptBusinessKey] = srRecord;
 								result.RowsInserted++;
 							}
 							else
 							{
+								if (srRecord.Id > 0)
+									claimedSalesReceiptRecordIds.Add(srRecord.Id);
+								if (!srRecord.DistrictId.HasValue && districtId.HasValue)
+									srRecord.DistrictId = districtId;
+								if (!(srRecord.IfmsDealerId.HasValue && !srRecord.DealerRegistrationId.HasValue))
+								{
+									srRecord.DealerRegistrationId = dealerRegistrationId;
+									srRecord.IfmsDealerId = ifmsDealerId;
+								}
 								result.RowsUpdated++;
 							}
 
@@ -1962,13 +2617,9 @@ namespace Spic.Infrastructure.Services
 							srRecord.PlantId = plantId;
 							srRecord.ProductId = productId;
 							srRecord.IfmsProductId = ifmsProductId;
-							srRecord.StateId = stateId;
-							srRecord.DistrictId = districtId;
 							srRecord.DealershipNatureId = natureId;
 							srRecord.AgencyName = agencyNameStr;
-							srRecord.DealerRegistrationId = dealerRegistrationId;
-							srRecord.IfmsDealerId = ifmsDealerId;
-							srRecord.IfmsId = ParseOptionalExternalId(preparedMaster.DealerExternalId);
+							srRecord.IfmsId = parsedExternalId ?? srRecord.IfmsId;
 							srRecord.OpeningBalance = openingBalance;
 							srRecord.CompWsSale = compWsSale;
 							srRecord.CompWsSaleRcpt = compWsSaleRcpt;
@@ -2052,15 +2703,40 @@ namespace Spic.Infrastructure.Services
 							if (!ShouldProcessUploadedKey(uploadedBusinessKeys, wholesalerSaleBusinessKey, RowFingerprint(row), rowNumber, result))
 								continue;
 
+							var isNewWholesalerSale = false;
 							if (!wholesalerSaleByKey.TryGetValue(wholesalerSaleBusinessKey, out var salesWholesaler))
 							{
-								salesWholesaler = new SalesWholesaler { CreatedAt = now };
+								salesWholesaler = new SalesWholesaler
+								{
+									CreatedAt = now,
+									WholesalerId = wholesalerRegistrationId,
+									IfmsWholesalerId = ifmsWholesalerId,
+									SellerDistrictId = sellerDistrictId,
+									BuyerDistrictId = buyerDistrictId,
+									DealerId = dealerRegistrationId,
+									IfmsDealerId = ifmsDealerId
+								};
 								_db.SalesWholesalers.Add(salesWholesaler);
 								wholesalerSaleByKey[wholesalerSaleBusinessKey] = salesWholesaler;
 								result.RowsInserted++;
+								isNewWholesalerSale = true;
 							}
 							else
 							{
+								if (!salesWholesaler.SellerDistrictId.HasValue && sellerDistrictId.HasValue)
+									salesWholesaler.SellerDistrictId = sellerDistrictId;
+								if (!salesWholesaler.BuyerDistrictId.HasValue && buyerDistrictId.HasValue)
+									salesWholesaler.BuyerDistrictId = buyerDistrictId;
+								if (!(salesWholesaler.IfmsWholesalerId.HasValue && !salesWholesaler.WholesalerId.HasValue))
+								{
+									salesWholesaler.WholesalerId = wholesalerRegistrationId;
+									salesWholesaler.IfmsWholesalerId = ifmsWholesalerId;
+								}
+								if (!(salesWholesaler.IfmsDealerId.HasValue && !salesWholesaler.DealerId.HasValue))
+								{
+									salesWholesaler.DealerId = dealerRegistrationId;
+									salesWholesaler.IfmsDealerId = ifmsDealerId;
+								}
 								result.RowsUpdated++;
 							}
 
@@ -2070,18 +2746,14 @@ namespace Spic.Infrastructure.Services
 							salesWholesaler.MarketerId = marketerId;
 							salesWholesaler.ManufacturerId = companyId;
 							salesWholesaler.PlantId = plantId;
-							salesWholesaler.WholesalerId = wholesalerRegistrationId;
-							salesWholesaler.IfmsWholesalerId = ifmsWholesalerId;
-							salesWholesaler.IfmsWholesalerSalesId = ParseOptionalExternalId(preparedMaster.WholesalerExternalId);
+							salesWholesaler.IfmsWholesalerSalesId = ParseOptionalExternalId(preparedMaster.WholesalerExternalId)
+								?? (isNewWholesalerSale ? null : salesWholesaler.IfmsWholesalerSalesId);
 							salesWholesaler.WholesalerAgencyName = wholesalerAgencyStr;
 							salesWholesaler.WholesalerNatureId = wholesalerNatureId;
 							salesWholesaler.StateId = stateId;
-							salesWholesaler.SellerDistrictId = sellerDistrictId;
-							salesWholesaler.BuyerDistrictId = buyerDistrictId;
-							salesWholesaler.DealerId = dealerRegistrationId;
 							salesWholesaler.DealerTypeId = dealerTypeId;
-							salesWholesaler.IfmsDealerId = ifmsDealerId;
-							salesWholesaler.IfmsDealerSalesId = ParseOptionalExternalId(preparedMaster.DealerExternalId);
+							salesWholesaler.IfmsDealerSalesId = ParseOptionalExternalId(preparedMaster.DealerExternalId)
+								?? (isNewWholesalerSale ? null : salesWholesaler.IfmsDealerSalesId);
 							salesWholesaler.AgencyName = agencyNameStr;
 							salesWholesaler.DealerNatureId = dealerNatureId;
 							if (!string.IsNullOrWhiteSpace(dealerMobileNo))
@@ -2161,15 +2833,30 @@ namespace Spic.Infrastructure.Services
 							if (!ShouldProcessUploadedKey(uploadedBusinessKeys, companySaleBusinessKey, RowFingerprint(row), rowNumber, result))
 								continue;
 
+							var isNewCompanySale = false;
 							if (!companySaleByKey.TryGetValue(companySaleBusinessKey, out var salesCompany))
 							{
-								salesCompany = new SalesCompanySale { CreatedAt = now };
+								salesCompany = new SalesCompanySale
+								{
+									CreatedAt = now,
+									DealerRegistrationId = dealerRegistrationId,
+									IfmsDealerId = ifmsDealerId,
+									DistrictId = districtId
+								};
 								_db.SalesCompanySales.Add(salesCompany);
 								companySaleByKey[companySaleBusinessKey] = salesCompany;
 								result.RowsInserted++;
+								isNewCompanySale = true;
 							}
 							else
 							{
+								if (!salesCompany.DistrictId.HasValue && districtId.HasValue)
+									salesCompany.DistrictId = districtId;
+								if (!(salesCompany.IfmsDealerId.HasValue && !salesCompany.DealerRegistrationId.HasValue))
+								{
+									salesCompany.DealerRegistrationId = dealerRegistrationId;
+									salesCompany.IfmsDealerId = ifmsDealerId;
+								}
 								result.RowsUpdated++;
 							}
 
@@ -2184,11 +2871,9 @@ namespace Spic.Infrastructure.Services
 							salesCompany.DealershipNatureId = natureId;
 							if (!string.IsNullOrWhiteSpace(dealerMobileNo))
 								salesCompany.MobileNo = dealerMobileNo;
-							salesCompany.DealerRegistrationId = dealerRegistrationId;
-							salesCompany.IfmsDealerId = ifmsDealerId;
-							salesCompany.IfmsId = ParseOptionalExternalId(preparedMaster.DealerExternalId);
+							salesCompany.IfmsId = ParseOptionalExternalId(preparedMaster.DealerExternalId)
+								?? (isNewCompanySale ? null : salesCompany.IfmsId);
 							salesCompany.StateId = stateId;
-							salesCompany.DistrictId = districtId;
 							salesCompany.ProductId = productId;
 							salesCompany.IfmsProductId = ifmsProductId;
 							salesCompany.UnitId = unitId;
@@ -2310,23 +2995,55 @@ namespace Spic.Infrastructure.Services
 							if (!ShouldProcessUploadedKey(uploadedBusinessKeys, warehouseReconciliationBusinessKey, RowFingerprint(row), rowNumber, result))
 								continue;
 
-							if (!warehouseReconByKey.TryGetValue(warehouseReconciliationBusinessKey, out var recon))
+							WarehouseDistrictGlobalStockReconciliation? recon = null;
+							if (warehouseReconByKey.TryGetValue(warehouseReconciliationBusinessKey, out var exactRecon) &&
+								(exactRecon.Id == 0 || !claimedWarehouseReconIds.Contains(exactRecon.Id)))
 							{
-								recon = new WarehouseDistrictGlobalStockReconciliation { CreatedAt = reportDateUtc.Value };
+								recon = exactRecon;
+							}
+							else if (distId.HasValue && stateId.HasValue)
+							{
+								var legacyWarehouseKey = WarehouseReconciliationKey(
+									whseId, stateId, null, plantId, productId, ifmsProductId, productStr, reportDateUtc.Value);
+								if (warehouseLegacyNullByScope.TryGetValue(legacyWarehouseKey, out var legacyMatches))
+								{
+									var unclaimedLegacy = legacyMatches
+										.Where(x => x.Id == 0 || !claimedWarehouseReconIds.Contains(x.Id))
+										.ToList();
+									if (unclaimedLegacy.Count > 1)
+									{
+										throw new UploadValidationException(
+											$"Row {rowNumber}: Multiple legacy NULL-District Warehouse Reconciliation records match warehouse '{preparedMaster.WarehouseName}', state '{stateStr}', plant '{preparedMaster.PlantName}', product '{productStr}' and date.");
+									}
+									if (unclaimedLegacy.Count == 1)
+										recon = unclaimedLegacy[0];
+								}
+							}
+
+							if (recon is null)
+							{
+								recon = new WarehouseDistrictGlobalStockReconciliation
+								{
+									CreatedAt = reportDateUtc.Value,
+									StateId = stateId,
+									DistrictId = distId
+								};
 								_db.WarehouseDistrictGlobalStockReconciliations.Add(recon);
 								warehouseReconByKey[warehouseReconciliationBusinessKey] = recon;
 								result.RowsInserted++;
 							}
 							else
 							{
+								if (recon.Id > 0)
+									claimedWarehouseReconIds.Add(recon.Id);
+								if (!recon.DistrictId.HasValue && distId.HasValue)
+									recon.DistrictId = distId;
 								result.RowsUpdated++;
 							}
 
 							recon.PlantId = plantId;
 							recon.ProductId = productId;
 							recon.IfmsProductId = ifmsProductId;
-							recon.StateId = stateId;
-							recon.DistrictId = distId;
 							recon.WarehouseId = whseId;
 							recon.OpeningStockAtLocation = openingStockLoc;
 							recon.OpeningStockGIT = openingGit;
@@ -2735,6 +3452,66 @@ namespace Spic.Infrastructure.Services
 				normalized.EndsWith(" total", StringComparison.Ordinal);
 		}
 
+		private static string ScopedExternalKey(string extKey, int? stateId, int? districtId) =>
+			string.Join('|', extKey, IdPart(stateId), IdPart(districtId));
+
+		private static string ExternalReportKey(
+			int extId,
+			int? productId,
+			int? ifmsProductId,
+			string? productName,
+			int? stateId,
+			int? districtId,
+			int? companyId,
+			int? plantId,
+			DateTime date) => string.Join('|',
+			extId.ToString(CultureInfo.InvariantCulture),
+			IdPart(stateId),
+			IdPart(districtId),
+			ProductIdentity(productId, ifmsProductId, productName),
+			IdPart(companyId),
+			IdPart(plantId),
+			DayKey(date));
+
+		private static string LegacyNullDistrictReportScopeKey(
+			int? stateId,
+			int? productId,
+			int? ifmsProductId,
+			string? productName,
+			int? companyId,
+			int? plantId,
+			DateTime date) => string.Join('|',
+			IdPart(stateId),
+			ProductIdentity(productId, ifmsProductId, productName),
+			IdPart(companyId),
+			IdPart(plantId),
+			DayKey(date));
+
+		private static bool IsLegacyDealerReportMatch(
+			int? rowIfmsId,
+			int? rowIfmsDealerId,
+			int? rowDealerRegistrationId,
+			string? rowDealerName,
+			int? parsedExternalId,
+			int? ifmsDealerId,
+			int? dealerRegistrationId,
+			string normalizedDealerName)
+		{
+			if (parsedExternalId.HasValue && rowIfmsId.HasValue)
+				return rowIfmsId.Value == parsedExternalId.Value;
+
+			if (ifmsDealerId.HasValue && rowIfmsDealerId == ifmsDealerId.Value)
+				return true;
+
+			if (dealerRegistrationId.HasValue && rowDealerRegistrationId == dealerRegistrationId.Value)
+				return true;
+
+			return !parsedExternalId.HasValue &&
+				!ifmsDealerId.HasValue &&
+				!dealerRegistrationId.HasValue &&
+				NormalizeDealerNameKey(rowDealerName) == normalizedDealerName;
+		}
+
 		private static DateTime ToUtcDate(DateTime value) =>
 			DateTime.SpecifyKind(value.Date, DateTimeKind.Utc);
 
@@ -2743,8 +3520,11 @@ namespace Spic.Infrastructure.Services
 			var value = raw.Trim();
 			var formats = new[]
 			{
-				"dd-MM-yyyy", "d-M-yyyy", "dd/MM/yyyy", "d/M/yyyy",
-				"yyyy-MM-dd", "yyyy/MM/dd", "MM/dd/yyyy", "M/d/yyyy"
+				"dd-MM-yyyy", "dd-MM-yyyy HH:mm", "dd-MM-yyyy HH:mm:ss",
+				"d-M-yyyy", "d-M-yyyy HH:mm", "d-M-yyyy HH:mm:ss",
+				"dd/MM/yyyy", "d/M/yyyy",
+				"yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm",
+				"yyyy/MM/dd", "MM/dd/yyyy", "M/d/yyyy"
 			};
 
 			if (DateTime.TryParseExact(value, formats, CultureInfo.InvariantCulture,

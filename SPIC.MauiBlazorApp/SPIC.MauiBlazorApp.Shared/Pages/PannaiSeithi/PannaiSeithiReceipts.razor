@@ -24,7 +24,19 @@
 
     @if (_all is null)
     {
-        <section class="pub-card"><p class="pub-hint">@(_loading ? "Loading your receipt allocations..." : "Your receipt allocations could not be loaded.")</p></section>
+        if (_loading)
+        {
+            <div class="pub-kpis pub-kpis--3">
+                <Skeleton Variant="card" Rows="1" Height="12px" LoadingText="Loading receipt totals..." />
+                <Skeleton Variant="card" Rows="1" Height="12px" LoadingText="Loading receipt totals..." />
+                <Skeleton Variant="card" Rows="1" Height="12px" LoadingText="Loading receipt totals..." />
+            </div>
+            <section class="pub-card"><Skeleton Variant="table" Rows="5" LoadingText="Loading your receipt allocations..." /></section>
+        }
+        else
+        {
+            <section class="pub-card"><p class="pub-hint">Your receipt allocations could not be loaded.</p></section>
+        }
     }
     else
     {
@@ -301,7 +313,29 @@
 
     internal static string DaysLeftTone(PsAllocationDto a) => a.DaysLeft is < 0 ? "pub-pill--red" : a.Pending == 0 ? "pub-pill--green" : "pub-pill--blue";
 
-    private void ViewAllocation(int allocationId) => Nav.NavigateTo($"/PannaiSeithiSubmissions?allocationId={allocationId}");
+    private bool _viewingAllocation;
+
+    /// <summary>The eye icon here represents an allocation, not a submission - navigating straight to
+    /// "/PannaiSeithiSubmissions?allocationId=" (an intermediate list, not Submission Details) looked
+    /// like a dead click the first time: it lands on a page that looks structurally like the one the
+    /// user is already on, so a second click (on that list page's OWN eye icon) is what actually felt
+    /// like "the real navigation". Resolving the allocation's submission(s) here and jumping straight to
+    /// /PannaiSeithiSubmissionDetails when there's exactly one (the common case) removes that extra hop;
+    /// only an allocation with more than one submission still needs the list to disambiguate which one.
+    /// The resolve-then-navigate happens within this one click handler, so it is still a single click.</summary>
+    private async Task ViewAllocation(int allocationId)
+    {
+        if (_viewingAllocation) return;
+        _viewingAllocation = true;
+        try
+        {
+            var subs = await Api.SubmissionsAsync(allocationId: allocationId, mine: true) ?? new();
+            Nav.NavigateTo(subs.Count == 1
+                ? $"/PannaiSeithiSubmissionDetails?id={subs[0].Id}"
+                : $"/PannaiSeithiSubmissions?allocationId={allocationId}");
+        }
+        finally { _viewingAllocation = false; }
+    }
 
     private void GoSubmit(int allocationId) => Nav.NavigateTo($"/PannaiSeithiSubmit?allocationId={allocationId}");
 

@@ -8,6 +8,7 @@
 @inject ToastService Toast
 @inject NavigationManager Nav
 @inject FileDownloadService Downloads
+@inject IJSRuntime JSRuntime
 
 @*
     Pannai Seithi - Receipt Management (one role-aware page). The receipt-form hierarchy:
@@ -49,7 +50,6 @@
                         Sources="SourceList"
                         InitialSourceId="@(Allocate > 0 ? Allocate : null)"
                         Proposals="_proposals"
-                        AllocatedTotal="KOnward"
                         ListHref="/PannaiSeithiAllocations"
                         OnSaved="OnAllocationsSavedAsync"
                         OnViewAllocations="@(() => Nav.NavigateTo("/PannaiSeithiAllocations?tab=onward"))"
@@ -711,7 +711,7 @@
                 return _stocks.Where(s => s.AvailableReceipts > 0).Select(s =>
                     new PsAllocSource(s.Id, true, s.StockNo, s.ReceiptCode, s.FyStartYear, s.PlanLabel, s.ReceiptFrom, s.ReceiptTo, s.AvailableReceipts, s.ReceiptsPerBook, StockFree(s), s.CreatedAt, null)).ToList();
             return _received.Where(CanAllocateFrom).Select(a =>
-                new PsAllocSource(a.Id, false, a.AllocationNo, a.ReceiptCode, a.FyStartYear, a.PlanLabel, a.ReceiptFrom, a.ReceiptTo, a.Available, a.ReceiptsPerBook, a.FreeRanges, a.AllocatedAt, a.StateId)).ToList();
+                new PsAllocSource(a.Id, false, a.AllocationNo, a.ReceiptCode, a.FyStartYear, a.PlanLabel, a.ReceiptFrom, a.ReceiptTo, a.Available, a.ReceiptsPerBook, a.FreeRanges, a.AllocatedAt, a.StateId, a.TargetDate)).ToList();
         }
     }
 
@@ -1256,8 +1256,14 @@
                     </div>
                     <div class="psa-tools">
                         <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search RM, region, allocation..." @bind="_q" @bind:event="oninput" aria-label="Search RM allocations" /></div>
-                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="ExportRmRowsAsync"><i class="bi bi-box-arrow-up-right"></i> Export</button>
                     </div>
+                </div>
+                <div class="export-buttons mb-3 d-flex flex-wrap gap-2">
+                    <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportRmCopyAsync"><i class="bi bi-front"></i> <span class="d-none d-sm-inline">Copy</span></button>
+                    <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportRmCsvAsync"><i class="bi bi-filetype-csv"></i> <span class="d-none d-sm-inline">CSV</span></button>
+                    <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportRmExcelAsync"><i class="bi bi-file-earmark-excel"></i> <span class="d-none d-sm-inline">Excel</span></button>
+                    <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportRmPdfAsync"><i class="bi bi-filetype-pdf"></i> <span class="d-none d-sm-inline">PDF</span></button>
+                    <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportRmPrintAsync"><i class="bi bi-printer"></i> <span class="d-none d-sm-inline">Print</span></button>
                 </div>
                 @{
                     var rows = RmRows;
@@ -1336,8 +1342,14 @@
                     <h3 class="pub-h3">Received Details</h3>
                     <div class="psa-tools">
                         <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search allocation no, code, range..." @bind="_q" @bind:event="oninput" aria-label="Search received allocations" /></div>
-                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="ExportSmmReceivedAsync"><i class="bi bi-box-arrow-up-right"></i> Export</button>
                     </div>
+                </div>
+                <div class="export-buttons mb-3 d-flex flex-wrap gap-2">
+                    <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportSmmReceivedCopyAsync"><i class="bi bi-front"></i> <span class="d-none d-sm-inline">Copy</span></button>
+                    <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportSmmReceivedCsvAsync"><i class="bi bi-filetype-csv"></i> <span class="d-none d-sm-inline">CSV</span></button>
+                    <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportSmmReceivedExcelAsync"><i class="bi bi-file-earmark-excel"></i> <span class="d-none d-sm-inline">Excel</span></button>
+                    <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportSmmReceivedPdfAsync"><i class="bi bi-filetype-pdf"></i> <span class="d-none d-sm-inline">PDF</span></button>
+                    <button class="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" @onclick="ExportSmmReceivedPrintAsync"><i class="bi bi-printer"></i> <span class="d-none d-sm-inline">Print</span></button>
                 </div>
                 @{
                     var rows = SmmReceivedRows;
@@ -1506,21 +1518,25 @@
         new() { Header = "Status", ValueSelector = s => PannaiSeithiApi.StatusLabel(s.Status) },
     };
 
-    private async Task ExportRmRowsAsync()
-    {
-        var headers = new[] { "RM Name", "Region", "Allocation No", "Allocation On", "Receipt Range", "Books", "Receipts", "Submitted", "Pending" };
-        var rows = RmRows.SelectMany(r => r.Items.Select(a => (IEnumerable<string>)new[]
-        {
-            r.Name, a.RegionName ?? "", a.AllocationNo, PsAllocUi.Date(a.AllocatedAt), $"{a.ReceiptFrom} - {a.ReceiptTo}",
-            a.Books.ToString(), a.TotalReceipts.ToString(), a.Collected.ToString(), a.Pending.ToString()
-        })).ToList();
-        await Downloads.SaveAsync("PannaiSeithiRMAllocations.csv", "text/csv", PsAllocUi.Csv(headers, rows));
-    }
+    private static readonly string[] RmExportHeaders = { "RM Name", "Region", "Allocation No", "Allocation On", "Receipt Range", "Books", "Receipts", "Submitted", "Pending" };
 
-    private async Task ExportSmmReceivedAsync()
+    private List<IEnumerable<string>> RmExportRows() => RmRows.SelectMany(r => r.Items.Select(a => (IEnumerable<string>)new[]
     {
-        var headers = new[] { "State MDO Allocation No", "Allocation Date", "Receipt Code", "Receipt Serial Range", "Books", "Receipt", "Allocated to RM", "Balance", "Status",
-            "Region Proposal", "RM Name", "RM Region", "RM Receipt Range", "RM Receipts", "RM Submitted", "RM Balance" };
+        r.Name, a.RegionName ?? "", a.AllocationNo, PsAllocUi.Date(a.AllocatedAt), $"{a.ReceiptFrom} - {a.ReceiptTo}",
+        a.Books.ToString(), a.TotalReceipts.ToString(), a.Collected.ToString(), a.Pending.ToString()
+    })).ToList();
+
+    private Task ExportRmCopyAsync() => PsExport.CopyAsync(JSRuntime, RmExportHeaders, RmExportRows());
+    private Task ExportRmCsvAsync() => PsExport.CsvAsync(Downloads, "PannaiSeithiRMAllocations", RmExportHeaders, RmExportRows());
+    private Task ExportRmExcelAsync() => PsExport.ExcelAsync(Downloads, "PannaiSeithiRMAllocations", RmExportHeaders, RmExportRows());
+    private Task ExportRmPdfAsync() => PsExport.PdfAsync(Downloads, JSRuntime, "PannaiSeithiRMAllocations", RmExportHeaders, RmExportRows());
+    private Task ExportRmPrintAsync() => PsExport.PrintAsync(JSRuntime, "PannaiSeithiRMAllocations", RmExportHeaders, RmExportRows());
+
+    private static readonly string[] SmmReceivedExportHeaders = { "State MDO Allocation No", "Allocation Date", "Receipt Code", "Receipt Serial Range", "Books", "Receipt", "Allocated to RM", "Balance", "Status",
+        "Region Proposal", "RM Name", "RM Region", "RM Receipt Range", "RM Receipts", "RM Submitted", "RM Balance" };
+
+    private List<IEnumerable<string>> SmmReceivedExportRows()
+    {
         var rows = new List<IEnumerable<string>>();
         foreach (var a in SmmReceivedRows)
         {
@@ -1531,8 +1547,14 @@
             foreach (var c in kids)
                 rows.Add(head.Concat(new[] { c.ToName, c.RegionName ?? "", $"{c.ReceiptFrom} - {c.ReceiptTo}", c.TotalReceipts.ToString(), c.Collected.ToString(), c.Pending.ToString() }));
         }
-        await Downloads.SaveAsync("PannaiSeithiStockReceivedFromAdmin.csv", "text/csv", PsAllocUi.Csv(headers, rows));
+        return rows;
     }
+
+    private Task ExportSmmReceivedCopyAsync() => PsExport.CopyAsync(JSRuntime, SmmReceivedExportHeaders, SmmReceivedExportRows());
+    private Task ExportSmmReceivedCsvAsync() => PsExport.CsvAsync(Downloads, "PannaiSeithiStockReceivedFromAdmin", SmmReceivedExportHeaders, SmmReceivedExportRows());
+    private Task ExportSmmReceivedExcelAsync() => PsExport.ExcelAsync(Downloads, "PannaiSeithiStockReceivedFromAdmin", SmmReceivedExportHeaders, SmmReceivedExportRows());
+    private Task ExportSmmReceivedPdfAsync() => PsExport.PdfAsync(Downloads, JSRuntime, "PannaiSeithiStockReceivedFromAdmin", SmmReceivedExportHeaders, SmmReceivedExportRows());
+    private Task ExportSmmReceivedPrintAsync() => PsExport.PrintAsync(JSRuntime, "PannaiSeithiStockReceivedFromAdmin", SmmReceivedExportHeaders, SmmReceivedExportRows());
 
     // ================================================================ ADMIN SAS / HOD MD&CS / State MDO (no designs supplied: same visual language)
 
@@ -1736,7 +1758,7 @@
                         {
                             <td>
                                 <span class="pub-pill @ProposalTone(a.Id)">@ProposalLabel(a.Id)</span><br />
-                                <a class="pub-link" href="@ProposalHref(a.Id)">Region-wise proposal</a>
+                                <a class="pub-btn pub-btn--line pub-btn--sm" href="@ProposalHref(a.Id)"><i class="bi bi-pie-chart"></i> Region-wise Proposal</a>
                             </td>
                         }
                         <td class="pub-row-actions">

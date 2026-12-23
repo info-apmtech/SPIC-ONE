@@ -23,7 +23,7 @@ SPIC ఫార్మ్ లెక్కలన్నీ ఒకే చోట ఉ�
 
 - products | icon: bi-tags | color: #15803d
   title: ప్రొడక్ట్‌లు, రేట్లు
-  text: Farm Office కొత్త ప్రొడక్ట్ లేదా కొత్త రేట్ అడుగుతుంది. Farm Admin దానికి ఆమోదం ఇస్తారు.
+  text: Office ID కొత్త ప్రొడక్ట్ లేదా కొత్త రేట్ అడుగుతుంది. SAS Admin దానికి ఆమోదం ఇస్తారు.
 - report | icon: bi-journal-text | color: #d97706
   title: ప్రతి 15 రోజులకు ఒక రిపోర్ట్
   text: 1 నుంచి 15 వరకు, 16 నుంచి నెలాఖరు వరకు, ఇన్వెంటరీ (స్టాక్), ఆదాయం, ఖర్చు ఎంటర్ చేసి, సబ్మిట్ చేయండి.
@@ -45,23 +45,23 @@ confidence: ok
 ప్రతి వరుస ఒక రోల్, ప్రతి బాక్స్ ఒక దశ. అక్కడ ఏమి జరుగుతుందో చూడటానికి ఒక దశను నొక్కండి.
 
 - office | type: lane | color: #15803d
-  title: Farm Office
+  title: Office ID
   sub: రిక్వెస్ట్‌లు, 15 రోజుల రిపోర్ట్‌లు
 - admin | type: lane | color: #ea580c
-  title: Farm Admin
+  title: SAS Admin
   sub: ఆమోదాలు, Product Master
 - request | lane: office | col: 1 | icon: bi-tags | color: #d97706 | next: approve | screen: product-rates
   title: ప్రొడక్ట్ లేదా రేట్ అడగడం
   status: Pending
-  text: **Product & Rate Management** లో, కొత్త ప్రొడక్ట్ లేదా రేట్ మార్పు అడగండి. అది Farm Admin కోసం ఎదురుచూస్తుంది.
+  text: **Product & Rate Management** లో, కొత్త ప్రొడక్ట్ లేదా రేట్ మార్పు అడగండి. అది SAS Admin కోసం ఎదురుచూస్తుంది.
 - approve | lane: admin | col: 2 | icon: bi-patch-check | color: #16a34a | next: entry | return: request | screen: rate-approvals
   title: రేట్‌కు ఆమోదం ఇవ్వడం
   status: Approved
-  text: Farm Admin ధర, యూనిట్ చెక్ చేసి ఆమోదిస్తారు. తర్వాత ఆ ప్రొడక్ట్, రేట్ 15 రోజుల రిపోర్ట్‌లో వాడబడతాయి.
+  text: SAS Admin ధర, యూనిట్ చెక్ చేసి ఆమోదిస్తారు. తర్వాత ఆ ప్రొడక్ట్, రేట్ 15 రోజుల రిపోర్ట్‌లో వాడబడతాయి.
 - rejected | lane: admin | col: 3 | icon: bi-x-octagon | color: #dc2626 | kind: exception | from: approve | to: request | screen: rate-approvals
   title: రిక్వెస్ట్ తిరస్కరించబడింది
   status: Rejected
-  text: Farm Admin కారణం రాసి దాన్ని తిరస్కరిస్తారు. Farm Office రిక్వెస్ట్‌ను మార్చి **Resubmit Request** నొక్కవచ్చు.
+  text: SAS Admin కారణం రాసి దాన్ని తిరస్కరిస్తారు. Office ID రిక్వెస్ట్‌ను మార్చి **Resubmit Request** నొక్కవచ్చు.
 - entry | lane: office | col: 3 | icon: bi-journal-text | color: #64748b | next: submit | screen: fifteen-day-entry
   title: 15 రోజుల రిపోర్ట్ నింపడం
   status: Draft
@@ -90,13 +90,13 @@ confidence: ok
   text: ఈ ప్రొడక్ట్‌కు ఏ రిక్వెస్ట్ లేదు. ఇప్పుడున్న రేటే వాడబడుతుంది.
 - pending | color: #d97706
   label: Pending
-  text: రిక్వెస్ట్ Farm Admin కోసం ఎదురుచూస్తోంది.
+  text: రిక్వెస్ట్ SAS Admin కోసం ఎదురుచూస్తోంది.
 - approved | color: #16a34a
   label: Approved
-  text: Farm Admin ఆమోదించారు. కొత్త ప్రొడక్ట్ లేదా రేట్ వాడకంలో ఉంది.
+  text: SAS Admin ఆమోదించారు. కొత్త ప్రొడక్ట్ లేదా రేట్ వాడకంలో ఉంది.
 - rejected | color: #dc2626
   label: Rejected
-  text: Farm Admin తిరస్కరించారు. కారణం చదివి, మార్చి, మళ్లీ సబ్మిట్ చేయండి.
+  text: SAS Admin తిరస్కరించారు. కారణం చదివి, మార్చి, మళ్లీ సబ్మిట్ చేయండి.
 - active | color: #15803d
   label: Active
   text: ఈ ప్రొడక్ట్ Product Master లో వాడకంలో ఉంది.
@@ -136,12 +136,12 @@ confidence: ok
 మీ హోదా (designation) కి అనుమతి ఉన్న స్క్రీన్‌లు మాత్రమే మీకు కనిపిస్తాయి.
 
 - office | color: #15803d
-  title: Farm Office
+  title: Office ID
   - కొత్త ప్రొడక్ట్‌లు, రేట్ మార్పులు అడగడం
   - 15 రోజుల రిపోర్ట్ నింపి సబ్మిట్ చేయడం
   - ఫైనాన్స్, ఇన్వెంటరీ, ఆదాయం, ఖర్చు సమ్మరీలు చెక్ చేయడం
 - admin | color: #ea580c
-  title: Farm Admin
+  title: SAS Admin
   - ప్రొడక్ట్, రేట్ రిక్వెస్ట్‌లను ఆమోదించడం లేదా తిరస్కరించడం
   - Product Master లో ప్రొడక్ట్‌లు, రేట్లు సరిచేయడం
   - ప్రతి ప్రొడక్ట్ రేట్ హిస్టరీ చూడటం
@@ -159,7 +159,7 @@ confidence: ok
 
 - no-product | popular: true
   q: నా 15 రోజుల రిపోర్ట్‌లో ఒక ప్రొడక్ట్ కనిపించడం లేదు
-  a: ఆమోదం వచ్చిన ప్రొడక్ట్‌లు మాత్రమే కనిపిస్తాయి. **Product & Rate Management** లో దాన్ని అడిగి, Farm Admin ఆమోదించే వరకు ఆగండి.
+  a: ఆమోదం వచ్చిన ప్రొడక్ట్‌లు మాత్రమే కనిపిస్తాయి. **Product & Rate Management** లో దాన్ని అడిగి, SAS Admin ఆమోదించే వరకు ఆగండి.
 - change-submitted | popular: true
   q: రిపోర్ట్ సబ్మిట్ చేశాక ఒక తప్పు కనిపించింది
   a: సబ్మిట్ చేసిన రిపోర్ట్‌ను మార్చలేరు. దాన్ని మళ్లీ తెరవమని మీ admin ని అడగండి.
@@ -167,11 +167,11 @@ confidence: ok
   q: ఇన్వెంటరీ దశలో Sold కాలమ్‌లో టైప్ చేయలేకపోతున్నాను
   a: **Sold** అనేది **Income** దశలో మీరు ఎంటర్ చేసే **Sold Quantity** నుంచి వస్తుంది. అక్కడే మార్చండి.
 - no-approvals
-  q: Farm Office రిక్వెస్ట్‌లు పంపినా, Pending Approvals లిస్ట్ ఖాళీగా ఉంది
+  q: Office ID రిక్వెస్ట్‌లు పంపినా, Pending Approvals లిస్ట్ ఖాళీగా ఉంది
   a: **From Date**, **To Date** ఫిల్టర్‌లు ఈరోజు తేదీ నుంచి మొదలవుతాయి. ముందటి తేదీలు ఎంచుకుని **Apply Filters** నొక్కండి.
 - cannot-edit
   q: "This product is still awaiting approval - you can't edit it yet." అని కనిపిస్తోంది
-  a: Farm Admin ఆమోదించే వరకు కొత్త ప్రొడక్ట్‌ను మార్చలేరు. వారి నిర్ణయం కోసం ఆగండి.
+  a: SAS Admin ఆమోదించే వరకు కొత్త ప్రొడక్ట్‌ను మార్చలేరు. వారి నిర్ణయం కోసం ఆగండి.
 :::
 
 ::: section farm-dashboard
@@ -216,7 +216,7 @@ source-hash: e137e022776b0912
 confidence: ok
 
 **ఈ స్క్రీన్ దేనికి**
-**Product & Rate Management** ప్రతి ఫార్మ్ ప్రొడక్ట్‌ను, దాని ఇప్పటి రేట్‌ను, చివరి రిక్వెస్ట్‌ను చూపిస్తుంది. Farm Admin ను కొత్త ప్రొడక్ట్ లేదా కొత్త రేట్ అడగడానికి దీన్ని వాడండి.
+**Product & Rate Management** ప్రతి ఫార్మ్ ప్రొడక్ట్‌ను, దాని ఇప్పటి రేట్‌ను, చివరి రిక్వెస్ట్‌ను చూపిస్తుంది. SAS Admin ను కొత్త ప్రొడక్ట్ లేదా కొత్త రేట్ అడగడానికి దీన్ని వాడండి.
 
 1. ఒక ట్యాబ్ ఎంచుకోండి: **All Product**, **Livestock** లేదా **Orchard**.
 2. ఆ రిక్వెస్ట్‌లు మాత్రమే చూడటానికి **Pending** లేదా **Approved** నొక్కండి. **All** అన్ని ప్రొడక్ట్‌లు చూపిస్తుంది.
@@ -235,12 +235,12 @@ confidence: ok
 | **Product** | ప్రొడక్ట్ పేరు, ఉదాహరణకు Sheep (గొర్రె). తప్పనిసరి. |
 | **UOM** | Kg, Unit, Litre లేదా Nos. తప్పనిసరి. |
 | **Price** | ఒక యూనిట్‌కు రేట్, రూపాయల్లో. సున్నా కంటే ఎక్కువ ఉండాలి. |
-| **Reason (Optional)** | మీకు ఎందుకు కావాలో. Farm Admin నిర్ణయం తీసుకోవడానికి సాయపడుతుంది. |
+| **Reason (Optional)** | మీకు ఎందుకు కావాలో. SAS Admin నిర్ణయం తీసుకోవడానికి సాయపడుతుంది. |
 
 ## సాధారణ సమస్యలు
 
 - **"Enter a valid rate."** (సరైన రేట్ ఎంటర్ చేయండి) సున్నా కంటే ఎక్కువ ధర ఎంటర్ చేయండి.
-- **"This product is still awaiting approval - you can't edit it yet."** (ఈ ప్రొడక్ట్ ఇంకా ఆమోదం కోసం ఎదురుచూస్తోంది, ఇప్పుడే మార్చలేరు) Farm Admin కొత్త ప్రొడక్ట్‌ను ఆమోదించే వరకు ఆగండి.
+- **"This product is still awaiting approval - you can't edit it yet."** (ఈ ప్రొడక్ట్ ఇంకా ఆమోదం కోసం ఎదురుచూస్తోంది, ఇప్పుడే మార్చలేరు) SAS Admin కొత్త ప్రొడక్ట్‌ను ఆమోదించే వరకు ఆగండి.
 - **నా రిక్వెస్ట్ Rejected అని చూపిస్తోంది.** **Rejection Reason** చదవడానికి కన్ను ఐకాన్‌తో దాన్ని తెరవండి. పెన్సిల్ నొక్కి, సరిచేసి, **Resubmit Request** నొక్కండి.
 - **నాకు Request New Product కనిపించడం లేదు.** మీ హోదాకు ఈ స్క్రీన్ చూసే అనుమతి మాత్రమే ఉంది.
 :::
@@ -256,7 +256,7 @@ source-hash: 0eac09c794e59c9c
 confidence: ok
 
 **ఈ స్క్రీన్ దేనికి**
-**Pending Approvals** లో Farm Office నుంచి వచ్చి నిర్ణయం కోసం ఎదురుచూస్తున్న కొత్త ప్రొడక్ట్, రేట్ మార్పు రిక్వెస్ట్‌లు కనిపిస్తాయి. నిర్ణయం తీసుకున్న రిక్వెస్ట్ ఈ లిస్ట్ నుంచి వెళ్లిపోతుంది.
+**Pending Approvals** లో Office ID నుంచి వచ్చి నిర్ణయం కోసం ఎదురుచూస్తున్న కొత్త ప్రొడక్ట్, రేట్ మార్పు రిక్వెస్ట్‌లు కనిపిస్తాయి. నిర్ణయం తీసుకున్న రిక్వెస్ట్ ఈ లిస్ట్ నుంచి వెళ్లిపోతుంది.
 
 1. **Filters** తెరవండి. **From Date**, **To Date**, **Request Type**, **Product Group** లేదా **Product** ఎంచుకుని, **Apply Filters** నొక్కండి. **Clear All** నొక్కితే అవి తీసేయబడతాయి.
 2. ఒక ట్యాబ్ ఎంచుకోండి: **All Request**, **New Product** లేదా **Rate Change**. ఎన్ని ఎదురుచూస్తున్నాయో నంబర్లు చూపిస్తాయి.
@@ -286,7 +286,7 @@ source-hash: 858235a42d5c0ca1
 confidence: ok
 
 **ఈ స్క్రీన్ దేనికి**
-**Product Master** అంటే అన్ని ఫార్మ్ ప్రొడక్ట్‌లు, వాటి యూనిట్‌లు, ఇప్పటి రేట్ల లిస్ట్. ఆమోదం వచ్చిన రిక్వెస్ట్‌లు ఇక్కడ చేరతాయి. Farm Admin ఒక ప్రొడక్ట్‌ను నేరుగా కూడా సరిచేయవచ్చు.
+**Product Master** అంటే అన్ని ఫార్మ్ ప్రొడక్ట్‌లు, వాటి యూనిట్‌లు, ఇప్పటి రేట్ల లిస్ట్. ఆమోదం వచ్చిన రిక్వెస్ట్‌లు ఇక్కడ చేరతాయి. SAS Admin ఒక ప్రొడక్ట్‌ను నేరుగా కూడా సరిచేయవచ్చు.
 
 1. ఒక ట్యాబ్ ఎంచుకోండి: **All Product**, **Livestock** లేదా **Orchard**, లేదా ఒక ప్రొడక్ట్ వెతకండి.
 2. **Current Rate**, **Status** (**Active** లేదా **Inactive**) చెక్ చేయండి.

@@ -8,6 +8,7 @@
 @inject PannaiSeithiApi Api
 @inject IJSRuntime JS
 @inject NavigationManager Nav
+@inject ToastService Toast
 
 @*
     Submission Details - a READ-ONLY view of one collection & courier submission
@@ -19,7 +20,7 @@
 <div class="pub-page">
     @if (_loading)
     {
-        <section class="pub-card"><p class="pub-hint">Loading the submission...</p></section>
+        <section class="pub-card"><Skeleton Variant="card" Rows="2" LoadingText="Loading the submission..." /></section>
     }
     else if (_s is null)
     {
@@ -30,107 +31,203 @@
     else
     {
         var s = _s;
-        <PageHeader Title="@(IsSupervisorView ? "Collection & Courier Submission Details" : "Submission Details")"
-                    Subtitle="@(IsSupervisorView ? "View employee collection, payment, courier and Office ID verification details." : "View the collection, payment and courier details of the submitted receipt range.")"
+        var officeReviewMode = s.CanReview && s.Status != PannaiSubmissionStatus.Verified;
+        <PageHeader Title="@(officeReviewMode ? "Submission Details & Verification" : "Submission Details")"
+                    Subtitle="@(officeReviewMode ? "View collection, payment and courier details and verify physical receipts." : "View the sales, payment and courier details of the submitted receipt range.")"
                     BackHref="@BackHref">
             <Actions>
                 <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => Nav.NavigateTo(BackHref))"><i class="bi bi-arrow-left"></i> @BackLabel</button>
-                <button type="button" class="pub-btn pub-btn--line" disabled="@(_previousId is null)" @onclick="ViewPrevious"><i class="bi bi-clock-history"></i> View Previous Submission</button>
                 @if (s.CanReview)
                 {
-                    <button type="button" class="pub-btn pub-btn--primary" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiVerification?submissionId={s.Id}"))"><i class="bi bi-patch-check"></i> Review in Verify Collections</button>
+                    @if (s.Status == PannaiSubmissionStatus.Verified)
+                    {
+                        <span class="pub-pill pub-pill--lg pub-pill--green"><i class="bi bi-patch-check-fill"></i> Verified</span>
+                    }
+                    else
+                    {
+                        var allMatch = MatchRows(s).All(m => m.Ok != false);
+                        <span class="pub-pill pub-pill--lg @(allMatch ? "pub-pill--green" : "pub-pill--amber")">@(allMatch ? "All Details Matched" : "Check the differences")</span>
+                    }
                 }
-                @if (_isOwner && _allocationPending > 0)
+                else
                 {
-                    <button type="button" class="pub-btn pub-btn--primary" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiSubmit?allocationId={s.AllocationId}"))">Submit Collection & Courier Details</button>
+                    <button type="button" class="pub-btn pub-btn--line" disabled="@(_previousId is null)" @onclick="ViewPrevious"><i class="bi bi-clock-history"></i> View Previous Submission</button>
+                    @if (_isOwner && _allocationPending > 0)
+                    {
+                        <button type="button" class="pub-btn pub-btn--primary" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiSubmit?allocationId={s.AllocationId}"))">Submit Collection & Courier Details</button>
+                    }
                 }
             </Actions>
         </PageHeader>
 
-        <section class="pub-card pub-strip">
-            <div class="pub-strip__cell"><span class="pub-strip__cap">Submission ID</span><b>@s.SubmissionNo</b></div>
-            <div class="pub-strip__cell">
-                <span class="pub-strip__cap">Submitted By</span>
-                <b>@s.SubmittedByName @if (!string.IsNullOrWhiteSpace(s.SubmittedByRole)) { <span class="pub-pill pub-pill--violet">@s.SubmittedByRole</span> }</b>
-            </div>
-            <div class="pub-strip__cell"><span class="pub-strip__cap">Region / HQ</span><b>@(s.RegionName ?? "-") / @(s.HqName ?? "-")</b></div>
-            <div class="pub-strip__cell"><span class="pub-strip__cap">Submission Date</span><b>@s.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy")</b></div>
-            <div class="pub-strip__cell"><span class="pub-strip__cap">Receipt Year / Code</span><b>@s.FyStartYear / @s.ReceiptCode</b></div>
-        </section>
+        @if (officeReviewMode)
+        {
+            <section class="pub-card pub-strip pssd-strip">
+                <div class="pub-strip__cell pssd-strip__cell">
+                    <span class="pssd-strip__icon pub-tint--green"><i class="bi bi-journal-text"></i></span>
+                    <div><span class="pub-strip__cap">Submission ID</span><b>@s.SubmissionNo</b></div>
+                </div>
+                <div class="pub-strip__cell pssd-strip__cell">
+                    <span class="pssd-strip__icon pub-tint--green"><i class="bi bi-person-badge"></i></span>
+                    <div>
+                        <span class="pub-strip__cap">Submitted By</span>
+                        <b>@s.SubmittedByName @if (!string.IsNullOrWhiteSpace(s.SubmittedByRole)) { <span class="pub-pill pub-pill--violet">@s.SubmittedByRole</span> }</b>
+                        <span class="pub-muted pssd-strip__sub">@(s.RegionName ?? "-") | @(s.HqName ?? "-")</span>
+                    </div>
+                </div>
+                <div class="pub-strip__cell pssd-strip__cell">
+                    <span class="pssd-strip__icon pub-tint--green"><i class="bi bi-calendar3"></i></span>
+                    <div><span class="pub-strip__cap">Financial Year</span><b>FY @s.FyStartYear - @(((s.FyStartYear + 1) % 100).ToString("00"))</b></div>
+                </div>
+                <div class="pub-strip__cell pssd-strip__cell">
+                    <span class="pssd-strip__icon pub-tint--green"><i class="bi bi-award"></i></span>
+                    <div><span class="pub-strip__cap">Subscription Plan</span><b>@s.PlanLabel</b></div>
+                </div>
+                <div class="pub-strip__cell pssd-strip__cell">
+                    <span class="pssd-strip__icon pub-tint--green"><i class="bi bi-calendar-check"></i></span>
+                    <div><span class="pub-strip__cap">Submission Date</span><b>@s.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy")</b></div>
+                </div>
+            </section>
 
-        <div class="pub-kpis">
-            <div class="pub-kpi">
-                <span class="pub-kpi__label">Submitted Receipts</span>
-                <span class="pub-kpi__value">@s.CollectedQty</span>
-                <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span>
+            <div class="pub-kpis pub-kpis--5">
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Submitted Receipts</span>
+                    <span class="pub-kpi__value">@s.CollectedQty</span>
+                    <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Receipt Range</span>
+                    <span class="pub-kpi__value pub-kpi__value--text">@s.CollectedRange</span>
+                    <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-journal-bookmark"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Collection Amount</span>
+                    <span class="pub-kpi__value">@PannaiSeithiApi.Money(s.CollectionAmount)</span>
+                    @if (s.ExpectedAmount > 0 && s.ExpectedAmount != s.CollectionAmount)
+                    {
+                        <span class="pub-kpi__hint">Expected @PannaiSeithiApi.Money(s.ExpectedAmount) (@s.CollectedQty × @PannaiSeithiApi.Money(s.PlanPrice))</span>
+                    }
+                    <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-cash-coin"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Target Date</span>
+                    <span class="pub-kpi__value pub-kpi__value--text">@(s.TargetDate?.ToString("dd MMM yyyy") ?? "-")</span>
+                    <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-calendar-event"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Days Left</span>
+                    <span class="pub-kpi__value pub-kpi__value--text">@DaysLeftText(s.TargetDate)</span>
+                    <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-hourglass"></i></span>
+                </div>
             </div>
-            <div class="pub-kpi">
-                <span class="pub-kpi__label">Collected Receipt Range</span>
-                <span class="pub-kpi__value pub-kpi__value--text">@s.CollectedRange</span>
-                <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-journal-bookmark"></i></span>
-            </div>
-            <div class="pub-kpi">
-                <span class="pub-kpi__label">Collection Amount</span>
-                <span class="pub-kpi__value">@PannaiSeithiApi.Money(s.CollectionAmount)</span>
-                @if (s.ExpectedAmount > 0 && s.ExpectedAmount != s.CollectionAmount)
-                {
-                    <span class="pub-kpi__hint">Expected @PannaiSeithiApi.Money(s.ExpectedAmount) (@s.CollectedQty × @PannaiSeithiApi.Money(s.PlanPrice))</span>
-                }
-                <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-cash-coin"></i></span>
-            </div>
-            <div class="pub-kpi">
-                <span class="pub-kpi__label">Books Collected</span>
-                <span class="pub-kpi__value">@s.BooksCollected</span>
-                <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-stack"></i></span>
-            </div>
-        </div>
 
-        <section class="pub-card">
-            <div class="pub-section-head">
-                <h3 class="pub-h3">Collection Details</h3>
-                <span class="pub-pill @PannaiSeithiApi.StatusTone(s.Status)">@PannaiSeithiApi.StatusLabel(s.Status)</span>
+            <section class="pub-card">
+                <div class="pub-section-head">
+                    <h3 class="pub-h3">Collection Details</h3>
+                    <span class="pub-pill @PannaiSeithiApi.StatusTone(s.Status)">@PannaiSeithiApi.StatusLabel(s.Status)</span>
+                </div>
+                <div class="pssd-coll">
+                    <div><span class="pssd-coll__icon pub-tint--green"><i class="bi bi-boxes"></i></span><span class="pssd-coll__label">Total Allocated</span><b>@(s.AllocationTo - s.AllocationFrom + 1)</b></div>
+                    <div><span class="pssd-coll__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span><span class="pssd-coll__label">Total Collected (Till Date)</span><b>@s.AllocationCollectedTillDate</b></div>
+                    <div><span class="pssd-coll__icon pub-tint--violet"><i class="bi bi-journal-bookmark"></i></span><span class="pssd-coll__label">Current Submission Qty</span><b>@s.CollectedQty</b></div>
+                    <div><span class="pssd-coll__icon pub-tint--green"><i class="bi bi-arrows-angle-expand"></i></span><span class="pssd-coll__label">Submitted Receipt Range</span><b>@s.CollectedRange</b></div>
+                    <div><span class="pssd-coll__icon pub-tint--green"><i class="bi bi-stack"></i></span><span class="pssd-coll__label">Books Collected</span><b>@s.BooksCollected</b></div>
+                </div>
+            </section>
+        }
+        else
+        {
+            <section class="pub-card pub-strip pssd-strip pssd-strip--4">
+                <div class="pub-strip__cell pssd-strip__cell">
+                    <span class="pssd-strip__icon pub-tint--green"><i class="bi bi-journal-text"></i></span>
+                    <div><span class="pub-strip__cap">Submission ID</span><b>@s.SubmissionNo</b></div>
+                </div>
+                <div class="pub-strip__cell pssd-strip__cell">
+                    <span class="pssd-strip__icon pub-tint--green"><i class="bi bi-person-badge"></i></span>
+                    <div>
+                        <span class="pub-strip__cap">Submitted By</span>
+                        <b>@s.SubmittedByName @if (!string.IsNullOrWhiteSpace(s.SubmittedByRole)) { <span class="pub-pill pub-pill--violet">@s.SubmittedByRole</span> }</b>
+                        <span class="pub-muted pssd-strip__sub">@(s.RegionName ?? "-") | @(s.HqName ?? "-")</span>
+                    </div>
+                </div>
+                <div class="pub-strip__cell pssd-strip__cell">
+                    <span class="pssd-strip__icon pub-tint--green"><i class="bi bi-calendar-check"></i></span>
+                    <div><span class="pub-strip__cap">Submission Date</span><b>@s.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy")</b></div>
+                </div>
+                <div class="pub-strip__cell pssd-strip__cell">
+                    <span class="pssd-strip__icon pub-tint--green"><i class="bi bi-calendar3"></i></span>
+                    <div><span class="pub-strip__cap">Financial Year</span><b>FY @s.FyStartYear - @(((s.FyStartYear + 1) % 100).ToString("00"))</b></div>
+                </div>
+            </section>
+
+            <div class="pub-kpis">
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Submitted Receipts</span>
+                    <span class="pub-kpi__value">@s.CollectedQty</span>
+                    <span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Receipt Range</span>
+                    <span class="pub-kpi__value pub-kpi__value--text">@s.CollectedRange</span>
+                    <span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-journal-bookmark"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Collection Amount</span>
+                    <span class="pub-kpi__value">@PannaiSeithiApi.Money(s.CollectionAmount)</span>
+                    @if (s.ExpectedAmount > 0 && s.ExpectedAmount != s.CollectionAmount)
+                    {
+                        <span class="pub-kpi__hint">Expected @PannaiSeithiApi.Money(s.ExpectedAmount) (@s.CollectedQty × @PannaiSeithiApi.Money(s.PlanPrice))</span>
+                    }
+                    <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-cash-coin"></i></span>
+                </div>
+                <div class="pub-kpi">
+                    <span class="pub-kpi__label">Books Collected</span>
+                    <span class="pub-kpi__value">@s.BooksCollected</span>
+                    <span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-stack"></i></span>
+                </div>
             </div>
-            <div class="pub-form pub-form--5">
-                <div class="pub-field"><label class="pub-label">Allocated Receipts</label><div><b>@(s.AllocationTo - s.AllocationFrom + 1)</b> <span class="pub-muted">(@s.AllocationFrom - @s.AllocationTo)</span></div></div>
-                <div class="pub-field"><label class="pub-label">Total Collected (Till Date)</label><div><b>@s.AllocationCollectedTillDate</b></div></div>
-                <div class="pub-field"><label class="pub-label">Current Submission Qty</label><div><b>@s.CollectedQty</b></div></div>
-                <div class="pub-field"><label class="pub-label">Collected Receipt Range</label><div><b>@s.CollectedRange</b></div></div>
-                <div class="pub-field"><label class="pub-label">Books Collected</label><div><b>@s.BooksCollected</b></div></div>
-                <div class="pub-field"><label class="pub-label">Allocation No.</label><div><b>@s.AllocationNo</b></div></div>
-                <div class="pub-field"><label class="pub-label">Subscription Plan</label><div><b>@s.PlanLabel</b></div></div>
-                <div class="pub-field"><label class="pub-label">Plan Price</label><div><b>@(s.PlanPrice > 0 ? PannaiSeithiApi.Money(s.PlanPrice) : "Not configured yet")</b></div></div>
-                <div class="pub-field"><label class="pub-label">Target Date</label><div><b>@(s.TargetDate?.ToString("dd MMM yyyy") ?? "Not set")</b></div></div>
-            </div>
-        </section>
+
+            <section class="pub-card">
+                <div class="pub-section-head">
+                    <h3 class="pub-h3">Sales Details</h3>
+                    <span class="pub-pill @PannaiSeithiApi.StatusTone(s.Status)">@PannaiSeithiApi.StatusLabel(s.Status)</span>
+                </div>
+                <div class="pssd-coll">
+                    <div><span class="pssd-coll__icon pub-tint--green"><i class="bi bi-boxes"></i></span><span class="pssd-coll__label">Allocated Receipts</span><b>@(s.AllocationTo - s.AllocationFrom + 1)</b></div>
+                    <div><span class="pssd-coll__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span><span class="pssd-coll__label">Total Sold (Till Date)</span><b>@s.AllocationCollectedTillDate</b></div>
+                    <div><span class="pssd-coll__icon pub-tint--violet"><i class="bi bi-journal-bookmark"></i></span><span class="pssd-coll__label">Current Submission Qty</span><b>@s.CollectedQty</b></div>
+                    <div><span class="pssd-coll__icon pub-tint--green"><i class="bi bi-arrows-angle-expand"></i></span><span class="pssd-coll__label">Submitted Receipt Range</span><b>@s.CollectedRange</b></div>
+                    <div><span class="pssd-coll__icon pub-tint--green"><i class="bi bi-stack"></i></span><span class="pssd-coll__label">Books Collected</span><b>@s.BooksCollected</b></div>
+                </div>
+            </section>
+        }
 
         <div class="pub-details-grid">
             <section class="pub-card">
                 <h3 class="pub-h3">Payment Details</h3>
-                <div class="pub-kv-table">
-                    <div><span>Payment Date</span><b>@s.PaymentDate.ToString("dd MMM yyyy")</b></div>
-                    <div><span>Payment Method</span><b>@PannaiSeithiApi.PaymentLabel(s.PaymentMethod)</b></div>
-                    <div><span>@ReferenceLabel(s.PaymentMethod)</span><b>@(s.PaymentReference ?? "-")</b></div>
-                    <div><span>Bank Name</span><b>@(s.BankName ?? "-")</b></div>
-                    <div><span>Payment By</span><b>@(s.PaymentBy ?? "-")</b></div>
-                    <div><span>Accounted In Favour Of</span><b>@(s.AccountedInFavourOf ?? "-")</b></div>
-                </div>
-                <div class="pub-proof-box">
-                    <span class="pub-strip__cap">Payment Proof</span>
+                <div class="pssd-kv-proof">
+                    <div class="pub-kv-table">
+                        <div><span>Payment Date</span><b>@s.PaymentDate.ToString("dd MMM yyyy")</b></div>
+                        <div><span>Payment Method</span><b>@PannaiSeithiApi.PaymentLabel(s.PaymentMethod)</b></div>
+                        <div><span>@ReferenceLabel(s.PaymentMethod)</span><b>@(s.PaymentReference ?? "-")</b></div>
+                        <div><span>Bank Name</span><b>@(s.BankName ?? "-")</b></div>
+                        <div><span>Payment By</span><b>@(s.PaymentBy ?? "-")</b></div>
+                        <div><span>Accounted In Favour Of</span><b>@(s.AccountedInFavourOf ?? "-")</b></div>
+                    </div>
                     @(ProofList(s.Files.Where(f => f.Kind == PannaiFileKind.PaymentProof).ToList()))
                 </div>
             </section>
 
             <section class="pub-card">
                 <h3 class="pub-h3">Courier Details <span class="pub-muted">(Submitted by Employee)</span></h3>
-                <div class="pub-kv-table">
-                    <div><span>Courier Service</span><b>@s.CourierService</b></div>
-                    <div><span>Courier Number</span><b>@s.CourierNumber</b></div>
-                    <div><span>Courier Date</span><b>@(s.CourierDate?.ToString("dd MMM yyyy") ?? "-")</b></div>
-                    <div><span>Collected Receipt Range</span><b>@s.CollectedRange</b></div>
-                    <div><span>Submitted Quantity</span><b>@s.CollectedQty</b></div>
-                </div>
-                <div class="pub-proof-box">
-                    <span class="pub-strip__cap">Courier Proof</span>
+                <div class="pssd-kv-proof">
+                    <div class="pub-kv-table">
+                        <div><span>Courier Service</span><b>@s.CourierService</b></div>
+                        <div><span>Courier Number</span><b>@s.CourierNumber</b></div>
+                        <div><span>Courier Date</span><b>@(s.CourierDate?.ToString("dd MMM yyyy") ?? "-")</b></div>
+                        <div><span>Submitted Receipt Range</span><b>@s.CollectedRange</b></div>
+                        <div><span>Submitted Quantity</span><b>@s.CollectedQty</b></div>
+                    </div>
                     @(ProofList(s.Files.Where(f => f.Kind == PannaiFileKind.CourierProof).ToList()))
                 </div>
             </section>
@@ -181,47 +278,135 @@
             </section>
         }
 
-        <section class="pub-card">
-            <h3 class="pub-h3">Office Verification Details</h3>
-            <div class="pssd-verify">
-                @if (!IsSupervisorView)
+        @if (s.CanReview && s.Status != PannaiSubmissionStatus.Verified)
+        {
+            @* Authorized Office ID, not yet verified: the interactive Receipt Verification Details form
+               (approved design) - same PsReviewDto / Api.ReviewAsync workflow as PannaiSeithiVerification.razor,
+               just reachable directly from this page too. Never shown to the submitter or other roles. *@
+            var matchRows = MatchRows(s);
+            <section class="pub-card">
+                <h3 class="pub-h3">Receipt Verification Details</h3>
+                @if (s.Status == PannaiSubmissionStatus.Clarification && !string.IsNullOrWhiteSpace(s.OfficeRemarks))
                 {
-                    @* Field staff design: Submitted By -> Verified by Office ID. *@
-                    <div class="pub-verify-timeline pssd-verify__timeline">
-                        @(TimelineStep(true, "bi-check-circle-fill", SubmittedByTitle(s), s.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt")))
-                        <div class="pub-verify-timeline__line @(s.Status == PannaiSubmissionStatus.Verified ? "is-done" : "")"></div>
-                        @(VerifiedStep(s))
-                    </div>
+                    <p class="pub-note pub-note--amber"><i class="bi bi-question-circle"></i> Clarification requested: @s.OfficeRemarks</p>
                 }
-                @if (s.Status == PannaiSubmissionStatus.Verified && !string.IsNullOrWhiteSpace(s.OfficeRemarks))
-                {
-                    <div class="pssd-remarks">
-                        <i class="bi bi-clipboard-check"></i>
-                        <b>Verified Remarks</b>
-                        <span>@s.OfficeRemarks</span>
+                <div class="pub-form pssd-verify-form">
+                    <div class="pub-field">
+                        <label class="pub-label pub-req" for="pssd-rcno">Received Courier No</label>
+                        <input id="pssd-rcno" class="pub-input" placeholder="Enter received courier number" disabled="@_busy" @bind="_recvCourier" @bind:event="oninput" />
                     </div>
-                }
-            </div>
-
-            <div class="pub-kv-table">
-                <div><span>Received Courier No.</span><b>@(s.ReceivedCourierNo ?? "-")</b></div>
-                <div><span>Office Received Date</span><b>@(s.ReceivedDate?.ToString("dd MMM yyyy") ?? "-")</b></div>
-                <div><span>Received Receipt Range</span><b>@(s.ReceivedFrom is int rf && s.ReceivedTo is int rt ? $"{rf} - {rt}" : "-")</b></div>
-                <div><span>Received Quantity</span><b>@(s.ReceivedQty?.ToString() ?? "-")</b></div>
-                <div><span>@(s.Status == PannaiSubmissionStatus.Verified ? "Verified By" : "Reviewed By")</span><b>@(s.ReviewedByName ?? "-")</b></div>
-                <div><span>@(s.Status == PannaiSubmissionStatus.Verified ? "Verification Date & Time" : "Review Date & Time")</span><b>@((s.Status == PannaiSubmissionStatus.Verified ? s.VerifiedAt ?? s.ReviewedAt : s.ReviewedAt)?.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt") ?? "-")</b></div>
-                <div><span>Registration Numbers</span><b>@RegistrationLabel(s)</b></div>
-                <div><span>Office Remarks</span><b>@(string.IsNullOrWhiteSpace(s.OfficeRemarks) ? "-" : s.OfficeRemarks)</b></div>
-            </div>
-
-            @if (s.Status == PannaiSubmissionStatus.Clarification)
-            {
-                <div class="pub-note pub-note--amber pub-picker-note">
-                    <i class="bi bi-exclamation-triangle"></i>
-                    <div>Office ID has asked for a clarification on this submission.@(s.CanEdit ? " Correct the details with \"Edit Collection Details\" - it goes back for verification." : "")</div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req" for="pssd-rdate">Received Date</label>
+                        <input id="pssd-rdate" class="pub-input" type="date" disabled="@_busy" @bind="_recvDate" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req" for="pssd-rfrom">Received Receipt Range</label>
+                        <div class="pssd-dates">
+                            <input id="pssd-rfrom" class="pub-input" type="number" aria-label="Received receipt from" min="@s.CollectedFrom" max="@s.CollectedTo" disabled="@_busy" @bind="_recvFrom" @bind:event="oninput" />
+                            <input class="pub-input" type="number" aria-label="Received receipt to" min="@s.CollectedFrom" max="@s.CollectedTo" disabled="@_busy" @bind="_recvTo" @bind:event="oninput" />
+                        </div>
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label">Received Quantity</label>
+                        <input class="pub-input pub-input--readonly" readonly value="@(RecvQty?.ToString() ?? "-")" />
+                    </div>
+                    <div class="pub-field pssd-span-4">
+                        <label class="pub-label" for="pssd-remarks">Remarks <span class="pub-muted">(Optional; required for clarification)</span></label>
+                        <textarea id="pssd-remarks" class="pub-input pssd-remarks-textarea" rows="2" placeholder="Remarks" disabled="@_busy" @bind="_remarks" @bind:event="oninput"></textarea>
+                    </div>
                 </div>
-            }
-        </section>
+
+                <div class="pssd-match @(matchRows.All(m => m.Ok != false) ? "is-ok" : "is-bad")">
+                    <button type="button" class="pssd-match__head" aria-expanded="@_matchOpen" @onclick="() => _matchOpen = !_matchOpen">
+                        <i class="bi @(matchRows.All(m => m.Ok != false) ? "bi-patch-check-fill" : "bi-exclamation-triangle-fill")"></i>
+                        <span>
+                            <b>Submitted vs Received - @(matchRows.All(m => m.Ok != false) ? "Matching" : "Check the differences")</b>
+                            <span class="pub-muted">@(matchRows.All(m => m.Ok != false) ? "The received details match the submitted details." : "Only the received receipt range gets registration numbers.")</span>
+                        </span>
+                        <i class="bi bi-chevron-@(_matchOpen ? "up" : "down") pssd-match__chev"></i>
+                    </button>
+                    @if (_matchOpen)
+                    {
+                        <div class="pub-table-wrap">
+                            <table class="pub-table pssd-match__table">
+                                <thead><tr><th>Field</th><th>Submitted <span class="pub-muted">(Employee)</span></th><th>Received <span class="pub-muted">(Office ID)</span></th><th>Result</th></tr></thead>
+                                <tbody>
+                                    @foreach (var m in matchRows)
+                                    {
+                                        <tr>
+                                            <td>@m.Field</td>
+                                            <td>@m.Submitted</td>
+                                            <td>@m.Received</td>
+                                            @if (m.Ok is bool ok)
+                                            {
+                                                <td class="@(ok ? "pub-text-green" : "pub-text-red")"><i class="bi @(ok ? "bi-check-square-fill" : "bi-x-square-fill")"></i> @(ok ? "Match" : "Mismatch")</td>
+                                            }
+                                            else
+                                            {
+                                                <td class="pub-muted"><i class="bi bi-info-circle"></i> For reference</td>
+                                            }
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+
+                <div class="pub-form-actions">
+                    <button type="button" class="pub-btn pub-btn--line" disabled="@_busy" @onclick="@(() => ReviewAsync(PsReviewAction.SaveDraft))">Save Draft</button>
+                    <button type="button" class="pub-btn pub-btn--line-red" disabled="@_busy" @onclick="@(() => ReviewAsync(PsReviewAction.Clarification))"><i class="bi bi-question-circle"></i> Request Clarification</button>
+                    <button type="button" class="pub-btn pub-btn--primary" disabled="@_busy" @onclick="VerifyAsync">Verify & Confirm <i class="bi bi-chevron-double-right"></i></button>
+                </div>
+            </section>
+        }
+        else
+        {
+            <section class="pub-card">
+                <h3 class="pub-h3">Office Verification Details</h3>
+                <div class="pssd-verify">
+                    @if (!IsSupervisorView)
+                    {
+                        @* Field staff design: Submitted By -> Verified by Office ID. *@
+                        <div class="pub-verify-timeline pssd-verify__timeline">
+                            @(TimelineStep(true, "bi-check-circle-fill", SubmittedByTitle(s), s.SubmittedAt.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt")))
+                            <div class="pub-verify-timeline__line @(s.Status == PannaiSubmissionStatus.Verified ? "is-done" : "")"></div>
+                            @(VerifiedStep(s))
+                        </div>
+                    }
+                    @if (s.Status != PannaiSubmissionStatus.Verified && !string.IsNullOrWhiteSpace(s.OfficeRemarks))
+                    {
+                        <div class="pssd-remarks">
+                            <i class="bi bi-clipboard-check"></i>
+                            <b>Verified Remarks</b>
+                            <span>@s.OfficeRemarks</span>
+                        </div>
+                    }
+                </div>
+
+                @if (s.Status == PannaiSubmissionStatus.Verified)
+                {
+                    <div class="pub-kv-table">
+                        <div><span>Received Courier No.</span><b>@(s.ReceivedCourierNo ?? "-")</b></div>
+                        <div><span>Office Received Date</span><b>@(s.ReceivedDate?.ToString("dd MMM yyyy") ?? "-")</b></div>
+                        <div><span>Received Receipt Range</span><b>@(s.ReceivedFrom is int rf && s.ReceivedTo is int rt ? $"{rf} - {rt}" : "-")</b></div>
+                        <div><span>Received Quantity</span><b>@(s.ReceivedQty?.ToString() ?? "-")</b></div>
+                        <div><span>Verified By</span><b>@(s.ReviewedByName ?? "-")</b></div>
+                        <div><span>Verification Date & Time</span><b>@((s.VerifiedAt ?? s.ReviewedAt)?.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt") ?? "-")</b></div>
+                        <div><span>Registration Numbers</span><b>@RegistrationLabel(s)</b></div>
+                        <div><span>Office Remarks</span><b>@(string.IsNullOrWhiteSpace(s.OfficeRemarks) ? "-" : s.OfficeRemarks)</b></div>
+                    </div>
+                }
+
+                @if (s.Status == PannaiSubmissionStatus.Clarification)
+                {
+                    <div class="pub-note pub-note--amber pub-picker-note">
+                        <i class="bi bi-exclamation-triangle"></i>
+                        <div>Office ID has asked for a clarification on this submission.@(s.CanEdit ? " Correct the details with \"Edit Collection Details\" - it goes back for verification." : "")</div>
+                    </div>
+                }
+            </section>
+        }
 
         @if (s.Status == PannaiSubmissionStatus.Verified)
         {
@@ -286,6 +471,13 @@
 
     private static string SubmittedByTitle(PsSubmissionDto s) => "Submitted By " + (s.SubmittedByRole ?? "Field Staff");
 
+    private static string DaysLeftText(DateOnly? target)
+    {
+        if (target is not DateOnly t) return "-";
+        var d = t.DayNumber - DateOnly.FromDateTime(DateTime.Today).DayNumber;
+        return d < 0 ? $"Overdue - {-d} Days" : $"{d} Days Left";
+    }
+
     private RenderFragment VerifiedStep(PsSubmissionDto s) => TimelineStep(
         s.Status == PannaiSubmissionStatus.Verified,
         s.Status switch { PannaiSubmissionStatus.Verified => "bi-check-circle-fill", PannaiSubmissionStatus.Clarification => "bi-exclamation-octagon-fill", _ => "bi-hourglass-split" },
@@ -303,6 +495,7 @@
         _previousId = null;
         _isOwner = false;
         _allocationPending = 0;
+        _thumbs.Clear();
 
         if (RequestedId is int id)
         {
@@ -311,6 +504,8 @@
             {
                 var me = await Api.MeAsync();
                 _isOwner = !string.IsNullOrEmpty(me.UserId) && me.UserId == _s.SubmittedByUserId;
+                if (_s.CanReview) SelectReview(_s);
+                _ = LoadThumbsAsync(_s);
 
                 // Previous submission of the same allocation (the list is scoped by the API to what the caller may see).
                 var siblings = await Api.SubmissionsAsync(allocationId: _s.AllocationId, mine: _isOwner) ?? new();
@@ -335,6 +530,97 @@
         if (_previousId is int id) Nav.NavigateTo($"/PannaiSeithiSubmissionDetails?id={id}");
     }
 
+    // ---- Receipt Verification Details (Office ID, inline - same API/state shape as
+    // PannaiSeithiVerification.razor's own review form, so there is one verification workflow, just
+    // reachable from two pages) ------------------------------------------------------------------
+
+    private bool _busy;
+    private bool _matchOpen = true;
+    private string? _recvCourier;
+    private DateOnly? _recvDate;
+    private int? _recvFrom;
+    private int? _recvTo;
+    private string? _remarks;
+
+    private int? RecvQty => _recvFrom is int f && _recvTo is int t && t >= f ? t - f + 1 : null;
+
+    /// <summary>Ok = null: shown for reference only, not compared.</summary>
+    private sealed record MatchRow(string Field, string Submitted, string Received, bool? Ok);
+
+    private List<MatchRow> MatchRows(PsSubmissionDto s)
+    {
+        var recvRange = _recvFrom is int f && _recvTo is int t ? $"{f} - {t}" : "-";
+        return new()
+        {
+            new("Courier Number", s.CourierNumber, string.IsNullOrWhiteSpace(_recvCourier) ? "-" : _recvCourier!,
+                !string.IsNullOrWhiteSpace(_recvCourier) && string.Equals(s.CourierNumber.Trim(), _recvCourier!.Trim(), StringComparison.OrdinalIgnoreCase)),
+            // The courier (dispatch) date and the received date naturally differ: both are shown for
+            // reference and never compared, so they never read as a mismatch.
+            new("Courier Date / Received Date", s.CourierDate?.ToString("dd MMM yyyy") ?? "-", _recvDate?.ToString("dd MMM yyyy") ?? "-", null),
+            new("Receipt Range", s.CollectedRange, recvRange, _recvFrom == s.CollectedFrom && _recvTo == s.CollectedTo),
+            new("Quantity", s.CollectedQty.ToString(), RecvQty?.ToString() ?? "-", RecvQty == s.CollectedQty)
+        };
+    }
+
+    private void SelectReview(PsSubmissionDto dto)
+    {
+        _recvCourier = dto.ReceivedCourierNo;
+        _recvDate = dto.ReceivedDate;
+        // Prefill the received range with the collected range (the usual case: everything arrived).
+        _recvFrom = dto.ReceivedFrom ?? dto.CollectedFrom;
+        _recvTo = dto.ReceivedTo ?? dto.CollectedTo;
+        _remarks = dto.OfficeRemarks;
+    }
+
+    private PsReviewDto BuildDto(PsReviewAction action) => new()
+    {
+        Action = action,
+        ReceivedCourierNo = string.IsNullOrWhiteSpace(_recvCourier) ? null : _recvCourier.Trim(),
+        ReceivedDate = _recvDate,
+        ReceivedFrom = _recvFrom,
+        ReceivedTo = _recvTo,
+        Remarks = string.IsNullOrWhiteSpace(_remarks) ? null : _remarks.Trim()
+    };
+
+    private async Task VerifyAsync()
+    {
+        if (_s is null || _busy) return;
+        var s = _s;
+        if (string.IsNullOrWhiteSpace(_recvCourier)) { Toast.Warning("Enter the received courier number."); return; }
+        if (_recvDate is null) { Toast.Warning("Enter the received date."); return; }
+        if (_recvFrom is not int f || _recvTo is not int t || t < f) { Toast.Warning("Enter the received receipt range."); return; }
+        if (f < s.CollectedFrom || t > s.CollectedTo) { Toast.Warning($"Received receipts must be within the collected range {s.CollectedRange}."); return; }
+
+        var count = t - f + 1;
+        var ok = await Toast.ConfirmAsync("Verify & Confirm",
+            $"Verify {s.SubmissionNo} for receipts {f} - {t}? {count} registration number{(count == 1 ? "" : "s")} will be issued (one per received receipt). This cannot be undone.",
+            "Verify & Confirm");
+        if (!ok) return;
+        await ReviewAsync(PsReviewAction.Verify);
+    }
+
+    private async Task ReviewAsync(PsReviewAction action)
+    {
+        if (_s is null || _busy) return;
+        if (action == PsReviewAction.Clarification && string.IsNullOrWhiteSpace(_remarks))
+        {
+            Toast.Warning("Enter what needs clarification in Remarks.");
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var result = await Api.ReviewAsync(_s.Id, BuildDto(action));
+            if (result is null) return;
+            _s = result;
+            SelectReview(result);
+            if (action == PsReviewAction.Verify) Toast.Success("Submission verified. Registration numbers generated.");
+            else Toast.Success(action == PsReviewAction.Clarification ? "Clarification requested from the employee." : "Draft saved.");
+        }
+        finally { _busy = false; }
+    }
+
     private static bool CanEditNow(PsSubmissionDto s) =>
         s.CanEdit && s.Status is PannaiSubmissionStatus.Clarification or PannaiSubmissionStatus.Pending;
 
@@ -353,6 +639,17 @@
     private static bool IsImage(string fileName) =>
         Path.GetExtension(fileName).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp";
 
+    private readonly Dictionary<int, string?> _thumbs = new();
+
+    private async Task LoadThumbsAsync(PsSubmissionDto s)
+    {
+        foreach (var f in s.Files.Where(f => IsImage(f.FileName)))
+        {
+            _thumbs[f.Id] = await Api.FileDataUrlAsync(f.Path);
+            StateHasChanged();
+        }
+    }
+
     private RenderFragment ProofList(List<PsFileDto> files) => __builder =>
     {
         if (files.Count == 0)
@@ -364,7 +661,11 @@
             @foreach (var f in files)
             {
                 <a class="pssd-proof" href="javascript:void(0)" title="Open @f.FileName" @onclick="() => Api.OpenFileAsync(JS, f.Path)" @onclick:preventDefault>
-                    @if (IsImage(f.FileName))
+                    @if (IsImage(f.FileName) && _thumbs.TryGetValue(f.Id, out var thumbUrl) && thumbUrl is not null)
+                    {
+                        <img src="@thumbUrl" alt="@f.FileName" />
+                    }
+                    else if (IsImage(f.FileName))
                     {
                         <i class="bi bi-file-earmark-image"></i>
                     }

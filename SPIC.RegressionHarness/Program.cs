@@ -16,6 +16,8 @@ internal static class Program
 		Console.WriteLine();
 		MissingMasterCollectorTests.Run();
 		Console.WriteLine();
+		IfmsDealerIdentityAndDuplicateTests.Run();
+		Console.WriteLine();
 
 		// Role -> authorization model, the bypass sets and the OpenAccess list: pure
 		// data, so the Designation-based access rules can be asserted without a server.
@@ -213,6 +215,10 @@ internal static class Program
 
 		// SDWA Generate Bill invoice column order, room description cleanup, late checkout merge, discount display.
 		GuestHouseInvoiceConsolidationTests.Run();
+		Console.WriteLine();
+
+		// Pannai Seithi per-subscriber Start Month bi-monthly scheduling (6 / 12 / 18 issues).
+		PannaiSeithiIssueScheduleTests.Run();
 
 		return Check.Report("Total");
 	}

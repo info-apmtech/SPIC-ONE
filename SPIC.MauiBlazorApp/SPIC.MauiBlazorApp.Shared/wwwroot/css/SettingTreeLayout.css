@@ -65,7 +65,13 @@
     transition: color 0.2s;
     width: 100%;
     white-space: normal;
-    word-break: break-word;
+    /* word-break: break-word (previous value) breaks mid-word even when a whole-word wrap would
+       fit - at the narrow widths a second nesting level leaves for the label (see
+       .submenu-list .submenu-list below), that split "Dashboard" into "Dashboar"/"d" and similar.
+       overflow-wrap: break-word only breaks a word if the ENTIRE word can't fit on its own line;
+       word-break: normal keeps ordinary word-boundary wrapping for everything else. */
+    overflow-wrap: break-word;
+    word-break: normal;
     line-height: 1.3;
     min-height: 38px;
 }
@@ -84,6 +90,26 @@
     .submenu-link i.SideBariconimg {
         margin-right: 8px !important;
     }
+
+/* =====================================================================
+   SECOND-LEVEL NESTING (e.g. SAS > Farm/Pannai Seithi/Publicity > page links)
+   A plain .submenu-list only ever accounted for ONE level of indent. Nesting
+   a second .submenu-list inside a .submenu-item (a group-within-a-group)
+   stacked that same 28px margin + 24px link padding twice, leaving so little
+   width for the label that long-ish words ("Dashboard", "Verify Collections")
+   wrapped mid-character. This is keyed purely off nesting depth via the
+   descendant selector - it applies to any current or future two-level group
+   with no per-menu-name rule needed, and never matches the existing
+   single-level groups (Compliance, Schemes, Settings, ...), so they are
+   unaffected. Tree-line decorators below remain unchanged and still draw
+   correctly at the new, smaller offset. */
+.submenu-list .submenu-list {
+    margin: 0 0 8px 14px;
+}
+
+.submenu-list .submenu-list .submenu-link {
+    padding-left: 14px;
+}
 
 /* =====================================================================
    CSS TREE LINES (Curved branch decorators)
@@ -196,6 +222,16 @@
    ===================================================================== */
 .offcanvas-body .submenu-list {
     margin: 0 0 10px 22px;
+}
+
+/* Second-level nesting inside the offcanvas (mobile) sidebar - same reasoning as the desktop
+   .submenu-list .submenu-list rule above, scaled to the offcanvas's smaller base indent. */
+.offcanvas-body .submenu-list .submenu-list {
+    margin: 0 0 6px 12px;
+}
+
+.offcanvas-body .submenu-list .submenu-list .submenu-link {
+    padding-left: 10px;
 }
 
 .offcanvas-body .submenu-link {

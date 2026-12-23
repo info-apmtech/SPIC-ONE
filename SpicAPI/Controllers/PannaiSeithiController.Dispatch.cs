@@ -23,7 +23,6 @@ namespace SpicAPI.Controllers
             var issue = await _db.PannaiIssues.AsNoTracking().FirstOrDefaultAsync(i => i.Id == issueId);
             if (issue is null) return null;
             var issueStart = issue.IssueMonth;
-            var issueEnd = issue.IssueMonth.AddMonths(1).AddDays(-1);
             var q = _db.PannaiSubscriptions.AsNoTracking().Include(s => s.Plan).Include(s => s.Subscriber)
                 .Where(s => s.RegionId == regionId && s.EntryStatus == PannaiEntryStatus.Complete);
             if (ReviewWindowYears() is int years) { var since = Today.AddYears(-years); q = q.Where(s => s.ValidTill >= since); }
@@ -39,10 +38,9 @@ namespace SpicAPI.Controllers
             var rows = subs.Select(s =>
             {
                 string? reason = null;
-                if (s.StartMonth is not DateOnly start || s.ValidTill is not DateOnly till) reason = "Entry incomplete";
-                else if (start > issueEnd) reason = "Starts after this issue";
-                else if (till < issueStart) reason = "Expired before this issue";
-                else if (otherCounts.GetValueOrDefault(s.Id) >= (s.Plan?.Issues ?? 0)) reason = $"All {s.Plan?.Issues} issues already labelled";
+                if (s.StartMonth is not DateOnly start || s.ValidTill is not DateOnly till || s.Plan is null) reason = "Entry incomplete";
+                else if (IssueScheduleSkipReason(start, s.Plan.Issues, issueStart) is { } skipReason) reason = skipReason;
+                else if (otherCounts.GetValueOrDefault(s.Id) >= s.Plan.Issues) reason = $"All {s.Plan.Issues} issues already labelled";
                 thisIssue.TryGetValue(s.Id, out var label);
                 return new ReviewRow(s, reason is null, reason, excluded.Contains(s.Id), label);
             }).ToList();
@@ -323,7 +321,8 @@ namespace SpicAPI.Controllers
                     return new PsDashboardFilterOption { Value = g.Key, Label = $"{g.Key} (FY {fy} - {(fy + 1) % 100:00})" };
                 })
                 .OrderByDescending(o => o.Label).ToList();
-            var stateOptions = mine.Where(a => a.StateId != null).Select(a => a.StateId!.Value).Distinct()
+            var tnStateIds = await TamilNaduStateIdsAsync();
+            var stateOptions = mine.Where(a => a.StateId != null && tnStateIds.Contains(a.StateId.Value)).Select(a => a.StateId!.Value).Distinct()
                 .Select(id => new PsDashboardFilterOption { Value = id.ToString(), Label = ctx.Names.State(id) ?? $"State {id}" })
                 .OrderBy(o => o.Label).ToList();
             var code = string.IsNullOrWhiteSpace(receiptCode) ? null : receiptCode.Trim().ToUpperInvariant();

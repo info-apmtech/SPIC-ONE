@@ -1,3 +1,14 @@
+/* EditForm renders its own <form> element, which sits between .pub-page and the Receipt & Collection
+   Details / Payment Details / Courier Details cards - so those cards are NOT direct children of
+   .pub-page and never got its `gap: 20px`, leaving them flush against each other with zero spacing
+   (only the Allocation Summary strip above the form, a true .pub-page child, got the gap). Giving the
+   form itself the same stack layout restores the normal spacing between cards here. */
+.pub-page ::deep form {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
 /* Proof files already attached to a submission being edited (Submit Collection & Courier Details). */
 .pss-files {
     display: flex;

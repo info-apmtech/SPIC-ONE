@@ -697,6 +697,8 @@ namespace SpicAPI.Controllers
                 return BadRequest(new { Success = false, Message = "Guest Name is required." });
             if (string.IsNullOrWhiteSpace(request.PhoneNumber))
                 return BadRequest(new { Success = false, Message = "Phone Number is required." });
+            if (!System.Text.RegularExpressions.Regex.IsMatch(request.PhoneNumber.Trim(), "^[0-9]{10}$"))
+                return BadRequest(new { Success = false, Message = "Please enter a valid 10-digit phone number." });
 
             // Employee ID / Dealer Code: for a Dealer and for the employee roles the signed-in
             // user's OWN code must still exist in the masters (otherwise the booking is refused, as before).

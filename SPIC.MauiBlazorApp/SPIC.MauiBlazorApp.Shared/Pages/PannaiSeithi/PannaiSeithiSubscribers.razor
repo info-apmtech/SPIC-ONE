@@ -35,16 +35,13 @@
         {
             <div class="pub-card__body">
                 <div class="pub-form pub-form--4">
-                    @if (_isDataEntry)
-                    {
-                        <div class="pub-field">
-                            <label class="pub-label">Date Range <span class="pub-muted">(Subscription Date)</span></label>
-                            <div class="pss-dates">
-                                <input class="pub-input" type="date" aria-label="Subscription date from" @bind="_from" />
-                                <input class="pub-input" type="date" aria-label="Subscription date to" @bind="_to" />
-                            </div>
+                    <div class="pub-field">
+                        <label class="pub-label">Date Range <span class="pub-muted">(Subscription Date)</span></label>
+                        <div class="pss-dates">
+                            <input class="pub-input" type="date" aria-label="Subscription date from" @bind="_from" />
+                            <input class="pub-input" type="date" aria-label="Subscription date to" @bind="_to" />
                         </div>
-                    }
+                    </div>
                     <div class="pub-field">
                         <label class="pub-label" for="pss-region">Region</label>
                         <select id="pss-region" class="pub-input" value="@(_regionId?.ToString() ?? "")" @onchange="OnRegionChangedAsync">
@@ -86,10 +83,6 @@
                             </select>
                         </div>
                     }
-                    <div class="pub-field pub-field--wide">
-                        <label class="pub-label" for="pss-search">Search</label>
-                        <div class="pub-search"><i class="bi bi-search"></i><input id="pss-search" class="pub-input" lang="ta" placeholder="Registration number, subscriber name or mobile" @bind="_search" @bind:event="oninput" @onkeydown="OnSearchKeyAsync" /></div>
-                    </div>
                     <div class="pub-field pub-field--actions">
                         <button type="button" class="pub-btn pub-btn--line" @onclick="ClearAsync"><i class="bi bi-x-lg"></i> Clear All</button>
                         <button type="button" class="pub-btn pub-btn--primary" disabled="@_loading" @onclick="LoadAsync"><i class="bi bi-funnel"></i> Apply Filters</button>
@@ -191,25 +184,6 @@
         }
     </nav>
 
-    @if (_tab == "custom")
-    {
-        <section class="pub-card">
-            <div class="pub-form pub-form--4">
-                <div class="pub-field">
-                    <label class="pub-label" for="pss-from">Subscription Date From</label>
-                    <input id="pss-from" class="pub-input" type="date" @bind="_from" />
-                </div>
-                <div class="pub-field">
-                    <label class="pub-label" for="pss-to">Subscription Date To</label>
-                    <input id="pss-to" class="pub-input" type="date" @bind="_to" />
-                </div>
-                <div class="pub-field pub-field--actions">
-                    <button type="button" class="pub-btn pub-btn--primary" disabled="@_loading" @onclick="LoadAsync"><i class="bi bi-calendar-check"></i> Apply Dates</button>
-                </div>
-            </div>
-        </section>
-    }
-
     @if (_tab == "expiring" && _me?.ExpiringSoonDays is null)
     {
         <section class="pub-card pss-note">
@@ -234,6 +208,9 @@
                            ShowEntriesText="true"
                            EmptyTitle="No subscribers"
                            EmptyMessage="Nothing matches this tab and these filters.">
+                <FilterControls>
+                    <div class="pub-search"><i class="bi bi-search"></i><input id="pss-search" class="pub-input" lang="ta" placeholder="Registration number, subscriber name or mobile" @bind="_search" @bind:event="oninput" @onkeydown="OnSearchKeyAsync" /></div>
+                </FilterControls>
                 <TableHeader>
                     @if (_isDataEntry)
                     {
@@ -337,7 +314,7 @@
 @code {
     [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
 
-    private static readonly string[] KnownTabs = { "all", "pending", "active", "expiring", "expired", "expired0to30", "expired31plus", "custom" };
+    private static readonly string[] KnownTabs = { "all", "pending", "active", "expiring", "expired", "expired0to30", "expired31plus" };
 
     private PsMeDto? _me;
     private List<PsOption> _regions = new();
@@ -370,7 +347,6 @@
             yield return ("active", "Active");
             yield return ("expiring", "Expiring Soon");
             yield return ("expired", "Expired");
-            yield return ("custom", "Custom Date");
         }
     }
 
@@ -400,7 +376,7 @@
     /// only; on the Data Entry Report it includes registrations still waiting for entry.</summary>
     private string ServerTab => _tab switch
     {
-        "all" or "custom" => _isDataEntry ? "all" : "entered",
+        "all" => _isDataEntry ? "all" : "entered",
         _ => _tab
     };
 
@@ -410,16 +386,14 @@
     {
         _loading = true;
         StateHasChanged();
-        // Dates apply on the Custom Date tab, and always on the Data Entry Report (its Date Range filter).
-        var useDates = _tab == "custom" || _isDataEntry;
         _report = _isDataEntry
-            ? await Api.SubscriptionsFilteredAsync(ServerTab, _regionId, useDates ? _from : null, useDates ? _to : null,
+            ? await Api.SubscriptionsFilteredAsync(ServerTab, _regionId, _from, _to,
                 string.IsNullOrWhiteSpace(_search) ? null : _search.Trim(),
                 string.IsNullOrWhiteSpace(_employee) ? null : _employee,
                 Enum.TryParse<PannaiSubscriptionType>(_type, out var ty) ? ty : null,
                 string.IsNullOrWhiteSpace(_status) ? null : _status)
             : await Api.SubscriptionsAsync(ServerTab, _regionId, null,
-                useDates ? _from : null, useDates ? _to : null,
+                _from, _to,
                 string.IsNullOrWhiteSpace(_search) ? null : _search.Trim());
         _rowNo = (_report?.Rows ?? new()).Select((r, i) => (r.Id, No: i + 1)).ToDictionary(x => x.Id, x => x.No);
         _loading = false;

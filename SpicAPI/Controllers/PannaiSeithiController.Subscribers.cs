@@ -271,6 +271,10 @@ namespace SpicAPI.Controllers
                 sub.EntryStatus = PannaiEntryStatus.Complete;
                 sub.Type = type;
                 sub.PreviousSubscriptionId = previousId;
+                // Per-subscriber bi-monthly schedule: ensure all 6 / 12 / 18 issue months starting
+                // from the Office ID-selected Start Month exist in PannaiIssues (odd or even month).
+                if (sub.StartMonth is DateOnly startMonth && sub.Plan is not null && sub.Plan.Issues > 0)
+                    await EnsureIssueMonthsAsync(ScheduledIssueMonths(startMonth, sub.Plan.Issues));
             }
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
