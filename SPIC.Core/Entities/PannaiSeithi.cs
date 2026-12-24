@@ -154,6 +154,7 @@ public class PannaiSubmission
     public int? ReceivedFrom { get; set; }
     public int? ReceivedTo { get; set; }
     public string? OfficeRemarks { get; set; }
+    public string? EmployeeRemarks { get; set; }
     public string? ReviewedByUserId { get; set; }
     public string? ReviewedByName { get; set; }
     public DateTime? ReviewedAt { get; set; }

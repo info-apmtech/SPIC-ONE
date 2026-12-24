@@ -24,7 +24,7 @@
     @if (SubmissionId is null)
     {
         var shown = VisibleList.ToList();
-        <PageHeader Title="Subscriber Data Entry" Subtitle="Enter subscriber details for every verified receipt." BackHref="/PannaiSeithiDashboard" BackLabel="Back to Dashboard" />
+        <PageHeader Title="Subscriber Data Entry List" Subtitle="View verified submissions and proceed with subscriber data entry." BackHref="/PannaiSeithiDashboard" BackLabel="Back to Dashboard" />
 
         <div class="pub-kpis">
             <div class="pub-kpi">
@@ -278,24 +278,24 @@
 
                     <div class="pub-field">
                         <label class="pub-label pub-req" for="pse-name">பெயர் · Subscriber Name</label>
-                        <input id="pse-name" class="pub-input" lang="ta" maxlength="150" disabled="@_busy" @bind="_f.Name" @bind:event="oninput" />
+                        <TamilTextInput Id="pse-name" MaxLength="150" Disabled="_busy" @bind-Value="_f.Name" />
                     </div>
                     <div class="pub-field">
                         <label class="pub-label pub-req" for="pse-father">தகப்பனார் / கணவர் பெயர் · Father / Husband Name</label>
-                        <input id="pse-father" class="pub-input" lang="ta" disabled="@_busy" @bind="_f.FatherName" @bind:event="oninput" />
+                        <TamilTextInput Id="pse-father" Disabled="_busy" @bind-Value="_f.FatherName" />
                     </div>
                     <div class="pub-field">
                         <label class="pub-label pub-req" for="pse-door">வீட்டு எண், தெரு · Door No & Street</label>
-                        <input id="pse-door" class="pub-input" lang="ta" disabled="@_busy" @bind="_f.DoorStreet" @bind:event="oninput" />
+                        <TamilTextInput Id="pse-door" Disabled="_busy" @bind-Value="_f.DoorStreet" />
                     </div>
                     <div class="pub-field">
                         <label class="pub-label pub-req" for="pse-village">ஊர், அஞ்சல் · Village & Post</label>
-                        <input id="pse-village" class="pub-input" lang="ta" disabled="@_busy" @bind="_f.VillagePost" @bind:event="oninput" />
+                        <TamilTextInput Id="pse-village" Disabled="_busy" @bind-Value="_f.VillagePost" />
                     </div>
 
                     <div class="pub-field">
                         <label class="pub-label pub-req" for="pse-district">மாவட்டம் · District</label>
-                        <input id="pse-district" class="pub-input" lang="ta" disabled="@_busy" @bind="_f.District" @bind:event="oninput" />
+                        <TamilTextInput Id="pse-district" Disabled="_busy" @bind-Value="_f.District" />
                     </div>
                     <div class="pub-field">
                         <label class="pub-label pub-req" for="pse-pin">அஞ்சல் குறியீடு · Pincode</label>

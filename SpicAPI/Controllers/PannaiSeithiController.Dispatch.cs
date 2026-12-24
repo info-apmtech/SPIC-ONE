@@ -23,14 +23,28 @@ namespace SpicAPI.Controllers
             var issue = await _db.PannaiIssues.AsNoTracking().FirstOrDefaultAsync(i => i.Id == issueId);
             if (issue is null) return null;
             var issueStart = issue.IssueMonth;
+            var allRegions = regionId <= 0;
+            var readable = allRegions ? await ReadableRegionIdsAsync() : null;
             var q = _db.PannaiSubscriptions.AsNoTracking().Include(s => s.Plan).Include(s => s.Subscriber)
-                .Where(s => s.RegionId == regionId && s.EntryStatus == PannaiEntryStatus.Complete);
+                .Where(s => s.EntryStatus == PannaiEntryStatus.Complete);
+            if (allRegions)
+            {
+                if (readable != null) q = q.Where(s => readable.Contains(s.RegionId));
+            }
+            else
+            {
+                q = q.Where(s => s.RegionId == regionId);
+            }
             if (ReviewWindowYears() is int years) { var since = Today.AddYears(-years); q = q.Where(s => s.ValidTill >= since); }
             var subs = await q.OrderBy(s => s.RegistrationNo).ToListAsync();
             var ids = subs.Select(s => s.Id).ToList();
-            var batch = await _db.PannaiDispatchBatches.AsNoTracking().FirstOrDefaultAsync(b => b.IssueId == issueId && b.RegionId == regionId);
-            var excluded = batch is null ? new HashSet<int>() :
-                (await _db.PannaiDispatchExclusions.AsNoTracking().Where(e => e.BatchId == batch.Id).Select(e => e.SubscriptionId).ToListAsync()).ToHashSet();
+            var batches = allRegions
+                ? await _db.PannaiDispatchBatches.AsNoTracking().Where(b => b.IssueId == issueId).ToListAsync()
+                : await _db.PannaiDispatchBatches.AsNoTracking().Where(b => b.IssueId == issueId && b.RegionId == regionId).ToListAsync();
+            var batch = allRegions ? null : batches.FirstOrDefault();
+            var batchIds = batches.Select(b => b.Id).ToList();
+            var excluded = batchIds.Count == 0 ? new HashSet<int>() :
+                (await _db.PannaiDispatchExclusions.AsNoTracking().Where(e => batchIds.Contains(e.BatchId)).Select(e => e.SubscriptionId).ToListAsync()).ToHashSet();
             var labels = await _db.PannaiDispatchLabels.AsNoTracking().Where(l => ids.Contains(l.SubscriptionId)).ToListAsync();
             var thisIssue = labels.Where(l => l.IssueId == issueId).ToDictionary(l => l.SubscriptionId);
             var otherCounts = labels.Where(l => l.IssueId != issueId).GroupBy(l => l.SubscriptionId).ToDictionary(g => g.Key, g => g.Count());
@@ -39,7 +53,7 @@ namespace SpicAPI.Controllers
             {
                 string? reason = null;
                 if (s.StartMonth is not DateOnly start || s.ValidTill is not DateOnly till || s.Plan is null) reason = "Entry incomplete";
-                else if (IssueScheduleSkipReason(start, s.Plan.Issues, issueStart) is { } skipReason) reason = skipReason;
+                else if (IssueScheduleSkipReason(start, s.Plan.Issues, issueStart) is { } skipReason && skipReason != "Expired before this issue") reason = skipReason;
                 else if (otherCounts.GetValueOrDefault(s.Id) >= s.Plan.Issues) reason = $"All {s.Plan.Issues} issues already labelled";
                 thisIssue.TryGetValue(s.Id, out var label);
                 return new ReviewRow(s, reason is null, reason, excluded.Contains(s.Id), label);
@@ -48,9 +62,9 @@ namespace SpicAPI.Controllers
         }
 
         [HttpGet("dispatch/review")]
-        public async Task<IActionResult> DispatchReview([FromQuery] int issueId, [FromQuery] int regionId)
+        public async Task<IActionResult> DispatchReview([FromQuery] int issueId, [FromQuery] int regionId = 0)
         {
-            if (!await CanReadRegionAsync(regionId)) return Forbid();
+            if (regionId > 0 && !await CanReadRegionAsync(regionId)) return Forbid();
             var data = await ReviewRowsAsync(issueId, regionId);
             if (data is null) return Missing("Issue");
             var (issue, batch, rows) = data.Value;
@@ -60,7 +74,7 @@ namespace SpicAPI.Controllers
             return Ok(new PsDispatchReviewDto
             {
                 Issue = new PsIssueDto { Id = issue.Id, IssueMonth = issue.IssueMonth, Title = issue.Title },
-                RegionId = regionId, RegionName = names.Region(regionId),
+                RegionId = regionId, RegionName = regionId > 0 ? names.Region(regionId) : "All Regions",
                 WindowNote = years is int y ? $"Subscriptions valid within the last {y} years." :
                     "The review window (\"last 3 years\" basis) is not configured yet, so all registered subscriptions of this region are listed.",
                 BatchDispatched = batch?.DispatchedAt != null,
@@ -99,28 +113,47 @@ namespace SpicAPI.Controllers
         [HttpPost("dispatch/exclude")]
         public async Task<IActionResult> Exclude([FromBody] PsExcludeDto dto)
         {
-            if (!await OfficeCoversRegionAsync(dto.RegionId)) return Forbid();
+            if (dto.RegionId > 0 && !await OfficeCoversRegionAsync(dto.RegionId)) return Forbid();
             if (dto.SubscriptionIds is null || dto.SubscriptionIds.Count == 0) return Bad("Select at least one subscriber.");
             if (!await _db.PannaiIssues.AnyAsync(i => i.Id == dto.IssueId)) return Missing("Issue");
             await using var tx = await _db.Database.BeginTransactionAsync();
             await LockAsync(DispatchLockKey);
-            var batch = await BatchForWriteAsync(dto.IssueId, dto.RegionId);
-            if (batch.DispatchedAt != null) return Problem409("This batch is already dispatched.");
             var ids = dto.SubscriptionIds.Distinct().ToList();
-            var valid = await _db.PannaiSubscriptions.CountAsync(s => ids.Contains(s.Id) && s.RegionId == dto.RegionId);
-            if (valid != ids.Count) return Bad("Some subscribers do not belong to this region.");
+            var subs = await _db.PannaiSubscriptions.AsNoTracking()
+                .Where(s => ids.Contains(s.Id) && (dto.RegionId <= 0 || s.RegionId == dto.RegionId))
+                .Select(s => new { s.Id, s.RegionId, s.ValidTill })
+                .ToListAsync();
+            if (subs.Count != ids.Count) return Bad("Some subscribers do not belong to the selected region.");
+            var regionIds = subs.Select(s => s.RegionId).Distinct().ToList();
+            foreach (var rid in regionIds)
+                if (!await OfficeCoversRegionAsync(rid)) return Forbid();
             if (dto.Exclude)
             {
+                var today = Today;
+                if (subs.Any(s => s.ValidTill >= today))
+                    return Bad("Active subscriptions cannot be excluded. Only expired subscriptions can be excluded.");
                 if (await _db.PannaiDispatchLabels.AnyAsync(l => l.IssueId == dto.IssueId && ids.Contains(l.SubscriptionId)))
                     return Problem409("Labels are already generated for some of these subscribers in this issue.");
-                var existing = await _db.PannaiDispatchExclusions.Where(e => e.BatchId == batch.Id && ids.Contains(e.SubscriptionId)).Select(e => e.SubscriptionId).ToListAsync();
                 var name = await MyNameAsync();
-                foreach (var id in ids.Except(existing))
-                    _db.PannaiDispatchExclusions.Add(new PannaiDispatchExclusion { BatchId = batch.Id, SubscriptionId = id, ExcludedByName = name });
+                foreach (var g in subs.GroupBy(s => s.RegionId))
+                {
+                    var batch = await BatchForWriteAsync(dto.IssueId, g.Key);
+                    if (batch.DispatchedAt != null) return Problem409("This batch is already dispatched.");
+                    var gIds = g.Select(x => x.Id).ToList();
+                    var existing = await _db.PannaiDispatchExclusions.Where(e => e.BatchId == batch.Id && gIds.Contains(e.SubscriptionId)).Select(e => e.SubscriptionId).ToListAsync();
+                    foreach (var id in gIds.Except(existing))
+                        _db.PannaiDispatchExclusions.Add(new PannaiDispatchExclusion { BatchId = batch.Id, SubscriptionId = id, ExcludedByName = name });
+                }
             }
             else
             {
-                _db.PannaiDispatchExclusions.RemoveRange(await _db.PannaiDispatchExclusions.Where(e => e.BatchId == batch.Id && ids.Contains(e.SubscriptionId)).ToListAsync());
+                foreach (var g in subs.GroupBy(s => s.RegionId))
+                {
+                    var batch = await BatchForWriteAsync(dto.IssueId, g.Key);
+                    if (batch.DispatchedAt != null) return Problem409("This batch is already dispatched.");
+                    var gIds = g.Select(x => x.Id).ToList();
+                    _db.PannaiDispatchExclusions.RemoveRange(await _db.PannaiDispatchExclusions.Where(e => e.BatchId == batch.Id && gIds.Contains(e.SubscriptionId)).ToListAsync());
+                }
             }
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
@@ -132,34 +165,58 @@ namespace SpicAPI.Controllers
         [HttpPost("dispatch/generate")]
         public async Task<IActionResult> Generate([FromBody] PsIssueRegionDto dto)
         {
-            if (!await OfficeCoversRegionAsync(dto.RegionId)) return Forbid();
+            if (dto.RegionId > 0 && !await OfficeCoversRegionAsync(dto.RegionId)) return Forbid();
             await using var tx = await _db.Database.BeginTransactionAsync();
             await LockAsync(DispatchLockKey);
             var data = await ReviewRowsAsync(dto.IssueId, dto.RegionId);
             if (data is null) return Missing("Issue");
-            var batch = await BatchForWriteAsync(dto.IssueId, dto.RegionId);
-            if (batch.DispatchedAt != null) return Problem409("This batch is already dispatched.");
             var rows = data.Value.Rows;
             var name = await MyNameAsync();
             var ready = rows.Where(r => r.Eligible && !r.Excluded && r.Label is null).ToList();
-            foreach (var r in ready)
-                _db.PannaiDispatchLabels.Add(new PannaiDispatchLabel { IssueId = dto.IssueId, SubscriptionId = r.Sub.Id, BatchId = batch.Id, GeneratedByName = name });
+            if (dto.RegionId > 0)
+            {
+                var batch = await BatchForWriteAsync(dto.IssueId, dto.RegionId);
+                if (batch.DispatchedAt != null) return Problem409("This batch is already dispatched.");
+                foreach (var r in ready)
+                    _db.PannaiDispatchLabels.Add(new PannaiDispatchLabel { IssueId = dto.IssueId, SubscriptionId = r.Sub.Id, BatchId = batch.Id, GeneratedByName = name });
+            }
+            else
+            {
+                foreach (var g in ready.GroupBy(r => r.Sub.RegionId))
+                {
+                    if (!await OfficeCoversRegionAsync(g.Key)) continue;
+                    var batch = await BatchForWriteAsync(dto.IssueId, g.Key);
+                    if (batch.DispatchedAt != null) continue;
+                    foreach (var r in g)
+                        _db.PannaiDispatchLabels.Add(new PannaiDispatchLabel { IssueId = dto.IssueId, SubscriptionId = r.Sub.Id, BatchId = batch.Id, GeneratedByName = name });
+                }
+            }
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
             return Ok(new PsGenerateResultDto { Created = ready.Count, AlreadyExisting = rows.Count(r => r.Label != null), Excluded = rows.Count(r => r.Excluded) });
         }
 
         [HttpGet("dispatch/labels")]
-        public async Task<IActionResult> Labels([FromQuery] int issueId, [FromQuery] int regionId)
+        public async Task<IActionResult> Labels([FromQuery] int issueId, [FromQuery] int regionId = 0)
         {
-            if (!await CanReadRegionAsync(regionId)) return Forbid();
-            return Ok(await LabelDtosAsync(_db.PannaiDispatchLabels.AsNoTracking().Where(l => l.IssueId == issueId && l.Subscription!.RegionId == regionId)));
+            if (regionId > 0)
+            {
+                if (!await CanReadRegionAsync(regionId)) return Forbid();
+                return Ok(await LabelDtosAsync(_db.PannaiDispatchLabels.AsNoTracking().Where(l => l.IssueId == issueId && l.Subscription!.RegionId == regionId)));
+            }
+            var readable = await ReadableRegionIdsAsync();
+            var q = _db.PannaiDispatchLabels.AsNoTracking().Where(l => l.IssueId == issueId);
+            if (readable != null) q = q.Where(l => readable.Contains(l.Subscription!.RegionId));
+            return Ok(await LabelDtosAsync(q));
         }
 
-        private async Task<List<PsLabelDto>> LabelDtosAsync(IQueryable<PannaiDispatchLabel> q) =>
-            await q.OrderBy(l => l.Subscription!.Subscriber!.Pincode).ThenBy(l => l.Subscription!.RegistrationNo).Select(l => new PsLabelDto
+        private async Task<List<PsLabelDto>> LabelDtosAsync(IQueryable<PannaiDispatchLabel> q)
+        {
+            var names = await LocationNamesAsync();
+            var rows = await q.OrderBy(l => l.Subscription!.Subscriber!.Pincode).ThenBy(l => l.Subscription!.RegistrationNo).Select(l => new PsLabelDto
             {
-                Id = l.Id, SubscriptionId = l.SubscriptionId, RegistrationNo = l.Subscription!.RegistrationNo,
+                Id = l.Id, SubscriptionId = l.SubscriptionId, RegionId = l.Subscription!.RegionId,
+                RegistrationNo = l.Subscription!.RegistrationNo,
                 Name = l.Subscription.Subscriber != null ? l.Subscription.Subscriber.Name : "",
                 FatherName = l.Subscription.Subscriber != null ? l.Subscription.Subscriber.FatherName : null,
                 DoorStreet = l.Subscription.Subscriber != null ? l.Subscription.Subscriber.DoorStreet : null,
@@ -169,6 +226,9 @@ namespace SpicAPI.Controllers
                 Mobile = l.Subscription.Subscriber != null ? l.Subscription.Subscriber.Mobile : null,
                 Status = l.Status, PrintCount = l.PrintCount, GeneratedAt = l.GeneratedAt, LastPrintedAt = l.LastPrintedAt
             }).ToListAsync();
+            foreach (var r in rows) r.RegionName = names.Region(r.RegionId);
+            return rows;
+        }
 
         /// <summary>Records a print (or reprint). Only PrintCount changes - label, subscriber and dispatch
         /// counts stay the same however often a label is printed.</summary>
@@ -189,19 +249,27 @@ namespace SpicAPI.Controllers
         [HttpPost("dispatch/dispatched")]
         public async Task<IActionResult> MarkDispatched([FromBody] PsIssueRegionDto dto)
         {
-            if (!await OfficeCoversRegionAsync(dto.RegionId)) return Forbid();
+            if (dto.RegionId > 0 && !await OfficeCoversRegionAsync(dto.RegionId)) return Forbid();
             await using var tx = await _db.Database.BeginTransactionAsync();
             await LockAsync(DispatchLockKey);
-            var batch = await _db.PannaiDispatchBatches.FirstOrDefaultAsync(b => b.IssueId == dto.IssueId && b.RegionId == dto.RegionId);
-            if (batch is null) return Problem409("Generate the dispatch labels first.");
-            if (batch.DispatchedAt != null) return Problem409("This batch is already dispatched.");
-            var labels = await _db.PannaiDispatchLabels.Where(l => l.BatchId == batch.Id).ToListAsync();
+            var batches = dto.RegionId > 0
+                ? await _db.PannaiDispatchBatches.Where(b => b.IssueId == dto.IssueId && b.RegionId == dto.RegionId).ToListAsync()
+                : await _db.PannaiDispatchBatches.Where(b => b.IssueId == dto.IssueId && b.DispatchedAt == null).ToListAsync();
+            if (dto.RegionId <= 0)
+            {
+                var readable = await ReadableRegionIdsAsync();
+                if (readable != null) batches = batches.Where(b => readable.Contains(b.RegionId)).ToList();
+            }
+            if (batches.Count == 0) return Problem409("Generate the dispatch labels first.");
+            if (dto.RegionId > 0 && batches[0].DispatchedAt != null) return Problem409("This batch is already dispatched.");
+            var batchIds = batches.Select(b => b.Id).ToList();
+            var labels = await _db.PannaiDispatchLabels.Where(l => batchIds.Contains(l.BatchId)).ToListAsync();
             if (labels.Count == 0) return Problem409("Generate the dispatch labels first.");
             if (labels.Any(l => l.PrintCount == 0)) return Problem409("Print all labels before marking the batch dispatched.");
             var now = DateTime.UtcNow;
+            var name = await MyNameAsync();
             foreach (var l in labels) { l.Status = PannaiLabelStatus.Dispatched; l.DispatchedAt = now; }
-            batch.DispatchedAt = now;
-            batch.DispatchedByName = await MyNameAsync();
+            foreach (var b in batches) { b.DispatchedAt = now; b.DispatchedByName = name; }
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
             return Ok(new { Success = true, Dispatched = labels.Count });

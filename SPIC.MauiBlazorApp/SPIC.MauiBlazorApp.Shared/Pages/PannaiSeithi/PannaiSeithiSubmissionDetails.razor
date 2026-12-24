@@ -377,8 +377,8 @@
                     @if (s.Status != PannaiSubmissionStatus.Verified && !string.IsNullOrWhiteSpace(s.OfficeRemarks))
                     {
                         <div class="pssd-remarks">
-                            <i class="bi bi-clipboard-check"></i>
-                            <b>Verified Remarks</b>
+                            <i class="bi @(s.Status == PannaiSubmissionStatus.Clarification ? "bi-exclamation-triangle" : "bi-clipboard-check")"></i>
+                            <b>@(s.Status == PannaiSubmissionStatus.Clarification ? "Clarification Remarks" : "Office Remarks")</b>
                             <span>@s.OfficeRemarks</span>
                         </div>
                     }
@@ -402,7 +402,50 @@
                 {
                     <div class="pub-note pub-note--amber pub-picker-note">
                         <i class="bi bi-exclamation-triangle"></i>
-                        <div>Office ID has asked for a clarification on this submission.@(s.CanEdit ? " Correct the details with \"Edit Collection Details\" - it goes back for verification." : "")</div>
+                        <div>
+                            <b>Office ID has requested a clarification on this submission.</b>
+                            @if (!string.IsNullOrWhiteSpace(s.OfficeRemarks))
+                            {
+                                <br /><span><b>Reason:</b> @s.OfficeRemarks</span>
+                            }
+                            @(s.CanEdit ? " Review the differences below and click \"Edit Collection Details\" to correct and resubmit." : "")
+                        </div>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(s.EmployeeRemarks))
+                    {
+                        <div style="display:flex; align-items:flex-start; gap:10px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:10px 14px; margin-top:10px;">
+                            <i class="bi bi-chat-right-text-fill" style="color:#15803d; margin-top:2px; flex-shrink:0;"></i>
+                            <div style="font-size:13.5px; color:#14532d; line-height:1.45;">
+                                <b style="margin-right:6px;">Your Clarification Reply:</b>@s.EmployeeRemarks
+                            </div>
+                        </div>
+                    }
+                    <div class="pub-table-wrap" style="margin-top: 10px;">
+                        <table class="pub-table">
+                            <thead>
+                                <tr>
+                                    <th>Field</th>
+                                    <th>Submitted (Employee)</th>
+                                    <th>Received (Office ID)</th>
+                                    <th>Result</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @{
+                                    var recCourier = string.IsNullOrWhiteSpace(s.ReceivedCourierNo) ? "-" : s.ReceivedCourierNo;
+                                    var recDate = s.ReceivedDate?.ToString("dd MMM yyyy") ?? "-";
+                                    var recRange = s.ReceivedFrom is int rf && s.ReceivedTo is int rt ? $"{rf} - {rt}" : "-";
+                                    var recQty = s.ReceivedQty?.ToString() ?? "-";
+                                    var cOk = !string.IsNullOrWhiteSpace(s.ReceivedCourierNo) && string.Equals(s.CourierNumber?.Trim(), s.ReceivedCourierNo.Trim(), StringComparison.OrdinalIgnoreCase);
+                                    var rOk = s.ReceivedFrom == s.CollectedFrom && s.ReceivedTo == s.CollectedTo;
+                                    var qOk = s.ReceivedQty == s.CollectedQty;
+                                }
+                                <tr><td>Courier Number</td><td>@(string.IsNullOrWhiteSpace(s.CourierNumber) ? "-" : s.CourierNumber)</td><td>@recCourier</td><td class="@(cOk ? "pub-text-green" : "pub-text-red")"><i class="bi @(cOk ? "bi-check-square-fill" : "bi-x-square-fill")"></i> @(cOk ? "Match" : "Mismatch")</td></tr>
+                                <tr><td>Courier Date / Received Date</td><td>@(s.CourierDate?.ToString("dd MMM yyyy") ?? "-")</td><td>@recDate</td><td class="pub-muted"><i class="bi bi-info-circle"></i> For reference</td></tr>
+                                <tr><td>Receipt Range</td><td>@s.CollectedRange</td><td>@recRange</td><td class="@(rOk ? "pub-text-green" : "pub-text-red")"><i class="bi @(rOk ? "bi-check-square-fill" : "bi-x-square-fill")"></i> @(rOk ? "Match" : "Mismatch")</td></tr>
+                                <tr><td>Quantity</td><td>@s.CollectedQty</td><td>@recQty</td><td class="@(qOk ? "pub-text-green" : "pub-text-red")"><i class="bi @(qOk ? "bi-check-square-fill" : "bi-x-square-fill")"></i> @(qOk ? "Match" : "Mismatch")</td></tr>
+                            </tbody>
+                        </table>
                     </div>
                 }
             </section>

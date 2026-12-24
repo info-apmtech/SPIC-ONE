@@ -78,19 +78,29 @@ namespace SpicAPI.Controllers
         }
 
         /// <summary>Field employees with their allocation / collection / verification totals. Region
-        /// counts for the tabs are taken before the region filter.</summary>
+        /// tabs always list every approved region in the caller's scope (counts taken before the region
+        /// filter), even ones with zero field allocations yet.</summary>
         [HttpGet("office/employees")]
         public async Task<IActionResult> OfficeEmployees([FromQuery] int? fy, [FromQuery] int? regionId, [FromQuery] DateOnly? from,
             [FromQuery] DateOnly? to, [FromQuery] AppRole? role, [FromQuery] string? employeeId, [FromQuery] string? receiptCode)
         {
             var allocs = await (await ScopedFieldAllocationsAsync(fy, from, to, role, employeeId, receiptCode)).ToListAsync();
             var rows = await EmployeeRowsAsync(allocs);
-            var names = await LocationNamesAsync();
+
+            // Every approved region the caller is scoped to gets a tab, even with zero employees
+            // allocated yet - not just the regions that happen to already have field allocations.
+            var officeScope = await OfficeRegionIdsAsync();
+            var regionQ = _db.Regions.AsNoTracking().Where(r => r.IsActive && r.RegionCode != null && ApprovedTnRegionCodes.Contains(r.RegionCode));
+            if (officeScope != null) regionQ = regionQ.Where(r => officeScope.Contains(r.Id));
+            var allRegions = await regionQ.Select(r => new { r.Id, r.RegionName, r.RegionCode }).ToListAsync();
+            var counts = rows.Where(r => r.RegionId != null).GroupBy(r => r.RegionId!.Value).ToDictionary(g => g.Key, g => g.Count());
+
             var result = new PsOfficeEmployeesDto
             {
-                Regions = rows.Where(r => r.RegionId != null).GroupBy(r => r.RegionId!.Value)
-                    .Select(g => new PsCountOption { Id = g.Key, Name = names.Region(g.Key) ?? "-", Count = g.Count() })
-                    .OrderBy(o => o.Name).ToList(),
+                Regions = allRegions
+                    .OrderBy(r => Array.IndexOf(ApprovedTnRegionCodes, r.RegionCode ?? "")).ThenBy(r => r.RegionName)
+                    .Select(r => new PsCountOption { Id = r.Id, Name = r.RegionName, Count = counts.GetValueOrDefault(r.Id) })
+                    .ToList(),
                 Rows = regionId is int rid ? rows.Where(r => r.RegionId == rid).ToList() : rows
             };
             return Ok(result);

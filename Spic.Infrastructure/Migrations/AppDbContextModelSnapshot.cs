@@ -13786,6 +13786,9 @@ namespace Spic.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("EmployeeRemarks")
+                        .HasColumnType("text");
+
                     b.Property<string>("OfficeRemarks")
                         .HasColumnType("text");
 

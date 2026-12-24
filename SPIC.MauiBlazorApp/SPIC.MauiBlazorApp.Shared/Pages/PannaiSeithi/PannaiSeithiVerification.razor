@@ -57,7 +57,6 @@
     private DateOnly? _to;
     private string _role = "";
     private string _employee = "";
-    private string _code = "";
     private string _deadline = "";
     private string _q = "";
 
@@ -151,7 +150,7 @@
             @if (_filtersOpen)
             {
                 <div class="pub-card__body">
-                    <div class="pub-form pub-form--5">
+                    <div class="pub-form pub-form--4">
                         <div class="pub-field">
                             <label class="pub-label">Allocation Date Range</label>
                             <div class="psv-dates">
@@ -176,16 +175,6 @@
                                 @foreach (var e in _employeeOptions)
                                 {
                                     <option value="@e.UserId">@e.Name (@e.Role)</option>
-                                }
-                            </select>
-                        </div>
-                        <div class="pub-field">
-                            <label class="pub-label" for="psv-code">Receipt Code</label>
-                            <select id="psv-code" class="pub-input" @bind="_code">
-                                <option value="">All Codes</option>
-                                @foreach (var c in _employeeOptions.SelectMany(e => e.ReceiptCodes).Distinct().OrderBy(c => c))
-                                {
-                                    <option value="@c">@c</option>
                                 }
                             </select>
                         </div>
@@ -278,7 +267,7 @@
         StateHasChanged();
         AppRole? role = Enum.TryParse<AppRole>(_role, out var ro) ? ro : null;
         var empTask = Api.OfficeEmployeesAsync(null, _regionId, _from, _to, role,
-            string.IsNullOrWhiteSpace(_employee) ? null : _employee, string.IsNullOrWhiteSpace(_code) ? null : _code);
+            string.IsNullOrWhiteSpace(_employee) ? null : _employee, null);
         var countsTask = Api.SubmissionCountsAsync(_regionId);
         _emp = await empTask ?? new PsOfficeEmployeesDto();
         _counts = await countsTask;
@@ -297,7 +286,7 @@
 
     private async Task ClearListAsync()
     {
-        _from = null; _to = null; _role = ""; _employee = ""; _code = ""; _deadline = ""; _q = "";
+        _from = null; _to = null; _role = ""; _employee = ""; _deadline = ""; _q = "";
         await LoadListAsync(false);
     }
 
@@ -370,7 +359,7 @@
         </div>
 
         <section class="pub-card">
-            <div class="pub-section-head">
+            <div class="pub-section-head psv-section-head">
                 <h3 class="pub-h3">Receipt Allocations & Courier Submissions</h3>
                 <div class="pub-search psv-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search submission, range, courier no..." @bind="_detailQ" @bind:event="oninput" aria-label="Search submissions" /></div>
             </div>
@@ -642,6 +631,10 @@
                     <div><span>Verified By</span><b>@(s.ReviewedByName ?? "-")</b></div>
                     <div><span>Verification Date & Time</span><b>@(s.VerifiedAt?.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt") ?? "-")</b></div>
                     <div><span>Office Remarks</span><b>@(s.OfficeRemarks ?? "-")</b></div>
+                    @if (!string.IsNullOrWhiteSpace(s.EmployeeRemarks))
+                    {
+                        <div><span>Employee Clarification Reply</span><b>@s.EmployeeRemarks</b></div>
+                    }
                 </div>
             </section>
         }
@@ -652,6 +645,15 @@
                 @if (s.Status == PannaiSubmissionStatus.Clarification && !string.IsNullOrWhiteSpace(s.OfficeRemarks))
                 {
                     <p class="pub-note pub-note--amber"><i class="bi bi-question-circle"></i> Clarification requested: @s.OfficeRemarks</p>
+                }
+                @if (!string.IsNullOrWhiteSpace(s.EmployeeRemarks))
+                {
+                    <div style="display:flex; align-items:flex-start; gap:10px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:10px 14px; margin-bottom:12px;">
+                        <i class="bi bi-chat-right-text-fill" style="color:#15803d; margin-top:2px; flex-shrink:0;"></i>
+                        <div style="font-size:13.5px; color:#14532d; line-height:1.45;">
+                            <b style="margin-right:6px;">Employee Clarification Reply:</b>@s.EmployeeRemarks
+                        </div>
+                    </div>
                 }
                 <div class="pub-form psv-verify-form">
                     <div class="pub-field">
@@ -721,16 +723,7 @@
         <div class="pub-form-actions psv-footer">
             <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => Nav.NavigateTo(BackHref))"><i class="bi bi-chevron-double-left"></i> Back to List</button>
             <span class="psv-footer__gap"></span>
-            @if (verified)
-            {
-                @if (_me?.IsOffice == true)
-                {
-                    <button type="button" class="pub-btn pub-btn--primary" @onclick="@(() => Nav.NavigateTo($"/PannaiSeithiEntry?submissionId={s.Id}"))">
-                        Enter Subscriber Details <i class="bi bi-arrow-right"></i>
-                    </button>
-                }
-            }
-            else if (s.CanReview)
+            @if (!verified && s.CanReview)
             {
                 <button type="button" class="pub-btn pub-btn--line" disabled="@_busy" @onclick="@(() => ReviewAsync(PsReviewAction.SaveDraft))">Save Draft</button>
                 <button type="button" class="pub-btn pub-btn--line-red" disabled="@_busy" @onclick="@(() => ReviewAsync(PsReviewAction.Clarification))"><i class="bi bi-question-circle"></i> Request Clarification</button>

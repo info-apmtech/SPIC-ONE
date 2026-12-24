@@ -180,7 +180,7 @@ namespace SpicAPI.Controllers
         /// <summary>Unresolved business rules are configuration, never code: unset means "not decided",
         /// and dependent screens say so (docs/pannai-seithi-audit.md section 7).</summary>
         private int? ExpiringSoonDays() => _config.GetValue<int?>("PannaiSeithi:ExpiringSoonDays");
-        private int? ReviewWindowYears() => _config.GetValue<int?>("PannaiSeithi:ReviewWindowYears");
+        private int? ReviewWindowYears() => _config.GetValue<int?>("PannaiSeithi:ReviewWindowYears") ?? 3;
 
         // ================================================================ me + lookups
 
