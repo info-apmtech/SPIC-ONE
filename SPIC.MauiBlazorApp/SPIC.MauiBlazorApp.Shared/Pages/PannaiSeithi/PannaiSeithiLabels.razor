@@ -26,8 +26,8 @@
         .psl-print-root, .psl-print-root * { visibility: visible !important; }
         .sidebar, .topbar { display: none !important; }
         *:has(.psl-print-root) { position: static !important; overflow: visible !important; transform: none !important; margin: 0 !important; padding: 0 !important; height: auto !important; min-height: 0 !important; }
-        .psl-print-root { display: block !important; position: absolute !important; left: 0; top: 0; width: 100%; }
-        @@page { margin: 8mm; }
+        .psl-print-root { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; margin: 0 !important; padding: 0 !important; width: @(_printLayout == "12" ? "16.47cm" : "8.6cm") !important; }
+        @@page { size: @(_printLayout == "12" ? "16.47cm 31.6cm" : "8.6cm 6.1cm"); margin: 0; }
     }
 </style>
 
@@ -55,11 +55,6 @@
         }
         else
         {
-            <div class="pub-note pub-note--amber psl-provisional">
-                <i class="bi bi-exclamation-triangle"></i>
-                <span><b>Provisional label layout.</b> The label size, sheet and field order have not been approved yet; this layout will change once the specification is confirmed.</span>
-            </div>
-
             @if (Dispatched)
             {
                 <div class="pub-banner pub-banner--green">
@@ -103,6 +98,17 @@
                     <h3 class="pub-h3">Labels (@_labels.Count)</h3>
                     <div class="psl-tools">
                         <div class="pub-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search name / registration no / pincode" @bind="_q" @bind:event="oninput" aria-label="Search labels" /></div>
+                        <select class="pub-input psl-filter" @bind="_printLayout" aria-label="Label print layout">
+                            <option value="12">Layout: 12 / Sheet (2×6 · 7.6×5.1 cm)</option>
+                            <option value="1">Layout: 1 / Sheet (1×1 · 7.6×5.1 cm)</option>
+                        </select>
+                        <select class="pub-input psl-filter" @bind="_sortRegion" aria-label="Sort by region first">
+                            <option value="">Sort: All Regions (A–Z)</option>
+                            @foreach (var r in RegionSortOptions)
+                            {
+                                <option value="@r">First: @r</option>
+                            }
+                        </select>
                         <select class="pub-input psl-filter" @bind="_filter" aria-label="Filter labels">
                             <option value="all">All labels</option>
                             <option value="unprinted">Not printed</option>
@@ -134,6 +140,10 @@
                             <label class="psl-card @(isSel ? "is-selected" : "")">
                                 <input type="checkbox" class="psl-card__check" checked="@isSel" @onchange="e => Toggle(l.Id, e)" aria-label="Select label @l.RegistrationNo" />
                                 <span class="psl-card__status">
+                                    @if (!string.IsNullOrWhiteSpace(l.RegionName))
+                                    {
+                                        <span class="pub-pill pub-pill--grey">@l.RegionName</span>
+                                    }
                                     @if (l.Status == PannaiLabelStatus.Dispatched)
                                     {
                                         <span class="pub-pill pub-pill--green">Dispatched</span>
@@ -154,6 +164,27 @@
                 }
             </section>
 
+            @if (_pendingPrintIds.Count > 0)
+            {
+                <div class="pub-modal" @onkeydown="@(e => { if (e.Key == "Escape" && !_busy) _pendingPrintIds.Clear(); })">
+                    <div class="pub-modal__backdrop" @onclick="() => { if (!_busy) _pendingPrintIds.Clear(); }"></div>
+                    <div class="pub-modal__dialog" style="max-width:440px;" role="dialog" aria-modal="true" aria-labelledby="psl-confirm-print-title">
+                        <div class="pub-modal__header">
+                            <h2 class="pub-h2" id="psl-confirm-print-title"><i class="bi bi-printer-fill pub-tint--amber"></i> Confirm Print</h2>
+                            <button type="button" class="pub-icon-btn" aria-label="Close" disabled="@_busy" @onclick="() => _pendingPrintIds.Clear()"><i class="bi bi-x-lg"></i></button>
+                        </div>
+                        <div class="pub-modal__body">
+                            <p style="margin:0 0 8px 0;"><b>Did @_pendingPrintIds.Count label(s) print successfully?</b></p>
+                            <p class="pub-muted" style="margin:0;">Labels are only marked <b>Printed</b> after you confirm. If you cancelled or closed the print dialog, click <b>Not Printed</b>.</p>
+                        </div>
+                        <div class="pub-modal__footer">
+                            <button type="button" class="pub-btn pub-btn--line" disabled="@_busy" @onclick="() => _pendingPrintIds.Clear()"><i class="bi bi-x-lg"></i> Not Printed</button>
+                            <button type="button" class="pub-btn pub-btn--primary" disabled="@_busy" @onclick="ConfirmPrintedAsync"><i class="bi bi-check2-circle"></i> Confirm Printed</button>
+                        </div>
+                    </div>
+                </div>
+            }
+
             @if (_labels.Count > 0)
             {
                 <div class="psl-footer" role="region" aria-label="Print actions">
@@ -170,7 +201,7 @@
 
     @* Print-only sheet: the labels sent to the printer (hidden on screen). *@
     <div class="psl-print-root" aria-hidden="true">
-        <div class="psl-sheet">
+        <div class="psl-sheet @(_printLayout == "12" ? "psl-sheet--12" : "psl-sheet--1")">
             @foreach (var l in _printSet)
             {
                 <div class="psl-label">@LabelBody(l)</div>
@@ -190,11 +221,15 @@
 
     private PsIssueDto? _issue;
     private string? _regionName;
+    private List<PsOption> _regions = new();
     private List<PsLabelDto> _labels = new();
     private List<PsLabelDto> _printSet = new();
+    private List<int> _pendingPrintIds = new();
     private readonly HashSet<int> _selected = new();
     private string _q = "";
     private string _filter = "all";
+    private string _sortRegion = "";
+    private string _printLayout = "12";
 
     protected override async Task OnInitializedAsync()
     {
@@ -211,7 +246,8 @@
         var issues = Api.IssuesAsync();
         var regions = Api.RegionsAsync();
         _issue = (await issues)?.FirstOrDefault(i => i.Id == issueId);
-        _regionName = (await regions)?.FirstOrDefault(r => r.Id == regionId)?.Name;
+        _regions = await regions ?? new();
+        _regionName = regionId <= 0 ? "All Regions" : _regions.FirstOrDefault(r => r.Id == regionId)?.Name;
         await LoadLabelsAsync();
         _loading = false;
     }
@@ -231,6 +267,15 @@
     private int Reprinted => _labels.Count(l => l.PrintCount > 1);
     private bool Dispatched => _labels.Count > 0 && _labels.All(l => l.Status == PannaiLabelStatus.Dispatched);
 
+    private List<string> RegionSortOptions => _labels
+        .Select(l => l.RegionName)
+        .Where(n => !string.IsNullOrWhiteSpace(n))
+        .Select(n => n!)
+        .Concat(_regions.Select(r => r.Name))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
     private List<PsLabelDto> Visible
     {
         get
@@ -246,9 +291,19 @@
             if (q.Length > 0)
                 rows = rows.Where(l => l.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
                     || l.RegistrationNo.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || (l.RegionName ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)
                     || (l.Pincode ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)
                     || (l.Mobile ?? "").Contains(q, StringComparison.OrdinalIgnoreCase));
-            return rows.ToList();
+            var first = _sortRegion.Trim();
+            return rows
+                .OrderBy(l => first.Length > 0 && string.Equals(l.RegionName, first, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(l => l.RegionName ?? "", StringComparer.OrdinalIgnoreCase)
+                .ThenBy(l => (l.District ?? "").Trim(), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(l => (l.VillagePost ?? "").Trim(), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(l => (l.Pincode ?? "").Trim(), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(l => (l.Name ?? "").Trim(), StringComparer.OrdinalIgnoreCase)
+                .ThenBy(l => l.RegistrationNo)
+                .ToList();
         }
     }
 
@@ -298,35 +353,44 @@
 
     // ---- print ----
 
-    private Task PrintSelectedAsync() => PrintAsync(_labels.Where(l => _selected.Contains(l.Id)).Select(l => l.Id).ToList());
+    private Task PrintSelectedAsync() => PrintAsync(Visible.Where(l => _selected.Contains(l.Id)).Select(l => l.Id).ToList());
 
-    private Task PrintAllAsync() => PrintAsync(_labels.Select(l => l.Id).ToList());
+    private Task PrintAllAsync() => PrintAsync(Visible.Select(l => l.Id).ToList());
 
     private async Task PrintAsync(List<int> ids)
     {
         if (ids.Count == 0) return;
-        _busy = true;
-        // Record the print first: only PrintCount changes, never any label / subscriber / dispatch count.
-        var updated = await Api.RecordPrintAsync(ids);
-        if (updated is null)
-        {
-            _busy = false;
-            return;
-        }
-        var byId = updated.ToDictionary(l => l.Id);
-        _labels = _labels.Select(l => byId.TryGetValue(l.Id, out var u) ? u : l).ToList();
-        _printSet = _labels.Where(l => ids.Contains(l.Id)).ToList();
-        _busy = false;
+        var byId = _labels.ToDictionary(l => l.Id);
+        _printSet = ids.Where(id => byId.ContainsKey(id)).Select(id => byId[id]).ToList();
+        _pendingPrintIds = ids;
         StateHasChanged();
         await Task.Delay(60); // let the print sheet render before the dialog opens
         try
         {
-            await JS.InvokeVoidAsync("print");
+            // Schedule print asynchronously so window.print() blocking the browser UI thread
+            // does not time out Blazor Server's JSInterop call with TaskCanceledException.
+            await JS.InvokeVoidAsync("eval", "setTimeout(function(){ window.print(); }, 0);");
         }
+        catch (TaskCanceledException) { }
+        catch (JSDisconnectedException) { }
         catch (JSException)
         {
-            Toast.Warning("The print dialog could not be opened on this device. The print has been recorded; print from a desktop browser.");
+            Toast.Warning("The print dialog could not be opened on this device. Open this page from a desktop browser to print.");
         }
+    }
+
+    private async Task ConfirmPrintedAsync()
+    {
+        if (_pendingPrintIds.Count == 0) return;
+        _busy = true;
+        var updated = await Api.RecordPrintAsync(_pendingPrintIds);
+        _busy = false;
+        if (updated is null) return;
+        var byId = updated.ToDictionary(l => l.Id);
+        _labels = _labels.Select(l => byId.TryGetValue(l.Id, out var u) ? u : l).ToList();
+        var count = _pendingPrintIds.Count;
+        _pendingPrintIds.Clear();
+        Toast.Success($"{count:N0} label(s) marked as printed.");
     }
 
     private async Task MarkDispatchedAsync()

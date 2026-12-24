@@ -77,7 +77,7 @@ namespace SpicAPI.Controllers
                     PaymentBy = s.PaymentBy, AccountedInFavourOf = s.AccountedInFavourOf,
                     CourierService = s.CourierService, CourierNumber = s.CourierNumber, CourierDate = s.CourierDate,
                     Status = s.Status, ReceivedCourierNo = s.ReceivedCourierNo, ReceivedDate = s.ReceivedDate, ReceivedFrom = s.ReceivedFrom, ReceivedTo = s.ReceivedTo,
-                    OfficeRemarks = s.OfficeRemarks, ReviewedByName = s.ReviewedByName, ReviewedAt = s.ReviewedAt, VerifiedAt = s.VerifiedAt,
+                    OfficeRemarks = s.OfficeRemarks, EmployeeRemarks = s.EmployeeRemarks, ReviewedByName = s.ReviewedByName, ReviewedAt = s.ReviewedAt, VerifiedAt = s.VerifiedAt,
                     RegistrationFrom = s.RegistrationFrom, RegistrationTo = s.RegistrationTo,
                     EntriesTotal = e?.Total ?? 0, EntriesCompleted = e?.Done ?? 0, EntriesInProgress = e?.Progress ?? 0,
                     CanEdit = s.SubmittedByUserId == me && s.Status != PannaiSubmissionStatus.Verified,
@@ -191,6 +191,7 @@ namespace SpicAPI.Controllers
             s.CourierService = dto.CourierService.Trim();
             s.CourierNumber = dto.CourierNumber.Trim();
             s.CourierDate = dto.CourierDate;
+            if (dto.EmployeeRemarks is not null) s.EmployeeRemarks = Clean(dto.EmployeeRemarks);
         }
 
         // ---------------------------------------------------------------- Office ID review

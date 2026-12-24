@@ -68,7 +68,10 @@ public static class PannaiSeithiAccess
             Add("PannaiSeithiMyReport", "My Report", "bi-bar-chart-line");
         }
         Add("PannaiSeithiVerification", "Verify Collections", "bi-patch-check");
-        Add("PannaiSeithiDataEntryReport", "Subscriber Data Entry", "bi-person-lines-fill");
+        if (IsOffice(l))
+            Add("PannaiSeithiEntry", "Subscriber Data Entry", "bi-person-lines-fill");
+        else
+            Add("PannaiSeithiDataEntryReport", "Subscriber Data Entry", "bi-person-lines-fill");
         Add("PannaiSeithiSubscribers", "Existing Subscribers", "bi-people");
         Add("PannaiSeithiDispatch", "Process for Dispatch", "bi-truck");
         Add("PannaiSeithiPaymentReport", "Payment & Registration Report", "bi-receipt");
