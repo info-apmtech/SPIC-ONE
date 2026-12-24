@@ -712,7 +712,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 12px;
     margin-top: 14px;
 }
@@ -723,15 +723,37 @@
     gap: 8px;
 }
 
-.pub-page ::deep .psa-qty {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 14px;
-    border-radius: 999px;
-    background: var(--pub-green-soft);
+/* Add Allocation card header: heading on the left, the Free Receipt Ranges / Receipt Quantity /
+   Target Date summary compact and inline on the right of the SAME row - no separate full-width
+   summary box. Wraps below the heading on narrow screens instead of overflowing. */
+.pub-page ::deep .psa-addhead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px 16px;
+}
+
+.pub-page ::deep .psa-addhead__summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px 28px;
+    font-size: 16px;
+    color: var(--pub-text);
+}
+
+.pub-page ::deep .psa-addhead__summary b {
+    font-size: 17px;
+    font-weight: 600;
     color: var(--pub-green);
-    font-size: 13px;
+}
+
+.pub-page ::deep .psa-addhead__label {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--pub-muted);
+    margin-right: 4px;
 }
 
 .pub-page ::deep .psa-footer {

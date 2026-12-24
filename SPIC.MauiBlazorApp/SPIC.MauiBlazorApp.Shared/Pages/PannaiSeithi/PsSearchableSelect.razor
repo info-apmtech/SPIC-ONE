@@ -1,0 +1,98 @@
+@* Searchable dropdown (Select2) with an "Other" sentinel option - used for Bank Name and Courier
+   Service on the Submit Collection & Courier Details form, where the predefined list can never be
+   guaranteed to cover every bank/courier. This component only owns the dropdown itself: when the
+   user picks a real option, Value becomes that option; when they pick Other, Value is cleared and
+   IsOtherChanged notifies the parent, which renders its own "Enter ... Name" field wherever the
+   approved layout wants it (e.g. in place of an adjacent field) and binds it straight to the same
+   Value - so the parent, not this component, controls where that field appears in its own grid.
+   Reopening a submission whose saved value isn't in the list still shows Other selected, with Value
+   left untouched so the parent's own field displays the saved custom text. *@
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<select @ref="_selectRef" id="@Id" class="pub-input" disabled="@Disabled">
+    <option value="">@Placeholder</option>
+    @foreach (var o in Options)
+    {
+        <option value="@o" selected="@(_selectValue == o)">@o</option>
+    }
+    <option value="@OtherSentinel" selected="@(_selectValue == OtherSentinel)">@OtherLabel</option>
+</select>
+
+@code {
+    private const string OtherSentinel = "__other__";
+
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter] public IReadOnlyList<string> Options { get; set; } = Array.Empty<string>();
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+    [Parameter] public EventCallback<bool> IsOtherChanged { get; set; }
+    [Parameter] public string Placeholder { get; set; } = "Select...";
+    [Parameter] public string OtherLabel { get; set; } = "Other";
+    [Parameter] public bool Disabled { get; set; }
+
+    private ElementReference _selectRef;
+    private DotNetObjectReference<PsSearchableSelect>? _dotNetRef;
+    private string _selectValue = "";
+    private bool _initialised;
+    private bool _needsResync;
+    private string? _lastAppliedValue;
+
+    protected override void OnParametersSet()
+    {
+        // Only resync when Value changed from OUTSIDE this component (e.g. an existing submission
+        // just finished loading, or the parent's own "Enter ... Name" field was typed into) - and
+        // only touch Select2 when that actually changes which option should show as selected, so
+        // typing in the parent's custom field doesn't re-sync the dropdown on every keystroke.
+        if (Value == _lastAppliedValue) return;
+        _lastAppliedValue = Value;
+        var next = string.IsNullOrWhiteSpace(Value) ? "" : Options.Contains(Value) ? Value : OtherSentinel;
+        if (next == _selectValue) return;
+        _selectValue = next;
+        _needsResync = _initialised;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _dotNetRef = DotNetObjectReference.Create(this);
+            // dropdownParent keeps the opened dropdown panel inside .pub-page instead of Select2's
+            // default of appending it to <body> - it would otherwise sit outside this page's scoped
+            // CSS reach (even ::deep requires real DOM ancestry, which body-appended markup breaks).
+            await JS.InvokeVoidAsync("spicSelect2.initSingle",
+                new object[] { new { id = Id, placeholder = Placeholder, method = nameof(OnSelectChangedAsync), parent = ".pub-page" } }, _dotNetRef);
+            _initialised = true;
+            await IsOtherChanged.InvokeAsync(_selectValue == OtherSentinel); // e.g. reopening an edit with a custom value already saved
+            return;
+        }
+        if (_needsResync)
+        {
+            _needsResync = false;
+            await JS.InvokeVoidAsync("spicSelect2.setSingleValue", Id, _selectValue);
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnSelectChangedAsync(string value)
+    {
+        _selectValue = value ?? "";
+        var isOther = _selectValue == OtherSentinel;
+        // Choosing a real bank/courier discards whatever custom text was there; choosing Other starts
+        // the parent's custom field blank - never carries the previous selection's text into it.
+        var next = isOther || string.IsNullOrWhiteSpace(_selectValue) ? null : _selectValue;
+        _lastAppliedValue = next;
+        Value = next;
+        await ValueChanged.InvokeAsync(Value);
+        await IsOtherChanged.InvokeAsync(isOther);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_initialised)
+        {
+            try { await JS.InvokeVoidAsync("spicSelect2.destroySingle", new[] { Id }); } catch { /* circuit may already be gone */ }
+        }
+        _dotNetRef?.Dispose();
+    }
+}

@@ -47,5 +47,48 @@ window.spicSelect2 = {
                 $el.select2('destroy');
             }
         });
+    },
+
+    // Single-select searchable combobox (Bank Name / Courier Service "Other" pickers): same widget,
+    // but the change callback sends the one selected value as a plain string, not an array.
+    initSingle: function (configs, dotnetHelper) {
+        configs.forEach(c => {
+            var $el = $('#' + c.id);
+            if ($el.length && !$el.hasClass("select2-hidden-accessible")) {
+                var options = {
+                    placeholder: c.placeholder || "Select an option",
+                    allowClear: !!c.allowClear,
+                    width: '100%'
+                };
+                if (c.parent) {
+                    var $parent = $el.closest(c.parent);
+                    if ($parent.length) options.dropdownParent = $parent;
+                }
+                $el.select2(options);
+
+                $el.on('change', function () {
+                    dotnetHelper.invokeMethodAsync(c.method, $(this).val() || "");
+                });
+            }
+        });
+    },
+
+    // Re-syncs an already-initialized single-select's displayed value to match a value change that
+    // came from Blazor (not from the user picking in the widget) - see setValue's own comment above
+    // for why Select2 needs this explicit nudge instead of just re-rendering the underlying <select>.
+    setSingleValue: function (id, value) {
+        var $el = $('#' + id);
+        if ($el.length && $el.hasClass("select2-hidden-accessible")) {
+            $el.val(value == null ? "" : String(value)).trigger('change.select2');
+        }
+    },
+
+    destroySingle: function (ids) {
+        ids.forEach(id => {
+            var $el = $('#' + id);
+            if ($el.length && $el.hasClass("select2-hidden-accessible")) {
+                $el.select2('destroy');
+            }
+        });
     }
 };
