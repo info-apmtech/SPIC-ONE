@@ -141,7 +141,26 @@ else
         }
 
         <section class="pub-card">
-            <h3 class="pub-h3">@(_editing ? "Edit" : "Add") @ReceiverLabel Allocation</h3>
+            <div class="psa-addhead">
+                <h3 class="pub-h3">@(_editing ? "Edit" : "Add") @ReceiverLabel Allocation</h3>
+                @if (Current is { } curHead)
+                {
+                    <div class="psa-addhead__summary">
+                        <span><span class="psa-addhead__label">Free:</span> @FreeRangesText(curHead)</span>
+                        <span><span class="psa-addhead__label">Quantity:</span> <b>@FormQty.ToString("N0") Forms</b></span>
+                        @if (curHead.TargetDate is DateOnly td)
+                        {
+                            <span><span class="psa-addhead__label">Target:</span> <b>@td.ToString("dd MMM yyyy")</b></span>
+                        }
+                    </div>
+                }
+            </div>
+
+            @if (Current is { } cur && _people.Count == 0 && !_peopleLoading)
+            {
+                <div class="pub-note pub-note--amber psa-gap"><i class="bi bi-exclamation-triangle"></i> No @ReceiverLabel is available to receive from @cur.No.</div>
+            }
+
             <div class="pub-form pub-form--3 psa-gap">
                 @if (View != "rm")
                 {
@@ -190,38 +209,20 @@ else
                         <span class="pub-hint">@FormQty.ToString("N0") Receipts - @PsAllocUi.Books(FormQty, PerBook)</span>
                     }
                 </div>
-                <div class="pub-field">
-                    <label class="pub-label" for="psa-target">Target Date</label>
-                    <input id="psa-target" class="pub-input" type="date" @bind="_target" disabled="@(Current is null || Current.TargetDate is not null)" />
-                    @if (Current?.TargetDate is not null)
-                    {
-                        <span class="pub-hint">Set by Admin — applies to all levels.</span>
-                    }
-                </div>
+                @if (Current is not null && Current.TargetDate is null)
+                {
+                    @* Only ADMIN SAS's own stage ever reaches here with no inherited Target Date yet -
+                       every downstream allocation already has one (shown read-only above instead). *@
+                    <div class="pub-field">
+                        <label class="pub-label" for="psa-target">Target Date</label>
+                        <input id="psa-target" class="pub-input" type="date" @bind="_target" />
+                    </div>
+                }
                 <div class="pub-field">
                     <label class="pub-label" for="psa-rem">Remarks</label>
                     <input id="psa-rem" class="pub-input" maxlength="500" @bind="_remarks" disabled="@(Current is null)" />
                 </div>
             </div>
-
-            @if (Current is { } cur)
-            {
-                <div class="psa-free psa-gap">
-                    <span class="pub-label">Free receipt ranges</span>
-                    @foreach (var r in FreeAfterBatch(cur))
-                    {
-                        <span class="pub-pill pub-pill--green">@r.Label (@r.Count.ToString("N0"))</span>
-                    }
-                    @if (FreeAfterBatch(cur).Count == 0)
-                    {
-                        <span class="pub-muted">No free receipts left in @cur.No.</span>
-                    }
-                </div>
-                @if (_people.Count == 0 && !_peopleLoading)
-                {
-                    <div class="pub-note pub-note--amber psa-gap"><i class="bi bi-exclamation-triangle"></i> No @ReceiverLabel is available to receive from @cur.No.</div>
-                }
-            }
 
             @if (_error is not null)
             {
@@ -229,7 +230,6 @@ else
             }
 
             <div class="psa-addrow">
-                <span class="psa-qty"><i class="bi bi-receipt"></i> Receipt Quantity <b>@FormQty.ToString("N0")</b></span>
                 <div class="psa-addrow__btns">
                     <button type="button" class="pub-btn pub-btn--line" @onclick="ClearForm"><i class="bi bi-x-lg"></i> @(_editing ? "Cancel Edit" : "Clear All")</button>
                     <button type="button" class="pub-btn pub-btn--primary" disabled="@(Current is null)" @onclick="AddLine"><i class="bi bi-plus-circle"></i> @(_editing ? "Update Allocation" : "Add Allocation")</button>
@@ -482,6 +482,14 @@ else
     }
 
     private int FreeLeft(PsAllocSource src) => FreeAfterBatch(src).Sum(r => r.Count);
+
+    /// <summary>Compact one-line text for the header's "Free:" chip - every still-free range of the
+    /// selected source, after this batch's own pending lines are taken into account.</summary>
+    private string FreeRangesText(PsAllocSource src)
+    {
+        var free = FreeAfterBatch(src);
+        return free.Count == 0 ? $"No free receipts left in {src.No}" : string.Join(", ", free.Select(r => $"{r.Label} ({r.Count:N0})"));
+    }
 
     /// <summary>The source's free ranges minus the lines of this batch taken from it.</summary>
     private List<PsRange> FreeAfterBatch(PsAllocSource src)

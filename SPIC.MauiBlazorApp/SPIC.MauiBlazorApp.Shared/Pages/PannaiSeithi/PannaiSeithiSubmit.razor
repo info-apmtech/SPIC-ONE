@@ -199,11 +199,16 @@
             <section class="pub-card">
                 <div class="pub-section-head">
                     <h3 class="pub-h3">Receipt & Collection Details</h3>
-                    <span class="pub-pill pub-pill--green">@CollectedQty receipt(s)</span>
+                    <div class="pss-summary">
+                        <span><span class="pss-summary__label">Allocated:</span> <b>@TotalAllocated</b></span>
+                        <span><span class="pss-summary__label">Submitted:</span> <b>@AlreadySubmitted</b></span>
+                        <span><span class="pss-summary__label">Current:</span> <b>@CollectedQty</b></span>
+                        <span><span class="pss-summary__label">Remaining:</span> <b class="pss-summary__pending">@RemainingAfterCurrent</b></span>
+                    </div>
                 </div>
                 <p class="pub-hint">
                     <i class="bi bi-info-circle"></i>
-                    Pending in this allocation: <b>@PendingLabel</b>
+                    Available before this submission: <b>@PendingLabel</b>
                 </p>
                 <div class="pub-form pub-form--4">
                     <div class="pub-field">
@@ -246,9 +251,9 @@
 
                 <div class="pub-segment-row">
                     <div class="pub-segment">
-                        <button type="button" class="pub-segment__btn @(_form.PaymentMethod == PannaiPaymentMethod.OnlineTransfer ? "is-selected" : "")" @onclick="() => _form.PaymentMethod = PannaiPaymentMethod.OnlineTransfer">Online Transfer</button>
-                        <button type="button" class="pub-segment__btn @(_form.PaymentMethod == PannaiPaymentMethod.Cheque ? "is-selected" : "")" @onclick="() => _form.PaymentMethod = PannaiPaymentMethod.Cheque">Cheque</button>
-                        <button type="button" class="pub-segment__btn @(_form.PaymentMethod == PannaiPaymentMethod.DemandDraft ? "is-selected" : "")" @onclick="() => _form.PaymentMethod = PannaiPaymentMethod.DemandDraft">Demand Draft (DD)</button>
+                        <button type="button" class="pub-segment__btn @(_form.PaymentMethod == PannaiPaymentMethod.OnlineTransfer ? "is-selected" : "")" @onclick="() => SelectPaymentMethod(PannaiPaymentMethod.OnlineTransfer)">Online Transfer</button>
+                        <button type="button" class="pub-segment__btn @(_form.PaymentMethod == PannaiPaymentMethod.Cheque ? "is-selected" : "")" @onclick="() => SelectPaymentMethod(PannaiPaymentMethod.Cheque)">Cheque</button>
+                        <button type="button" class="pub-segment__btn @(_form.PaymentMethod == PannaiPaymentMethod.DemandDraft ? "is-selected" : "")" @onclick="() => SelectPaymentMethod(PannaiPaymentMethod.DemandDraft)">Demand Draft (DD)</button>
                     </div>
                 </div>
 
@@ -282,18 +287,29 @@
                         <label class="pub-label pub-req">@ReferenceLabel</label>
                         <input class="pub-input" @bind="_form.PaymentReference" @bind:event="oninput" maxlength="100" />
                     </div>
-                    <div class="pub-field">
-                        <label class="pub-label pub-req">@(_form.PaymentMethod == PannaiPaymentMethod.DemandDraft ? "Issuing Bank" : "Bank Name")</label>
-                        <input class="pub-input" @bind="_form.BankName" @bind:event="oninput" maxlength="100" />
+                    <div class="pub-field pss-searchselect">
+                        <label class="pub-label pub-req" for="pss-bank">@(_form.PaymentMethod == PannaiPaymentMethod.DemandDraft ? "Issuing Bank" : "Bank Name")</label>
+                        <PsSearchableSelect Id="pss-bank" Options="BankOptions" @bind-Value="_form.BankName"
+                                            IsOtherChanged="@(v => _bankIsOther = v)" Placeholder="Search and select a bank..." />
                     </div>
+                    @if (_bankIsOther)
+                    {
+                        <div class="pub-field">
+                            <label class="pub-label pub-req" for="pss-bank-other">Enter Bank Name</label>
+                            <input id="pss-bank-other" class="pub-input" @bind="_form.BankName" @bind:event="oninput" maxlength="150" />
+                        </div>
+                    }
                     <div class="pub-field">
                         <label class="pub-label pub-req">Payment By (Account Holder Name)</label>
                         <input class="pub-input" @bind="_form.PaymentBy" @bind:event="oninput" maxlength="150" />
                     </div>
-                    <div class="pub-field">
-                        <label class="pub-label pub-req">Accounted In Favour Of</label>
-                        <input class="pub-input" @bind="_form.AccountedInFavourOf" @bind:event="oninput" maxlength="150" />
-                    </div>
+                    @if (_form.PaymentMethod == PannaiPaymentMethod.DemandDraft)
+                    {
+                        <div class="pub-field">
+                            <label class="pub-label pub-req">Accounted In Favour Of</label>
+                            <input class="pub-input" @bind="_form.AccountedInFavourOf" @bind:event="oninput" maxlength="150" />
+                        </div>
+                    }
                 </div>
             </section>
 
@@ -321,16 +337,18 @@
                 }
 
                 <div class="pub-form pub-form--3">
-                    <div class="pub-field">
-                        <label class="pub-label pub-req">Courier Service</label>
-                        <select class="pub-input" @bind="_form.CourierService">
-                            <option value="">Select</option>
-                            @foreach (var c in CourierOptions)
-                            {
-                                <option value="@c">@c</option>
-                            }
-                        </select>
+                    <div class="pub-field pss-searchselect">
+                        <label class="pub-label pub-req" for="pss-courier">Courier Service</label>
+                        <PsSearchableSelect Id="pss-courier" Options="CourierOptionList" @bind-Value="_form.CourierService"
+                                            IsOtherChanged="@(v => _courierIsOther = v)" Placeholder="Search and select a courier service..." />
                     </div>
+                    @if (_courierIsOther)
+                    {
+                        <div class="pub-field">
+                            <label class="pub-label pub-req" for="pss-courier-other">Enter Courier Service Name</label>
+                            <input id="pss-courier-other" class="pub-input" @bind="_form.CourierService" @bind:event="oninput" maxlength="150" />
+                        </div>
+                    }
                     <div class="pub-field">
                         <label class="pub-label pub-req">Courier Number</label>
                         <input class="pub-input" @bind="_form.CourierNumber" @bind:event="oninput" maxlength="100" />
@@ -431,12 +449,46 @@
         public string? EmployeeRemarks { get; set; }
     }
 
-    private static readonly string[] DefaultCouriers = { "DTDC", "Blue Dart", "India Post", "Professional Couriers" };
+    /// <summary>Common Indian courier / logistics providers for the searchable Courier Service field -
+    /// a maintainable curated list, not an exhaustive master; "Other" always covers the rest.</summary>
+    private static readonly string[] CourierOptionList =
+    {
+        "DTDC", "Blue Dart", "India Post", "Speed Post", "Professional Couriers", "Delhivery",
+        "Ecom Express", "XpressBees", "Shadowfax", "Gati", "FedEx", "DHL Express",
+        "Maruti Courier", "First Flight Couriers", "Trackon Couriers", "Overnite Express"
+    };
+
+    /// <summary>Common Indian banks (public-sector, private-sector, small-finance and payments banks)
+    /// for the searchable Bank Name field - a maintainable curated list, not an exhaustive master;
+    /// "Other" always covers the rest (and keeps whatever custom name was already saved).</summary>
+    private static readonly string[] BankOptions =
+    {
+        // Public sector
+        "State Bank of India", "Punjab National Bank", "Bank of Baroda", "Canara Bank",
+        "Union Bank of India", "Bank of India", "Indian Bank", "Central Bank of India",
+        "Indian Overseas Bank", "UCO Bank", "Bank of Maharashtra", "Punjab & Sind Bank",
+        // Private sector
+        "HDFC Bank", "ICICI Bank", "Axis Bank", "Kotak Mahindra Bank", "IndusInd Bank",
+        "Yes Bank", "IDFC FIRST Bank", "Federal Bank", "South Indian Bank", "Karur Vysya Bank",
+        "City Union Bank", "Tamilnad Mercantile Bank", "RBL Bank", "Bandhan Bank", "DCB Bank",
+        "Karnataka Bank", "CSB Bank", "Dhanlaxmi Bank", "Jammu & Kashmir Bank",
+        // Small finance banks
+        "AU Small Finance Bank", "Equitas Small Finance Bank", "Ujjivan Small Finance Bank",
+        "ESAF Small Finance Bank", "Suryoday Small Finance Bank", "Jana Small Finance Bank",
+        // Payments banks
+        "India Post Payments Bank", "Airtel Payments Bank", "Fino Payments Bank", "NSDL Payments Bank",
+        // Foreign banks operating in India
+        "HSBC", "Standard Chartered Bank", "Citibank", "Deutsche Bank",
+        // Cooperative
+        "Tamil Nadu State Apex Co-operative Bank"
+    };
 
     private bool _loading = true;
     private string? _loadError;
     private PsAllocationDto? _allocation;
     private List<PsSubmissionDto> _others = new();
+    private bool _bankIsOther;
+    private bool _courierIsOther;
     private PsSubmissionDto? _editing;
     private FormModel _form = new();
     private List<IBrowserFile> _paymentFiles = new();
@@ -530,10 +582,14 @@
     /// saved amount until the collector actually touches the range, per the approved workflow.</summary>
     private void RecalculateAmount() => _form.CollectionAmount = ExpectedAmount;
 
-    private IEnumerable<string> CourierOptions =>
-        string.IsNullOrWhiteSpace(_form.CourierService) || DefaultCouriers.Contains(_form.CourierService)
-            ? DefaultCouriers
-            : DefaultCouriers.Append(_form.CourierService);
+    private void SelectPaymentMethod(PannaiPaymentMethod method)
+    {
+        _form.PaymentMethod = method;
+        // Accounted In Favour Of is shown for DD only - clear it so a value typed under a previously
+        // selected method (Online Transfer / Cheque) is never silently carried into a new submission
+        // under one of those methods, where the field is hidden and inapplicable.
+        if (method != PannaiPaymentMethod.DemandDraft) _form.AccountedInFavourOf = "";
+    }
 
     private List<PsFileDto> ExistingFiles(PannaiFileKind kind) => _editing?.Files.Where(f => f.Kind == kind).ToList() ?? new();
 
@@ -555,6 +611,19 @@
     }
 
     private int? NextFreeReceipt() => FreeRanges().Select(r => (int?)r.From).FirstOrDefault();
+
+    /// <summary>Header summary (Allocated / Submitted / Current / Remaining) - the same persisted
+    /// allocation range and other-submissions data FreeRanges()/PendingLabel already use, so the four
+    /// figures always agree with each other. _others excludes the submission being edited, and never
+    /// includes the current unsaved form, per the approved design.</summary>
+    private int TotalAllocated => _allocation is null ? 0 : _allocation.ReceiptTo - _allocation.ReceiptFrom + 1;
+    private int AlreadySubmitted => _others.Sum(s => s.CollectedTo - s.CollectedFrom + 1);
+    /// <summary>Available before this submission (Allocated minus Already Submitted, as actual free
+    /// ranges) - the "Remaining" header value is this minus the Current (unsaved) quantity, so it
+    /// reflects what the balance will be the moment this form is successfully saved, without ever
+    /// persisting that reduced balance early.</summary>
+    private int PendingQty => FreeRanges().Sum(r => r.To - r.From + 1);
+    private int RemainingAfterCurrent => PendingQty - CollectedQty;
 
     private string PendingLabel
     {
@@ -656,7 +725,8 @@
         if (string.IsNullOrWhiteSpace(_form.PaymentReference)) return $"Enter the {ReferenceLabel}.";
         if (string.IsNullOrWhiteSpace(_form.BankName)) return "Enter the bank name.";
         if (string.IsNullOrWhiteSpace(_form.PaymentBy)) return "Enter who made the payment (account holder name).";
-        if (string.IsNullOrWhiteSpace(_form.AccountedInFavourOf)) return "Enter whom the payment is accounted in favour of.";
+        if (_form.PaymentMethod == PannaiPaymentMethod.DemandDraft && string.IsNullOrWhiteSpace(_form.AccountedInFavourOf))
+            return "Enter whom the payment is accounted in favour of.";
         if (!HasCourierProof) return "Upload the courier proof.";
         if (string.IsNullOrWhiteSpace(_form.CourierService)) return "Select the courier service.";
         if (string.IsNullOrWhiteSpace(_form.CourierNumber)) return "Enter the courier number.";
@@ -691,7 +761,7 @@
                 PaymentReference = _form.PaymentReference.Trim(),
                 BankName = _form.BankName.Trim(),
                 PaymentBy = _form.PaymentBy.Trim(),
-                AccountedInFavourOf = _form.AccountedInFavourOf.Trim(),
+                AccountedInFavourOf = _form.PaymentMethod == PannaiPaymentMethod.DemandDraft ? _form.AccountedInFavourOf.Trim() : null,
                 CourierService = _form.CourierService.Trim(),
                 CourierNumber = _form.CourierNumber.Trim(),
                 CourierDate = _form.CourierDate,

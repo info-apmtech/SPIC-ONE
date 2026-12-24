@@ -163,6 +163,10 @@ namespace SpicAPI.Controllers
             // Bank Name and Payment By are marked required in the Submit design and on the client form.
             if (string.IsNullOrWhiteSpace(dto.BankName)) return "Enter the bank name.";
             if (string.IsNullOrWhiteSpace(dto.PaymentBy)) return "Enter who made the payment (account holder name).";
+            // Accounted In Favour Of is shown (and required) for Demand Draft only - hidden for Online
+            // Transfer / Cheque on the client, so never required there.
+            if (dto.PaymentMethod == PannaiPaymentMethod.DemandDraft && string.IsNullOrWhiteSpace(dto.AccountedInFavourOf))
+                return "Enter whom the payment is accounted in favour of.";
             if (string.IsNullOrWhiteSpace(dto.CourierService)) return "Enter the courier service.";
             if (string.IsNullOrWhiteSpace(dto.CourierNumber)) return "Enter the courier / POD number.";
             return null;
@@ -187,7 +191,10 @@ namespace SpicAPI.Controllers
             s.PaymentReference = Clean(dto.PaymentReference);
             s.BankName = Clean(dto.BankName);
             s.PaymentBy = Clean(dto.PaymentBy);
-            s.AccountedInFavourOf = Clean(dto.AccountedInFavourOf);
+            // Belt-and-braces against a stale/buggy client payload: Online Transfer / Cheque never
+            // store this field server-side either, regardless of what the request body contains -
+            // only Demand Draft does.
+            s.AccountedInFavourOf = dto.PaymentMethod == PannaiPaymentMethod.DemandDraft ? Clean(dto.AccountedInFavourOf) : null;
             s.CourierService = dto.CourierService.Trim();
             s.CourierNumber = dto.CourierNumber.Trim();
             s.CourierDate = dto.CourierDate;
