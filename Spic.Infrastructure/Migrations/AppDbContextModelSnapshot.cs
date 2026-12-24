@@ -1290,6 +1290,19 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<bool>("IsMultiDayEvent")
                         .HasColumnType("boolean");
 
+                    b.Property<decimal?>("NoteApprovalAmount")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTime?>("NoteApprovalDate")
+                        .HasColumnType("date");
+
+                    b.Property<byte[]>("NoteApprovalFileData")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("NoteApprovalFileName")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
                     b.Property<string>("Remarks")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");

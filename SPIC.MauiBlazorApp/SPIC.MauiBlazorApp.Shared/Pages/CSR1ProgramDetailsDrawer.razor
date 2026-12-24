@@ -1,9 +1,11 @@
 @using System.Net.Http.Json
 @using System.Globalization
+@using Microsoft.JSInterop
 @using SPIC.Core.DTOs
 @using SPIC.Core.Entities
 
 @inject HttpClient Http
+@inject IJSRuntime JS
 @inject NavigationManager NavigationManager
 @inject SPIC.MauiBlazorApp.Shared.Services.LoginState loginState
 
@@ -298,6 +300,33 @@
                     </div>
                 }
             </section>
+
+            @if (noteLoading)
+            {
+                <div class="small text-muted my-3">Loading CSR-2 Note Approval...</div>
+            }
+            else if (!string.IsNullOrEmpty(noteLoadError))
+            {
+                <div class="small text-muted my-3" role="status">@noteLoadError</div>
+            }
+            else if (csr2Note != null && noteRequestedId == CSR1Id)
+            {
+                <section class="csr-pd-section" aria-label="CSR-2 Note Approval Details">
+                    <h3>CSR-2 Note Approval Details</h3>
+                    <div class="csr-pd-panel p-3">
+                        <div class="row g-3 small">
+                            <div class="col-12 col-md-4"><div class="text-muted">Note Approval Date</div><strong>@(csr2Note.Date?.ToString("dd MMM yyyy", CultureInfo.InvariantCulture) ?? "--")</strong></div>
+                            <div class="col-12 col-md-4"><div class="text-muted">Note Approval Amount</div><strong>@(csr2Note.Amount.HasValue ? "₹ " + csr2Note.Amount.Value.ToString("N2", CultureInfo.GetCultureInfo("en-IN")) : "--")</strong></div>
+                            <div class="col-12 col-md-4"><div class="text-muted">Note Approval File</div><strong style="overflow-wrap:anywhere">@csr2Note.FileName</strong></div>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-success mt-3" disabled="@noteDownloading" @onclick="DownloadCSR2NoteAsync">@(noteDownloading ? "Downloading..." : "Download Note Approval")</button>
+                        @if (!string.IsNullOrEmpty(noteDownloadError))
+                        {
+                            <div class="text-danger small mt-2" role="alert">@noteDownloadError</div>
+                        }
+                    </div>
+                </section>
+            }
 
             @* ================================================= *@
             @* BUDGET / WORKFLOW TIMELINE                        *@
@@ -845,8 +874,8 @@
 
 
     /* =========================================================
-                                           DRAWER
-                                           ========================================================= */
+                                               DRAWER
+                                               ========================================================= */
 
     .csr-pd-overlay {
         position: fixed;
@@ -870,8 +899,8 @@
 
 
     /* =========================================================
-                                           HEADER
-                                           ========================================================= */
+                                               HEADER
+                                               ========================================================= */
 
     .csr-pd-header {
         min-height: 72px;
@@ -981,8 +1010,8 @@
 
 
     /* =========================================================
-                                           CONTENT
-                                           ========================================================= */
+                                               CONTENT
+                                               ========================================================= */
 
     .csr-pd-content {
         flex: 1;
@@ -1009,8 +1038,8 @@
 
 
     /* =========================================================
-                                           PROGRAM INFO
-                                           ========================================================= */
+                                               PROGRAM INFO
+                                               ========================================================= */
 
     .csr-pd-info-grid {
         display: grid;
@@ -1058,8 +1087,8 @@
 
 
     /* =========================================================
-                                           EXPENSE
-                                           ========================================================= */
+                                               EXPENSE
+                                               ========================================================= */
 
     .csr-pd-expense-grid {
         display: grid;
@@ -1106,8 +1135,8 @@
 
 
     /* =========================================================
-                                           FOCUS AREA
-                                           ========================================================= */
+                                               FOCUS AREA
+                                               ========================================================= */
 
     .csr-pd-focus-grid {
         padding: 12px;
@@ -1161,8 +1190,8 @@
 
 
     /* =========================================================
-                                           TIMELINE
-                                           ========================================================= */
+                                               TIMELINE
+                                               ========================================================= */
 
     .csr-pd-timeline {
         padding: 3px 2px;
@@ -1237,8 +1266,8 @@
 
 
     /* =========================================================
-                                           REMARKS
-                                           ========================================================= */
+                                               REMARKS
+                                               ========================================================= */
 
     .csr-pd-remarks {
         padding: 12px;
@@ -1249,8 +1278,8 @@
 
 
     /* =========================================================
-                                           FOOTER
-                                           ========================================================= */
+                                               FOOTER
+                                               ========================================================= */
 
     .csr-pd-footer {
         min-height: 60px;
@@ -1390,8 +1419,8 @@
 
 
     /* =========================================================
-                                           LOADING
-                                           ========================================================= */
+                                               LOADING
+                                               ========================================================= */
 
     .csr-pd-loading {
         min-height: 300px;
@@ -1405,8 +1434,8 @@
 
 
     /* =========================================================
-                                           RESPONSIVE
-                                           ========================================================= */
+                                               RESPONSIVE
+                                               ========================================================= */
 
     @@media (max-width: 768px) {
 
@@ -1489,6 +1518,75 @@
     private void CloseCSRPopup()
     {
         showCSRPopup = false;
+    }
+
+    // CSR-2 Note Approval: read-only, using existing authorized APIs.
+    private int noteRequestedId;
+    private long noteRequestVersion;
+    private int noteReportId;
+    private bool noteLoading, noteDownloading;
+    private string noteLoadError = "", noteDownloadError = "";
+    private CSR2NoteDetails? csr2Note;
+    private sealed class NoteReportIdentity { public int? Id { get; set; } }
+    private sealed class CSR2NoteDetails
+    {
+        public string FileName { get; set; } = "";
+        public DateTime? Date { get; set; }
+        public decimal? Amount { get; set; }
+    }
+
+    private async Task LoadCSR2NoteAsync()
+    {
+        var id = CSR1Id;
+        if (!IsOpen || id <= 0 || !string.Equals(details?.Status, "Approved", StringComparison.OrdinalIgnoreCase)) return;
+        if (id == noteRequestedId) return;
+        noteRequestedId = id;
+        var version = ++noteRequestVersion;
+        csr2Note = null;
+        noteReportId = 0;
+        noteLoadError = noteDownloadError = "";
+        noteLoading = id > 0;
+        if (id <= 0) return;
+        try
+        {
+            using var report = await Http.GetAsync($"api/CSR2/by-csr1/{id}");
+            if (noteRequestVersion != version || noteRequestedId != id || report.StatusCode == System.Net.HttpStatusCode.NotFound) return;
+            report.EnsureSuccessStatusCode();
+            var identity = await report.Content.ReadFromJsonAsync<NoteReportIdentity>();
+            if (noteRequestVersion != version || noteRequestedId != id || identity?.Id is not int csr2Id || csr2Id <= 0) return;
+            using var response = await Http.GetAsync($"api/CSR2/{csr2Id}/note-approval");
+            if (noteRequestVersion != version || noteRequestedId != id || response.StatusCode == System.Net.HttpStatusCode.NotFound) return;
+            response.EnsureSuccessStatusCode();
+            var loaded = await response.Content.ReadFromJsonAsync<CSR2NoteDetails>();
+            if (noteRequestVersion != version || noteRequestedId != id) return;
+            noteReportId = csr2Id;
+            csr2Note = loaded;
+        }
+        catch (Exception)
+        {
+            if (noteRequestVersion == version && noteRequestedId == id) noteLoadError = "Unable to load CSR-2 Note Approval details.";
+        }
+        finally { if (noteRequestVersion == version && noteRequestedId == id) noteLoading = false; }
+    }
+
+    private async Task DownloadCSR2NoteAsync()
+    {
+        if (noteDownloading || csr2Note == null || noteReportId <= 0) return;
+        var id = noteReportId;
+        var fileName = csr2Note.FileName;
+        noteDownloading = true;
+        noteDownloadError = "";
+        try
+        {
+            using var response = await Http.GetAsync($"api/CSR2/{id}/note-approval/file");
+            response.EnsureSuccessStatusCode();
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            using var reference = new DotNetStreamReference(stream);
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/SPIC.MauiBlazorApp.Shared/js/csr2NoteApproval.js");
+            await module.InvokeVoidAsync("download", fileName, reference);
+        }
+        catch (Exception) { if (noteReportId == id) noteDownloadError = "Unable to download the Note Approval document."; }
+        finally { noteDownloading = false; }
     }
 
     private CSR1DetailsDto? details;
@@ -1701,6 +1799,8 @@
         {
             await LoadCSR1Details();
         }
+        if (IsOpen && !isLoading && lastLoadedId == CSR1Id)
+            await LoadCSR2NoteAsync();
     }
 
 
@@ -1735,6 +1835,8 @@
 
             lastLoadedId =
                 CSR1Id;
+
+            await LoadCSR2NoteAsync();
         }
         catch (Exception ex)
         {
@@ -2083,6 +2185,12 @@
     private async Task CloseDrawer()
     {
         IsOpen = false;
+        ++noteRequestVersion;
+        noteRequestedId = 0;
+        noteReportId = 0;
+        csr2Note = null;
+        noteLoading = false;
+        noteLoadError = noteDownloadError = "";
 
         await IsOpenChanged.InvokeAsync(false);
     }

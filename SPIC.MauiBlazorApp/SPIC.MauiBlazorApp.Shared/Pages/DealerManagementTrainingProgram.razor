@@ -483,9 +483,9 @@ else if (csr1Plan != null)
                                       title="@video.FileName">
                                     @video.FileName
                                     (@FormatVideoSize(
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        video.Bytes.LongLength > 0
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? video.Bytes.LongLength
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            : video.SavedFileSize))
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    video.Bytes.LongLength > 0
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? video.Bytes.LongLength
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        : video.SavedFileSize))
                                 </span>
 
                                 <input type="text"
@@ -855,9 +855,58 @@ else if (csr1Plan != null)
                         <span>Balance: <strong class="@(BudgetBalance < 0 ? "text-danger" : "text-success")">@Money(BudgetBalance)</strong></span>
                     </div>
                 </div>
+                @if (ExceedsCsr1Budget && (showNoteApproval || !CanEditCurrentCSR2 || !string.IsNullOrWhiteSpace(noteFileName)))
+                {
+                    <div class="dmtp-card mt-3">
+                        <h3 class="dmtp-card-title">Note Approval</h3>
+                        <p class="text-danger">Additional amount required: @Money(Csr1BudgetShortage)</p>
+                        <div class="row g-3">
+                            <div class="col-md-4">
+                                <label class="form-label">Upload Note Approval *</label>
+                                @if (CanEditCurrentCSR2)
+                                {
+                                    <InputFile OnChange="SelectNoteApproval" accept=".pdf,.jpg,.jpeg,.png" disabled="@savingCSR2" class="form-control" />
+                                }
+                                <div class="small mt-1">@noteFileName</div>
+                                @if (noteSaved && noteBytes == null)
+                                {
+                                    <button type="button" class="btn btn-link btn-sm" @onclick="DownloadNoteApproval">Download saved note</button>
+                                }
+                            </div>
+                            <div class="col-md-4"><label class="form-label">Note Approval Date *</label><input type="date" class="form-control" @bind="noteDate" disabled="@(!CanEditCurrentCSR2 || savingCSR2)" /></div>
+                            <div class="col-md-4"><label class="form-label">Note Approval Amount (₹) *</label><input type="number" min="0.01" step="0.01" class="form-control" @bind="noteAmount" disabled="@(!CanEditCurrentCSR2 || savingCSR2)" /></div>
+                        </div>
+                        @if (!string.IsNullOrEmpty(noteError))
+                        {
+                            <div class="text-danger mt-2">@noteError</div>
+                        }
+                    </div>
+                }
             }
             else if (currentStep == 4 && CanManageExpenseAndSubmit)
             {
+                @if (ExceedsCsr1Budget && !string.IsNullOrWhiteSpace(noteFileName))
+                {
+                    <div class="dmtp-card">
+                        <h3 class="dmtp-card-title">Note Approval Details</h3>
+                        <p>Document: @noteFileName | Date: @(noteDate?.ToString("dd-MM-yyyy") ?? "-") | Amount: @Money(noteAmount ?? 0m)</p>
+                        @if (NoteIsComplete())
+                        {
+                            <div class="alert alert-success mb-2">
+                                Effective budget for CSR-2 approval: <strong>@Money(EffectiveApprovalBudget)</strong>.
+                                Note Approval covers the excess expense. Existing workflow approvals are still required.
+                            </div>
+                        }
+                        @if (noteSaved && noteBytes == null)
+                        {
+                            <button type="button" class="btn btn-link" @onclick="DownloadNoteApproval">Download saved note</button>
+                        }
+                        @if (CanEditCurrentCSR2)
+                        {
+                            <button type="button" class="btn btn-outline-secondary" @onclick="() => GoToStep(3)">Edit Note Approval</button>
+                        }
+                    </div>
+                }
                 <!-- Program Overview -->
                 <div class="dmtp-card">
                     <h3 class="dmtp-card-title">Program Over view</h3>
@@ -1176,14 +1225,14 @@ else if (csr1Plan != null)
             }
             else if (currentStep == 4 && CanManageExpenseAndSubmit)
             {
-                @if (CanApproveCurrentCSR2 && ExceedsCsr1Budget)
+                @if (CanApproveCurrentCSR2 && ExceedsCsr1Budget && !NoteIsComplete())
                 {
                     <div class="alert alert-danger mt-3" role="alert">
                         <strong>Budget not available for CSR-2 approval.</strong>
                         Actual expense @Money(ActualExpenseTotal) exceeds the approved CSR-1 budget
                         @Money(csr1Plan!.Budget) by @Money(Csr1BudgetShortage).
-                        Request a budget reallocation through the authorized budget holder and
-                        complete the required reallocation approvals before retrying CSR-2 approval.
+                        Upload a valid Note Approval with a date and amount covering the excess expense
+                        before retrying CSR-2 approval.
                     </div>
                 }
                 <div class="dmtp-action-bar">
@@ -1888,6 +1937,9 @@ else if (csr1Plan != null)
 </style>
 
 @code {
+    // TEMPORARY TEST ONLY: set the DEBUG value to true after testing.
+    private const bool RequireEventPhoto = true;
+
     // Temporarily hide expense proof uploads; set true to restore the existing UI.
     private bool ShowExpenseProofUpload = false;
     [SupplyParameterFromQuery(Name = "csr1Id")]
@@ -2096,6 +2148,7 @@ else if (csr1Plan != null)
         csr1Plan = null;
         csr1Error = "";
         loadedCsr1Id = null;
+        noteDate = null; noteAmount = null; noteBytes = null; noteFileName = ""; noteSaved = false; showNoteApproval = false; noteError = ""; csr2DbId = null;
         // Navigating to a different (or not-yet-loaded) CSR-1: never let the previous record's
         // workflow permissions (or a stale failure banner) leak into the new one.
         ResetCSR2WorkflowState();
@@ -2306,6 +2359,7 @@ else if (csr1Plan != null)
 
     private void GoToStep(int stepNumber)
     {
+        if (stepNumber == 4 && CanEditCurrentCSR2 && CanManageExpenseAndSubmit && !ValidateNoteApproval()) return;
         if (!CanManageExpenseAndSubmit && stepNumber > 2)
             return;
 
@@ -2316,7 +2370,7 @@ else if (csr1Plan != null)
     {
         var next = VisibleSteps.FirstOrDefault(x => x.Number > currentStep);
         if (next != null)
-            currentStep = next.Number;
+            GoToStep(next.Number);
     }
     private void GoPrevious()
     {
@@ -3041,8 +3095,8 @@ else if (csr1Plan != null)
     private readonly List<ExpenseItem> expenseItems = new();
     private decimal ActualExpenseTotal => expenseItems.Sum(x => x.ActualAmount ?? 0m);
     private decimal BudgetBalance => (csr1Plan?.Budget ?? 0m) - ActualExpenseTotal;
-    // CSR-1 plan ceiling is a preliminary check only. Final budget-pool availability
-    // must be verified by the CSR-2 approval API using the authorized FY/scope.
+    // Keep the original CSR-1 budget and balance unchanged. A valid Note Approval
+    // can cover the excess for CSR-2 approval eligibility only.
     private bool ExceedsCsr1Budget => csr1Plan != null && ActualExpenseTotal > csr1Plan.Budget;
     private decimal Csr1BudgetShortage => csr1Plan == null ? 0m : Math.Max(0m, ActualExpenseTotal - csr1Plan.Budget);
 
@@ -3528,6 +3582,10 @@ else if (csr1Plan != null)
 
         csr2DbId = saved.Id;
         csr2Status = saved.Status;
+        if (saved.Id.HasValue && saved.Id.Value > 0)
+        {
+            await LoadNoteApproval(saved.Id.Value);
+        }
         expectedParticipantsCount = saved.ExpectedParticipantsCount;
         // 2026-11-30 fix: restore the actually-saved Actual Event Date when one exists - this used to
         // unconditionally overwrite it with the CSR-1 planned date on every load, silently discarding
@@ -3965,6 +4023,9 @@ else if (csr1Plan != null)
 
         csr2DbId = saved.Id;
 
+        if (CanManageExpenseAndSubmit && ExceedsCsr1Budget && (noteBytes != null || noteSaved) && NoteIsComplete())
+            await SaveNoteApprovalAsync();
+
         // keep your remaining existing code unchanged...
 
         return true;
@@ -4056,11 +4117,11 @@ else if (csr1Plan != null)
 
         // Event photo and video uploads are optional for JMDO logins only.
         // Retain existing mandatory media validation for other roles.
-        if (!IsRole("JMDO") && eventPhotos.Count == 0)
+        if (RequireEventPhoto && !IsRole("JMDO") && eventPhotos.Count == 0)
         {
             message = "Please upload at least one Event Photo.";
         }
-        else if (!IsRole("JMDO") && eventVideos.Count == 0)
+        else if (RequireEventPhoto && !IsRole("JMDO") && eventVideos.Count == 0)
         {
             message = "Please upload at least one Event Video.";
         }
@@ -4112,6 +4173,79 @@ else if (csr1Plan != null)
         }
         finally { savingCSR2 = false; }
     }
+
+    private bool showNoteApproval, noteSaved;
+    private DateTime? noteDate;
+    private decimal? noteAmount;
+    private byte[]? noteBytes;
+    private string noteFileName = "", noteError = "";
+    private sealed class NoteApprovalInfo
+    {
+        public string FileName { get; set; } = "";
+        public DateTime Date { get; set; }
+        public decimal Amount { get; set; }
+    }
+    private bool NoteIsComplete() => !string.IsNullOrWhiteSpace(noteFileName) && (noteSaved || noteBytes is { Length: > 0 }) && noteDate.HasValue && noteDate.Value.Date <= DateTime.Today && noteDate.Value.Year > 1 && noteAmount.HasValue && noteAmount.Value > 0m && noteAmount.Value >= Csr1BudgetShortage;
+    private decimal EffectiveApprovalBudget => (csr1Plan?.Budget ?? 0m) + (ExceedsCsr1Budget && NoteIsComplete() ? noteAmount!.Value : 0m);
+    private bool ValidateNoteApproval()
+    {
+        if (!ExceedsCsr1Budget) return true;
+        showNoteApproval = true;
+        if (NoteIsComplete()) { noteError = ""; return true; }
+        currentStep = 3;
+        noteError = "Upload the Note Approval, select a valid date and enter an approved amount covering the additional expense.";
+        return false;
+    }
+    private async Task SelectNoteApproval(InputFileChangeEventArgs e)
+    {
+        if (!CanEditCurrentCSR2 || savingCSR2) return;
+        try
+        {
+            var f = e.File;
+            var ext = System.IO.Path.GetExtension(f.Name).ToLowerInvariant();
+            if (f.Size <= 0 || f.Size > 10L * 1024 * 1024 || !new[] { ".pdf", ".jpg", ".jpeg", ".png" }.Contains(ext))
+                throw new Exception("Select a PDF, JPG or PNG file up to 10 MB.");
+            using var stream = f.OpenReadStream(10L * 1024 * 1024);
+            using var ms = new System.IO.MemoryStream();
+            await stream.CopyToAsync(ms);
+            noteBytes = ms.ToArray(); noteFileName = System.IO.Path.GetFileName(f.Name); noteError = "";
+        }
+        catch (Exception ex) { noteError = ex.Message; }
+    }
+    private async Task LoadNoteApproval(int id)
+    {
+        using var response = await Http.GetAsync($"api/CSR2/{id}/note-approval");
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return;
+        response.EnsureSuccessStatusCode();
+        var info = await response.Content.ReadFromJsonAsync<NoteApprovalInfo>();
+        if (info == null) return;
+        noteFileName = info.FileName; noteDate = info.Date; noteAmount = info.Amount; noteSaved = true;
+    }
+    private async Task SaveNoteApprovalAsync()
+    {
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(noteDate!.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)), "date");
+        form.Add(new StringContent(noteAmount!.Value.ToString(CultureInfo.InvariantCulture)), "amount");
+        if (noteBytes != null) form.Add(new ByteArrayContent(noteBytes), "file", noteFileName);
+        using var response = await Http.PostAsync($"api/CSR2/{csr2DbId}/note-approval", form);
+        if (!response.IsSuccessStatusCode) throw new Exception(await response.Content.ReadAsStringAsync());
+        noteSaved = true; noteBytes = null;
+    }
+    private async Task DownloadNoteApproval()
+    {
+        try
+        {
+            using var response = await Http.GetAsync($"api/CSR2/{csr2DbId}/note-approval/file");
+            response.EnsureSuccessStatusCode();
+            var bytes = await response.Content.ReadAsByteArrayAsync();
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/SPIC.MauiBlazorApp.Shared/js/csr2NoteApproval.js");
+            using var stream = new System.IO.MemoryStream(bytes);
+            using var reference = new DotNetStreamReference(stream);
+            await module.InvokeVoidAsync("download", noteFileName, reference);
+        }
+        catch (Exception ex) { ShowCsr2Alert(ex.Message); }
+    }
+
     private async Task SubmitCSR2()
     {
         string endpoint;
@@ -4142,19 +4276,10 @@ else if (csr1Plan != null)
             return;
         }
 
-        // Early UI-level check for the CSR-1 plan ceiling during approval only.
-        // The server MUST additionally check the current pool balance (including
-        // approved reallocations and previous approved CSR-2 spending) atomically.
-        if (endpoint == "approve" && ExceedsCsr1Budget)
-        {
-            ShowCsr2Alert(
-                $"Budget not available. CSR-2 actual expenses {Money(ActualExpenseTotal)} " +
-                $"exceed CSR-1 approved budget {Money(csr1Plan!.Budget)} by " +
-                $"{Money(Csr1BudgetShortage)}. Request budget reallocation and complete " +
-                "its approval before retrying CSR-2 approval.",
-                true, "Budget Not Available");
-            return;
-        }
+        if (CanManageExpenseAndSubmit && !ValidateNoteApproval()) return;
+
+        // The existing Note Approval validation above covers excess expense.
+        // The approval API independently checks the persisted note and actual expenses.
 
         // Save the latest editable data before EVERY workflow action.
         // Apply, Validate, normal Approval, Level 1, Level 2 and Level 3 all persist
