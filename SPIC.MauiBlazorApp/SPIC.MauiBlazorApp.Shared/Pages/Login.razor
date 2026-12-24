@@ -10,7 +10,7 @@
 @inject HttpClient Http
 @inject FarmerApi FarmerApi
 
-<div class="@(UseWebBackground ? "login-page web-bg" : "login-page app-bg")">
+<div class="@(UseWebBackground ? "login-page web-bg" : "login-page app-bg") @(Platform.IsWeb && _mode is null ? "web-staff-login" : "")">
     @if (!_sessionChecked)
     {
         <main class="login-wrapper"></main>
@@ -22,7 +22,6 @@
             <header class="top-header">
                 <h1 class="brand-logo">SPIC</h1>
                 <div class="top-header-actions">
-                    <button type="button" class="farmer-login-top" @onclick="OpenFarmer"><i class="bi bi-phone" aria-hidden="true"></i> Farmer sign in</button>
                     <button type="button" class="btn-contact" @onclick="@(() => Nav.NavigateTo("/ContactUs"))">Contact Us</button>
                 </div>
             </header>
@@ -133,7 +132,4 @@
 
     private void OpenMobile() => SetMode(LoginModes.Mobile);
     private void OpenSignUp() => SetMode(LoginModes.SignUp);
-    private void OpenFarmer() => SetMode(_mobileCode ? LoginModes.Mobile : LoginModes.SignUp);
 }
-
-
