@@ -990,6 +990,24 @@
                             </NavLink>
                         </li>
                     }
+                    @if (loginState.CanSeeMenu(PagePermission.SDWADealerReport))
+                    {
+                        <li class="submenu-item">
+                            <NavLink href="/SDWADealerReport" class="@SubmenuLinkClass("SDWA Dealer Report")" Match="NavLinkMatch.All">
+                                <i class="bi-file-earmark-spreadsheet" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                                SDWA Dealer Report
+                            </NavLink>
+                        </li>
+                    }
+                    @if (loginState.CanSeeMenu(PagePermission.RoomBookingReport))
+                    {
+                        <li class="submenu-item">
+                            <NavLink href="/RoomBookingReport" class="@SubmenuLinkClass("Room Booking Report")" Match="NavLinkMatch.All">
+                                <i class="bi bi-building" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;"></i>
+                               Room Booking Report
+                            </NavLink>
+                        </li>
+                    }
                 </ul>
             }
         </div>
@@ -1832,7 +1850,11 @@
         || loginState.CanSeeMenu(PagePermission.GuestHouseCancellations)
         || loginState.HasGuestHouseAdminPermission
         || loginState.CanSeeMenu(PagePermission.FrontOffice)
-        || loginState.CanSeeMenu(PagePermission.GenerateBill);
+        || loginState.CanSeeMenu(PagePermission.GenerateBill)
+        || loginState.CanSeeMenu(PagePermission.SDWADealerReport)
+        || loginState.CanSeeMenu(PagePermission.RoomBookingReport);
+        
+    
 
     private bool AnySdwaItemMatches =>
         // Search keys are the DISPLAYED labels (Admin Dashboard / Dealer Dashboard); the old
