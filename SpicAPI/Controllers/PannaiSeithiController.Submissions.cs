@@ -34,6 +34,35 @@ namespace SpicAPI.Controllers
             return list.Count == 0 ? Missing("Submission") : Ok(list[0]);
         }
 
+        /// <summary>Editable (Pending/Clarification) vs reviewable (also PartiallyVerified) are now an
+        /// explicit allow-list rather than "!= Verified", so a new status value can never silently fall
+        /// into either bucket by accident.</summary>
+        private static bool IsEditableStatus(PannaiSubmissionStatus s) => s is PannaiSubmissionStatus.Pending or PannaiSubmissionStatus.Clarification;
+        private static bool IsReviewableStatus(PannaiSubmissionStatus s) => s is PannaiSubmissionStatus.Pending or PannaiSubmissionStatus.Clarification or PannaiSubmissionStatus.PartiallyVerified;
+
+        private sealed record SubRegRow(int ReceiptNo, string RegistrationNo, int? RegistrationSeq);
+
+        /// <summary>The submission's registration numbers, grouped into their real contiguous runs by
+        /// RegistrationSeq (NOT by ReceiptNo, which may have gaps even inside one run). A submission
+        /// with no RegistrationSeq on any row predates that column - it was necessarily registered in
+        /// one single call before partial verification existed, so RegistrationFrom/To is already a
+        /// safe, correct, single contiguous range for it and no grouping is needed.</summary>
+        private static (string? Label, bool Contiguous) RegistrationDisplay(List<SubRegRow> subs, string? legacyFrom, string? legacyTo)
+        {
+            if (subs.Count == 0) return (null, true);
+            if (subs.Any(x => x.RegistrationSeq is null))
+                return (string.IsNullOrWhiteSpace(legacyTo) || legacyTo == legacyFrom ? legacyFrom : $"{legacyFrom} - {legacyTo}", true);
+            var ordered = subs.OrderBy(x => x.RegistrationSeq!.Value).ToList();
+            var runs = new List<List<SubRegRow>>();
+            foreach (var x in ordered)
+            {
+                if (runs.Count > 0 && x.RegistrationSeq == runs[^1][^1].RegistrationSeq + 1) runs[^1].Add(x);
+                else runs.Add(new List<SubRegRow> { x });
+            }
+            var label = string.Join(", ", runs.Select(r => r.Count == 1 ? r[0].RegistrationNo : $"{r[0].RegistrationNo} - {r[^1].RegistrationNo}"));
+            return (label, runs.Count <= 1);
+        }
+
         private async Task<List<PsSubmissionDto>> SubmissionDtosAsync(IQueryable<PannaiSubmission> query)
         {
             var rows = await query.Include(s => s.Files).ToListAsync();
@@ -49,6 +78,17 @@ namespace SpicAPI.Controllers
                 .GroupBy(s => s.SubmissionId)
                 .Select(g => new { g.Key, Total = g.Count(), Done = g.Count(x => x.EntryStatus == PannaiEntryStatus.Complete), Progress = g.Count(x => x.EntryStatus == PannaiEntryStatus.InProgress) })
                 .ToDictionaryAsync(x => x.Key);
+            // Verified quantity and the registration-range display both come from the actual
+            // PannaiSubscription rows - never from ReceivedTo-ReceivedFrom+1, which cannot represent a
+            // range with a hole in it once an exception exists.
+            var subRegRows = await _db.PannaiSubscriptions.AsNoTracking().Where(x => subIds.Contains(x.SubmissionId))
+                .Select(x => new { x.SubmissionId, x.ReceiptNo, x.RegistrationNo, x.RegistrationSeq }).ToListAsync();
+            var subRegBySubmission = subRegRows.GroupBy(x => x.SubmissionId)
+                .ToDictionary(g => g.Key, g => g.Select(x => new SubRegRow(x.ReceiptNo, x.RegistrationNo, x.RegistrationSeq)).ToList());
+            var exceptionRows = await _db.PannaiReceiptExceptions.AsNoTracking()
+                .Include(x => x.Attempts).ThenInclude(a => a.ProofFile)
+                .Where(x => subIds.Contains(x.SubmissionId)).ToListAsync();
+            var exceptionsBySubmission = exceptionRows.GroupBy(x => x.SubmissionId).ToDictionary(g => g.Key, g => g.ToList());
             var submitterIds = rows.Select(s => s.SubmittedByUserId).Distinct().ToList();
             var roles = await _db.Users.AsNoTracking().Where(u => submitterIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Role);
             var names = await LocationNamesAsync();
@@ -63,6 +103,10 @@ namespace SpicAPI.Controllers
                 if (alloc != null) stocks.TryGetValue(alloc.StockId, out stock);
                 entries.TryGetValue(s.Id, out var e);
                 var qty = s.CollectedTo - s.CollectedFrom + 1;
+                var mySubs = subRegBySubmission.GetValueOrDefault(s.Id) ?? new();
+                var (regLabel, regContiguous) = RegistrationDisplay(mySubs, s.RegistrationFrom, s.RegistrationTo);
+                var myExceptions = exceptionsBySubmission.GetValueOrDefault(s.Id) ?? new();
+                var openExceptions = myExceptions.Count(x => x.Status is not (PannaiExceptionStatus.Resolved or PannaiExceptionStatus.Cancelled));
                 return new PsSubmissionDto
                 {
                     Id = s.Id, SubmissionNo = s.SubmissionNo, AllocationId = s.AllocationId, AllocationNo = alloc?.AllocationNo ?? "",
@@ -79,9 +123,27 @@ namespace SpicAPI.Controllers
                     Status = s.Status, ReceivedCourierNo = s.ReceivedCourierNo, ReceivedDate = s.ReceivedDate, ReceivedFrom = s.ReceivedFrom, ReceivedTo = s.ReceivedTo,
                     OfficeRemarks = s.OfficeRemarks, EmployeeRemarks = s.EmployeeRemarks, ReviewedByName = s.ReviewedByName, ReviewedAt = s.ReviewedAt, VerifiedAt = s.VerifiedAt,
                     RegistrationFrom = s.RegistrationFrom, RegistrationTo = s.RegistrationTo,
+                    RegistrationIsContiguous = regContiguous, RegistrationRangesLabel = regLabel,
+                    VerifiedQty = mySubs.Count, OpenExceptionCount = openExceptions,
+                    Exceptions = myExceptions.OrderBy(x => x.ReceiptNo).Select(x => new PsReceiptExceptionDto
+                    {
+                        Id = x.Id, SubmissionId = x.SubmissionId, ReceiptNo = x.ReceiptNo, Reason = x.Reason, Status = x.Status,
+                        RaisedByName = x.RaisedByName, RaisedAt = x.RaisedAt, Remarks = x.Remarks,
+                        ResolvedByName = x.ResolvedByName, ResolvedAt = x.ResolvedAt,
+                        CancelledByName = x.CancelledByName, CancelledAt = x.CancelledAt, CancellationReason = x.CancellationReason,
+                        CurrentAttemptCount = x.CurrentAttemptCount,
+                        Attempts = x.Attempts.OrderBy(a => a.AttemptNo).Select(a => new PsResendAttemptDto
+                        {
+                            Id = a.Id, AttemptNo = a.AttemptNo, ResponseType = a.ResponseType, EmployeeRemarks = a.EmployeeRemarks,
+                            ResendCourierNo = a.ResendCourierNo, ResendCourierDate = a.ResendCourierDate, ResendGroupId = a.ResendGroupId,
+                            ProofFile = a.ProofFile is null ? null : new PsFileDto { Id = a.ProofFile.Id, Kind = a.ProofFile.Kind, FileName = a.ProofFile.FileName, Path = a.ProofFile.Path, SizeBytes = a.ProofFile.SizeBytes, UploadedAt = a.ProofFile.UploadedAt },
+                            SentByName = a.SentByName, SentAt = a.SentAt, ReviewOutcome = a.ReviewOutcome,
+                            ReviewedByName = a.ReviewedByName, ReviewedAt = a.ReviewedAt, ReviewRemarks = a.ReviewRemarks
+                        }).ToList()
+                    }).ToList(),
                     EntriesTotal = e?.Total ?? 0, EntriesCompleted = e?.Done ?? 0, EntriesInProgress = e?.Progress ?? 0,
-                    CanEdit = s.SubmittedByUserId == me && s.Status != PannaiSubmissionStatus.Verified,
-                    CanReview = isOffice && s.Status != PannaiSubmissionStatus.Verified && (officeScope is null || (s.RegionId is int rg && officeScope.Contains(rg))),
+                    CanEdit = s.SubmittedByUserId == me && IsEditableStatus(s.Status),
+                    CanReview = isOffice && IsReviewableStatus(s.Status) && (officeScope is null || (s.RegionId is int rg && officeScope.Contains(rg))),
                     Files = s.Files.OrderBy(f => f.Id).Select(f => new PsFileDto { Id = f.Id, Kind = f.Kind, FileName = f.FileName, Path = f.Path, SizeBytes = f.SizeBytes, UploadedAt = f.UploadedAt }).ToList()
                 };
             }).ToList();
@@ -125,7 +187,7 @@ namespace SpicAPI.Controllers
             var s = await _db.PannaiSubmissions.FirstOrDefaultAsync(x => x.Id == id);
             if (s is null) return Missing("Submission");
             if (s.SubmittedByUserId != Uid()) return Forbid();
-            if (s.Status == PannaiSubmissionStatus.Verified) return Problem409("A verified submission cannot be changed.");
+            if (!IsEditableStatus(s.Status)) return Problem409("This submission is locked - the original collected range, payment and courier details can no longer be changed once any receipt has been verified.");
             var alloc = await _db.PannaiAllocations.AsNoTracking().FirstAsync(a => a.Id == s.AllocationId);
             dto.AllocationId = alloc.Id;
             var planPrice = await PlanPriceAsync(alloc.StockId);
@@ -212,6 +274,11 @@ namespace SpicAPI.Controllers
             if (s is null) return Missing("Submission");
             if (!await OfficeCoversRegionAsync(s.RegionId)) return Forbid();
             if (s.Status == PannaiSubmissionStatus.Verified) return Problem409("This submission is already verified.");
+            // Once the first (partial) verification has happened, any remaining exception receipts are
+            // resolved one at a time through the dedicated exception-review endpoint only - never by
+            // calling this action again, which would try to re-register the whole remaining range.
+            if (s.Status == PannaiSubmissionStatus.PartiallyVerified)
+                return Problem409("This submission is partially verified. Resolve its open exceptions individually instead of verifying again.");
 
             s.ReceivedCourierNo = Clean(dto.ReceivedCourierNo) ?? s.ReceivedCourierNo;
             s.ReceivedDate = dto.ReceivedDate ?? s.ReceivedDate;
@@ -242,7 +309,15 @@ namespace SpicAPI.Controllers
                     return Problem409("This region has no Region Code in the Region master, so registration numbers (e.g. 26SLM01) cannot be issued. Set the Region Code first.");
                 if (await _db.PannaiSubscriptions.AnyAsync(x => x.SubmissionId == s.Id)) return Problem409("Registration numbers were already issued for this submission.");
 
-                var count = rt - rf + 1;
+                // Re-read open exceptions here, under the lock, not from a pre-lock page load - a new
+                // exception raised a moment ago must still be honoured.
+                var openExceptionReceipts = await _db.PannaiReceiptExceptions.AsNoTracking()
+                    .Where(x => x.SubmissionId == s.Id && x.Status != PannaiExceptionStatus.Resolved && x.Status != PannaiExceptionStatus.Cancelled)
+                    .Select(x => x.ReceiptNo).ToListAsync();
+                var toRegister = Enumerable.Range(rf, rt - rf + 1).Except(openExceptionReceipts).OrderBy(n => n).ToList();
+                if (toRegister.Count == 0) return Bad("Every receipt in the received range has an open exception - nothing left to verify yet.");
+
+                var count = toRegister.Count;
                 // Atomic per (FY, region) counter: the row lock taken by ON CONFLICT DO UPDATE serialises
                 // concurrent verifications, and RegistrationNo is unique as a second guard.
                 var last = (await _db.Database.SqlQueryRaw<int>(
@@ -255,14 +330,17 @@ namespace SpicAPI.Controllers
                 {
                     _db.PannaiSubscriptions.Add(new PannaiSubscription
                     {
-                        SubmissionId = s.Id, ReceiptNo = rf + i, RegistrationNo = RegNo(first + i), RegionId = regionId,
+                        SubmissionId = s.Id, ReceiptNo = toRegister[i], RegistrationNo = RegNo(first + i), RegistrationSeq = first + i, RegionId = regionId,
                         FyStartYear = stock.FyStartYear, PlanId = stock.PlanId, EntryStatus = PannaiEntryStatus.NotStarted
                     });
                 }
-                s.Status = PannaiSubmissionStatus.Verified;
-                s.VerifiedAt = DateTime.UtcNow;
+                // One counter draw is always contiguous, so RegistrationFrom/To is a genuinely safe
+                // single range for this FIRST call, regardless of whether the receipt numbers it covers
+                // have holes (toRegister may be non-contiguous; the registration numbers never are here).
                 s.RegistrationFrom = RegNo(first);
                 s.RegistrationTo = RegNo(last);
+                s.Status = openExceptionReceipts.Count > 0 ? PannaiSubmissionStatus.PartiallyVerified : PannaiSubmissionStatus.Verified;
+                s.VerifiedAt = s.Status == PannaiSubmissionStatus.Verified ? DateTime.UtcNow : null;
             }
             await _db.SaveChangesAsync();
             await tx.CommitAsync();
@@ -278,7 +356,11 @@ namespace SpicAPI.Controllers
             var s = await _db.PannaiSubmissions.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
             if (s is null) return Missing("Submission");
             if (s.SubmittedByUserId != Uid()) return Forbid();
-            if (s.Status == PannaiSubmissionStatus.Verified) return Problem409("A verified submission cannot be changed.");
+            // A ResendProof upload belongs to the separate, still-open exception workflow, not to the
+            // original submission - it must stay possible even once the original is locked. Every other
+            // kind (the original Payment/Courier proof) is frozen the instant any receipt is verified.
+            if (kind != PannaiFileKind.ResendProof && !IsEditableStatus(s.Status))
+                return Problem409("This submission is locked - the original proof can no longer be changed once any receipt has been verified.");
             if (!Enum.IsDefined(kind)) return Bad("Unknown proof type.");
             if (files is null || files.Count == 0) return Bad("No file uploaded.");
             foreach (var f in files)
@@ -329,7 +411,10 @@ namespace SpicAPI.Controllers
             if (f is null) return Missing("File");
             var s = await _db.PannaiSubmissions.AsNoTracking().FirstAsync(x => x.Id == f.SubmissionId);
             if (s.SubmittedByUserId != Uid()) return Forbid();
-            if (s.Status == PannaiSubmissionStatus.Verified) return Problem409("A verified submission cannot be changed.");
+            // Resend proofs are append-only history, same as the rest of a resend attempt - never
+            // deletable through this generic endpoint, same as the original proof once locked.
+            if (f.Kind == PannaiFileKind.ResendProof) return Problem409("A resend proof is part of the exception history and cannot be deleted.");
+            if (!IsEditableStatus(s.Status)) return Problem409("This submission is locked - the original proof can no longer be changed once any receipt has been verified.");
             _db.PannaiFiles.Remove(f);
             await _db.SaveChangesAsync();
             return Ok(new { Success = true });

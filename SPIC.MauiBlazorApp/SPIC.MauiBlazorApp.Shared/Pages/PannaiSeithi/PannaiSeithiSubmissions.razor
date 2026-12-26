@@ -282,9 +282,7 @@
         s.CanEdit && s.Status is PannaiSubmissionStatus.Clarification or PannaiSubmissionStatus.Pending;
 
     private static string RegistrationLabel(PsSubmissionDto s) =>
-        s.Status == PannaiSubmissionStatus.Verified && !string.IsNullOrWhiteSpace(s.RegistrationFrom)
-            ? (s.RegistrationFrom == s.RegistrationTo || string.IsNullOrWhiteSpace(s.RegistrationTo) ? s.RegistrationFrom! : $"{s.RegistrationFrom} - {s.RegistrationTo}")
-            : "-";
+        s.Status is PannaiSubmissionStatus.Verified or PannaiSubmissionStatus.PartiallyVerified ? s.RegistrationRangesLabel ?? "-" : "-";
 
     private void ViewSubmission(PsSubmissionDto s) => Nav.NavigateTo($"/PannaiSeithiSubmissionDetails?id={s.Id}");
 

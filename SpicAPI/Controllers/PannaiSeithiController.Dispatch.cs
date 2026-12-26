@@ -305,12 +305,16 @@ namespace SpicAPI.Controllers
             var rows = subs.Select(s =>
             {
                 var l = byS.GetValueOrDefault(s.Id);
-                var status = s.Status != PannaiSubmissionStatus.Verified ? "Pending Verification"
+                var status = s.Status == PannaiSubmissionStatus.PartiallyVerified ? "Partially Verified"
+                    : s.Status != PannaiSubmissionStatus.Verified ? "Pending Verification"
                     : l.Total == 0 ? "Pending Dispatch"
                     : l.Dispatched == l.Total ? "Dispatched" : "Label Generated";
                 return new PsPaymentRegistrationRowDto
                 {
-                    Submission = s, VerifiedQty = s.Status == PannaiSubmissionStatus.Verified ? s.ReceivedQty ?? 0 : 0,
+                    // The actual registered-receipt count (PannaiSubscription rows), never
+                    // ReceivedTo-ReceivedFrom+1 - that width cannot represent a partially verified
+                    // submission's real verified quantity once a receipt-level exception exists.
+                    Submission = s, VerifiedQty = s.VerifiedQty,
                     FormsCompleted = s.EntriesCompleted, CurrentIssueLabels = l.Total, DispatchStatus = status
                 };
             }).ToList();
@@ -321,7 +325,9 @@ namespace SpicAPI.Controllers
                 FormsSubmitted = rows.Sum(x => x.Submission.CollectedQty),
                 VerifiedReceipts = rows.Sum(x => x.VerifiedQty),
                 CollectionValue = rows.Sum(x => x.Submission.CollectionAmount),
-                PaymentReceived = rows.Where(x => x.Submission.Status == PannaiSubmissionStatus.Verified).Sum(x => x.Submission.CollectionAmount),
+                // Money is received in full regardless of a physical-receipt discrepancy, so a
+                // partially verified submission's payment still counts as received.
+                PaymentReceived = rows.Where(x => x.Submission.Status is PannaiSubmissionStatus.Verified or PannaiSubmissionStatus.PartiallyVerified).Sum(x => x.Submission.CollectionAmount),
                 EntriesCompleted = rows.Sum(x => x.FormsCompleted),
                 CurrentIssueLabels = rows.Sum(x => x.CurrentIssueLabels),
                 DispatchPending = rows.Count(x => x.DispatchStatus == "Pending Dispatch"),
@@ -539,6 +545,7 @@ namespace SpicAPI.Controllers
             var pending = await subs.CountAsync(s => s.Status == PannaiSubmissionStatus.Pending);
             var clarification = await subs.CountAsync(s => s.Status == PannaiSubmissionStatus.Clarification);
             var verified = await subs.CountAsync(s => s.Status == PannaiSubmissionStatus.Verified);
+            var partiallyVerified = await subs.CountAsync(s => s.Status == PannaiSubmissionStatus.PartiallyVerified);
             var receipts = await subscriptions.CountAsync();
             var entered = await subscriptions.CountAsync(s => s.EntryStatus == PannaiEntryStatus.Complete);
             var active = await subscriptions.CountAsync(s => s.EntryStatus == PannaiEntryStatus.Complete && s.ValidTill >= today);
@@ -559,7 +566,7 @@ namespace SpicAPI.Controllers
             var pendingSubmission = Math.Max(0, allocatedStock - submitted);
             // "Stock Received" has no confirmed definition for Office ID; shown as the forms Office ID
             // physically received (received range of verified submissions) - an open business rule.
-            var stockReceived = await subs.Where(s => s.Status == PannaiSubmissionStatus.Verified && s.ReceivedTo != null && s.ReceivedFrom != null)
+            var stockReceived = await subs.Where(s => (s.Status == PannaiSubmissionStatus.Verified || s.Status == PannaiSubmissionStatus.PartiallyVerified) && s.ReceivedTo != null && s.ReceivedFrom != null)
                 .SumAsync(s => (int?)(s.ReceivedTo!.Value - s.ReceivedFrom!.Value + 1)) ?? 0;
             var bookSizes = fieldAllocs.Select(a => fctx.Stocks.TryGetValue(a.StockId, out var st) ? st.ReceiptsPerBook : 0).Distinct().ToList();
             var perBook = bookSizes.Count == 1 ? bookSizes[0] : 0;
@@ -581,6 +588,7 @@ namespace SpicAPI.Controllers
                     new PsKpiDto { Key = "pendingSubmission", Label = "Pending Submission", Value = pendingSubmission, Hint = "Allocated, not yet submitted", Tone = "amber", Books = B(pendingSubmission) },
                     new PsKpiDto { Key = "pending", Label = "Pending Verification", Value = pending, Hint = $"{clarification} awaiting clarification", Tone = "amber" },
                     new PsKpiDto { Key = "verified", Label = "Verified Submissions", Value = verified, Hint = $"{receipts} receipts registered", Tone = "green" },
+                    new PsKpiDto { Key = "partiallyVerified", Label = "Partially Verified", Value = partiallyVerified, Hint = "Some receipts registered, discrepancy still open", Tone = "amber" },
                     new PsKpiDto { Key = "entries", Label = "Collection Details Entered", Value = entered, Hint = $"{receipts - entered} entries pending", Tone = "blue" },
                     new PsKpiDto { Key = "active", Label = "Active Subscribers", Value = active, Hint = "Valid today", Tone = "green" },
                     new PsKpiDto { Key = "expired", Label = "Expired Subscribers", Value = expired, Hint = "Kept for renewal - never deleted", Tone = "red" },

@@ -7,7 +7,8 @@ namespace SPIC.Notifications.Modules;
 public static class NotificationModules
 {
     public const string GuestHouse = "GuestHouse", Welfare = "Welfare", Compliance = "Compliance",
-        ContactUs = "ContactUs", StockReconciliation = "StockReconciliation", FarmerOtp = "FarmerOtp", Ifms = "Ifms";
+        ContactUs = "ContactUs", StockReconciliation = "StockReconciliation", FarmerOtp = "FarmerOtp", Ifms = "Ifms",
+        PannaiSeithi = "PannaiSeithi";
 }
 
 /// <summary>True when a module sends through the notification library instead of its own old sender.</summary>

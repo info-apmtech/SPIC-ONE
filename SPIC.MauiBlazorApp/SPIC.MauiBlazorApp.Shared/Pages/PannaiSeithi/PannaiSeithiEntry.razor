@@ -191,7 +191,7 @@
                 <b>@(sub.SubmittedByName + (string.IsNullOrWhiteSpace(sub.SubmittedByRole) ? "" : " "))@if (!string.IsNullOrWhiteSpace(sub.SubmittedByRole)) { <span class="pub-pill pub-pill--violet pse-role">@sub.SubmittedByRole</span> }</b>
                 <span class="pub-muted">@(sub.RegionName ?? "-") | @(sub.HqName ?? "-")</span>
             </div>
-            <div class="pub-strip__cell"><span class="pub-strip__cap">Registration Number Range</span><b>@sub.RegistrationFrom - @sub.RegistrationTo</b></div>
+            <div class="pub-strip__cell"><span class="pub-strip__cap">Registration Number Range</span><b>@RegText(sub)</b></div>
             <div class="pub-strip__cell"><span class="pub-strip__cap">Receipt Code / Plan</span><b>@sub.ReceiptCode · @PlanText(_rows.FirstOrDefault(), sub.PlanLabel)</b></div>
             <div class="pub-strip__cell"><span class="pub-strip__cap">Verified On</span><b>@(sub.VerifiedAt?.ToLocalTime().ToString("dd MMM yyyy") ?? "-")</b></div>
             <div class="pub-strip__cell"><span class="pub-strip__cap">Total Receipts</span><b>@Done / @_rows.Count</b></div>
@@ -530,9 +530,7 @@
         _ => "pub-pill--amber"
     };
 
-    private static string RegText(PsSubmissionDto s) =>
-        string.IsNullOrWhiteSpace(s.RegistrationFrom) ? "-"
-        : s.RegistrationFrom == s.RegistrationTo ? s.RegistrationFrom! : $"{s.RegistrationFrom} - {s.RegistrationTo}";
+    private static string RegText(PsSubmissionDto s) => s.RegistrationRangesLabel ?? "-";
 
     private static string? FyPlanChip(List<PsEntrySubmissionRowDto> rows)
     {
