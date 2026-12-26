@@ -30,7 +30,7 @@ namespace SpicAPI.Controllers
 			CancellationToken cancellationToken)
 		{
 			filter ??= new AgeingReportFilter();
-			SpecialAdminScope.ApplyScope(User, filter);
+			SpecialAdminScope.ApplyReportScope(User, filter);
 			var data = await _service.GetDashboardAsync(
 				filter,
 				cancellationToken);
@@ -51,7 +51,7 @@ namespace SpicAPI.Controllers
 			CancellationToken cancellationToken)
 		{
 			filter ??= new AgeingReportFilter();
-			SpecialAdminScope.ApplyScope(User, filter);
+			SpecialAdminScope.ApplyReportScope(User, filter);
 			var rows = await _service.GetAllRowsAsync(
 				filter,
 				cancellationToken);

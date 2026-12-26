@@ -113,7 +113,7 @@ namespace Spic.Infrastructure.Services
 			filter ??= new StockReportFilter();
 			NormalizeFilter(filter);
 
-			var today = DateTime.UtcNow.Date;
+			var today = SPIC.Core.IndiaClock.Today;
 
 			// As-of boundaries are exclusive and include the complete target day.
 			var currentAsOfExclusive = today.AddDays(1);
@@ -210,51 +210,51 @@ namespace Spic.Infrastructure.Services
 
 			var currentWholesalerRows = GetSnapshotRows(
 				wholesalerSnapshotMap,
-				currentWholesalerDate);
+				currentWholesalerDate, x => x.StateId);
 
 			var yesterdayWholesalerRows = GetSnapshotRows(
 				wholesalerSnapshotMap,
-				yesterdayWholesalerDate);
+				yesterdayWholesalerDate, x => x.StateId);
 
 			var lastMonthWholesalerRows = GetSnapshotRows(
 				wholesalerSnapshotMap,
-				lastMonthWholesalerDate);
+				lastMonthWholesalerDate, x => x.StateId);
 
 			var previousYearWholesalerRows = GetSnapshotRows(
 				wholesalerSnapshotMap,
-				previousYearWholesalerDate);
+				previousYearWholesalerDate, x => x.StateId);
 
 			var currentDptRows = GetSnapshotRows(
 				dptSnapshotMap,
-				currentDptDate);
+				currentDptDate, x => x.StateId);
 
 			var yesterdayDptRows = GetSnapshotRows(
 				dptSnapshotMap,
-				yesterdayDptDate);
+				yesterdayDptDate, x => x.StateId);
 
 			var lastMonthDptRows = GetSnapshotRows(
 				dptSnapshotMap,
-				lastMonthDptDate);
+				lastMonthDptDate, x => x.StateId);
 
 			var previousYearDptRows = GetSnapshotRows(
 				dptSnapshotMap,
-				previousYearDptDate);
+				previousYearDptDate, x => x.StateId);
 
 			var currentWarehouseRows = GetSnapshotRows(
 				warehouseSnapshotMap,
-				currentWarehouseDate);
+				currentWarehouseDate, x => x.StateId);
 
 			var yesterdayWarehouseRows = GetSnapshotRows(
 				warehouseSnapshotMap,
-				yesterdayWarehouseDate);
+				yesterdayWarehouseDate, x => x.StateId);
 
 			var lastMonthWarehouseRows = GetSnapshotRows(
 				warehouseSnapshotMap,
-				lastMonthWarehouseDate);
+				lastMonthWarehouseDate, x => x.StateId);
 
 			var previousYearWarehouseRows = GetSnapshotRows(
 				warehouseSnapshotMap,
-				previousYearWarehouseDate);
+				previousYearWarehouseDate, x => x.StateId);
 
 			// Preserve the unfiltered last-month snapshot for real KPI comparison.
 			var lastMonthWholesalerComparisonRows = lastMonthWholesalerRows.ToList();
@@ -610,7 +610,7 @@ namespace Spic.Infrastructure.Services
 			filter ??= new StockReportFilter();
 			NormalizeFilter(filter);
 
-			var today = DateTime.UtcNow.Date;
+			var today = SPIC.Core.IndiaClock.Today;
 			var currentAsOfExclusive = today.AddDays(1);
 
 			var wholesalerAvailableDates = await GetWholesalerAvailableDatesAsync(
@@ -648,15 +648,15 @@ namespace Spic.Infrastructure.Services
 
 			var currentWholesalerRows = GetSnapshotRows(
 				wholesalerSnapshotMap,
-				currentWholesalerDate);
+				currentWholesalerDate, x => x.StateId);
 
 			var currentDptRows = GetSnapshotRows(
 				dptSnapshotMap,
-				currentDptDate);
+				currentDptDate, x => x.StateId);
 
 			var currentWarehouseRows = GetSnapshotRows(
 				warehouseSnapshotMap,
-				currentWarehouseDate);
+				currentWarehouseDate, x => x.StateId);
 
 			var acknowledgementLookup = await BuildAckLookupAsync(
 				currentWholesalerRows,
@@ -687,7 +687,7 @@ namespace Spic.Infrastructure.Services
 		// Snapshot date discovery
 		// =====================================================================
 
-		private async Task<List<DateTime>> GetWholesalerAvailableDatesAsync(
+		private async Task<List<(int? StateId, DateTime Date)>> GetWholesalerAvailableDatesAsync(
 			StockReportFilter filter,
 			DateTime asOfExclusive)
 		{
@@ -695,14 +695,16 @@ namespace Spic.Infrastructure.Services
 				_db.Set<WholesalerStockAsOnToday>().AsNoTracking(),
 				filter);
 
-			return await query
+			var dates = await query
 				.Where(x => x.StockDate < asOfExclusive)
-				.Select(x => x.StockDate.Date)
+				.Select(x => new { x.StateId, x.StockDate.Date })
 				.Distinct()
 				.ToListAsync();
+
+			return dates.Select(x => (x.StateId, x.Date)).ToList();
 		}
 
-		private async Task<List<DateTime>> GetDptAvailableDatesAsync(
+		private async Task<List<(int? StateId, DateTime Date)>> GetDptAvailableDatesAsync(
 			StockReportFilter filter,
 			DateTime asOfExclusive)
 		{
@@ -710,14 +712,16 @@ namespace Spic.Infrastructure.Services
 				_db.Set<DptReport>().AsNoTracking(),
 				filter);
 
-			return await query
+			var dates = await query
 				.Where(x => x.CreatedAt < asOfExclusive)
-				.Select(x => x.CreatedAt.Date)
+				.Select(x => new { x.StateId, x.CreatedAt.Date })
 				.Distinct()
 				.ToListAsync();
+
+			return dates.Select(x => (x.StateId, x.Date)).ToList();
 		}
 
-		private async Task<List<DateTime>> GetWarehouseAvailableDatesAsync(
+		private async Task<List<(int? StateId, DateTime Date)>> GetWarehouseAvailableDatesAsync(
 			StockReportFilter filter,
 			DateTime asOfExclusive)
 		{
@@ -725,31 +729,32 @@ namespace Spic.Infrastructure.Services
 				_db.Set<WarehouseDistrictGlobalStockReconciliation>().AsNoTracking(),
 				filter);
 
-			return await query
+			var dates = await query
 				.Where(x => x.CreatedAt < asOfExclusive)
-				.Select(x => x.CreatedAt.Date)
+				.Select(x => new { x.StateId, x.CreatedAt.Date })
 				.Distinct()
 				.ToListAsync();
+
+			return dates.Select(x => (x.StateId, x.Date)).ToList();
 		}
 
-		private static DateTime? LatestDateBefore(
-			IEnumerable<DateTime> availableDates,
+		// Latest snapshot day of each state, so a state uploaded a day earlier than
+		// the others is still counted.
+		private static Dictionary<int, DateTime> LatestDateBefore(
+			IEnumerable<(int? StateId, DateTime Date)> availableDates,
 			DateTime asOfExclusive)
 		{
 			return availableDates
 				.Where(x => x.Date < asOfExclusive)
-				.Select(x => x.Date)
-				.OrderByDescending(x => x)
-				.Cast<DateTime?>()
-				.FirstOrDefault();
+				.GroupBy(x => x.StateId ?? 0)
+				.ToDictionary(group => group.Key, group => group.Max(x => x.Date.Date));
 		}
 
 		private static List<DateTime> DistinctDates(
-			params DateTime?[] dates)
+			params Dictionary<int, DateTime>[] stateDates)
 		{
-			return dates
-				.Where(x => x.HasValue)
-				.Select(x => x!.Value.Date)
+			return stateDates
+				.SelectMany(x => x.Values)
 				.Distinct()
 				.ToList();
 		}
@@ -883,21 +888,26 @@ namespace Spic.Infrastructure.Services
 
 		private static List<T> GetSnapshotRows<T>(
 			Dictionary<DateTime, List<T>> snapshotMap,
-			DateTime? snapshotDate)
+			Dictionary<int, DateTime> stateDates,
+			Func<T, int?> stateOf)
 		{
-			if (!snapshotDate.HasValue)
-			{
-				return new List<T>();
-			}
-
-			return snapshotMap.TryGetValue(snapshotDate.Value.Date, out var rows)
-				? rows
-				: new List<T>();
+			return stateDates
+				.SelectMany(state => snapshotMap.TryGetValue(state.Value, out var rows)
+					? rows.Where(row => (stateOf(row) ?? 0) == state.Key)
+					: Enumerable.Empty<T>())
+				.ToList();
 		}
 
 		// =====================================================================
 		// Dimension filters
 		// =====================================================================
+
+		private bool IsLyingWithSelected(StockReportFilter filter, string holder)
+		{
+			return _db.Set<LyingWithMaster>().Any(x =>
+				filter.LyingWithIds.Contains(x.Id) &&
+				x.Name.ToLower() == holder.ToLower());
+		}
 
 		private IQueryable<WholesalerStockAsOnToday>
 			ApplyWholesalerDimensionFilters(
@@ -956,11 +966,9 @@ namespace Spic.Infrastructure.Services
 					filter.IfmsProductIds.Contains(x.IfmsProductId.Value));
 			}
 
-			if (filter.LyingWithIds.Count > 0)
+			if (filter.LyingWithIds.Count > 0 && !IsLyingWithSelected(filter, "Wholesaler"))
 			{
-				query = query.Where(x =>
-					x.DealershipNatureId.HasValue &&
-					filter.LyingWithIds.Contains(x.DealershipNatureId.Value));
+				return query.Where(x => false);
 			}
 
 			return query;
@@ -1022,17 +1030,15 @@ namespace Spic.Infrastructure.Services
 					filter.IfmsProductIds.Contains(x.IfmsProductId.Value));
 			}
 
-			if (filter.LyingWithIds.Count > 0)
+			if (filter.LyingWithIds.Count > 0 && !IsLyingWithSelected(filter, "Retailer"))
 			{
-				query = query.Where(x =>
-					x.DealershipNatureId.HasValue &&
-					filter.LyingWithIds.Contains(x.DealershipNatureId.Value));
+				return query.Where(x => false);
 			}
 
 			return query;
 		}
 
-		private static IQueryable<WarehouseDistrictGlobalStockReconciliation>
+		private IQueryable<WarehouseDistrictGlobalStockReconciliation>
 			ApplyWarehouseDimensionFilters(
 				IQueryable<WarehouseDistrictGlobalStockReconciliation> query,
 				StockReportFilter filter)
@@ -1042,7 +1048,7 @@ namespace Spic.Infrastructure.Services
 			if (filter.RegionIds.Count > 0 ||
 				filter.HeadQuarterIds.Count > 0 ||
 				filter.SubDistrictIds.Count > 0 ||
-				filter.LyingWithIds.Count > 0)
+				(filter.LyingWithIds.Count > 0 && !IsLyingWithSelected(filter, "Warehouse")))
 			{
 				return query.Where(x => false);
 			}

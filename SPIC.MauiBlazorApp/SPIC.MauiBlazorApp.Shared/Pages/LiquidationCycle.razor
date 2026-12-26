@@ -155,7 +155,14 @@
                     Updating…
                 </div>
             }
-            
+            @if (!_isLoading && _loadError is not null)
+            {
+                <div class="alert alert-warning d-flex justify-content-between align-items-center gap-2" role="alert">
+                    <span>Could not reload the report, so these are the previous figures. @_loadError</span>
+                    <button type="button" class="lc-btn lc-btn-outline" @onclick="RefreshData">Try Again</button>
+                </div>
+            }
+
             <!-- 3-Column Statistics Grid -->
             <div class="lc-stats-grid">
                 <div class="lc-stat-card lc-card-green">
@@ -1158,7 +1165,6 @@
 
         _isLoading = true;
         _loadError = null;
-        SyncSelections();
 
         if (renderLoadingState && !_disposed)
             await InvokeAsync(StateHasChanged);
@@ -1212,6 +1218,7 @@
 
     private async Task ApplyFilters()
     {
+        SyncSelections();
         _filter.Page = 1;
         await LoadDashboard();
     }
@@ -1572,7 +1579,6 @@
 
     private async Task ExportExcel()
     {
-        SyncSelections();
         try
         {
             await Downloads.PostAsync("api/LiquidationCycle/export/excel",

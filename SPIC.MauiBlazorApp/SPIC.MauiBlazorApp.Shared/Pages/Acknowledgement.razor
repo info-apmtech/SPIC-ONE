@@ -1189,7 +1189,6 @@
 
     private async Task ExportExcel()
     {
-        SyncSelectionsToFilter();
         try
         {
             await Downloads.PostAsync("api/AckCycle/export/excel", _filter, "AcknowledgementCycle.xlsx");
@@ -1203,7 +1202,6 @@
 
     private async Task ExportPdf()
     {
-        SyncSelectionsToFilter();
         try
         {
             await Downloads.PostAsync("api/AckCycle/export/pdf", _filter, "AcknowledgementCycle.pdf");
@@ -1215,7 +1213,7 @@
         }
     }
 
-    private async Task SendMail() { SyncSelectionsToFilter(); await Http.PostAsJsonAsync("api/AckCycle/send-mail", _filter); }
+    private async Task SendMail() { await Http.PostAsJsonAsync("api/AckCycle/send-mail", _filter); }
 
     // ==========================================================
     //  Select2 (desktop card, or the phone sheet while it is open)

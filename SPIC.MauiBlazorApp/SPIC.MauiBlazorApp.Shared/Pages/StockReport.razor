@@ -1200,7 +1200,6 @@
 	// ---------- Export / mail (call your export endpoints) ----------
 	private async Task ExportExcel()
 	{
-		SyncSelectionsToFilter();
 		try
 		{
 			await Downloads.PostAsync("api/StockReport/export/excel", _filter, "StockReport.xlsx");
@@ -1214,7 +1213,6 @@
 
 	private async Task ExportPdf()
 	{
-		SyncSelectionsToFilter();
 		try
 		{
 			await Downloads.PostAsync("api/StockReport/export/pdf", _filter, "StockReport.pdf");
@@ -1228,7 +1226,6 @@
 
 	private async Task SendMail()
 	{
-		SyncSelectionsToFilter();
 		await Http.PostAsJsonAsync("api/StockReport/send-mail", _filter);
 	}
 

@@ -695,7 +695,6 @@
 
         _isLoading = true;
         _loadError = null;
-        SyncSelectionsToFilter();
         await InvokeAsync(StateHasChanged);
 
         try
@@ -899,7 +898,6 @@
     // ---------- Export / mail ----------
     private async Task ExportExcel()
     {
-        SyncSelectionsToFilter();
         try
         {
             await Downloads.PostAsync("api/ProductStockAvailability/export/excel",
@@ -915,7 +913,6 @@
 
     private async Task ExportPdf()
     {
-        SyncSelectionsToFilter();
         try
         {
             await Downloads.PostAsync("api/ProductStockAvailability/export/pdf",
@@ -931,7 +928,6 @@
 
     private async Task SendMail()
     {
-        SyncSelectionsToFilter();
         await Http.PostAsJsonAsync("api/ProductStockAvailability/send-mail", _filter);
     }
 

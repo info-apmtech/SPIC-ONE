@@ -232,7 +232,7 @@ namespace Spic.Infrastructure.Services
 				throw new ArgumentNullException(nameof(request));
 
 			// Current local business date is the primary operational mode.
-			var businessDate = (request.AsOnDate ?? DateTime.Today).Date;
+			var businessDate = (request.AsOnDate ?? DateTime.SpecifyKind(SPIC.Core.IndiaClock.Today, DateTimeKind.Unspecified)).Date;
 
 			// Indian Standard Time (IST, UTC+05:30) business day window:
 			// 00:00:00 IST to 23:59:59 IST corresponds to [businessDate - 5.5h, businessDate + 18.5h] in UTC.
@@ -349,7 +349,7 @@ namespace Spic.Infrastructure.Services
 				compQuery = compQuery.Where(x => x.ProductId == request.ProductId.Value || x.IfmsProductId == request.ProductId.Value);
 
 			compQuery = compQuery.Where(x =>
-				(x.StatusId.HasValue && newStatusIds.Contains(x.StatusId.Value)) ||
+				(x.StatusId.HasValue && newStatusIds.Contains(x.StatusId.Value) && (!x.EntryDate.HasValue || x.EntryDate.Value < entryDateEnd)) ||
 				(x.StatusId.HasValue && ackStatusIds.Contains(x.StatusId.Value) &&
 				 x.EntryDate.HasValue && x.EntryDate.Value >= entryDateStart && x.EntryDate.Value < entryDateEnd));
 
@@ -378,7 +378,7 @@ namespace Spic.Infrastructure.Services
 				wsQuery = wsQuery.Where(x => x.ProductId == request.ProductId.Value || x.IfmsProductId == request.ProductId.Value);
 
 			wsQuery = wsQuery.Where(x =>
-				(x.StatusId.HasValue && newStatusIds.Contains(x.StatusId.Value)) ||
+				(x.StatusId.HasValue && newStatusIds.Contains(x.StatusId.Value) && (!x.EntryDate.HasValue || x.EntryDate.Value < entryDateEnd)) ||
 				(x.StatusId.HasValue && ackStatusIds.Contains(x.StatusId.Value) &&
 				 x.EntryDate.HasValue && x.EntryDate.Value >= entryDateStart && x.EntryDate.Value < entryDateEnd));
 

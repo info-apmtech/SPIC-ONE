@@ -87,6 +87,11 @@ namespace SpicAPI.Controllers
 				});
 			}
 
+			// The File Upload menu is Admin only; the server has to say the same.
+			// The nightly automation is let through by its key instead.
+			if (!automated && !User.IsInRole("Admin"))
+				return StatusCode(StatusCodes.Status403Forbidden, new { Success = false, Message = "Only an Admin can upload files." });
+
 			if (file is null || file.Length == 0)
 			{
 				return BadRequest(new

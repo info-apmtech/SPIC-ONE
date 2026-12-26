@@ -42,7 +42,7 @@ namespace SpicAPI.Controllers
 			CancellationToken cancellationToken)
 		{
 			filter ??= new LiqCycleFilter();
-			SpecialAdminScope.ApplyScope(User, filter);
+			SpecialAdminScope.ApplyReportScope(User, filter);
 			var result = await _svc.GetDashboardAsync(
 				filter,
 				cancellationToken);
@@ -56,7 +56,7 @@ namespace SpicAPI.Controllers
 			CancellationToken cancellationToken)
 		{
 			filter ??= new LiqCycleFilter();
-			SpecialAdminScope.ApplyScope(User, filter);
+			SpecialAdminScope.ApplyReportScope(User, filter);
 			var rows = await _svc.GetAllRowsAsync(
 				filter,
 				cancellationToken);
