@@ -115,6 +115,19 @@ public sealed partial class PannaiSeithiApi : ApiClientBase, IDisposable
         UploadAsync<List<PsFileDto>>($"submissions/{submissionId}/files?kind={(int)kind}", "files", files, MaxFileBytes, "upload the file");
     public Task<bool> DeleteFileAsync(int id) => SendAsync(HttpMethod.Delete, $"files/{id}", null, "remove the file");
 
+    // ---- receipt-level discrepancies (Office ID) and resend (employee) ----------------------
+
+    public Task<PsSubmissionDto?> RaiseExceptionsAsync(int submissionId, PsRaiseExceptionDto dto) =>
+        SendAsync<PsSubmissionDto>(HttpMethod.Post, $"submissions/{submissionId}/exceptions", dto, "raise the discrepancy");
+    public Task<PsSubmissionDto?> CancelExceptionAsync(int exceptionId, PsCancelExceptionDto dto) =>
+        SendAsync<PsSubmissionDto>(HttpMethod.Post, $"exceptions/{exceptionId}/cancel", dto, "cancel the discrepancy");
+    public Task<PsSubmissionDto?> RespondToExceptionAsync(int exceptionId, PsResendRequestDto dto) =>
+        SendAsync<PsSubmissionDto>(HttpMethod.Post, $"exceptions/{exceptionId}/respond", dto, "send the response");
+    public Task<PsSubmissionDto?> RespondToExceptionsGroupAsync(PsGroupedResendRequestDto dto) =>
+        SendAsync<PsSubmissionDto>(HttpMethod.Post, "exceptions/respond-group", dto, "send the response");
+    public Task<PsSubmissionDto?> ReviewAttemptAsync(int attemptId, PsReviewAttemptDto dto) =>
+        SendAsync<PsSubmissionDto>(HttpMethod.Post, $"attempts/{attemptId}/review", dto, "review the resend");
+
     // Proof files are fetched with the Authorization header and handed to the browser as a blob,
     // so the sign-in token never appears in a URL (address bar, history, server logs, Referer).
     private async Task<(byte[] Bytes, string ContentType)?> FileBytesAsync(string? path)
@@ -194,6 +207,7 @@ public sealed partial class PannaiSeithiApi : ApiClientBase, IDisposable
     public static string StatusLabel(PannaiSubmissionStatus s) => s switch
     {
         PannaiSubmissionStatus.Verified => "Verified",
+        PannaiSubmissionStatus.PartiallyVerified => "Partially Verified",
         PannaiSubmissionStatus.Clarification => "Clarification Needed",
         _ => "Pending Verification"
     };
@@ -201,6 +215,7 @@ public sealed partial class PannaiSeithiApi : ApiClientBase, IDisposable
     public static string StatusTone(PannaiSubmissionStatus s) => s switch
     {
         PannaiSubmissionStatus.Verified => "pub-pill--green",
+        PannaiSubmissionStatus.PartiallyVerified => "pub-pill--amber",
         PannaiSubmissionStatus.Clarification => "pub-pill--red",
         _ => "pub-pill--amber"
     };

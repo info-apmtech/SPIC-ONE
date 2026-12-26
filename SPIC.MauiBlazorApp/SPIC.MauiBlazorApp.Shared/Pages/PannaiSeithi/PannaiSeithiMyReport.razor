@@ -782,9 +782,7 @@
         s.ReceivedFrom is int f && s.ReceivedTo is int t ? $"{f} - {t}" : "-";
 
     private static string RegistrationLabel(PsSubmissionDto s) =>
-        s.Status == PannaiSubmissionStatus.Verified && !string.IsNullOrWhiteSpace(s.RegistrationFrom)
-            ? (s.RegistrationFrom == s.RegistrationTo || string.IsNullOrWhiteSpace(s.RegistrationTo) ? s.RegistrationFrom! : $"{s.RegistrationFrom} - {s.RegistrationTo}")
-            : "-";
+        s.Status is PannaiSubmissionStatus.Verified or PannaiSubmissionStatus.PartiallyVerified ? s.RegistrationRangesLabel ?? "-" : "-";
 
     private static bool IsImage(string fileName) =>
         Path.GetExtension(fileName).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp";

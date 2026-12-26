@@ -31,7 +31,11 @@
     else
     {
         var s = _s;
-        var officeReviewMode = s.CanReview && s.Status != PannaiSubmissionStatus.Verified;
+        // The interactive duplicate verification form below is only for the not-yet-touched case; once
+        // any receipt is partially verified, resolving the remaining exceptions happens on
+        // /PannaiSeithiVerification (the one place that owns the exception workflow) - this page falls
+        // back to its general read-only view for PartiallyVerified, same as for Verified.
+        var officeReviewMode = s.CanReview && s.Status is PannaiSubmissionStatus.Pending or PannaiSubmissionStatus.Clarification;
         <PageHeader Title="@(officeReviewMode ? "Submission Details & Verification" : "Submission Details")"
                     Subtitle="@(officeReviewMode ? "View collection, payment and courier details and verify physical receipts." : "View the sales, payment and courier details of the submitted receipt range.")"
                     BackHref="@BackHref">
@@ -42,6 +46,10 @@
                     @if (s.Status == PannaiSubmissionStatus.Verified)
                     {
                         <span class="pub-pill pub-pill--lg pub-pill--green"><i class="bi bi-patch-check-fill"></i> Verified</span>
+                    }
+                    else if (s.Status == PannaiSubmissionStatus.PartiallyVerified)
+                    {
+                        <span class="pub-pill pub-pill--lg pub-pill--amber"><i class="bi bi-exclamation-circle-fill"></i> Partially Verified (@s.VerifiedQty of @s.CollectedQty)</span>
                     }
                     else
                     {
@@ -278,11 +286,13 @@
             </section>
         }
 
-        @if (s.CanReview && s.Status != PannaiSubmissionStatus.Verified)
+        @if (officeReviewMode)
         {
-            @* Authorized Office ID, not yet verified: the interactive Receipt Verification Details form
+            @* Authorized Office ID, not yet touched: the interactive Receipt Verification Details form
                (approved design) - same PsReviewDto / Api.ReviewAsync workflow as PannaiSeithiVerification.razor,
-               just reachable directly from this page too. Never shown to the submitter or other roles. *@
+               just reachable directly from this page too. Never shown to the submitter or other roles.
+               Once PartiallyVerified, resolving the remaining exceptions happens on
+               /PannaiSeithiVerification only - see officeReviewMode's own definition above. *@
             var matchRows = MatchRows(s);
             <section class="pub-card">
                 <h3 class="pub-h3">Receipt Verification Details</h3>
@@ -384,18 +394,84 @@
                     }
                 </div>
 
-                @if (s.Status == PannaiSubmissionStatus.Verified)
+                @if (s.Status is PannaiSubmissionStatus.Verified or PannaiSubmissionStatus.PartiallyVerified)
                 {
+                    @if (s.Status == PannaiSubmissionStatus.Verified && s.VerifiedQty < s.CollectedQty)
+                    {
+                        <p class="pub-note pub-note--amber"><i class="bi bi-exclamation-triangle"></i> Only @s.VerifiedQty of @s.CollectedQty submitted receipts actually have a registration number, even though this submission's status is Verified.</p>
+                    }
+                    @if (string.IsNullOrWhiteSpace(s.ReceivedCourierNo) || s.ReviewedByName is null)
+                    {
+                        <p class="pub-note pub-note--amber"><i class="bi bi-exclamation-triangle"></i> The initial Office ID verification details were not recorded for this submission.</p>
+                    }
                     <div class="pub-kv-table">
-                        <div><span>Received Courier No.</span><b>@(s.ReceivedCourierNo ?? "-")</b></div>
-                        <div><span>Office Received Date</span><b>@(s.ReceivedDate?.ToString("dd MMM yyyy") ?? "-")</b></div>
-                        <div><span>Received Receipt Range</span><b>@(s.ReceivedFrom is int rf && s.ReceivedTo is int rt ? $"{rf} - {rt}" : "-")</b></div>
-                        <div><span>Received Quantity</span><b>@(s.ReceivedQty?.ToString() ?? "-")</b></div>
-                        <div><span>Verified By</span><b>@(s.ReviewedByName ?? "-")</b></div>
+                        <div><span>Received Courier No.</span><b>@(string.IsNullOrWhiteSpace(s.ReceivedCourierNo) ? "Not recorded" : s.ReceivedCourierNo)</b></div>
+                        <div><span>Office Received Date</span><b>@(s.ReceivedDate?.ToString("dd MMM yyyy") ?? "Not recorded")</b></div>
+                        <div><span>Received Receipt Range</span><b>@(s.ReceivedFrom is int rf && s.ReceivedTo is int rt ? $"{rf} - {rt}" : "Not recorded")</b></div>
+                        <div><span>Registered Receipts</span><b>@s.VerifiedQty of @s.CollectedQty</b></div>
+                        <div><span>Verified By</span><b>@(s.ReviewedByName ?? "Not recorded")</b></div>
                         <div><span>Verification Date & Time</span><b>@((s.VerifiedAt ?? s.ReviewedAt)?.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt") ?? "-")</b></div>
-                        <div><span>Registration Numbers</span><b>@RegistrationLabel(s)</b></div>
+                        <div><span>Pending Exceptions</span><b>@s.OpenExceptionCount</b></div>
+                        <div><span>Actual Registration Numbers</span><b>@RegistrationLabel(s)</b></div>
                         <div><span>Office Remarks</span><b>@(string.IsNullOrWhiteSpace(s.OfficeRemarks) ? "-" : s.OfficeRemarks)</b></div>
                     </div>
+                }
+
+                @if (s.Exceptions.Count > 0)
+                {
+                    var groups = ShipmentGroups(s);
+                    var groupedIds = groups.SelectMany(g => g.Members.Select(m => m.Id)).ToHashSet();
+                    // Needs a fresh resend right now: still open, and no attempt is currently awaiting
+                    // Office ID's review. Independent of shipment grouping - a receipt whose shared
+                    // shipment came back Still Missing still needs a new individual or grouped resend.
+                    bool NeedsNewResend(PsReceiptExceptionDto e)
+                    {
+                        if (e.Status is PannaiExceptionStatus.Resolved or PannaiExceptionStatus.Cancelled) return false;
+                        var latest = e.Attempts.OrderByDescending(a => a.AttemptNo).FirstOrDefault();
+                        return latest is null || latest.ReviewOutcome is not null;
+                    }
+                    var openExceptions = s.Exceptions.Where(NeedsNewResend).OrderBy(e => e.ReceiptNo).ToList();
+                    var closedExceptions = s.Exceptions.Where(e => e.Status is PannaiExceptionStatus.Resolved or PannaiExceptionStatus.Cancelled && !groupedIds.Contains(e.Id)).OrderBy(e => e.ReceiptNo).ToList();
+                    <div class="pub-section-head pssd-gap">
+                        <h3 class="pub-h3">Open Exceptions</h3>
+                    </div>
+                    @foreach (var g in groups)
+                    {
+                        @EmployeeShipmentCard(g)
+                    }
+                    @if (openExceptions.Count > 0)
+                    {
+                        @MissingReceiptsCard(s, openExceptions)
+                    }
+                    @foreach (var ex in closedExceptions)
+                    {
+                        var exId = ex.Id;
+                        var historyOpen = _historyOpenIds.Contains(ex.Id);
+                        <div class="pub-note pub-note--blue pssd-gap">
+                            <i class="bi bi-check-circle"></i>
+                            <div>
+                                <b>Receipt @ex.ReceiptNo - @ex.Reason (@ex.Status)</b>
+                                @if (!string.IsNullOrWhiteSpace(ex.Remarks)) { <br /><span>Office remarks: @ex.Remarks</span> }
+                                @if (ex.Status == PannaiExceptionStatus.Cancelled) { <br /><span>Cancelled by @ex.CancelledByName: @ex.CancellationReason</span> }
+                                @if (ex.Attempts.Count > 0)
+                                {
+                                    <br />
+                                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm pssd-gap" @onclick="@(() => ToggleHistory(exId))">
+                                        <i class="bi bi-chevron-@(historyOpen ? "up" : "down")"></i> My Resend History (@ex.Attempts.Count)
+                                    </button>
+                                    @if (historyOpen)
+                                    {
+                                        @ResendHistory(ex)
+                                    }
+                                }
+                            </div>
+                        </div>
+                    }
+                }
+
+                @if (_groupResendOpen && s.Exceptions.Count > 0)
+                {
+                    @GroupResendPanel(s, s.Exceptions.Where(e => e.Status is not (PannaiExceptionStatus.Resolved or PannaiExceptionStatus.Cancelled)).OrderBy(e => e.ReceiptNo).ToList())
                 }
 
                 @if (s.Status == PannaiSubmissionStatus.Clarification)
@@ -490,6 +566,325 @@
     private int? _previousId;
     private bool _isOwner;
     private int _allocationPending;
+
+    // ---------------------------------------------------------------- employee resend / dispute (grouped: one
+    // courier number/date/proof can cover every missing receipt resent in the same physical parcel)
+    private bool _groupResendOpen;
+    private readonly HashSet<int> _groupSelectedIds = new();
+    private PannaiResendResponseType _resendType = PannaiResendResponseType.Resend;
+    private string? _resendCourierNo;
+    private DateOnly? _resendCourierDate = DateOnly.FromDateTime(DateTime.Today);
+    private string? _resendRemarks;
+    private List<IBrowserFile> _resendFiles = new();
+    private bool _resendBusy;
+    private readonly HashSet<int> _historyOpenIds = new();
+
+    private void ToggleHistory(int exceptionId)
+    {
+        if (!_historyOpenIds.Remove(exceptionId)) _historyOpenIds.Add(exceptionId);
+    }
+
+    private static string ReviewOutcomeTone(PannaiResendReviewOutcome? outcome) => outcome switch
+    {
+        PannaiResendReviewOutcome.Accepted => "pub-pill--green",
+        PannaiResendReviewOutcome.StillMissing => "pub-pill--amber",
+        PannaiResendReviewOutcome.Rejected => "pub-pill--red",
+        _ => "pub-pill--grey"
+    };
+
+    /// <summary>One group per real physical courier shipment - members share a non-null ResendGroupId
+    /// (set only by the grouped-resend endpoint), never just a matching courier number. A GroupId used by
+    /// only one exception is not shown as a shipment card: it stays in the normal per-exception flow below,
+    /// so the single-receipt case never changes its look. Mirrors PannaiSeithiVerification.razor's helper
+    /// of the same shape.</summary>
+    private sealed record ShipmentGroup(Guid GroupId, string? CourierNo, DateOnly? CourierDate, PsFileDto? Proof, string? SentByName, DateTime? SentAt, List<PsReceiptExceptionDto> Members);
+
+    private static List<ShipmentGroup> ShipmentGroups(PsSubmissionDto s)
+    {
+        var withLatest = s.Exceptions.Select(e => (Ex: e, Latest: e.Attempts.OrderByDescending(a => a.AttemptNo).FirstOrDefault())).ToList();
+        return withLatest.Where(x => x.Latest?.ResendGroupId is not null)
+            .GroupBy(x => x.Latest!.ResendGroupId!.Value)
+            .Where(g => g.Count() > 1)
+            .Select(g =>
+            {
+                var first = g.First().Latest!;
+                return new ShipmentGroup(g.Key, first.ResendCourierNo, first.ResendCourierDate, first.ProofFile, first.SentByName, first.SentAt,
+                    g.Select(x => x.Ex).OrderBy(x => x.ReceiptNo).ToList());
+            })
+            .OrderBy(g => g.Members.Min(m => m.ReceiptNo))
+            .ToList();
+    }
+
+    /// <summary>Read-only mirror of PannaiSeithiVerification.razor's ShipmentCard, for the employee view -
+    /// shared courier number/date/proof/remarks shown once, each receipt's own status below it, no
+    /// Accept/Still Missing/Reject controls (those belong to Office ID only).</summary>
+    private RenderFragment EmployeeShipmentCard(ShipmentGroup g) => __builder =>
+    {
+        var remarks = g.Members.Select(m => m.Attempts.OrderByDescending(a => a.AttemptNo).FirstOrDefault()?.EmployeeRemarks).FirstOrDefault(r => !string.IsNullOrWhiteSpace(r));
+        <section class="pub-card pub-card--muted pssd-gap">
+            <h3 class="pub-h3">Resend Shipment</h3>
+            <div class="pub-kv-table">
+                <div><span>Courier Number</span><b>@(g.CourierNo ?? "-")</b></div>
+                <div><span>Courier Date</span><b>@(g.CourierDate?.ToString("dd MMM yyyy") ?? "-")</b></div>
+                <div>
+                    <span>Courier Proof</span>
+                    <b>
+                        @if (g.Proof is not null)
+                        {
+                            <a href="javascript:void(0)" @onclick="() => Api.OpenFileAsync(JS, g.Proof.Path)" @onclick:preventDefault><i class="bi bi-file-earmark-check"></i> @g.Proof.FileName</a>
+                        }
+                        else
+                        {
+                            <span class="pub-muted">-</span>
+                        }
+                    </b>
+                </div>
+                <div><span>Sent At</span><b>@(g.SentAt is DateTime sa ? sa.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt") : "-")</b></div>
+                <div><span>My Remarks</span><b>@(remarks ?? "-")</b></div>
+            </div>
+            <div class="pub-table-wrap">
+                <table class="pub-table pub-table--inner">
+                    <thead><tr><th>Receipt</th><th>Reason</th><th>Current Status</th><th>Office Remarks</th></tr></thead>
+                    <tbody>
+                        @foreach (var ex in g.Members)
+                        {
+                            var latest = ex.Attempts.OrderByDescending(a => a.AttemptNo).FirstOrDefault();
+                            <tr>
+                                <td><b>@ex.ReceiptNo</b></td>
+                                <td>@ex.Reason</td>
+                                <td>
+                                    @if (latest?.ReviewOutcome is { } outcome)
+                                    {
+                                        <span class="pub-pill @ReviewOutcomeTone(outcome)">@outcome</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="pub-pill pub-pill--amber">Awaiting Review</span>
+                                    }
+                                </td>
+                                <td>@(latest?.ReviewRemarks ?? "-")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    };
+
+    /// <summary>Read-only history of the employee's own resend/dispute attempts for one exception -
+    /// same shape as PannaiSeithiVerification.razor's Office ID history, minus any review controls
+    /// (the employee never reviews their own attempt).</summary>
+    private RenderFragment ResendHistory(PsReceiptExceptionDto ex) => __builder =>
+    {
+        <div class="pub-table-wrap pssd-gap">
+            <table class="pub-table pub-table--inner">
+                <thead>
+                    <tr>
+                        <th>Attempt</th><th>Type</th><th>Courier</th><th>My Remarks</th><th>Proof</th>
+                        <th>Sent</th><th>Review Outcome</th><th>Office Remarks</th><th>Reviewed</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in ex.Attempts.OrderBy(a => a.AttemptNo))
+                    {
+                        <tr>
+                            <td>@a.AttemptNo</td>
+                            <td>@a.ResponseType</td>
+                            <td>@(a.ResponseType == PannaiResendResponseType.Resend ? $"{a.ResendCourierNo} ({a.ResendCourierDate?.ToString("dd MMM yyyy")})" : "-")</td>
+                            <td>@(a.EmployeeRemarks ?? "-")</td>
+                            <td>
+                                @if (a.ProofFile is not null)
+                                {
+                                    <a href="javascript:void(0)" @onclick="() => Api.OpenFileAsync(JS, a.ProofFile.Path)" @onclick:preventDefault>
+                                        <i class="bi bi-file-earmark-check"></i> @a.ProofFile.FileName
+                                    </a>
+                                }
+                                else
+                                {
+                                    <span class="pub-muted">-</span>
+                                }
+                            </td>
+                            <td>@a.SentAt.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt")</td>
+                            <td>
+                                @if (a.ReviewOutcome is { } outcome)
+                                {
+                                    <span class="pub-pill @ReviewOutcomeTone(outcome)">@outcome</span>
+                                }
+                                else
+                                {
+                                    <span class="pub-muted">Pending review</span>
+                                }
+                            </td>
+                            <td>@(a.ReviewRemarks ?? "-")</td>
+                            <td>@(a.ReviewedAt?.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt") ?? "-")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    };
+
+    /// <summary>One compact card for every currently-open exception on this submission - no more one
+    /// large warning card per receipt. The single "Resend Missing Receipts" action opens one combined
+    /// form that can cover all of them (or a subset, if only some can go in this parcel) with one shared
+    /// courier number/date/proof.</summary>
+    private RenderFragment MissingReceiptsCard(PsSubmissionDto s, List<PsReceiptExceptionDto> openExceptions) => __builder =>
+    {
+        var numbers = string.Join(", ", openExceptions.Select(e => e.ReceiptNo));
+        var remarksText = string.Join(" | ", openExceptions.Where(e => !string.IsNullOrWhiteSpace(e.Remarks)).Select(e => $"#{e.ReceiptNo}: {e.Remarks}").Distinct());
+        var awaitingReview = openExceptions.Any(e => e.Attempts.OrderByDescending(a => a.AttemptNo).FirstOrDefault() is { ReviewOutcome: null });
+        <div class="pub-note pub-note--amber pssd-gap">
+            <i class="bi bi-exclamation-triangle"></i>
+            <div>
+                <b>Missing Receipts - Action Required</b>
+                <br /><span>Submission: @s.SubmissionNo</span>
+                <br /><span>Missing Receipts: @numbers</span>
+                <br /><span>Total Missing: @openExceptions.Count</span>
+                @if (!string.IsNullOrWhiteSpace(remarksText))
+                {
+                    <br /><span>Office ID Remarks: @remarksText</span>
+                }
+                @foreach (var ex in openExceptions.Where(e => e.Attempts.Count > 0))
+                {
+                    var exId = ex.Id;
+                    var historyOpen = _historyOpenIds.Contains(ex.Id);
+                    <br />
+                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm pssd-gap" @onclick="@(() => ToggleHistory(exId))">
+                        <i class="bi bi-chevron-@(historyOpen ? "up" : "down")"></i> Receipt @ex.ReceiptNo - Resend History (@ex.Attempts.Count)
+                    </button>
+                    @if (historyOpen)
+                    {
+                        @ResendHistory(ex)
+                    }
+                }
+                @if (_isOwner)
+                {
+                    <br />
+                    @if (awaitingReview)
+                    {
+                        <span class="pub-muted pssd-gap">A resend is already awaiting Office ID's review.</span>
+                    }
+                    else
+                    {
+                        <button type="button" class="pub-btn pub-btn--primary pub-btn--sm pssd-gap" @onclick="() => OpenGroupResend(openExceptions)"><i class="bi bi-send"></i> Resend Missing Receipts</button>
+                    }
+                }
+            </div>
+        </div>
+    };
+
+    private void OpenGroupResend(List<PsReceiptExceptionDto> openExceptions)
+    {
+        _groupResendOpen = true;
+        _groupSelectedIds.Clear();
+        foreach (var ex in openExceptions.Where(e => e.Attempts.OrderByDescending(a => a.AttemptNo).FirstOrDefault() is not { ReviewOutcome: null }))
+            _groupSelectedIds.Add(ex.Id);
+        _resendType = PannaiResendResponseType.Resend;
+        _resendCourierNo = null;
+        _resendCourierDate = DateOnly.FromDateTime(DateTime.Today);
+        _resendRemarks = null;
+        _resendFiles = new();
+    }
+
+    private void OnResendFilesChanged(List<IBrowserFile> files) => _resendFiles = files;
+
+    private void ToggleGroupSelected(int exceptionId)
+    {
+        if (!_groupSelectedIds.Remove(exceptionId)) _groupSelectedIds.Add(exceptionId);
+    }
+
+    private async Task SubmitGroupResendAsync()
+    {
+        if (!_groupResendOpen || _resendBusy || _s is null) return;
+        if (_groupSelectedIds.Count == 0) { Toast.Warning("Select at least one receipt to resend."); return; }
+        if (_resendType == PannaiResendResponseType.Resend)
+        {
+            if (string.IsNullOrWhiteSpace(_resendCourierNo)) { Toast.Warning("Enter the new courier number."); return; }
+            if (_resendCourierDate is null) { Toast.Warning("Enter the new courier date."); return; }
+            if (_resendFiles.Count == 0) { Toast.Warning("Upload the new courier proof."); return; }
+        }
+        else if (string.IsNullOrWhiteSpace(_resendRemarks))
+        {
+            Toast.Warning("Enter your remarks explaining the dispute.");
+            return;
+        }
+
+        _resendBusy = true;
+        try
+        {
+            int? proofFileId = null;
+            if (_resendType == PannaiResendResponseType.Resend)
+            {
+                var uploaded = await Api.UploadAsync(_s.Id, PannaiFileKind.ResendProof, _resendFiles);
+                if (uploaded is null || uploaded.Count == 0) { Toast.Warning("Could not upload the proof. Try again."); return; }
+                proofFileId = uploaded[0].Id;
+            }
+            var result = await Api.RespondToExceptionsGroupAsync(new PsGroupedResendRequestDto
+            {
+                ExceptionIds = _groupSelectedIds.ToList(), ResponseType = _resendType, EmployeeRemarks = _resendRemarks,
+                ResendCourierNo = _resendCourierNo, ResendCourierDate = _resendCourierDate, ProofFileId = proofFileId
+            });
+            if (result is null) return;
+            _s = result;
+            _groupResendOpen = false;
+            Toast.Success(_resendType == PannaiResendResponseType.Resend
+                ? $"Resend submitted to Office ID for {_groupSelectedIds.Count} receipt(s)."
+                : "Your response was sent to Office ID.");
+        }
+        finally { _resendBusy = false; }
+    }
+
+    private RenderFragment GroupResendPanel(PsSubmissionDto s, List<PsReceiptExceptionDto> openExceptions) => __builder =>
+    {
+        <section class="pub-card pub-card--muted">
+            <h3 class="pub-h3">Resend Missing Receipts</h3>
+            <p class="pub-hint">@s.SubmissionNo - select the receipts going in this parcel. Anything left unchecked stays open for a later resend.</p>
+            <div class="pub-field">
+                <label class="pub-label pub-req">Receipt Numbers Being Resent</label>
+                <div class="pssd-receipt-picker">
+                    @foreach (var ex in openExceptions)
+                    {
+                        var exId = ex.Id;
+                        var checkedNow = _groupSelectedIds.Contains(ex.Id);
+                        <label class="pssd-receipt-picker__item">
+                            <input type="checkbox" checked="@checkedNow" @onchange="@(() => ToggleGroupSelected(exId))" />
+                            <span>@ex.ReceiptNo <span class="pub-muted">(@ex.Reason)</span></span>
+                        </label>
+                    }
+                </div>
+            </div>
+            <div class="pub-segment-row">
+                <div class="pub-segment">
+                    <button type="button" class="pub-segment__btn @(_resendType == PannaiResendResponseType.Resend ? "is-selected" : "")" @onclick="() => _resendType = PannaiResendResponseType.Resend">Resend Receipt(s)</button>
+                    <button type="button" class="pub-segment__btn @(_resendType == PannaiResendResponseType.Dispute ? "is-selected" : "")" @onclick="() => _resendType = PannaiResendResponseType.Dispute">Dispute</button>
+                </div>
+            </div>
+            @if (_resendType == PannaiResendResponseType.Resend)
+            {
+                <div class="pub-form pub-form--3">
+                    <div class="pub-field">
+                        <label class="pub-label pub-req">New Courier Number</label>
+                        <input class="pub-input" @bind="_resendCourierNo" @bind:event="oninput" maxlength="100" />
+                    </div>
+                    <div class="pub-field">
+                        <label class="pub-label pub-req">New Courier Date</label>
+                        <input class="pub-input" type="date" @bind="_resendCourierDate" />
+                    </div>
+                </div>
+                <label class="pub-label pub-req" style="margin-bottom: 6px; display: block;">New Courier Proof</label>
+                <PubDrop Compact="true" Multiple="false" Accept="@PannaiSeithiApi.Accept" Formats="PDF, JPG, PNG, WEBP"
+                         Title="Upload New Courier Proof" Subtitle="" Files="_resendFiles" FilesChanged="OnResendFilesChanged" />
+            }
+            <div class="pub-field pssd-gap">
+                <label class="pub-label @(_resendType == PannaiResendResponseType.Dispute ? "pub-req" : "")">Remarks</label>
+                <textarea class="pub-input" rows="2" placeholder="Remarks" @bind="_resendRemarks" @bind:event="oninput"></textarea>
+            </div>
+            <div class="pub-form-actions">
+                <button type="button" class="pub-btn pub-btn--line" @onclick="() => _groupResendOpen = false">Cancel</button>
+                <button type="button" class="pub-btn pub-btn--primary" disabled="@_resendBusy" @onclick="SubmitGroupResendAsync">Submit</button>
+            </div>
+        </section>
+    };
 
     private int? RequestedId => Id ?? LegacySubmissionId;
 
@@ -634,10 +1029,21 @@
         if (_recvFrom is not int f || _recvTo is not int t || t < f) { Toast.Warning("Enter the received receipt range."); return; }
         if (f < s.CollectedFrom || t > s.CollectedTo) { Toast.Warning($"Received receipts must be within the collected range {s.CollectedRange}."); return; }
 
-        var count = t - f + 1;
-        var ok = await Toast.ConfirmAsync("Verify & Confirm",
-            $"Verify {s.SubmissionNo} for receipts {f} - {t}? {count} registration number{(count == 1 ? "" : "s")} will be issued (one per received receipt). This cannot be undone.",
-            "Verify & Confirm");
+        var excluded = s.Exceptions.Where(x => x.Status is not (PannaiExceptionStatus.Resolved or PannaiExceptionStatus.Cancelled) && x.ReceiptNo >= f && x.ReceiptNo <= t)
+            .Select(x => x.ReceiptNo).OrderBy(n => n).ToList();
+        var receivedQty = t - f + 1;
+        var count = receivedQty - excluded.Count;
+        if (count <= 0)
+        {
+            Toast.Warning("Every receipt in the received range has an open discrepancy - resolve at least one before verifying.");
+            return;
+        }
+        var message =
+            $"Submitted quantity: {s.CollectedQty} ({s.CollectedRange})\n" +
+            $"Receipts being verified now: {count} of {receivedQty} received ({f} - {t})\n" +
+            (excluded.Count > 0 ? $"Excluded (open discrepancy): {string.Join(", ", excluded)} ({excluded.Count} receipt{(excluded.Count == 1 ? "" : "s")}, {excluded.Count} open exception{(excluded.Count == 1 ? "" : "s")})\n" : "") +
+            $"{count} registration number{(count == 1 ? "" : "s")} will be issued (one per eligible receipt). This cannot be undone.";
+        var ok = await Toast.ConfirmAsync("Verify & Confirm", message, "Verify & Confirm");
         if (!ok) return;
         await ReviewAsync(PsReviewAction.Verify);
     }
@@ -675,9 +1081,7 @@
     };
 
     private static string RegistrationLabel(PsSubmissionDto s) =>
-        string.IsNullOrWhiteSpace(s.RegistrationFrom) ? (s.Status == PannaiSubmissionStatus.Verified ? "-" : "Generated on verification")
-        : string.IsNullOrWhiteSpace(s.RegistrationTo) || s.RegistrationTo == s.RegistrationFrom ? s.RegistrationFrom!
-        : $"{s.RegistrationFrom} - {s.RegistrationTo}";
+        s.RegistrationRangesLabel ?? (s.Status is PannaiSubmissionStatus.Verified or PannaiSubmissionStatus.PartiallyVerified ? "-" : "Generated on verification");
 
     private static bool IsImage(string fileName) =>
         Path.GetExtension(fileName).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp";
