@@ -507,6 +507,18 @@ namespace SpicAPI.Controllers
 			// tracks live demand against that ceiling.
 			var committedByRoom = await GetCommittedRoomsByRoomAsync(roomIds, checkIn.Date, checkOut.Date);
 
+			// The cover image saved on each room's Room Type Master.
+			var roomTypeIds = rooms.Where(r => r.RoomTypeId.HasValue).Select(r => r.RoomTypeId!.Value).Distinct().ToList();
+			var typeImages = await _db.GuestHouseRoomTypeImages
+				.AsNoTracking()
+				.Where(i => roomTypeIds.Contains(i.GuestHouseRoomTypeId) && i.IsActive && i.FilePath != null)
+				.ToListAsync();
+			var coverByRoomType = typeImages
+				.GroupBy(i => i.GuestHouseRoomTypeId)
+				.ToDictionary(
+					g => g.Key,
+					g => PickBestCoverImage(g.Select(i => (i.FilePath!, i.IsPrimary, i.DisplayOrder, i.Id))));
+
 			var availableRooms = new List<AvailableRoomDto>();
 
 			foreach (var room in rooms)
@@ -557,7 +569,8 @@ namespace SpicAPI.Controllers
 					Capacity = room.Capacity,
 					NumberOfAdults = room.NumberOfAdults,
 					EffectiveCapacity = GuestHouseRoomInventory.ResolveEffectiveCapacity(room),
-					AvailableQuantity = periodAvailability > 0 ? periodAvailability : 0
+					AvailableQuantity = periodAvailability > 0 ? periodAvailability : 0,
+					RoomTypeImagePath = room.RoomTypeId.HasValue ? coverByRoomType.GetValueOrDefault(room.RoomTypeId.Value) : null
 				});
 			}
 
@@ -2584,6 +2597,8 @@ namespace SpicAPI.Controllers
 		// means nothing is configured anywhere - callers must preserve legacy (uncapped) behaviour.
 		public int? EffectiveCapacity { get; set; }
 		public int AvailableQuantity { get; set; }
+		// Saved Room Type cover image; null when none is saved, so the page shows its default.
+		public string? RoomTypeImagePath { get; set; }
 	}
 
 	public class AvailabilityResultDto

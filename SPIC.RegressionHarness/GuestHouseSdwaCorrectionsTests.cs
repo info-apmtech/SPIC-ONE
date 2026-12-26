@@ -48,6 +48,7 @@ internal static class GuestHouseSdwaCorrectionsTests
 		Step("13. Dealer vs other-role booking date restrictions (today default, no past dates, 2-day cap Dealer-only)", DealerVsOtherRoleDateRestrictions);
 		Step("14. Check-In popup Payment ID reflects only a verified payment, never a Pending amount", CheckInPopupPaymentIdReflectsVerifiedPayment);
 		Step("15. Room Master omits NoOfRooms, defaults new rooms to 1, and preserves existing quantity on edit", RoomMasterOmitsNoOfRoomsSafely);
+		Step("16. Room Type optional cover image upload, preview, replacement, preservation and UI parity", RoomTypeImageUploadAndValidation);
 	}
 
 	private static void Step(string name, Func<Task> body)
@@ -1239,6 +1240,98 @@ internal static class GuestHouseSdwaCorrectionsTests
 			&& !ghmRazor.Contains("<td>@item.AvailableQuantity</td>", StringComparison.Ordinal));
 		Check.That("GuestHouseMaster.razor retains No. of Rooms in GetRoomExportColumns",
 			ghmRazor.Contains("Header = \"No. of Rooms\"", StringComparison.Ordinal));
+	}
+
+	private static async Task RoomTypeImageUploadAndValidation()
+	{
+		using var fx = new Fx();
+		var tempRoot = Path.Combine(Path.GetTempPath(), $"spic_rt_regress_{Guid.NewGuid():N}");
+		Directory.CreateDirectory(tempRoot);
+		try
+		{
+			var master = new GuestHouseMasterController(fx.Db, NullLogger<GuestHouseMasterController>.Instance, new TempEnv(tempRoot))
+			{
+				ControllerContext = new ControllerContext
+				{
+					HttpContext = new DefaultHttpContext
+					{
+						User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+						{
+							new Claim(ClaimTypes.NameIdentifier, "admin-rt-1"),
+							new Claim(ClaimTypes.Role, "Admin")
+						}, "Test"))
+					}
+				}
+			};
+
+			static IFormFile MakeFormFile(string name, byte[] bytes, string contentType)
+			{
+				var ms = new MemoryStream(bytes);
+				return new FormFile(ms, 0, bytes.Length, "file", name)
+				{
+					Headers = new HeaderDictionary(),
+					ContentType = contentType
+				};
+			}
+
+			// 1. Create Room Type without image -> optional, succeeds, ImagePath is null.
+			var noImgRes = await master.CreateRoomType(new GuestHouseRoomTypePayload { Name = "Basic RT", MaxPersons = 2, IsActive = true });
+			Check.Equal("CreateRoomType without image succeeds", 200, Status(noImgRes));
+			var noImgRt = await fx.Db.GuestHouseRoomTypes.AsNoTracking().SingleAsync(rt => rt.Name == "Basic RT");
+
+			// 2. Create Room Type with image -> stored under Uploads/RoomType/{id}, returned by GetAllRoomTypes.
+			var withImgRes = await master.CreateRoomType(new GuestHouseRoomTypePayload { Name = "Premium RT", MaxPersons = 3, IsActive = true });
+			Check.Equal("CreateRoomType for image upload succeeds", 200, Status(withImgRes));
+			var withImgRt = await fx.Db.GuestHouseRoomTypes.AsNoTracking().SingleAsync(rt => rt.Name == "Premium RT");
+
+			var up1 = await master.UploadRoomTypeImage(withImgRt.Id, MakeFormFile("cover1.jpg", [0xFF, 0xD8, 0xFF], "image/jpeg"));
+			Check.Equal("UploadRoomTypeImage JPG succeeds", 200, Status(up1));
+			var firstImg = await fx.Db.GuestHouseRoomTypeImages.AsNoTracking().SingleAsync(i => i.GuestHouseRoomTypeId == withImgRt.Id && i.IsActive);
+			Check.That("Room Type image uses separate Uploads/RoomType path",
+				firstImg.FilePath != null && firstImg.FilePath.StartsWith($"RoomType/{withImgRt.Id}/", StringComparison.Ordinal));
+
+			// 3. Invalid extension / empty / >5MB fail 400 and preserve existing image.
+			var badExt = await master.UploadRoomTypeImage(withImgRt.Id, MakeFormFile("bad.txt", [1, 2, 3], "text/plain"));
+			var emptyFile = await master.UploadRoomTypeImage(withImgRt.Id, MakeFormFile("empty.png", [], "image/png"));
+			var tooBig = await master.UploadRoomTypeImage(withImgRt.Id, MakeFormFile("big.webp", new byte[(5 * 1024 * 1024) + 1], "image/webp"));
+			Check.Equal("Invalid extension returns 400", 400, Status(badExt));
+			Check.Equal("Empty file returns 400", 400, Status(emptyFile));
+			Check.Equal("Oversized file returns 400", 400, Status(tooBig));
+
+			var preserved = await fx.Db.GuestHouseRoomTypeImages.AsNoTracking().SingleAsync(i => i.GuestHouseRoomTypeId == withImgRt.Id && i.IsActive);
+			Check.Equal("Existing image preserved after validation failures", firstImg.Id, preserved.Id);
+
+			// 4. Replace image -> previous row deactivated, new row active & primary.
+			await Task.Delay(15);
+			var up2 = await master.UploadRoomTypeImage(withImgRt.Id, MakeFormFile("cover2.png", [0x89, 0x50, 0x4E, 0x47], "image/png"));
+			Check.Equal("UploadRoomTypeImage PNG replacement succeeds", 200, Status(up2));
+			var list = (List<GuestHouseRoomTypeDto>)((ObjectResult)(await master.GetAllRoomTypes()).Result!).Value!;
+			var dtoWithImg = list.Single(x => x.Id == withImgRt.Id);
+			var dtoNoImg = list.Single(x => x.Id == noImgRt.Id);
+			Check.That("GetAllRoomTypes exposes replaced ImagePath",
+				!string.IsNullOrEmpty(dtoWithImg.ImagePath) && dtoWithImg.ImagePath != firstImg.FilePath);
+			Check.Equal("GetAllRoomTypes keeps ImagePath null when absent", null, dtoNoImg.ImagePath);
+
+			// 5. Delete unused Room Type cleans up image rows; existing House upload untouched.
+			Check.Equal("Delete unused Room Type with image succeeds", 200, Status(await master.DeleteRoomType(withImgRt.Id)));
+			Check.Equal("Cascaded RoomTypeImage rows removed", 0, await fx.Db.GuestHouseRoomTypeImages.CountAsync(i => i.GuestHouseRoomTypeId == withImgRt.Id));
+			Check.Equal("Existing UploadHouseImage still succeeds", 200, Status(await master.UploadHouseImage(1, MakeFormFile("gh.jpg", [0xFF, 0xD8, 0xFF], "image/jpeg"))));
+
+			// 6. UI parity check on GuestHouseMaster.razor (no Room image upload added).
+			var ghmRazor = await File.ReadAllTextAsync(RepoFile("SPIC.MauiBlazorApp", "SPIC.MauiBlazorApp.Shared", "Pages", "GuestHouseMaster.razor"));
+			Check.That("GuestHouseMaster.razor has Room Type image upload, preview, and thumbnail",
+				ghmRazor.Contains("OnRoomTypeImageSelected", StringComparison.Ordinal)
+				&& ghmRazor.Contains("_roomTypeImagePreview", StringComparison.Ordinal)
+				&& ghmRazor.Contains("_roomTypeForm.ImagePath", StringComparison.Ordinal)
+				&& ghmRazor.Contains("api/GuestHouseMaster/room-types/{roomTypeId}/image", StringComparison.Ordinal));
+			Check.That("GuestHouseMaster.razor does NOT add Room-level image upload",
+				!ghmRazor.Contains("_roomImagePreview", StringComparison.Ordinal)
+				&& !ghmRazor.Contains("OnRoomImageSelected", StringComparison.Ordinal));
+		}
+		finally
+		{
+			try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true); } catch { }
+		}
 	}
 
 	private sealed class TempEnv(string root) : IWebHostEnvironment

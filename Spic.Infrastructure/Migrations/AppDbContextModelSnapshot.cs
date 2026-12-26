@@ -8986,6 +8986,45 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("GuestHouseRoomTypes");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.GuestHouseRoomTypeImage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("text");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("FileName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FilePath")
+                        .HasColumnType("text");
+
+                    b.Property<int>("GuestHouseRoomTypeId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsPrimary")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GuestHouseRoomTypeId");
+
+                    b.ToTable("GuestHouseRoomTypeImages", (string)null);
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouseWhatsAppConsent", b =>
                 {
                     b.Property<int>("Id")
@@ -19735,6 +19774,17 @@ namespace Spic.Infrastructure.Migrations
                     b.Navigation("GuestHouseRoom");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.GuestHouseRoomTypeImage", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.GuestHouseRoomType", "RoomType")
+                        .WithMany("Images")
+                        .HasForeignKey("GuestHouseRoomTypeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("RoomType");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouseWhatsAppConsent", b =>
                 {
                     b.HasOne("SPIC.Core.Entities.GuestHouseBooking", "GuestHouseBooking")
@@ -20837,6 +20887,8 @@ namespace Spic.Infrastructure.Migrations
 
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouseRoomType", b =>
                 {
+                    b.Navigation("Images");
+
                     b.Navigation("Rooms");
                 });
 

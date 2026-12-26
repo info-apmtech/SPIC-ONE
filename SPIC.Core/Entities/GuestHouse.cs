@@ -153,6 +153,27 @@ public class GuestHouseRoomType
 
 	// Relationships
 	public ICollection<GuestHouseRoom> Rooms { get; set; } = new List<GuestHouseRoom>(); // Rooms mapped to this room type
+	public ICollection<GuestHouseRoomTypeImage> Images { get; set; } = new List<GuestHouseRoomTypeImage>(); // Cover images of this room type
+}
+
+/// <summary>
+/// An image belonging to a room type master. Uses separate storage under Uploads/RoomType/{id}.
+/// </summary>
+public class GuestHouseRoomTypeImage
+{
+	public int Id { get; set; }                                          // Primary key
+	public int GuestHouseRoomTypeId { get; set; }                        // FK to the parent room type master
+	public GuestHouseRoomType? RoomType { get; set; }                    // Navigation to the parent room type
+
+	public string? FileName { get; set; }                                // Original name of the image file
+	public string? FilePath { get; set; }                                // Stored path/location of the image on the server
+	public bool IsPrimary { get; set; }                                  // Whether this is the main/cover image
+	public int DisplayOrder { get; set; }                                // Order in which the image appears
+	public bool IsActive { get; set; } = true;                           // Whether the image is currently shown
+
+	// Audit
+	public string? CreatedBy { get; set; }                               // User who uploaded the image
+	public DateTime CreatedAt { get; set; } = DateTime.Now;              // When the image was uploaded
 }
 
 /// <summary>

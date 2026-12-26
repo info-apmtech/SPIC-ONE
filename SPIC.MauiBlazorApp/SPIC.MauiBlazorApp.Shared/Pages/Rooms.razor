@@ -2,6 +2,7 @@
 @using System.Globalization
 @inject HttpClient Http
 @inject NavigationManager Navigation
+@inject LoginState LoginState
 
 <div class="container-fluid py-4 px-0">
     <div class="rm-wrapper">
@@ -40,7 +41,7 @@
             {
                 <div class="rm-card">
                     <div class="rm-card-img-wrap">
-                        <img src="@room.ImageUrl" alt="@room.RoomType" loading="lazy" onerror="this.style.backgroundColor='#cbd5e1';" />
+                        <img src="@GuestHouseImageUrlHelper.GetImageUrl(room.ImagePath, Http, LoginState)" alt="@room.RoomType" loading="lazy" @onerror="() => room.ImagePath = null" />
                         
                         <div class="rm-media-badges">
                             <div class="rm-badge-dark">
@@ -133,14 +134,6 @@
     [SupplyParameterFromQuery] public int? guestHouseId { get; set; }
     [SupplyParameterFromQuery] public string? checkIn { get; set; }
     [SupplyParameterFromQuery] public string? checkOut { get; set; }
-
-    private static readonly string[] RoomImages =
-    [
-        "_content/SPIC.MauiBlazorApp.Shared/Images/Gallery/image12.jpg",
-        "_content/SPIC.MauiBlazorApp.Shared/Images/Gallery/image13.jpg",
-        "_content/SPIC.MauiBlazorApp.Shared/Images/Gallery/image14.jpg",
-        "_content/SPIC.MauiBlazorApp.Shared/Images/Gallery/image15.jpg"
-    ];
 
     private List<RoomCardModel> _rooms = new();
     private List<string> _tabOptions = new() { "All" };
@@ -281,7 +274,6 @@
                 .ToList();
 
             var mapped = new List<RoomCardModel>();
-            var index = 0;
             foreach (var g in groups)
             {
                 var underlying = g.ToList();
@@ -294,7 +286,8 @@
                     MasterRoomTypeId = first.MasterRoomTypeId,
                     RoomType = first.RoomType,
                     RoomNumber = first.RoomNumber,
-                    ImageUrl = RoomImages[index % RoomImages.Length],
+                    // Records of one group share a room type; no saved image means the default.
+                    ImagePath = underlying.Select(r => r.RoomTypeImagePath).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)),
                     PricePerNight = first.PricePerNight,
                     ExtraCotPrice = underlying.FirstOrDefault(r => r.ExtraCotPrice.HasValue)?.ExtraCotPrice ?? first.ExtraCotPrice,
                     AvailableQuantity = totalAvailable,
@@ -307,7 +300,6 @@
                     SelectedExtraBeds = 0,
                     UnderlyingRooms = underlying
                 });
-                index++;
             }
 
             _rooms = mapped;
@@ -366,7 +358,7 @@
         public int? MasterRoomTypeId { get; set; }
         public string RoomType { get; set; } = "";
         public string? RoomNumber { get; set; }
-        public string ImageUrl { get; set; } = "";
+        public string? ImagePath { get; set; }
         public decimal PricePerNight { get; set; }
         public decimal? ExtraCotPrice { get; set; }
         public int AvailableQuantity { get; set; }
@@ -429,5 +421,6 @@
         // narrowed by a genuine per-room override) - see GuestHouseRoomInventory.ResolveEffectiveCapacity.
         public int? EffectiveCapacity { get; set; }
         public int AvailableQuantity { get; set; }
+        public string? RoomTypeImagePath { get; set; }
     }
 }

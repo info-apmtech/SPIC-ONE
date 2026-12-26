@@ -123,7 +123,15 @@ namespace Spic.Infrastructure.Data
                 entity.Property(rt => rt.Name).IsRequired().HasMaxLength(150);
                 entity.HasIndex(rt => rt.Name);
             });
-
+            builder.Entity<GuestHouseRoomTypeImage>(entity =>
+            {
+                entity.ToTable("GuestHouseRoomTypeImages");
+                entity.HasKey(i => i.Id);
+                entity.HasOne(i => i.RoomType)
+                    .WithMany(rt => rt.Images)
+                    .HasForeignKey(i => i.GuestHouseRoomTypeId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
             builder.Entity<GuestHouseRoom>(entity =>
             {
                 entity.HasOne(r => r.RoomTypeMaster)
@@ -1592,6 +1600,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<GuestHouseRoomType> GuestHouseRoomTypes { get; set; }
         public DbSet<GuestHouseRoom> GuestHouseRooms { get; set; }
         public DbSet<GuestHouseImage> GuestHouseImages { get; set; }
+        public DbSet<GuestHouseRoomTypeImage> GuestHouseRoomTypeImages { get; set; }
         //public DbSet<GuestHouseRoomImage> GuestHouseRoomImages { get; set; }
         //public DbSet<GuestHouseRoomAmenity> GuestHouseRoomAmenities { get; set; }
         public DbSet<GuestHouseRoomAvailability> GuestHouseRoomAvailabilities { get; set; }
