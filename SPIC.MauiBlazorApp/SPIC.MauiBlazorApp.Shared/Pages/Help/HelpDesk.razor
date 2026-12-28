@@ -1,7 +1,7 @@
 ﻿@page "/Help"
 @* Help centre home (v2): hero with search and language, numbers, the user's starter path, module
-   cards with read progress, guided tours, popular questions, What's new and support. Everything
-   is limited to what the signed-in user's role can open. *@
+   cards with read progress, guided tours, popular questions, What's new and support. Admin sees
+   every module; everyone else only what their menu leads to (HelpCatalog). *@
 @using SPIC.Core.Help
 @using System.Globalization
 @implements IDisposable
@@ -246,7 +246,8 @@
         var tours = new List<HelpSectionView>();
         if (_path is not null) tours.AddRange(_path.Steps.Where(s => s.Step.Tour).Select(s => s.Section));
         tours.AddRange(_modules.SelectMany(m => m.Screens).Where(HasOwnTour));
-        _tours = tours.Where(HasOwnTour).DistinctBy(s => (s.Module, s.Section.Id)).Take(3).ToList();
+        // Admin reads every guide, but a tour runs on the real screen, so it must be one they can open.
+        _tours = tours.Where(s => HasOwnTour(s) && Catalog.CanOpen(s.Section)).DistinctBy(s => (s.Module, s.Section.Id)).Take(3).ToList();
     }
 
     private string FaqHref(string module, string itemId) =>

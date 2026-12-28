@@ -4,6 +4,7 @@
 @using SPIC.Core.Entities
 @using SPIC.Core.DTOs
 @using SPIC.MauiBlazorApp.Shared.Services
+@using SPIC.MauiBlazorApp.Shared.Components.ProfileParts
 @using static SPIC.Core.Entities.EmployeeRegistration
 @using RelationshipEntity = SPIC.Core.Entities.Relationship
 @using DesignationEntity = SPIC.Core.Entities.Designation
@@ -339,7 +340,10 @@
                     </div>
 
                     <div class="dp-tag-row">
-                        <span class="dp-tag-outline">SPIC Authorized Dealer</span>
+                        @foreach (var brand in DealerBrands)
+                        {
+                            <span class="dp-tag-outline">@brand</span>
+                        }
                     </div>
 
                     <div class="dp-progress-section">
@@ -353,8 +357,10 @@
                     </div>
 
                     <div class="dp-action-row">
-                        <button class="dp-btn-outline-white">Download PDF</button>
-                        <button class="dp-btn-outline-white">Change Password</button>
+                        <button type="button" class="dp-btn-outline-white" disabled="@_isDownloadingPdf" @onclick="DownloadProfilePdfAsync">
+                            @(_isDownloadingPdf ? "Preparing…" : "Download PDF")
+                        </button>
+                        <button type="button" class="dp-btn-outline-white" @onclick="() => _showPasswordDialog = true">Update password</button>
                     </div>
                 }
                 else if (_isAdmin)
@@ -428,6 +434,9 @@
                     <div class="dp-icon-box dp-icon-green"><i class="bi bi-person-badge"></i></div>
                     <h3 class="dp-card-title">@(_isAdmin ? "Admin Details" : "Employee Details")</h3>
                     <div class="dp-card-header-action">
+                        <button type="button" class="dp-btn-outline-green" @onclick="() => _showPasswordDialog = true">
+                            <i class="bi bi-shield-lock"></i> Update password
+                        </button>
                         @if (LoginState.UserRole == AppRole.Admin)
                         {
                             <button type="button" class="dp-btn-outline-green" @onclick="OpenEditModalAsync">
@@ -974,6 +983,11 @@
 
 </div>
 
+@if (_showPasswordDialog)
+{
+    <UpdatePasswordDialog OnClose="() => _showPasswordDialog = false" OnUpdated="OnPasswordUpdatedAsync" />
+}
+
 @if (_showEditModal)
 {
     <div class="modal-backdrop fade show"></div>
@@ -1283,6 +1297,14 @@
     // Edit Profile (employee branch only). All 12 fields shown on the Employee tab
     // are editable and are persisted by the self-scoped api/Profile endpoint.
     private bool _showEditModal;
+    private bool _showPasswordDialog;
+
+    private async Task OnPasswordUpdatedAsync(string message)
+    {
+        _showPasswordDialog = false;
+        Toast.Success(message);
+        await ForceReloginAsync();
+    }
     private bool _isLoadingEditForm;
     private bool _isSavingProfile;
     private bool _editFormLoadFailed;
@@ -2232,7 +2254,12 @@
 
     private MarkupString GetWelfareStatusPill(int status)
     {
-        var (cssClass, label) = status switch
+        var (cssClass, label) = WelfareStatus(status);
+        return new MarkupString($"<div class=\"{cssClass}\">{label}</div>");
+    }
+
+    private static (string CssClass, string Label) WelfareStatus(int status) =>
+        status switch
         {
             0 => ("dp-pill-draft", "Draft"),
             1 => ("dp-pill-submitted", "Submitted"),
@@ -2247,6 +2274,4 @@
             10 => ("dp-pill-submitted", "SDWA Admin Review"),
             _ => ("dp-pill-draft", "Unknown")
         };
-        return new MarkupString($"<div class=\"{cssClass}\">{label}</div>");
-    }
 }

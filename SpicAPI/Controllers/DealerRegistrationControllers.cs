@@ -1936,6 +1936,21 @@ namespace SpicAPI.Controllers
                 }
             }
 
+            // Mandatory uploads of the Investment and Enclosures steps.
+            var missingDocuments = DealerMandatoryDocuments.Missing(
+                dealer,
+                await _db.Set<DealerRegistrationDocuments>().AsNoTracking().FirstOrDefaultAsync(x => x.DealerId == id));
+            missingDocuments.AddRange(DealerMandatoryDocuments.Missing(
+                await _db.DealerAssetLands.AsNoTracking().Where(x => x.DealerId == id).ToListAsync(),
+                await _db.DealerAssetBuildings.AsNoTracking().Where(x => x.DealerId == id).ToListAsync()));
+            if (missingDocuments.Count > 0)
+            {
+                return BadRequest(new
+                {
+                    message = $"Upload the mandatory documents before submitting: {string.Join("; ", missingDocuments)}."
+                });
+            }
+
             // Existing Dealer behavior remains unchanged. Maintenance records are already
             // active approved dealers, so keep them active while their credit-limit update
             // passes through a fresh approval cycle. Initial New Dealers still receive
@@ -4352,10 +4367,50 @@ namespace SpicAPI.Controllers
     public class DealerAssetBankController(IGenericRepository<DealerAssetBank> repo) : GenericCrudController<DealerAssetBank>(repo);
 
     [Route("api/[controller]")]
-    public class DealerAssetLandController(IGenericRepository<DealerAssetLand> repo) : GenericCrudController<DealerAssetLand>(repo);
+    public class DealerAssetLandController(IGenericRepository<DealerAssetLand> repo) : GenericCrudController<DealerAssetLand>(repo)
+    {
+        public override async Task<IActionResult> Create([FromBody] DealerAssetLand entity)
+        {
+            var missing = DealerMandatoryDocuments.Missing(entity);
+            if (missing.Count > 0)
+                return BadRequest(new { message = $"Upload the mandatory Land documents: {string.Join(", ", missing)}." });
+            return await base.Create(entity);
+        }
+
+        // Older records may still be completed one file at a time, but an attached file cannot be blanked.
+        public override async Task<IActionResult> Update(int id, [FromBody] DealerAssetLand entity)
+        {
+            var current = await _repo.GetWhere(x => x.Id == id).AsNoTracking().FirstOrDefaultAsync();
+            if (current == null) return NotFound();
+            var removed = DealerMandatoryDocuments.Removed(current, entity);
+            if (removed.Count > 0)
+                return BadRequest(new { message = $"Mandatory Land documents cannot be removed, only replaced: {string.Join(", ", removed)}." });
+            return await base.Update(id, entity);
+        }
+    }
 
     [Route("api/[controller]")]
-    public class DealerAssetBuildingController(IGenericRepository<DealerAssetBuilding> repo) : GenericCrudController<DealerAssetBuilding>(repo);
+    public class DealerAssetBuildingController(IGenericRepository<DealerAssetBuilding> repo) : GenericCrudController<DealerAssetBuilding>(repo)
+    {
+        public override async Task<IActionResult> Create([FromBody] DealerAssetBuilding entity)
+        {
+            var missing = DealerMandatoryDocuments.Missing(entity);
+            if (missing.Count > 0)
+                return BadRequest(new { message = $"Upload the mandatory Building documents: {string.Join(", ", missing)}." });
+            return await base.Create(entity);
+        }
+
+        // Older records may still be completed one file at a time, but an attached file cannot be blanked.
+        public override async Task<IActionResult> Update(int id, [FromBody] DealerAssetBuilding entity)
+        {
+            var current = await _repo.GetWhere(x => x.Id == id).AsNoTracking().FirstOrDefaultAsync();
+            if (current == null) return NotFound();
+            var removed = DealerMandatoryDocuments.Removed(current, entity);
+            if (removed.Count > 0)
+                return BadRequest(new { message = $"Mandatory Building documents cannot be removed, only replaced: {string.Join(", ", removed)}." });
+            return await base.Update(id, entity);
+        }
+    }
 
     [Route("api/[controller]")]
     public class DealerLoanLiabilitiesController(IGenericRepository<DealerLoanLiabilities> repo) : GenericCrudController<DealerLoanLiabilities>(repo);

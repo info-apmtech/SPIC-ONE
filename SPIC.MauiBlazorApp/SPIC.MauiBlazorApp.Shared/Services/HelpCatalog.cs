@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Extensions.Configuration;
+using SPIC.Core.Entities;
 using SPIC.Core.Help;
 
 namespace SPIC.MauiBlazorApp.Shared.Services
@@ -34,8 +35,9 @@ namespace SPIC.MauiBlazorApp.Shared.Services
     /// <summary>
     /// The Help Desk guides the signed-in user may see (spec §6.3).
     /// <para>
-    /// A section is visible when the user can OPEN at least one of its routes - the same
-    /// <see cref="RouteAccess"/> decision PageGuard enforces - and every narrowing filter passes:
+    /// Admin / SuperAdmin see everything. For everyone else a section is visible when the user can
+    /// OPEN at least one of its routes (the <see cref="RouteAccess"/> decision PageGuard enforces),
+    /// the menu owning it is not hidden (<see cref="HelpMenuAccess"/>), and every narrowing filter passes:
     /// each <c>for</c> token "Page.Action" via <see cref="LoginState.Can(string, string)"/>, the
     /// <c>roles</c> list (AppRole names) and the <c>designations</c> list (designation names).
     /// A module with no visible section is not shown at all.
@@ -82,7 +84,9 @@ namespace SPIC.MauiBlazorApp.Shared.Services
             var approved = ApprovedKeys(lang) ?? NoneApproved;
             var english = string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase);
             // Blocks (overview, flow, roles…) follow the module: shown only when a screen is.
-            var anyScreen = guide.Sections.Any(s => s.Kind == "screen" && IsVisible(s));
+            // Outside Admin, a desk also needs a screen the user's menu leads to: sub pages that no
+            // menu owns never put a desk on the list by themselves.
+            var anyScreen = guide.Sections.Any(s => s.Kind == "screen" && IsVisible(s) && (SeesEverything || MenuShows(s) == true));
             if (!anyScreen) return null;
             var sections = guide.Sections
                 .Where(s => s.Kind != "screen" || IsVisible(s))
@@ -196,11 +200,29 @@ namespace SPIC.MauiBlazorApp.Shared.Services
         private static bool SameName(string? a, string? b) =>
             !string.IsNullOrWhiteSpace(a) && string.Equals(a.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>Admin / SuperAdmin (the roles the menu lets through) read every guide.</summary>
+        private bool SeesEverything => _login.IsLoggedIn && _login.UserRole is AppRole.Admin or AppRole.SuperAdmin;
+
+        /// <summary>True when the route guard lets the user open one of the section's screens.</summary>
+        public bool CanOpen(HelpSection s)
+        {
+            var dataExplorerId = _config["DataExplorer:AuthorizedEmployeeId"];
+            return s.Routes.Any(r => RouteAccess.CanOpen(_login, HelpRoutes.Sample(r), dataExplorerId));
+        }
+
+        /// <summary>True: a menu the user sees leads to the section. False: only hidden menus do.
+        /// Null: no menu owns any of its routes.</summary>
+        private bool? MenuShows(HelpSection s)
+        {
+            var answers = s.Routes.Select(r => HelpMenuAccess.Shows(_login, HelpRoutes.Sample(r))).ToList();
+            return answers.Contains(true) ? true : answers.Contains(false) ? false : null;
+        }
+
         private bool IsVisible(HelpSection s)
         {
             if (!_login.IsLoggedIn) return false; // RouteAccess allows everything when signed out
-            var dataExplorerId = _config["DataExplorer:AuthorizedEmployeeId"];
-            if (!s.Routes.Any(r => RouteAccess.CanOpen(_login, HelpRoutes.Sample(r), dataExplorerId))) return false;
+            if (SeesEverything) return true;
+            if (!CanOpen(s) || MenuShows(s) == false) return false;
 
             foreach (var token in s.For)
             {
