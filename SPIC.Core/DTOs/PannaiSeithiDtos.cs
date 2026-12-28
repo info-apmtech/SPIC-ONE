@@ -307,8 +307,28 @@ public sealed class PsSubmissionDto
     public string? ReviewedByName { get; set; }
     public DateTime? ReviewedAt { get; set; }
     public DateTime? VerifiedAt { get; set; }
+    /// <summary>Lowest / highest registration number ever issued for this submission - bounding
+    /// endpoints only, NOT a claim that every number in between belongs to it (see
+    /// RegistrationIsContiguous / RegistrationRangesLabel). Kept for API backward compatibility.</summary>
     public string? RegistrationFrom { get; set; }
     public string? RegistrationTo { get; set; }
+    /// <summary>True when this submission's registration numbers were all issued in one block (every
+    /// submission verified before partial verification existed, and most after it too). False means
+    /// another submission drew numbers from the shared (FY, region) counter in between this
+    /// submission's own registration batches - use RegistrationRangesLabel to display it correctly.</summary>
+    public bool RegistrationIsContiguous { get; set; } = true;
+    /// <summary>Correct display value for this submission's registration numbers, e.g. a single
+    /// "26SLM01 - 26SLM48" when contiguous, or "26SLM01 - 26SLM48, 26SLM59 - 26SLM60" when not.
+    /// Every UI/export should use this instead of hand-formatting RegistrationFrom/RegistrationTo.</summary>
+    public string? RegistrationRangesLabel { get; set; }
+
+    /// <summary>Individually registered receipts (COUNT of PannaiSubscription rows) - the correct
+    /// "verified quantity" whether or not any exception exists; never derived from
+    /// ReceivedTo-ReceivedFrom+1, which cannot represent a range with holes.</summary>
+    public int VerifiedQty { get; set; }
+    /// <summary>Open (not Resolved/Cancelled) PannaiReceiptException rows for this submission.</summary>
+    public int OpenExceptionCount { get; set; }
+    public List<PsReceiptExceptionDto> Exceptions { get; set; } = new();
 
     public int EntriesCompleted { get; set; }
     public int EntriesInProgress { get; set; }
@@ -317,6 +337,92 @@ public sealed class PsSubmissionDto
     public bool CanEdit { get; set; }
     public bool CanReview { get; set; }
     public List<PsFileDto> Files { get; set; } = new();
+}
+
+public sealed class PsResendAttemptDto
+{
+    public int Id { get; set; }
+    public int AttemptNo { get; set; }
+    public PannaiResendResponseType ResponseType { get; set; }
+    public string? EmployeeRemarks { get; set; }
+    public string? ResendCourierNo { get; set; }
+    public DateOnly? ResendCourierDate { get; set; }
+    public PsFileDto? ProofFile { get; set; }
+    /// <summary>Shared by every attempt created in the same grouped-resend call - the UI's only safe
+    /// shipment-grouping key. Null for single-exception resends (never grouped).</summary>
+    public Guid? ResendGroupId { get; set; }
+    public string SentByName { get; set; } = "";
+    public DateTime SentAt { get; set; }
+    public PannaiResendReviewOutcome? ReviewOutcome { get; set; }
+    public string? ReviewedByName { get; set; }
+    public DateTime? ReviewedAt { get; set; }
+    public string? ReviewRemarks { get; set; }
+}
+
+public sealed class PsReceiptExceptionDto
+{
+    public int Id { get; set; }
+    public int SubmissionId { get; set; }
+    public int ReceiptNo { get; set; }
+    public PannaiExceptionReason Reason { get; set; }
+    public PannaiExceptionStatus Status { get; set; }
+    public string RaisedByName { get; set; } = "";
+    public DateTime RaisedAt { get; set; }
+    public string? Remarks { get; set; }
+    public string? ResolvedByName { get; set; }
+    public DateTime? ResolvedAt { get; set; }
+    public string? CancelledByName { get; set; }
+    public DateTime? CancelledAt { get; set; }
+    public string? CancellationReason { get; set; }
+    public int CurrentAttemptCount { get; set; }
+    public List<PsResendAttemptDto> Attempts { get; set; } = new();
+}
+
+/// <summary>Office ID: raise one exception per listed receipt number (one missing serial, several, or
+/// a contiguous range - the client expands a range into individual numbers before sending).</summary>
+public sealed class PsRaiseExceptionDto
+{
+    public List<int> ReceiptNumbers { get; set; } = new();
+    public PannaiExceptionReason Reason { get; set; }
+    public string? Remarks { get; set; }
+}
+
+public sealed class PsCancelExceptionDto
+{
+    public string CancellationReason { get; set; } = "";
+}
+
+/// <summary>Employee: respond to one open exception, either with a resend (courier fields + a
+/// previously-uploaded ResendProof file id) or a dispute (no courier fields).</summary>
+public sealed class PsResendRequestDto
+{
+    public PannaiResendResponseType ResponseType { get; set; }
+    public string? EmployeeRemarks { get; set; }
+    public string? ResendCourierNo { get; set; }
+    public DateOnly? ResendCourierDate { get; set; }
+    public int? ProofFileId { get; set; }
+}
+
+/// <summary>Office ID: review one resend attempt. Accepted registers that one receipt number (exactly
+/// once) and resolves the exception; StillMissing/Rejected leave it open for another attempt.</summary>
+public sealed class PsReviewAttemptDto
+{
+    public PannaiResendReviewOutcome Outcome { get; set; }
+    public string? ReviewRemarks { get; set; }
+}
+
+/// <summary>Employee: respond to several open exceptions of the same submission in one physical
+/// courier parcel - one shared courier number/date/proof file, but still one PannaiReceiptResendAttempt
+/// row per exception (the one-exception-per-receipt design is preserved; this only shares the courier
+/// evidence across the attempts it creates in this single call).</summary>
+public sealed class PsGroupedResendRequestDto
+{
+    public List<int> ExceptionIds { get; set; } = new();
+    public PannaiResendResponseType ResponseType { get; set; }
+    public string? EmployeeRemarks { get; set; }
+    public string? ResendCourierNo { get; set; }
+    public DateOnly? ResendCourierDate { get; set; }
+    public int? ProofFileId { get; set; }
 }
 
 public sealed class PsSubmissionCreateDto

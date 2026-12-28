@@ -51,6 +51,68 @@ namespace SpicAPI.Services
             filter.HeadQuarterIds = Restrict(filter.HeadQuarterIds, assignedHqs);
         }
 
+        /// <summary>
+        /// Matches no location. An empty list means "no filter" to the report services,
+        /// so a request that must return nothing has to carry an id that does not exist.
+        /// It is positive because the services drop ids of zero and below.
+        /// </summary>
+        private const int NoLocation = int.MaxValue;
+
+        /// <summary>
+        /// Location scope for the stock and liquidation reports, mirroring what the pages
+        /// already do: SpecialAdmin gets the assigned locations, SMD/SMM their state,
+        /// RM/RMD their region and MO/MDO/JMDO their head quarters. Other roles, and
+        /// location roles with no location on their login, are not restricted.
+        /// Only the narrowest level is enforced; the services AND it with the request.
+        /// </summary>
+        public static void ApplyReportScope(ClaimsPrincipal? user, ILocationScopeFilter? filter)
+        {
+            if (user == null || filter == null) return;
+
+            if (IsSpecialAdmin(user))
+            {
+                var states = AssignedStateIds(user);
+                var regions = AssignedRegionIds(user);
+                var hqs = AssignedHeadquarterIds(user);
+
+                filter.StateIds = RestrictStrict(filter.StateIds, states);
+                if (regions.Count > 0) filter.RegionIds = RestrictStrict(filter.RegionIds, regions);
+                if (hqs.Count > 0) filter.HeadQuarterIds = RestrictStrict(filter.HeadQuarterIds, hqs);
+                return;
+            }
+
+            var role = user.FindFirst(ClaimTypes.Role)?.Value ?? user.FindFirst("Role")?.Value;
+            if (!Enum.TryParse<AppRole>(role, out var parsed)) return;
+
+            if (parsed is AppRole.MO or AppRole.MDO or AppRole.JMDO)
+            {
+                var hqs = LoginIds(user, "spic:hq_id", "spic:hq_ids");
+                if (hqs.Count > 0) filter.HeadQuarterIds = RestrictStrict(filter.HeadQuarterIds, hqs);
+            }
+            else if (parsed is AppRole.RM or AppRole.RMD)
+            {
+                var regions = LoginIds(user, "spic:region_id", "spic:region_ids");
+                if (regions.Count > 0) filter.RegionIds = RestrictStrict(filter.RegionIds, regions);
+            }
+            else if (parsed is AppRole.SMD or AppRole.SMM)
+            {
+                var states = LoginIds(user, "spic:state_id");
+                if (states.Count > 0) filter.StateIds = RestrictStrict(filter.StateIds, states);
+            }
+        }
+
+        private static List<int> LoginIds(ClaimsPrincipal user, params string[] claimTypes) =>
+            claimTypes.SelectMany(type => ParseIds(user.FindFirst(type)?.Value)).Distinct().ToList();
+
+        private static List<int> RestrictStrict(List<int>? requested, List<int> assigned)
+        {
+            if (assigned.Count == 0) return new List<int> { NoLocation };
+            if (requested == null || requested.Count == 0) return assigned.ToList();
+
+            var allowed = requested.Where(assigned.Contains).Distinct().ToList();
+            return allowed.Count > 0 ? allowed : new List<int> { NoLocation };
+        }
+
         private static List<int> Restrict(List<int> requested, List<int> assigned)
         {
             if (assigned.Count == 0) return new List<int>();

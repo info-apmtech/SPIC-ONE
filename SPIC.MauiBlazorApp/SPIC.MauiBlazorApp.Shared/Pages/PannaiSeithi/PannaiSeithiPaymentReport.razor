@@ -326,9 +326,7 @@
         await LoadAsync();
     }
 
-    private static string RegRange(PsSubmissionDto s) =>
-        string.IsNullOrWhiteSpace(s.RegistrationFrom) ? "-"
-        : s.RegistrationFrom == s.RegistrationTo ? s.RegistrationFrom! : $"{s.RegistrationFrom} - {s.RegistrationTo}";
+    private static string RegRange(PsSubmissionDto s) => s.RegistrationRangesLabel ?? "-";
 
     private static string FormsCompleted(PsPaymentRegistrationRowDto row)
     {

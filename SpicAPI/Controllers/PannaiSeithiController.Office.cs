@@ -70,6 +70,7 @@ namespace SpicAPI.Controllers
                     VerifiedSubmissions = st.Where(x => x.Status == PannaiSubmissionStatus.Verified).Sum(x => x.Count),
                     PendingSubmissions = st.Where(x => x.Status == PannaiSubmissionStatus.Pending).Sum(x => x.Count),
                     ClarificationSubmissions = st.Where(x => x.Status == PannaiSubmissionStatus.Clarification).Sum(x => x.Count),
+                    PartiallyVerifiedSubmissions = st.Where(x => x.Status == PannaiSubmissionStatus.PartiallyVerified).Sum(x => x.Count),
                     LastAllocatedAt = latest.AllocatedAt, TargetDate = target, DaysLeft = daysLeft,
                     Overdue = daysLeft < 0 && allocated - collected > 0,
                     ProgressStatus = collected == 0 ? "Not Started" : collected >= allocated ? "Complete" : "In Progress"
@@ -137,6 +138,7 @@ namespace SpicAPI.Controllers
                 Pending = groups.Where(g => g.Key == PannaiSubmissionStatus.Pending).Sum(g => g.Count),
                 Clarification = groups.Where(g => g.Key == PannaiSubmissionStatus.Clarification).Sum(g => g.Count),
                 Verified = groups.Where(g => g.Key == PannaiSubmissionStatus.Verified).Sum(g => g.Count),
+                PartiallyVerified = groups.Where(g => g.Key == PannaiSubmissionStatus.PartiallyVerified).Sum(g => g.Count),
                 CollectedForms = groups.Sum(g => g.Forms)
             });
         }
@@ -145,8 +147,13 @@ namespace SpicAPI.Controllers
         [HttpGet("office/entry-list")]
         public async Task<IActionResult> EntryList()
         {
+            // Widened to also include PartiallyVerified: subscriber entry is per-receipt
+            // (PannaiSubscription/EntryStatus), so the already-registered receipts of a partially
+            // verified submission are enterable immediately, without waiting for its remaining
+            // exceptions to resolve.
             var subs = await SubmissionDtosAsync((await ScopedSubmissionsAsync())
-                .Where(s => s.Status == PannaiSubmissionStatus.Verified).OrderByDescending(s => s.VerifiedAt));
+                .Where(s => s.Status == PannaiSubmissionStatus.Verified || s.Status == PannaiSubmissionStatus.PartiallyVerified)
+                .OrderByDescending(s => s.VerifiedAt ?? s.ReviewedAt));
             var ids = subs.Select(s => s.Id).ToList();
             var last = await _db.PannaiSubscriptions.AsNoTracking().Where(s => ids.Contains(s.SubmissionId) && s.EnteredAt != null)
                 .GroupBy(s => s.SubmissionId).Select(g => new { g.Key, Last = g.Max(s => s.EnteredAt) }).ToDictionaryAsync(x => x.Key, x => x.Last);

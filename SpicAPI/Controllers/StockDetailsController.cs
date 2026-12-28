@@ -37,7 +37,7 @@ namespace SpicAPI.Controllers
 			CancellationToken cancellationToken)
 		{
 			filter ??= new StockDetailsFilter();
-			SpecialAdminScope.ApplyScope(User, filter);
+			SpecialAdminScope.ApplyReportScope(User, filter);
 			var data = await _service.GetDashboardAsync(
 				filter,
 				cancellationToken);
@@ -51,7 +51,7 @@ namespace SpicAPI.Controllers
 			CancellationToken cancellationToken)
 		{
 			filter ??= new StockDetailsFilter();
-			SpecialAdminScope.ApplyScope(User, filter);
+			SpecialAdminScope.ApplyReportScope(User, filter);
 			var exportFilter = CloneForExport(filter);
 
 			var data = await _service.GetDashboardAsync(

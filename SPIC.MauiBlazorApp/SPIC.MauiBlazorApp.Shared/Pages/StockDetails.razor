@@ -700,7 +700,6 @@
 
         _isLoading = true;
         _loadError = null;
-        SyncSelectionsToFilter();
         await InvokeAsync(StateHasChanged);
 
         try
@@ -857,7 +856,6 @@
 
     private async Task ExportExcel()
     {
-        SyncSelectionsToFilter();
         try
         {
             await Downloads.PostAsync("api/StockDetails/export/excel", _filter, "StockDetails.xlsx");
@@ -871,7 +869,6 @@
 
     private async Task ExportPdf()
     {
-        SyncSelectionsToFilter();
         try
         {
             await Downloads.PostAsync("api/StockDetails/export/pdf", _filter, "StockDetails.pdf");
@@ -883,7 +880,7 @@
         }
     }
 
-    private async Task SendMail() { SyncSelectionsToFilter(); await Http.PostAsJsonAsync("api/StockDetails/send-mail", _filter); }
+    private async Task SendMail() { await Http.PostAsJsonAsync("api/StockDetails/send-mail", _filter); }
 
     // ---- Select2 (Financial Year + State + Region + HQ + Product); never on phone ----
     private async Task InitSelect2()

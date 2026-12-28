@@ -31,12 +31,69 @@ namespace SpicAPI.Controllers
         private readonly AppDbContext _db;
         private readonly IWebHostEnvironment _env;
         private readonly IConfiguration _config;
+        private readonly SPIC.Notifications.Abstractions.INotificationService _notifications;
+        private readonly SPIC.Notifications.Modules.INotificationModuleSwitch _notificationSwitch;
+        private readonly ILogger<PannaiSeithiController> _log;
 
-        public PannaiSeithiController(AppDbContext db, IWebHostEnvironment env, IConfiguration config)
+        public PannaiSeithiController(AppDbContext db, IWebHostEnvironment env, IConfiguration config,
+            SPIC.Notifications.Abstractions.INotificationService notifications, SPIC.Notifications.Modules.INotificationModuleSwitch notificationSwitch,
+            ILogger<PannaiSeithiController> log)
         {
             _db = db;
             _env = env;
             _config = config;
+            _notifications = notifications;
+            _notificationSwitch = notificationSwitch;
+            _log = log;
+        }
+
+        // ================================================================ notifications (off by
+        // default: Notifications:Modules:PannaiSeithi, same per-module switch every other module uses -
+        // see docs/notification-service.md). Best-effort: a failure here is logged and swallowed, never
+        // allowed to fail the caller's own request, which has already committed its own transaction.
+
+        private const string NotificationModule = SPIC.Notifications.Modules.NotificationModules.PannaiSeithi;
+
+        /// <summary>To the field employee who owns the submission.</summary>
+        private Task NotifyPannaiSeithiAsync(string recipientUserId, string title, string body, string sourceKey) =>
+            SendNotificationAsync(new() { recipientUserId }, title, body, sourceKey);
+
+        /// <summary>To every active, centralized Office ID account - resolved by the notification
+        /// library's own audience mechanism (Designation.RoleAccess grants PagePermission.PannaiSeithiOffice),
+        /// the exact same permission IsOfficeAsync() checks per-request, so this never invents its own
+        /// recipient query.</summary>
+        private Task NotifyOfficeForSubmissionAsync(PannaiSubmission s, string title, string body, string sourceKey) =>
+            SendNotificationAsync(null, title, body, sourceKey,
+                audience: new SPIC.Notifications.Abstractions.NotificationAudience(null, null, nameof(PagePermission.PannaiSeithiOffice)));
+
+        private Task SendNotificationAsync(List<string>? userIds, string title, string body, string sourceKey,
+            SPIC.Notifications.Abstractions.NotificationAudience? audience = null) =>
+            SendNotificationCoreAsync(userIds, title, body, sourceKey, audience);
+
+        private async Task SendNotificationCoreAsync(List<string>? userIds, string title, string body, string sourceKey,
+            SPIC.Notifications.Abstractions.NotificationAudience? audience)
+        {
+            if (!_notificationSwitch.IsOn(NotificationModule)) return;
+            if ((userIds is null || userIds.Count == 0) && audience is null) return;
+            try
+            {
+                var request = new SPIC.Notifications.Abstractions.NotificationRequest
+                {
+                    Channels = { NotificationChannelKind.Email },
+                    Title = title,
+                    Body = body,
+                    SourceModule = NotificationModule,
+                    SourceKey = sourceKey
+                };
+                if (userIds is not null) request.UserIds = userIds;
+                if (audience is not null) request.Audience = audience;
+                await _notifications.EnqueueAsync(request, _db);
+            }
+            catch (Exception ex)
+            {
+                // Never let a notification problem fail the request whose own work already committed.
+                _log.LogWarning(ex, "Pannai Seithi: notification {SourceKey} could not be queued.", sourceKey);
+            }
         }
 
         private const long MaxFileBytes = 10L * 1024 * 1024;
@@ -682,15 +739,23 @@ namespace SpicAPI.Controllers
             var all = await _db.PannaiAllocations.AsNoTracking().Where(a => ids.Contains(a.StockId)).ToListAsync();
             var allocIds = all.Select(a => a.Id).ToList();
             var subs = await _db.PannaiSubmissions.AsNoTracking().Where(s => allocIds.Contains(s.AllocationId))
-                .Select(s => new { s.AllocationId, Qty = s.CollectedTo - s.CollectedFrom + 1, s.Status, VerifiedQty = s.Status == PannaiSubmissionStatus.Verified && s.ReceivedTo != null ? s.ReceivedTo.Value - s.ReceivedFrom!.Value + 1 : 0 })
+                .Select(s => new { s.Id, s.AllocationId, Qty = s.CollectedTo - s.CollectedFrom + 1 })
                 .ToListAsync();
+            // The actual registered-receipt count per submission (PannaiSubscription rows) - correct for
+            // Pending, Clarification, PartiallyVerified and Verified alike, unlike the old
+            // ReceivedTo-ReceivedFrom+1 width, which cannot represent a partially verified submission's
+            // true verified quantity once a receipt-level exception exists (it also was never right for
+            // a submission mid-review with a draft Received range narrower than its true collected one).
+            var subIds = subs.Select(s => s.Id).ToList();
+            var verifiedCounts = await _db.PannaiSubscriptions.AsNoTracking().Where(x => subIds.Contains(x.SubmissionId))
+                .GroupBy(x => x.SubmissionId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count);
             return new AllocContext
             {
                 All = all.ToDictionary(a => a.Id),
                 Children = all.ToLookup(a => a.ParentId),
                 Stocks = await _db.PannaiReceiptStocks.AsNoTracking().Include(s => s.Plan).Where(s => ids.Contains(s.Id)).ToDictionaryAsync(s => s.Id),
                 Direct = subs.GroupBy(s => s.AllocationId).ToDictionary(g => g.Key, g => (
-                    g.Sum(x => x.Qty), g.Sum(x => x.VerifiedQty), g.Where(x => x.Status != PannaiSubmissionStatus.Verified).Sum(x => x.Qty), g.Count())),
+                    g.Sum(x => x.Qty), g.Sum(x => verifiedCounts.GetValueOrDefault(x.Id)), g.Sum(x => x.Qty - verifiedCounts.GetValueOrDefault(x.Id)), g.Count())),
                 Names = await LocationNamesAsync()
             };
         }

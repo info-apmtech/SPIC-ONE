@@ -43,6 +43,8 @@ public sealed class PsOfficeEmployeeRowDto
     public int VerifiedSubmissions { get; set; }
     public int PendingSubmissions { get; set; }
     public int ClarificationSubmissions { get; set; }
+    /// <summary>Some receipts registered, at least one receipt-level exception still open.</summary>
+    public int PartiallyVerifiedSubmissions { get; set; }
 
     public DateTime? LastAllocatedAt { get; set; }
     /// <summary>Nearest target date among allocations that still have a balance (else the latest).</summary>
@@ -75,6 +77,7 @@ public sealed class PsSubmissionCountsDto
     public int Pending { get; set; }
     public int Clarification { get; set; }
     public int Verified { get; set; }
+    public int PartiallyVerified { get; set; }
     public int CollectedForms { get; set; }
 }
 

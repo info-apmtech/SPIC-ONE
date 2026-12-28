@@ -76,6 +76,19 @@
     private int? _recvTo;
     private string? _remarks;
 
+    // ---------------------------------------------------------------- receipt-level discrepancies
+    private bool _discOpen;
+    private PannaiExceptionReason _discReason = PannaiExceptionReason.Missing;
+    private string _discNumbersText = "";
+    private string? _discRemarks;
+    private readonly HashSet<int> _cancelOpenIds = new();
+    private readonly Dictionary<int, string> _cancelReasons = new();
+    private readonly Dictionary<int, string> _reviewRemarks = new();
+    private readonly HashSet<int> _historyOpenIds = new();
+
+    // ---------------------------------------------------------------- receipt condition (Good / Bad)
+    private string? _condition;
+
     private int? RecvQty => _recvFrom is int f && _recvTo is int t && t >= f ? t - f + 1 : null;
 
     protected override async Task OnParametersSetAsync()
@@ -129,7 +142,7 @@
             <button type="button" class="pub-kpi @(_deadline == "pending" ? "is-active" : "")" title="Show employees with submissions waiting for verification" @onclick="@(() => ToggleDeadline("pending"))">
                 <span class="pub-kpi__label">Pending Verification</span>
                 <span class="pub-kpi__value">@(_counts?.Pending ?? 0)</span>
-                <span class="pub-kpi__hint">@(_counts?.Clarification ?? 0) awaiting clarification · @(_counts?.Verified ?? 0) verified</span>
+                <span class="pub-kpi__hint">@(_counts?.Clarification ?? 0) awaiting clarification · @(_counts?.PartiallyVerified ?? 0) partially verified · @(_counts?.Verified ?? 0) verified</span>
                 <span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-hourglass-split"></i></span>
             </button>
             <button type="button" class="pub-kpi @(_deadline == "overdue" ? "is-active" : "")" title="Show overdue employees" @onclick="@(() => ToggleDeadline("overdue"))">
@@ -507,9 +520,15 @@
                 {
                     <span class="pub-pill pub-pill--lg pub-pill--green"><i class="bi bi-patch-check-fill"></i> Verified</span>
                 }
+                else if (s.Status == PannaiSubmissionStatus.PartiallyVerified)
+                {
+                    <span class="pub-pill pub-pill--lg pub-pill--amber"><i class="bi bi-exclamation-circle-fill"></i> Partially Verified (@s.VerifiedQty of @s.CollectedQty) - @s.OpenExceptionCount open</span>
+                }
                 else if (s.CanReview)
                 {
-                    <span class="pub-pill pub-pill--lg @(allMatch ? "pub-pill--green" : "pub-pill--amber")">@(allMatch ? "All Details Matched" : "Check the differences")</span>
+                    @* Never "All Details Matched" while a discrepancy is open on this submission. *@
+                    var hasOpen = s.OpenExceptionCount > 0;
+                    <span class="pub-pill pub-pill--lg @(allMatch && !hasOpen ? "pub-pill--green" : "pub-pill--amber")">@(hasOpen ? $"{s.OpenExceptionCount} Discrepancy Open" : allMatch ? "All Details Matched" : "Check the differences")</span>
                 }
                 else
                 {
@@ -517,6 +536,16 @@
                 }
             </Actions>
         </PageHeader>
+
+        @if (s.Exceptions.Count > 0)
+        {
+            <div class="pub-kpis pub-kpis--4">
+                <div class="pub-kpi"><span class="pub-kpi__label">Submitted</span><span class="pub-kpi__value">@s.CollectedQty</span><span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-receipt"></i></span></div>
+                <div class="pub-kpi"><span class="pub-kpi__label">Physically Verified</span><span class="pub-kpi__value">@s.VerifiedQty</span><span class="pub-kpi__icon pub-tint--green"><i class="bi bi-check2-circle"></i></span></div>
+                <div class="pub-kpi"><span class="pub-kpi__label">Pending Exceptions</span><span class="pub-kpi__value">@s.OpenExceptionCount</span><span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-exclamation-triangle"></i></span></div>
+                <div class="pub-kpi"><span class="pub-kpi__label">Fully Verified</span><span class="pub-kpi__value pub-kpi__value--text">@(s.Status == PannaiSubmissionStatus.Verified ? "Yes" : "No")</span><span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-flag"></i></span></div>
+            </div>
+        }
 
         <section class="pub-card pub-strip psv-strip psv-strip--top">
             <div class="pub-strip__cell psv-strip__cell">
@@ -608,27 +637,20 @@
 
         if (verified)
         {
-            <section class="pub-banner pub-banner--green psv-reg">
-                <span class="pub-banner__icon"><i class="bi bi-patch-check-fill"></i></span>
-                <div>
-                    <h3>Registration Numbers Generated</h3>
-                    <p>One registration number per verified receipt. You can proceed to subscriber data entry.</p>
-                </div>
-                <div class="psv-reg__range">
-                    <span class="pub-strip__cap">Registration Number Range</span>
-                    <b>@RegRange(s)</b>
-                    <span class="pub-muted">@(s.ReceivedQty ?? 0) receipts · entered @s.EntriesCompleted / @s.EntriesTotal</span>
-                </div>
-            </section>
+            @RegistrationSummaryCard(s)
 
             <section class="pub-card">
                 <h3 class="pub-h3">Office Verification Details</h3>
+                @if (string.IsNullOrWhiteSpace(s.ReceivedCourierNo) || s.ReviewedByName is null)
+                {
+                    <p class="pub-note pub-note--amber"><i class="bi bi-exclamation-triangle"></i> The initial Verify & Confirm step's received courier/date/reviewer were not recorded for this submission - every field below reflects only what is actually stored, nothing has been filled in.</p>
+                }
                 <div class="pub-kv-table psv-kv-2">
-                    <div><span>Received Courier No</span><b>@(s.ReceivedCourierNo ?? "-")</b></div>
-                    <div><span>Received Date</span><b>@(s.ReceivedDate?.ToString("dd MMM yyyy") ?? "-")</b></div>
-                    <div><span>Received Receipt Range</span><b>@s.ReceivedFrom - @s.ReceivedTo</b></div>
-                    <div><span>Received Quantity</span><b>@(s.ReceivedQty?.ToString() ?? "-")</b></div>
-                    <div><span>Verified By</span><b>@(s.ReviewedByName ?? "-")</b></div>
+                    <div><span>Received Courier No</span><b>@(string.IsNullOrWhiteSpace(s.ReceivedCourierNo) ? "Not recorded" : s.ReceivedCourierNo)</b></div>
+                    <div><span>Received Date</span><b>@(s.ReceivedDate?.ToString("dd MMM yyyy") ?? "Not recorded")</b></div>
+                    <div><span>Received Receipt Range</span><b>@(s.ReceivedFrom is int rf2 && s.ReceivedTo is int rt2 ? $"{rf2} - {rt2}" : "Not recorded")</b></div>
+                    <div><span>Received Quantity</span><b>@(s.ReceivedQty?.ToString() ?? "Not recorded")</b></div>
+                    <div><span>Verified By</span><b>@(s.ReviewedByName ?? "Not recorded")</b></div>
                     <div><span>Verification Date & Time</span><b>@(s.VerifiedAt?.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt") ?? "-")</b></div>
                     <div><span>Office Remarks</span><b>@(s.OfficeRemarks ?? "-")</b></div>
                     @if (!string.IsNullOrWhiteSpace(s.EmployeeRemarks))
@@ -640,96 +662,234 @@
         }
         else
         {
-            <section class="pub-card">
-                <h3 class="pub-h3">Receipt Verification Details</h3>
-                @if (s.Status == PannaiSubmissionStatus.Clarification && !string.IsNullOrWhiteSpace(s.OfficeRemarks))
+            @if (s.Status is PannaiSubmissionStatus.Pending or PannaiSubmissionStatus.Clarification)
+            {
+                @if (_condition is null)
                 {
-                    <p class="pub-note pub-note--amber"><i class="bi bi-question-circle"></i> Clarification requested: @s.OfficeRemarks</p>
+                    @ConditionCard(s)
                 }
-                @if (!string.IsNullOrWhiteSpace(s.EmployeeRemarks))
+                else if (_condition == "good")
                 {
-                    <div style="display:flex; align-items:flex-start; gap:10px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:10px 14px; margin-bottom:12px;">
-                        <i class="bi bi-chat-right-text-fill" style="color:#15803d; margin-top:2px; flex-shrink:0;"></i>
-                        <div style="font-size:13.5px; color:#14532d; line-height:1.45;">
-                            <b style="margin-right:6px;">Employee Clarification Reply:</b>@s.EmployeeRemarks
-                        </div>
-                    </div>
+                    @GoodConditionCard(s, matchRows, allMatch, readOnly)
                 }
-                <div class="pub-form psv-verify-form">
-                    <div class="pub-field">
-                        <label class="pub-label pub-req" for="psv-rcno">Received Courier No</label>
-                        <input id="psv-rcno" class="pub-input" placeholder="Enter received courier number" disabled="@readOnly" @bind="_recvCourier" @bind:event="oninput" />
-                    </div>
-                    <div class="pub-field">
-                        <label class="pub-label pub-req" for="psv-rdate">Received Date</label>
-                        <input id="psv-rdate" class="pub-input" type="date" disabled="@readOnly" @bind="_recvDate" />
-                    </div>
-                    <div class="pub-field">
-                        <label class="pub-label pub-req" for="psv-rfrom">Received Receipt Range</label>
-                        <div class="psv-dates">
-                            <input id="psv-rfrom" class="pub-input" type="number" aria-label="Received receipt from" min="@s.CollectedFrom" max="@s.CollectedTo" disabled="@readOnly" @bind="_recvFrom" @bind:event="oninput" />
-                            <input class="pub-input" type="number" aria-label="Received receipt to" min="@s.CollectedFrom" max="@s.CollectedTo" disabled="@readOnly" @bind="_recvTo" @bind:event="oninput" />
-                        </div>
-                    </div>
-                    <div class="pub-field">
-                        <label class="pub-label">Received Quantity</label>
-                        <input class="pub-input pub-input--readonly" readonly value="@(RecvQty?.ToString() ?? "-")" />
-                    </div>
-                    <div class="pub-field psv-span-4">
-                        <label class="pub-label" for="psv-remarks">Remarks <span class="pub-muted">(Optional; required for clarification)</span></label>
-                        <textarea id="psv-remarks" class="pub-input psv-remarks-textarea" rows="2" placeholder="Remarks" disabled="@readOnly" @bind="_remarks" @bind:event="oninput"></textarea>
-                    </div>
-                </div>
+                else
+                {
+                    @BadConditionCard(s, matchRows, allMatch, readOnly)
+                }
+            }
 
-                <div class="psv-match @(allMatch ? "is-ok" : "is-bad")">
-                    <button type="button" class="psv-match__head" aria-expanded="@_matchOpen" @onclick="() => _matchOpen = !_matchOpen">
-                        <i class="bi @(allMatch ? "bi-patch-check-fill" : "bi-exclamation-triangle-fill")"></i>
-                        <span>
-                            <b>Submitted vs Received - @(allMatch ? "Matching" : "Check the differences")</b>
-                            <span class="pub-muted">@(allMatch ? "The received details match the submitted details." : "Only the received receipt range gets registration numbers.")</span>
-                        </span>
-                        <i class="bi bi-chevron-@(_matchOpen ? "up" : "down") psv-match__chev"></i>
-                    </button>
-                    @if (_matchOpen)
-                    {
-                        <div class="pub-table-wrap">
-                            <table class="pub-table psv-match__table">
-                                <thead><tr><th>Field</th><th>Submitted <span class="pub-muted">(Employee)</span></th><th>Received <span class="pub-muted">(Office ID)</span></th><th>Result</th></tr></thead>
-                                <tbody>
-                                    @foreach (var m in matchRows)
-                                    {
-                                        <tr>
-                                            <td>@m.Field</td>
-                                            <td>@m.Submitted</td>
-                                            <td>@m.Received</td>
-                                            @if (m.Ok is bool ok)
-                                            {
-                                                <td class="@(ok ? "pub-text-green" : "pub-text-red")"><i class="bi @(ok ? "bi-check-square-fill" : "bi-x-square-fill")"></i> @(ok ? "Match" : "Mismatch")</td>
-                                            }
-                                            else
-                                            {
-                                                <td class="pub-muted"><i class="bi bi-info-circle"></i> For reference</td>
-                                            }
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        </div>
-                    }
-                </div>
-            </section>
+            @if (s.Exceptions.Count > 0)
+            {
+                @OpenExceptionsPanel(s)
+            }
         }
 
         <div class="pub-form-actions psv-footer">
             <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => Nav.NavigateTo(BackHref))"><i class="bi bi-chevron-double-left"></i> Back to List</button>
             <span class="psv-footer__gap"></span>
-            @if (!verified && s.CanReview)
+            @if (s.Status is PannaiSubmissionStatus.Pending or PannaiSubmissionStatus.Clarification && s.CanReview && (_condition is not null || s.Exceptions.Count > 0))
             {
                 <button type="button" class="pub-btn pub-btn--line" disabled="@_busy" @onclick="@(() => ReviewAsync(PsReviewAction.SaveDraft))">Save Draft</button>
                 <button type="button" class="pub-btn pub-btn--line-red" disabled="@_busy" @onclick="@(() => ReviewAsync(PsReviewAction.Clarification))"><i class="bi bi-question-circle"></i> Request Clarification</button>
                 <button type="button" class="pub-btn pub-btn--primary" disabled="@_busy" @onclick="VerifyAsync">Verify & Confirm <i class="bi bi-chevron-double-right"></i></button>
             }
         </div>
+    };
+
+    /// <summary>The initial, unselected view for a not-yet-touched (Pending/Clarification) submission:
+    /// just the Good/Bad Condition choice - no verification details, comparison table or Open Exceptions
+    /// panel until one is picked (or exceptions already exist from an earlier session, handled by
+    /// Select() restoring "_condition" to "bad" so this card never reappears mid-workflow).</summary>
+    private RenderFragment ConditionCard(PsSubmissionDto s) => __builder =>
+    {
+        <section class="pub-card">
+            <h3 class="pub-h3">Receipt Condition</h3>
+            <p class="pub-hint">@s.SubmissionNo - @s.CollectedQty receipt(s) submitted (@s.CollectedRange). Confirm how they were physically received.</p>
+            <div class="psv-condition">
+                <button type="button" class="psv-condition__opt psv-condition__opt--good" @onclick="@(() => SelectCondition("good"))">
+                    <i class="bi bi-patch-check-fill"></i>
+                    <b>Good Condition</b>
+                    <span>All submitted receipt forms were physically received correctly.</span>
+                </button>
+                <button type="button" class="psv-condition__opt psv-condition__opt--bad" @onclick="@(() => SelectCondition("bad"))">
+                    <i class="bi bi-exclamation-triangle-fill"></i>
+                    <b>Bad Condition</b>
+                    <span>Some receipt forms are missing, damaged, incorrect or otherwise discrepant.</span>
+                </button>
+            </div>
+        </section>
+    };
+
+    private RenderFragment ConditionHead(string title) => __builder =>
+    {
+        <div class="pub-section-head">
+            <h3 class="pub-h3">@title</h3>
+            <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => _condition = null"><i class="bi bi-arrow-left"></i> Change Condition</button>
+        </div>
+    };
+
+    private RenderFragment ClarificationNotes(PsSubmissionDto s) => __builder =>
+    {
+        @if (s.Status == PannaiSubmissionStatus.Clarification && !string.IsNullOrWhiteSpace(s.OfficeRemarks))
+        {
+            <p class="pub-note pub-note--amber"><i class="bi bi-question-circle"></i> Clarification requested: @s.OfficeRemarks</p>
+        }
+        @if (!string.IsNullOrWhiteSpace(s.EmployeeRemarks))
+        {
+            <div style="display:flex; align-items:flex-start; gap:10px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:10px 14px; margin-bottom:12px;">
+                <i class="bi bi-chat-right-text-fill" style="color:#15803d; margin-top:2px; flex-shrink:0;"></i>
+                <div style="font-size:13.5px; color:#14532d; line-height:1.45;">
+                    <b style="margin-right:6px;">Employee Clarification Reply:</b>@s.EmployeeRemarks
+                </div>
+            </div>
+        }
+    };
+
+    private RenderFragment MatchTable(List<MatchRow> matchRows, bool allMatch) => __builder =>
+    {
+        <div class="psv-match @(allMatch ? "is-ok" : "is-bad")">
+            <button type="button" class="psv-match__head" aria-expanded="@_matchOpen" @onclick="() => _matchOpen = !_matchOpen">
+                <i class="bi @(allMatch ? "bi-patch-check-fill" : "bi-exclamation-triangle-fill")"></i>
+                <span>
+                    <b>Submitted vs Received - @(allMatch ? "Matching" : "Check the differences")</b>
+                    <span class="pub-muted">@(allMatch ? "The received details match the submitted details." : "Only the received receipt range gets registration numbers.")</span>
+                </span>
+                <i class="bi bi-chevron-@(_matchOpen ? "up" : "down") psv-match__chev"></i>
+            </button>
+            @if (_matchOpen)
+            {
+                <div class="pub-table-wrap">
+                    <table class="pub-table psv-match__table">
+                        <thead><tr><th>Field</th><th>Submitted <span class="pub-muted">(Employee)</span></th><th>Received <span class="pub-muted">(Office ID)</span></th><th>Result</th></tr></thead>
+                        <tbody>
+                            @foreach (var m in matchRows)
+                            {
+                                <tr>
+                                    <td>@m.Field</td>
+                                    <td>@m.Submitted</td>
+                                    <td>@m.Received</td>
+                                    @if (m.Ok is bool ok)
+                                    {
+                                        <td class="@(ok ? "pub-text-green" : "pub-text-red")"><i class="bi @(ok ? "bi-check-square-fill" : "bi-x-square-fill")"></i> @(ok ? "Match" : "Mismatch")</td>
+                                    }
+                                    else
+                                    {
+                                        <td class="pub-muted"><i class="bi bi-info-circle"></i> For reference</td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    };
+
+    /// <summary>Good Condition: one single card, no duplicate "received details" form above the compare
+    /// table. Courier number and receipt range/quantity are auto-filled from the submitted values (Good
+    /// Condition means everything physically arrived exactly as dispatched, so there is nothing to retype)
+    /// and shown read-only inside the comparison table itself. Received Date and Remarks are the only two
+    /// genuinely new inputs Office ID supplies, so they sit directly inside this same card, right above the
+    /// table. These are still proposed values, not proof of receipt - Verify & Confirm still requires
+    /// explicit confirmation and still respects any pre-existing open exception (VerifyAsync excludes those
+    /// receipts regardless of which condition was picked).</summary>
+    private RenderFragment GoodConditionCard(PsSubmissionDto s, List<MatchRow> matchRows, bool allMatch, bool readOnly) => __builder =>
+    {
+        <section class="pub-card">
+            @ConditionHead("Submitted vs Received")
+            @ClarificationNotes(s)
+
+            <div class="pub-form psv-verify-form psv-gap">
+                <div class="pub-field">
+                    <label class="pub-label pub-req" for="psv-rdate">Received Date</label>
+                    <input id="psv-rdate" class="pub-input" type="date" disabled="@readOnly" @bind="_recvDate" />
+                </div>
+                <div class="pub-field psv-span-3">
+                    <label class="pub-label" for="psv-remarks">Remarks <span class="pub-muted">(Optional; required for clarification)</span></label>
+                    <textarea id="psv-remarks" class="pub-input psv-remarks-textarea" rows="2" placeholder="Remarks" disabled="@readOnly" @bind="_remarks" @bind:event="oninput"></textarea>
+                </div>
+            </div>
+
+            @MatchTable(matchRows, allMatch)
+        </section>
+    };
+
+    /// <summary>Bad Condition: the compact Report Receipt Discrepancy form, plus the same received-details
+    /// inputs and comparison table Good Condition shows (still needed to Verify / Partial Verify once the
+    /// discrepancy is recorded) and, once at least one exception exists, a quick "Add Another Discrepancy"
+    /// toggle instead of forcing the form open again.</summary>
+    private RenderFragment BadConditionCard(PsSubmissionDto s, List<MatchRow> matchRows, bool allMatch, bool readOnly) => __builder =>
+    {
+        <section class="pub-card">
+            @ConditionHead("Report Receipt Discrepancy")
+            @ClarificationNotes(s)
+
+            @if (s.Exceptions.Count > 0 && !_discOpen && s.CanReview)
+            {
+                <button type="button" class="pub-btn pub-btn--line-red psv-gap" @onclick="() => _discOpen = true"><i class="bi bi-flag"></i> Add Another Discrepancy</button>
+            }
+
+            @if (_discOpen)
+            {
+                <div class="psv-match is-bad psv-gap">
+                    <div class="pub-form psv-verify-form">
+                        <div class="pub-field">
+                            <label class="pub-label pub-req" for="psv-disc-reason">Reason</label>
+                            <select id="psv-disc-reason" class="pub-input" @bind="_discReason">
+                                @foreach (PannaiExceptionReason r in Enum.GetValues(typeof(PannaiExceptionReason)))
+                                {
+                                    <option value="@r">@r</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="pub-field psv-span-3">
+                            <label class="pub-label pub-req" for="psv-disc-nums">Affected Receipt Number(s)</label>
+                            <input id="psv-disc-nums" class="pub-input" placeholder="e.g. 10811 or 10811, 10819 or 10811-10815" @bind="_discNumbersText" @bind:event="oninput" />
+                            <span class="pub-hint">One number, several separated by commas, or a dash range - do not list every correctly received number.</span>
+                        </div>
+                        <div class="pub-field psv-span-4">
+                            <label class="pub-label" for="psv-disc-remarks">Remarks</label>
+                            <input id="psv-disc-remarks" class="pub-input" placeholder="Remarks" @bind="_discRemarks" @bind:event="oninput" />
+                        </div>
+                    </div>
+                    <div class="pub-form-actions">
+                        @if (s.Exceptions.Count > 0)
+                        {
+                            <button type="button" class="pub-btn pub-btn--line" @onclick="@(() => _discOpen = false)">Cancel</button>
+                        }
+                        <button type="button" class="pub-btn pub-btn--primary" disabled="@_busy" @onclick="RaiseDiscrepancyAsync">Report Discrepancy</button>
+                    </div>
+                </div>
+            }
+
+            <div class="pub-form psv-verify-form psv-gap">
+                <div class="pub-field">
+                    <label class="pub-label pub-req" for="psv-rcno">Received Courier No</label>
+                    <input id="psv-rcno" class="pub-input" placeholder="Enter received courier number" disabled="@readOnly" @bind="_recvCourier" @bind:event="oninput" />
+                </div>
+                <div class="pub-field">
+                    <label class="pub-label pub-req" for="psv-rdate">Received Date</label>
+                    <input id="psv-rdate" class="pub-input" type="date" disabled="@readOnly" @bind="_recvDate" />
+                </div>
+                <div class="pub-field">
+                    <label class="pub-label pub-req" for="psv-rfrom">Received Receipt Range</label>
+                    <div class="psv-dates">
+                        <input id="psv-rfrom" class="pub-input" type="number" aria-label="Received receipt from" min="@s.CollectedFrom" max="@s.CollectedTo" disabled="@readOnly" @bind="_recvFrom" @bind:event="oninput" />
+                        <input class="pub-input" type="number" aria-label="Received receipt to" min="@s.CollectedFrom" max="@s.CollectedTo" disabled="@readOnly" @bind="_recvTo" @bind:event="oninput" />
+                    </div>
+                </div>
+                <div class="pub-field">
+                    <label class="pub-label">Received Quantity</label>
+                    <input class="pub-input pub-input--readonly" readonly value="@(RecvQty?.ToString() ?? "-")" />
+                </div>
+                <div class="pub-field psv-span-4">
+                    <label class="pub-label" for="psv-remarks">Remarks <span class="pub-muted">(Optional; required for clarification)</span></label>
+                    <textarea id="psv-remarks" class="pub-input psv-remarks-textarea" rows="2" placeholder="Remarks" disabled="@readOnly" @bind="_remarks" @bind:event="oninput"></textarea>
+                </div>
+            </div>
+
+            @MatchTable(matchRows, allMatch)
+        </section>
     };
 
     private RenderFragment SummaryView(PsSubmissionDto s) => __builder =>
@@ -751,22 +911,12 @@
 
             <div class="pub-kpis psv-done__kpis">
                 <div class="pub-kpi"><span class="pub-kpi__label">Courier Number</span><span class="pub-kpi__value pub-kpi__value--text">@(s.ReceivedCourierNo ?? s.CourierNumber)</span><span class="pub-kpi__icon pub-tint--green"><i class="bi bi-truck"></i></span></div>
-                <div class="pub-kpi"><span class="pub-kpi__label">Receipt Range</span><span class="pub-kpi__value pub-kpi__value--text">@s.ReceivedFrom - @s.ReceivedTo</span><span class="pub-kpi__icon pub-tint--green"><i class="bi bi-journal-bookmark"></i></span></div>
-                <div class="pub-kpi"><span class="pub-kpi__label">Quantity</span><span class="pub-kpi__value">@(s.ReceivedQty ?? 0)</span><span class="pub-kpi__icon pub-tint--green"><i class="bi bi-receipt"></i></span></div>
+                <div class="pub-kpi"><span class="pub-kpi__label">Receipt Range</span><span class="pub-kpi__value pub-kpi__value--text">@(s.ReceivedFrom is int rf3 && s.ReceivedTo is int rt3 ? $"{rf3} - {rt3}" : "-")</span><span class="pub-kpi__icon pub-tint--green"><i class="bi bi-journal-bookmark"></i></span></div>
+                <div class="pub-kpi"><span class="pub-kpi__label">Quantity</span><span class="pub-kpi__value">@(s.ReceivedQty?.ToString() ?? "-")</span><span class="pub-kpi__icon pub-tint--green"><i class="bi bi-receipt"></i></span></div>
                 <div class="pub-kpi"><span class="pub-kpi__label">Collection Amount</span><span class="pub-kpi__value">@PannaiSeithiApi.Money(s.CollectionAmount)</span><span class="pub-kpi__icon pub-tint--green"><i class="bi bi-cash-coin"></i></span></div>
             </div>
 
-            <section class="pub-banner pub-banner--green psv-reg">
-                <span class="pub-banner__icon"><i class="bi bi-patch-check-fill"></i></span>
-                <div>
-                    <h3>Registration Numbers Generated Successfully!</h3>
-                    <p>Registration numbers have been created for the verified receipts. You can proceed to subscriber data entry.</p>
-                </div>
-                <div class="psv-reg__range">
-                    <span class="pub-strip__cap">Registration Number Range</span>
-                    <b>@RegRange(s)</b>
-                </div>
-            </section>
+            @RegistrationSummaryCard(s)
 
             <div class="pub-form-actions pub-form-actions--center">
                 <button type="button" class="pub-btn pub-btn--line" @onclick="() => _justVerified = false"><i class="bi bi-eye"></i> View Submission</button>
@@ -814,11 +964,59 @@
         _recvFrom = dto.ReceivedFrom ?? dto.CollectedFrom;
         _recvTo = dto.ReceivedTo ?? dto.CollectedTo;
         _remarks = dto.OfficeRemarks;
+        // Restore an in-progress Bad Condition (open exceptions already exist) without forcing the
+        // office back through the Good/Bad picker; otherwise leave the condition unselected, same as a
+        // first-time open. Never auto-preselect Good Condition.
+        _condition = dto.OpenExceptionCount > 0 ? "bad" : null;
     }
 
-    private static string RegRange(PsSubmissionDto s) =>
-        string.IsNullOrWhiteSpace(s.RegistrationFrom) ? "-"
-        : s.RegistrationFrom == s.RegistrationTo ? s.RegistrationFrom! : $"{s.RegistrationFrom} - {s.RegistrationTo}";
+    private void SelectCondition(string condition)
+    {
+        if (_sel is null) return;
+        _condition = condition;
+        if (condition == "good")
+        {
+            // Good Condition means everything submitted arrived exactly as dispatched - auto-fill every
+            // received field from the submitted ones (courier number, range) rather than asking Office ID
+            // to retype values that are already known. Only the received date and remarks are genuinely
+            // new information Office ID must supply.
+            _recvCourier = _sel.CourierNumber;
+            _recvFrom = _sel.CollectedFrom;
+            _recvTo = _sel.CollectedTo;
+        }
+        else if (_sel.Exceptions.Count == 0)
+        {
+            _discOpen = true;
+        }
+    }
+
+    private static string RegRange(PsSubmissionDto s) => s.RegistrationRangesLabel ?? "-";
+
+    /// <summary>Replaces the old "Registration Numbers Generated" banner, which implied full completeness
+    /// from the Verified status alone. Every figure here comes from the actual persisted PannaiSubscription
+    /// rows (VerifiedQty) and the registration-number runs built from them (RegistrationRangesLabel), never
+    /// from the collected/received range - so a submission whose registrations are incomplete for any
+    /// reason shows that honestly instead of a misleading "done" banner.</summary>
+    private RenderFragment RegistrationSummaryCard(PsSubmissionDto s) => __builder =>
+    {
+        var incomplete = s.VerifiedQty < s.CollectedQty;
+        <section class="pub-card">
+            <h3 class="pub-h3">Registration Summary</h3>
+            @if (incomplete)
+            {
+                <p class="pub-note pub-note--amber"><i class="bi bi-exclamation-triangle"></i> Only @s.VerifiedQty of @s.CollectedQty submitted receipts have a registration number. This submission's status is "@PannaiSeithiApi.StatusLabel(s.Status)", but that does not by itself mean every receipt was registered - see the actual figures below.</p>
+            }
+            <div class="pub-kpis pub-kpis--4">
+                <div class="pub-kpi"><span class="pub-kpi__label">Submitted Receipts</span><span class="pub-kpi__value">@s.CollectedQty</span><span class="pub-kpi__icon pub-tint--blue"><i class="bi bi-receipt"></i></span></div>
+                <div class="pub-kpi"><span class="pub-kpi__label">Registered Receipts</span><span class="pub-kpi__value">@s.VerifiedQty</span><span class="pub-kpi__icon @(incomplete ? "pub-tint--amber" : "pub-tint--green")"><i class="bi bi-check2-circle"></i></span></div>
+                <div class="pub-kpi"><span class="pub-kpi__label">Pending Exceptions</span><span class="pub-kpi__value">@s.OpenExceptionCount</span><span class="pub-kpi__icon pub-tint--amber"><i class="bi bi-exclamation-triangle"></i></span></div>
+                <div class="pub-kpi"><span class="pub-kpi__label">Subscriber Entry Completed</span><span class="pub-kpi__value pub-kpi__value--text">@s.EntriesCompleted / @s.EntriesTotal</span><span class="pub-kpi__icon pub-tint--violet"><i class="bi bi-person-check"></i></span></div>
+            </div>
+            <div class="pub-kv-table">
+                <div><span>Actual Registration Numbers</span><b>@RegRange(s)</b></div>
+            </div>
+        </section>
+    };
 
     private static string DaysLeftText(DateOnly? target)
     {
@@ -864,10 +1062,21 @@
         if (_recvFrom is not int f || _recvTo is not int t || t < f) { Toast.Warning("Enter the received receipt range."); return; }
         if (f < s.CollectedFrom || t > s.CollectedTo) { Toast.Warning($"Received receipts must be within the collected range {s.CollectedRange}."); return; }
 
-        var count = t - f + 1;
-        var ok = await Toast.ConfirmAsync("Verify & Confirm",
-            $"Verify {s.SubmissionNo} for receipts {f} - {t}? {count} registration number{(count == 1 ? "" : "s")} will be issued (one per received receipt). This cannot be undone.",
-            "Verify & Confirm");
+        var excluded = s.Exceptions.Where(x => x.Status is not (PannaiExceptionStatus.Resolved or PannaiExceptionStatus.Cancelled) && x.ReceiptNo >= f && x.ReceiptNo <= t)
+            .Select(x => x.ReceiptNo).OrderBy(n => n).ToList();
+        var receivedQty = t - f + 1;
+        var count = receivedQty - excluded.Count;
+        if (count <= 0)
+        {
+            Toast.Warning("Every receipt in the received range has an open discrepancy - resolve at least one before verifying.");
+            return;
+        }
+        var message =
+            $"Submitted quantity: {s.CollectedQty} ({s.CollectedRange})\n" +
+            $"Receipts being verified now: {count} of {receivedQty} received ({f} - {t})\n" +
+            (excluded.Count > 0 ? $"Excluded (open discrepancy): {string.Join(", ", excluded)} ({excluded.Count} receipt{(excluded.Count == 1 ? "" : "s")}, {excluded.Count} open exception{(excluded.Count == 1 ? "" : "s")})\n" : "") +
+            $"{count} registration number{(count == 1 ? "" : "s")} will be issued (one per eligible receipt). This cannot be undone.";
+        var ok = await Toast.ConfirmAsync("Verify & Confirm", message, "Verify & Confirm");
         if (!ok) return;
         await ReviewAsync(PsReviewAction.Verify);
     }
@@ -890,7 +1099,11 @@
             Select(result);
             if (result.Files.Count == 0) result.Files = files;
             _emp = null; // list figures changed; reload when the list is opened again
-            if (action == PsReviewAction.Verify) _justVerified = true;
+            if (action == PsReviewAction.Verify)
+            {
+                if (result.Status == PannaiSubmissionStatus.Verified) _justVerified = true;
+                else Toast.Success($"{result.VerifiedQty} of {result.CollectedQty} receipts verified. {result.OpenExceptionCount} exception(s) remain open.");
+            }
             else Toast.Success(action == PsReviewAction.Clarification ? "Clarification requested from the employee." : "Draft saved.");
         }
         finally
@@ -898,6 +1111,402 @@
             _busy = false;
         }
     }
+
+    /// <summary>Accepts "10811", "10811, 10819" or "10811-10815" (and a mix of all three,
+    /// comma-separated) - never requires listing every correctly received number.</summary>
+    private static List<int>? ParseReceiptNumbers(string text)
+    {
+        var result = new List<int>();
+        foreach (var part in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var dash = part.IndexOf('-');
+            if (dash > 0 && int.TryParse(part[..dash], out var from) && int.TryParse(part[(dash + 1)..], out var to) && to >= from)
+            {
+                for (var n = from; n <= to; n++) result.Add(n);
+            }
+            else if (int.TryParse(part, out var single))
+            {
+                result.Add(single);
+            }
+            else
+            {
+                return null;
+            }
+        }
+        return result.Count == 0 ? null : result;
+    }
+
+    private async Task RaiseDiscrepancyAsync()
+    {
+        if (_sel is null || _busy) return;
+        var numbers = ParseReceiptNumbers(_discNumbersText);
+        if (numbers is null) { Toast.Warning("Enter at least one valid receipt number, e.g. 10811 or 10811-10815."); return; }
+        _busy = true;
+        try
+        {
+            var result = await Api.RaiseExceptionsAsync(_sel.Id, new PsRaiseExceptionDto { ReceiptNumbers = numbers, Reason = _discReason, Remarks = _discRemarks });
+            if (result is null) return;
+            var files = _sel.Files;
+            Select(result);
+            if (result.Files.Count == 0) result.Files = files;
+            _discOpen = false; _discNumbersText = ""; _discRemarks = null; _discReason = PannaiExceptionReason.Missing;
+            _emp = null; // list figures (exception/status counts) changed; reload when the list is opened again
+            Toast.Success($"Discrepancy raised for receipt{(numbers.Count == 1 ? "" : "s")} {string.Join(", ", numbers)}.");
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task CancelDiscrepancyAsync(int exceptionId)
+    {
+        if (_busy) return;
+        if (!_cancelReasons.TryGetValue(exceptionId, out var reason) || string.IsNullOrWhiteSpace(reason))
+        {
+            Toast.Warning("Enter why this discrepancy is being cancelled.");
+            return;
+        }
+        _busy = true;
+        try
+        {
+            var result = await Api.CancelExceptionAsync(exceptionId, new PsCancelExceptionDto { CancellationReason = reason.Trim() });
+            if (result is null || _sel is null) return;
+            var files = _sel.Files;
+            Select(result);
+            if (result.Files.Count == 0) result.Files = files;
+            _cancelOpenIds.Remove(exceptionId);
+            _cancelReasons.Remove(exceptionId);
+            _emp = null; // list figures (exception/status counts) changed; reload when the list is opened again
+            Toast.Success("Discrepancy cancelled.");
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ReviewAttemptAsync(int attemptId, PannaiResendReviewOutcome outcome)
+    {
+        if (_busy) return;
+        _reviewRemarks.TryGetValue(attemptId, out var remarks);
+        _busy = true;
+        try
+        {
+            var result = await Api.ReviewAttemptAsync(attemptId, new PsReviewAttemptDto { Outcome = outcome, ReviewRemarks = remarks });
+            if (result is null || _sel is null) return;
+            var files = _sel.Files;
+            Select(result);
+            if (result.Files.Count == 0) result.Files = files;
+            _reviewRemarks.Remove(attemptId);
+            _emp = null; // list figures (exception/status counts) changed; reload when the list is opened again
+            if (outcome == PannaiResendReviewOutcome.Accepted && result.Status == PannaiSubmissionStatus.Verified)
+            {
+                _justVerified = true;
+                Toast.Success("Every receipt is now verified. Registration numbers are complete.");
+            }
+            else
+            {
+                Toast.Success(outcome switch
+                {
+                    PannaiResendReviewOutcome.Accepted => "Receipt accepted - its registration number has been issued.",
+                    PannaiResendReviewOutcome.StillMissing => "Marked still missing - the employee can resend again.",
+                    _ => "Response rejected."
+                });
+            }
+        }
+        finally { _busy = false; }
+    }
+
+    private static string ExceptionStatusTone(PannaiExceptionStatus st) => st switch
+    {
+        PannaiExceptionStatus.Resolved => "pub-pill--green",
+        PannaiExceptionStatus.Cancelled => "pub-pill--grey",
+        PannaiExceptionStatus.Resent or PannaiExceptionStatus.ReceivedByOffice => "pub-pill--blue",
+        _ => "pub-pill--amber"
+    };
+
+    private void ToggleHistory(int exceptionId)
+    {
+        if (!_historyOpenIds.Remove(exceptionId)) _historyOpenIds.Add(exceptionId);
+    }
+
+    private static string ReviewOutcomeTone(PannaiResendReviewOutcome? outcome) => outcome switch
+    {
+        PannaiResendReviewOutcome.Accepted => "pub-pill--green",
+        PannaiResendReviewOutcome.StillMissing => "pub-pill--amber",
+        PannaiResendReviewOutcome.Rejected => "pub-pill--red",
+        _ => "pub-pill--grey"
+    };
+
+    /// <summary>Every resend/dispute attempt for one exception, oldest first, read-only. The latest
+    /// row's own review controls live in OpenExceptionsPanel - this is history, not another place to
+    /// act from.</summary>
+    private RenderFragment ResendHistory(PsReceiptExceptionDto ex) => __builder =>
+    {
+        <div class="pub-table-wrap psv-history">
+            <table class="pub-table pub-table--inner">
+                <thead>
+                    <tr>
+                        <th>Attempt</th><th>Type</th><th>Courier</th><th>Employee Remarks</th><th>Proof</th>
+                        <th>Sent</th><th>Review Outcome</th><th>Office Remarks</th><th>Reviewed</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in ex.Attempts.OrderBy(a => a.AttemptNo))
+                    {
+                        <tr>
+                            <td>@a.AttemptNo</td>
+                            <td>@a.ResponseType</td>
+                            <td>@(a.ResponseType == PannaiResendResponseType.Resend ? $"{a.ResendCourierNo} ({a.ResendCourierDate?.ToString("dd MMM yyyy")})" : "-")</td>
+                            <td>@(a.EmployeeRemarks ?? "-")</td>
+                            <td>
+                                @if (a.ProofFile is not null)
+                                {
+                                    <a href="javascript:void(0)" @onclick="() => Api.OpenFileAsync(JS, a.ProofFile.Path)" @onclick:preventDefault>
+                                        <i class="bi bi-file-earmark-check"></i> @a.ProofFile.FileName
+                                    </a>
+                                }
+                                else
+                                {
+                                    <span class="pub-muted">-</span>
+                                }
+                            </td>
+                            <td>@a.SentByName<br /><span class="pub-muted">@a.SentAt.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt")</span></td>
+                            <td>
+                                @if (a.ReviewOutcome is { } outcome)
+                                {
+                                    <span class="pub-pill @ReviewOutcomeTone(outcome)">@outcome</span>
+                                }
+                                else
+                                {
+                                    <span class="pub-muted">Pending review</span>
+                                }
+                            </td>
+                            <td>@(a.ReviewRemarks ?? "-")</td>
+                            <td>
+                                @if (a.ReviewedAt is DateTime r)
+                                {
+                                    @a.ReviewedByName<br /><span class="pub-muted">@r.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt")</span>
+                                }
+                                else
+                                {
+                                    <span class="pub-muted">-</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    };
+
+    /// <summary>One group per real physical courier shipment - members share a non-null ResendGroupId
+    /// (set only by the grouped-resend endpoint), never just a matching courier number. A GroupId used by
+    /// only one exception is not shown as a shipment card: it renders in the plain per-exception table
+    /// below exactly like any other single resend, so the single-receipt case never changes its look.</summary>
+    private sealed record ShipmentGroup(Guid GroupId, string? CourierNo, DateOnly? CourierDate, PsFileDto? Proof, string? SentByName, DateTime? SentAt, List<PsReceiptExceptionDto> Members);
+
+    private static List<ShipmentGroup> ShipmentGroups(PsSubmissionDto s)
+    {
+        var withLatest = s.Exceptions.Select(e => (Ex: e, Latest: e.Attempts.OrderByDescending(a => a.AttemptNo).FirstOrDefault())).ToList();
+        return withLatest.Where(x => x.Latest?.ResendGroupId is not null)
+            .GroupBy(x => x.Latest!.ResendGroupId!.Value)
+            .Where(g => g.Count() > 1)
+            .Select(g =>
+            {
+                var first = g.First().Latest!;
+                return new ShipmentGroup(g.Key, first.ResendCourierNo, first.ResendCourierDate, first.ProofFile, first.SentByName, first.SentAt,
+                    g.Select(x => x.Ex).OrderBy(x => x.ReceiptNo).ToList());
+            })
+            .OrderBy(g => g.Members.Min(m => m.ReceiptNo))
+            .ToList();
+    }
+
+    private RenderFragment ShipmentCard(ShipmentGroup g) => __builder =>
+    {
+        <section class="pub-card pub-card--muted psv-gap">
+            <h3 class="pub-h3">Resend Shipment</h3>
+            <div class="pub-kv-table psv-kv-2">
+                <div><span>Courier Number</span><b>@(g.CourierNo ?? "-")</b></div>
+                <div><span>Courier Date</span><b>@(g.CourierDate?.ToString("dd MMM yyyy") ?? "-")</b></div>
+                <div>
+                    <span>Courier Proof</span>
+                    <b>
+                        @if (g.Proof is not null)
+                        {
+                            <a href="javascript:void(0)" @onclick="() => Api.OpenFileAsync(JS, g.Proof.Path)" @onclick:preventDefault><i class="bi bi-file-earmark-check"></i> @g.Proof.FileName</a>
+                        }
+                        else
+                        {
+                            <span class="pub-muted">-</span>
+                        }
+                    </b>
+                </div>
+                <div><span>Sent By</span><b>@(g.SentByName ?? "-")@(g.SentAt is DateTime sa ? $" - {sa.ToLocalTime():dd MMM yyyy, hh:mm tt}" : "")</b></div>
+            </div>
+            <div class="pub-table-wrap">
+                <table class="pub-table pub-table--inner">
+                    <thead><tr><th>Receipt</th><th>Reason</th><th>Current Status</th><th>Review Remarks</th><th>Action</th></tr></thead>
+                    <tbody>
+                        @foreach (var ex in g.Members)
+                        {
+                            var latest = ex.Attempts.OrderByDescending(a => a.AttemptNo).FirstOrDefault();
+                            var awaitingReview = latest is not null && latest.ReviewOutcome is null;
+                            <tr>
+                                <td><b>@ex.ReceiptNo</b></td>
+                                <td>@ex.Reason</td>
+                                <td>
+                                    @if (latest?.ReviewOutcome is { } outcome)
+                                    {
+                                        <span class="pub-pill @ReviewOutcomeTone(outcome)">@outcome</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="pub-pill pub-pill--amber">Awaiting Review</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (awaitingReview && latest is not null)
+                                    {
+                                        <input class="pub-input" placeholder="Review remarks (optional)" value="@_reviewRemarks.GetValueOrDefault(latest.Id)"
+                                               @onchange="@(e => _reviewRemarks[latest.Id] = e.Value?.ToString() ?? "")" />
+                                    }
+                                    else
+                                    {
+                                        @(latest?.ReviewRemarks ?? "-")
+                                    }
+                                </td>
+                                <td class="pub-row-actions">
+                                    @if (awaitingReview && latest is not null)
+                                    {
+                                        <button type="button" class="pub-btn pub-btn--primary pub-btn--sm" disabled="@_busy" @onclick="() => ReviewAttemptAsync(latest.Id, PannaiResendReviewOutcome.Accepted)">Accept</button>
+                                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" disabled="@_busy" @onclick="() => ReviewAttemptAsync(latest.Id, PannaiResendReviewOutcome.StillMissing)">Still Missing</button>
+                                        <button type="button" class="pub-btn pub-btn--line-red pub-btn--sm" disabled="@_busy" @onclick="() => ReviewAttemptAsync(latest.Id, PannaiResendReviewOutcome.Rejected)">Reject</button>
+                                    }
+                                    else if (ex.Status == PannaiExceptionStatus.Resolved)
+                                    {
+                                        <span class="pub-text-green"><i class="bi bi-check-circle-fill"></i> @ex.ResolvedByName</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="pub-muted">-</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    };
+
+    private RenderFragment OpenExceptionsPanel(PsSubmissionDto s) => __builder =>
+    {
+        var groups = ShipmentGroups(s);
+        var groupedIds = groups.SelectMany(g => g.Members.Select(m => m.Id)).ToHashSet();
+        var ungrouped = s.Exceptions.Where(e => !groupedIds.Contains(e.Id)).ToList();
+        @foreach (var g in groups)
+        {
+            @ShipmentCard(g)
+        }
+        if (ungrouped.Count == 0) return;
+        <section class="pub-card psv-gap">
+            <h3 class="pub-h3">Open Exceptions</h3>
+            <div class="pub-table-wrap">
+                <table class="pub-table psv-match__table">
+                    <thead>
+                        <tr><th>Receipt</th><th>Reason</th><th>Status</th><th>Raised</th><th>Latest Response</th><th>Action</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var ex in ungrouped)
+                        {
+                            var latest = ex.Attempts.OrderByDescending(a => a.AttemptNo).FirstOrDefault();
+                            var isOpen = ex.Status is not (PannaiExceptionStatus.Resolved or PannaiExceptionStatus.Cancelled);
+                            var awaitingReview = latest is not null && latest.ReviewOutcome is null;
+                            var historyOpen = _historyOpenIds.Contains(ex.Id);
+                            var exId = ex.Id;
+                            <tr>
+                                <td><b>@ex.ReceiptNo</b></td>
+                                <td>@ex.Reason</td>
+                                <td><span class="pub-pill @ExceptionStatusTone(ex.Status)">@ex.Status</span></td>
+                                <td>@ex.RaisedByName<br /><span class="pub-muted">@ex.RaisedAt.ToLocalTime().ToString("dd MMM yyyy, hh:mm tt")</span></td>
+                                <td>
+                                    @if (latest is null)
+                                    {
+                                        <span class="pub-muted">Awaiting employee</span>
+                                    }
+                                    else
+                                    {
+                                        <span>
+                                            Attempt @latest.AttemptNo: @latest.ResponseType
+                                            @if (latest.ResponseType == PannaiResendResponseType.Resend)
+                                            {
+                                                <text> - @latest.ResendCourierNo, @(latest.ResendCourierDate?.ToString("dd MMM yyyy"))</text>
+                                            }
+                                            <br /><span class="pub-muted">@(latest.EmployeeRemarks ?? "-")</span>
+                                            @if (latest.ProofFile is not null)
+                                            {
+                                                <br />
+                                                <a href="javascript:void(0)" @onclick="() => Api.OpenFileAsync(JS, latest.ProofFile.Path)" @onclick:preventDefault>
+                                                    <i class="bi bi-file-earmark-check"></i> @latest.ProofFile.FileName
+                                                </a>
+                                            }
+                                        </span>
+                                    }
+                                    @if (ex.Attempts.Count > 1)
+                                    {
+                                        <br />
+                                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => ToggleHistory(exId))">
+                                            <i class="bi bi-chevron-@(historyOpen ? "up" : "down")"></i> Resend History (@ex.Attempts.Count)
+                                        </button>
+                                    }
+                                </td>
+                                <td class="pub-row-actions">
+                                    @if (awaitingReview && latest is not null)
+                                    {
+                                        <div class="pub-field">
+                                            <input class="pub-input" placeholder="Review remarks (optional)" value="@_reviewRemarks.GetValueOrDefault(latest.Id)"
+                                                   @onchange="@(e => _reviewRemarks[latest.Id] = e.Value?.ToString() ?? "")" />
+                                        </div>
+                                        <button type="button" class="pub-btn pub-btn--primary pub-btn--sm" disabled="@_busy" @onclick="() => ReviewAttemptAsync(latest.Id, PannaiResendReviewOutcome.Accepted)">Accept</button>
+                                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" disabled="@_busy" @onclick="() => ReviewAttemptAsync(latest.Id, PannaiResendReviewOutcome.StillMissing)">Still Missing</button>
+                                        <button type="button" class="pub-btn pub-btn--line-red pub-btn--sm" disabled="@_busy" @onclick="() => ReviewAttemptAsync(latest.Id, PannaiResendReviewOutcome.Rejected)">Reject</button>
+                                    }
+                                    else if (isOpen && s.CanReview)
+                                    {
+                                        @if (_cancelOpenIds.Contains(ex.Id))
+                                        {
+                                            <div class="pub-field">
+                                                <input class="pub-input" placeholder="Cancellation reason" value="@_cancelReasons.GetValueOrDefault(ex.Id)"
+                                                       @onchange="@(e => _cancelReasons[ex.Id] = e.Value?.ToString() ?? "")" />
+                                            </div>
+                                            <button type="button" class="pub-btn pub-btn--line-red pub-btn--sm" disabled="@_busy" @onclick="() => CancelDiscrepancyAsync(ex.Id)">Confirm Cancel</button>
+                                        }
+                                        else
+                                        {
+                                            <span class="pub-muted">Awaiting employee response</span>
+                                            <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => _cancelOpenIds.Add(ex.Id)">Cancel</button>
+                                        }
+                                    }
+                                    else if (ex.Status == PannaiExceptionStatus.Resolved)
+                                    {
+                                        <span class="pub-text-green"><i class="bi bi-check-circle-fill"></i> @ex.ResolvedByName, @ex.ResolvedAt?.ToLocalTime().ToString("dd MMM yyyy")</span>
+                                    }
+                                    else if (ex.Status == PannaiExceptionStatus.Cancelled)
+                                    {
+                                        <span class="pub-muted">@ex.CancelledByName: @ex.CancellationReason</span>
+                                    }
+                                </td>
+                            </tr>
+                            @if (historyOpen)
+                            {
+                                <tr class="psv-history-row">
+                                    <td colspan="6">
+                                        @ResendHistory(ex)
+                                    </td>
+                                </tr>
+                            }
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    };
 
     private RenderFragment Proofs(PsSubmissionDto s, PannaiFileKind kind, string caption) => __builder =>
     {

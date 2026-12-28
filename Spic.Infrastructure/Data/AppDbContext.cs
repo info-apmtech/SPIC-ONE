@@ -123,7 +123,15 @@ namespace Spic.Infrastructure.Data
                 entity.Property(rt => rt.Name).IsRequired().HasMaxLength(150);
                 entity.HasIndex(rt => rt.Name);
             });
-
+            builder.Entity<GuestHouseRoomTypeImage>(entity =>
+            {
+                entity.ToTable("GuestHouseRoomTypeImages");
+                entity.HasKey(i => i.Id);
+                entity.HasOne(i => i.RoomType)
+                    .WithMany(rt => rt.Images)
+                    .HasForeignKey(i => i.GuestHouseRoomTypeId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
             builder.Entity<GuestHouseRoom>(entity =>
             {
                 entity.HasOne(r => r.RoomTypeMaster)
@@ -549,12 +557,31 @@ namespace Spic.Infrastructure.Data
             builder.Entity<PannaiSubscription>(entity =>
             {
                 entity.HasIndex(x => x.RegistrationNo).IsUnique();
-                entity.HasIndex(x => x.SubmissionId);
+                // A given submission can never register the same physical receipt twice - a real DB
+                // constraint, not just the application-level check in Review's Verify branch.
+                entity.HasIndex(x => new { x.SubmissionId, x.ReceiptNo }).IsUnique();
                 entity.HasIndex(x => x.SubscriberId);
                 entity.HasIndex(x => new { x.RegionId, x.EntryStatus });
                 entity.HasOne(x => x.Submission).WithMany().HasForeignKey(x => x.SubmissionId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasOne(x => x.Plan).WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasOne(x => x.Subscriber).WithMany().HasForeignKey(x => x.SubscriberId).OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<PannaiReceiptException>(entity =>
+            {
+                entity.HasIndex(x => x.SubmissionId);
+                // At most one OPEN (not Cancelled) exception per receipt number per submission; a
+                // cancelled one does not block a fresh exception being raised later for the same number.
+                entity.HasIndex(x => new { x.SubmissionId, x.ReceiptNo })
+                    .IsUnique()
+                    .HasFilter("\"Status\" <> 5");
+                entity.HasOne(x => x.Submission).WithMany().HasForeignKey(x => x.SubmissionId).OnDelete(DeleteBehavior.Restrict);
+                entity.HasMany(x => x.Attempts).WithOne(a => a.Exception).HasForeignKey(a => a.ExceptionId).OnDelete(DeleteBehavior.Cascade);
+            });
+            builder.Entity<PannaiReceiptResendAttempt>(entity =>
+            {
+                entity.HasIndex(x => new { x.ExceptionId, x.AttemptNo }).IsUnique();
+                entity.HasIndex(x => x.ResendGroupId);
+                entity.HasOne(x => x.ProofFile).WithMany().HasForeignKey(x => x.ProofFileId).OnDelete(DeleteBehavior.Restrict);
             });
             builder.Entity<PannaiIssue>(entity => entity.HasIndex(x => x.IssueMonth).IsUnique());
             builder.Entity<PannaiDispatchBatch>(entity =>
@@ -1573,6 +1600,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<GuestHouseRoomType> GuestHouseRoomTypes { get; set; }
         public DbSet<GuestHouseRoom> GuestHouseRooms { get; set; }
         public DbSet<GuestHouseImage> GuestHouseImages { get; set; }
+        public DbSet<GuestHouseRoomTypeImage> GuestHouseRoomTypeImages { get; set; }
         //public DbSet<GuestHouseRoomImage> GuestHouseRoomImages { get; set; }
         //public DbSet<GuestHouseRoomAmenity> GuestHouseRoomAmenities { get; set; }
         public DbSet<GuestHouseRoomAvailability> GuestHouseRoomAvailabilities { get; set; }
@@ -1655,6 +1683,8 @@ namespace Spic.Infrastructure.Data
         public DbSet<PannaiRegistrationCounter> PannaiRegistrationCounters { get; set; }
         public DbSet<PannaiSubscriber> PannaiSubscribers { get; set; }
         public DbSet<PannaiSubscription> PannaiSubscriptions { get; set; }
+        public DbSet<PannaiReceiptException> PannaiReceiptExceptions { get; set; }
+        public DbSet<PannaiReceiptResendAttempt> PannaiReceiptResendAttempts { get; set; }
         public DbSet<PannaiIssue> PannaiIssues { get; set; }
         public DbSet<PannaiDispatchBatch> PannaiDispatchBatches { get; set; }
         public DbSet<PannaiDispatchExclusion> PannaiDispatchExclusions { get; set; }

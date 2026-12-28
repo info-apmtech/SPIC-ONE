@@ -18,10 +18,24 @@ public enum PannaiProposalStatus { Draft = 0, Submitted = 1, Finalized = 2 }
 public enum PannaiPaymentMethod { OnlineTransfer = 0, Cheque = 1, DemandDraft = 2 }
 
 /// <summary>Office ID review state of a field collection submission (designs: Pending / Verified /
-/// Clarification badges).</summary>
-public enum PannaiSubmissionStatus { Pending = 0, Clarification = 1, Verified = 2 }
+/// Clarification badges). PartiallyVerified: some individual receipts are registered
+/// (PannaiSubscription rows exist) but at least one PannaiReceiptException is still open - the
+/// submission only reaches Verified once every submitted receipt has a registration record (no other
+/// terminal outcome exists).</summary>
+public enum PannaiSubmissionStatus { Pending = 0, Clarification = 1, Verified = 2, PartiallyVerified = 3 }
 
-public enum PannaiFileKind { PaymentProof = 0, CourierProof = 1 }
+public enum PannaiFileKind { PaymentProof = 0, CourierProof = 1, ResendProof = 2 }
+
+/// <summary>Only the receipt-level reasons raise a PannaiReceiptException; Quantity Mismatch, Courier
+/// Issue and Payment Issue reuse the existing whole-submission Request Clarification workflow instead
+/// (PannaiSeithiController.Submissions.Review, PsReviewAction.Clarification) and never appear here.</summary>
+public enum PannaiExceptionReason { Missing = 0, Damaged = 1, Wrong = 2, Extra = 3, Other = 4 }
+
+public enum PannaiExceptionStatus { Raised = 0, AwaitingEmployee = 1, Resent = 2, ReceivedByOffice = 3, Resolved = 4, Cancelled = 5 }
+
+public enum PannaiResendResponseType { Resend = 0, Dispute = 1 }
+
+public enum PannaiResendReviewOutcome { Accepted = 0, StillMissing = 1, Rejected = 2 }
 
 public enum PannaiSubscriptionType { New = 0, Additional = 1, Renewal = 2 }
 
@@ -211,6 +225,12 @@ public class PannaiSubscription
     public PannaiSubmission? Submission { get; set; }
     public int ReceiptNo { get; set; }
     public string RegistrationNo { get; set; } = "";
+    /// <summary>Raw numeric sequence the registration counter returned when this row's RegistrationNo
+    /// was formatted (null only for rows created before this column existed - those are always from a
+    /// single contiguous registration call, so they never need grouping by sequence). Lets a
+    /// submission's registration numbers be grouped into their real contiguous runs even when later
+    /// resolved across more than one counter draw (see RegistrationRangesLabel).</summary>
+    public int? RegistrationSeq { get; set; }
     public int RegionId { get; set; }
     public int FyStartYear { get; set; }
     public int PlanId { get; set; }
@@ -226,6 +246,65 @@ public class PannaiSubscription
     public PannaiEntryStatus EntryStatus { get; set; }
     public string? EnteredByName { get; set; }
     public DateTime? EnteredAt { get; set; }
+}
+
+/// <summary>One receipt number Office ID has flagged as missing/damaged/wrong/extra on one submission.
+/// Current-state row only - the attempt/history trail lives in PannaiReceiptResendAttempt. At most one
+/// row may be open (Status not Cancelled) per (SubmissionId, ReceiptNo) at a time - enforced by a
+/// filtered unique index, see AppDbContext.</summary>
+public class PannaiReceiptException
+{
+    public int Id { get; set; }
+    public int SubmissionId { get; set; }
+    public PannaiSubmission? Submission { get; set; }
+    public int ReceiptNo { get; set; }
+    public PannaiExceptionReason Reason { get; set; }
+    public PannaiExceptionStatus Status { get; set; }
+    public string RaisedByUserId { get; set; } = "";
+    public string RaisedByName { get; set; } = "";
+    public DateTime RaisedAt { get; set; } = DateTime.UtcNow;
+    public string? Remarks { get; set; }
+    public string? ResolvedByUserId { get; set; }
+    public string? ResolvedByName { get; set; }
+    public DateTime? ResolvedAt { get; set; }
+    public string? CancelledByUserId { get; set; }
+    public string? CancelledByName { get; set; }
+    public DateTime? CancelledAt { get; set; }
+    public string? CancellationReason { get; set; }
+    public int CurrentAttemptCount { get; set; }
+    public List<PannaiReceiptResendAttempt> Attempts { get; set; } = new();
+}
+
+/// <summary>One employee response to an open exception - a physical resend (ResponseType.Resend) or a
+/// dispute with no new courier (ResponseType.Dispute). Append-only: a new attempt is always a new row,
+/// never an edit to a previous one; the only field ever written after insert is this SAME row's own
+/// ReviewOutcome/ReviewedBy/ReviewedAt/ReviewRemarks, written at most once.</summary>
+public class PannaiReceiptResendAttempt
+{
+    public int Id { get; set; }
+    public int ExceptionId { get; set; }
+    public PannaiReceiptException? Exception { get; set; }
+    public int AttemptNo { get; set; }
+    public PannaiResendResponseType ResponseType { get; set; }
+    public string? EmployeeRemarks { get; set; }
+    public string? ResendCourierNo { get; set; }
+    public DateOnly? ResendCourierDate { get; set; }
+    public int? ProofFileId { get; set; }
+    public PannaiFile? ProofFile { get; set; }
+    /// <summary>Set only by the grouped-resend endpoint, shared by every attempt it creates in one call -
+    /// the only reliable key for "these attempts are one physical courier shipment". Null for every
+    /// attempt from the single-exception respond endpoint (never grouped) and for all pre-existing data.
+    /// Never group attempts by matching courier number alone: two unrelated shipments can coincidentally
+    /// share one.</summary>
+    public Guid? ResendGroupId { get; set; }
+    public string SentByUserId { get; set; } = "";
+    public string SentByName { get; set; } = "";
+    public DateTime SentAt { get; set; } = DateTime.UtcNow;
+    public PannaiResendReviewOutcome? ReviewOutcome { get; set; }
+    public string? ReviewedByUserId { get; set; }
+    public string? ReviewedByName { get; set; }
+    public DateTime? ReviewedAt { get; set; }
+    public string? ReviewRemarks { get; set; }
 }
 
 /// <summary>Magazine issue calendar, entered by ADMIN SAS (one issue every two months). Issue months are
