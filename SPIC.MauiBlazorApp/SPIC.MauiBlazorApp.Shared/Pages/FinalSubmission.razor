@@ -958,7 +958,7 @@
         _stepStatus[9] = _spicCommercialComplete && _gflCommercialComplete;
 
         // Enclosure complete based on required document list.
-        // Optional documents (e.g., Deed of Guarantee, ITR 1/2, Specimen Signatures) are not counted as missing.
+        // Optional documents (e.g., Deed of Guarantee) are not counted as missing.
         _enclosureComplete = _docMissingCount == 0;
         _stepStatus[10] = _enclosureComplete;
     }
@@ -993,22 +993,18 @@
             new("Aadhaar Copy", !string.IsNullOrEmpty(_dealer.AadhaarFilePath)),
         };
 
-        // Optional documents: show only if uploaded
-        if (_docs != null && !string.IsNullOrEmpty(_docs.FY1ITReturnFilePath))
-            _enclosureItems.Add(new("IT Returns (FY1)", true));
-
-        if (_docs != null && !string.IsNullOrEmpty(_docs.FY2ITReturnFilePath))
-            _enclosureItems.Add(new("IT Returns (FY2)", true));
+        _enclosureItems.Add(new("IT Returns (FY1)", !string.IsNullOrEmpty(_docs?.FY1ITReturnFilePath)));
+        _enclosureItems.Add(new("IT Returns (FY2)", !string.IsNullOrEmpty(_docs?.FY2ITReturnFilePath)));
 
         // Bank Guarantee Certificate is optional; it is only listed here when uploaded.
         if (_docs != null && !string.IsNullOrEmpty(_docs.BankGauranteeFilePath))
             _enclosureItems.Add(new("Bank Guarantee Certificate", true));
 
-        if (_dealer.InSpic && _docs != null && !string.IsNullOrEmpty(_docs.SpecimanFilePath))
-            _enclosureItems.Add(new("SPIC Specimen Signature", true));
+        if (_dealer.InSpic)
+            _enclosureItems.Add(new("SPIC Specimen Signature", !string.IsNullOrEmpty(_docs?.SpecimanFilePath)));
 
-        if (_dealer.InGreenStar && _docs != null && !string.IsNullOrEmpty(_docs.GreenstarSpecimanFilePath))
-            _enclosureItems.Add(new("Greenstar Specimen Signature", true));
+        if (_dealer.InGreenStar)
+            _enclosureItems.Add(new("Greenstar Specimen Signature", !string.IsNullOrEmpty(_docs?.GreenstarSpecimanFilePath)));
 
         if (IsNewDealerFlow)
         {

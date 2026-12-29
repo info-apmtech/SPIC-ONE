@@ -1,5 +1,7 @@
 ﻿@page "/WelfareSchemes"
 @inject NavigationManager NavigationManager
+@inject HttpClient Http
+@using SPIC.Core.DTOs
 
 
 <div class="container-fluid py-4 px-0">
@@ -284,9 +286,65 @@
     </div>
 </div>
 
+@if (_showEligibilityModal)
+{
+    <WelfareEligibilityModal Result="_eligibilityResult" Error="@_eligibilityError"
+                             OnClose="CloseEligibilityModal"
+                             OnProceed="() => OpenSchemeForm(_selectedScheme)" />
+}
+
 @code {
-    private void NavigateToScheme(string scheme)
+    private bool _isCheckingEligibility;
+    private bool _showEligibilityModal;
+    private string _selectedScheme = string.Empty;
+    private EligibilityResultDto? _eligibilityResult;
+    private string? _eligibilityError;
+
+    // Same eligibility check as the SDWA Dashboard's "Apply Welfare" button.
+    private async Task NavigateToScheme(string scheme)
+    {
+        if (_isCheckingEligibility) return;
+
+        _isCheckingEligibility = true;
+        _selectedScheme = scheme;
+        CloseEligibilityModal();
+
+        try
+        {
+            var response = await Http.GetAsync($"api/SDWADashboard/welfare/eligibility?scheme={Uri.EscapeDataString(scheme)}");
+            if (response.IsSuccessStatusCode)
+                _eligibilityResult = await response.Content.ReadFromJsonAsync<EligibilityResultDto>();
+
+            if (_eligibilityResult?.IsEligible == true)
+            {
+                OpenSchemeForm(scheme);
+                return;
+            }
+
+            if (_eligibilityResult == null)
+                _eligibilityError = "Unable to verify eligibility. Please try again later.";
+        }
+        catch (Exception)
+        {
+            _eligibilityError = "Unable to connect to the server. Please check your connection and try again.";
+        }
+        finally
+        {
+            _isCheckingEligibility = false;
+        }
+
+        _showEligibilityModal = true;
+    }
+
+    private void OpenSchemeForm(string scheme)
     {
         NavigationManager.NavigateTo($"ApplyWelfareScheme?scheme={Uri.EscapeDataString(scheme)}");
+    }
+
+    private void CloseEligibilityModal()
+    {
+        _showEligibilityModal = false;
+        _eligibilityResult = null;
+        _eligibilityError = null;
     }
 }

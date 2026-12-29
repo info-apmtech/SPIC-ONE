@@ -73,6 +73,36 @@ internal static class HelpCatalogTests
 		AppSchemeUrlFromIosFindsSection();
 		ApprovalOfOtherTextDoesNotHideNote();
 		SignedOutUserSeesNothing();
+		AdminSeesEverything();
+		DeskFollowsMenuNotOpenRoute();
+	}
+
+	private static void AdminSeesEverything() =>
+		Check.Equal("Admin sees every section", "raise-request,review,dispatch,review-one,consolidation",
+			Ids(Catalog(TestLogin.As(AppRole.Admin, ""))));
+
+	// /Community opens for every signed-in user, but its menu entry follows the designation.
+	private static void DeskFollowsMenuNotOpenRoute()
+	{
+		const string community = """
+			---
+			module: community
+			title: Community
+			order: 1
+			---
+
+			::: section list
+			title: Discussions
+			routes: /Community
+
+			Read and ask.
+			:::
+			""";
+		var lib = HelpLibraryTests.Library(("help/community/guide.en.md", community));
+		Check.Equal("no Community menu: no Community desk", 0,
+			Catalog(TestLogin.As(AppRole.RM, "Dashboard.View"), lib).VisibleModules("en").Count);
+		Check.Equal("Community menu: desk shown", 1,
+			Catalog(TestLogin.As(AppRole.RM, "Community.View"), lib).VisibleModules("en").Count);
 	}
 
 	// Final review (Important 1): /PublicityReview/consolidation must not open the {id} section listed before it.

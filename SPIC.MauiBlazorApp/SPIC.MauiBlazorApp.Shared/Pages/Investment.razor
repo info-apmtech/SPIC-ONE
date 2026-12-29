@@ -188,22 +188,6 @@
                 </div>
             </div>
         }
-        else
-        {
-            <div class="consent-offer-banner mb-4">
-                <div class="consent-offer-inner">
-                    <span class="consent-offer-icon"><i class="bi bi-info-circle-fill"></i></span>
-                    <div class="consent-offer-text">
-                        <strong>Consent Option</strong>
-                        <span>If you are not providing Credit Limit details, you may give consent. The Credit Limit pages will be skipped and Credit Limit values will be recorded as zero.</span>
-                    </div>
-                    <button type="button" class="consent-give-btn" @onclick="HandleConsent" disabled="@_isConsentSaving">
-                        @if (_isConsentSaving) { <span class="spinner-border spinner-border-sm"></span> }
-                        else { <text><i class="bi bi-hand-thumbs-up"></i> Give Consent</text> }
-                    </button>
-                </div>
-            </div>
-        }
     }
 
 
@@ -317,7 +301,7 @@
                     </div>
                     <div class="row g-3 mb-4 align-items-end">
                         <div class="col-12 col-sm-6">
-                            <label class="custom-label">EC (Encumbrance Certificate)</label>
+                            <label class="custom-label">EC (Encumbrance Certificate) <span class="text-danger">*</span></label>
                             <label for="landEcUpload" class="btn-upload-dashed btn-upload-attach-Enclosure w-100 mb-0 mt-2 upload-clickable">
                                 <i class="bi bi-upload"></i>
                                 @(string.IsNullOrEmpty(_landForm.UploadedECDocumentPath) ? "Upload EC" : "Replace EC")
@@ -329,7 +313,7 @@
                             }
                         </div>
                         <div class="col-12 col-sm-6">
-                            <label class="custom-label">Property Document</label>
+                            <label class="custom-label">Property Document <span class="text-danger">*</span></label>
                             <label for="landPropertyUpload" class="btn-upload-dashed btn-upload-attach-Enclosure w-100 mb-0 mt-2 upload-clickable">
                                 <i class="bi bi-upload"></i>
                                 @(string.IsNullOrEmpty(_landForm.UploadedLandDocumentPath) ? "Upload Property Doc" : "Replace Property Doc")
@@ -343,7 +327,7 @@
                     </div>
                     <div class="row g-3 mb-4 align-items-end">
                         <div class="col-12 col-sm-6">
-                            <label class="custom-label">Valuation Certificate</label>
+                            <label class="custom-label">Valuation Certificate <span class="text-danger">*</span></label>
                             <label for="landValuationUpload" class="btn-upload-dashed btn-upload-attach-Enclosure w-100 mb-0 mt-2 upload-clickable">
                                 <i class="bi bi-upload"></i>
                                 @(string.IsNullOrEmpty(_landForm.UploadedValuationCertificatePath) ? "Upload Valuation Cert" : "Replace Valuation Cert")
@@ -493,7 +477,7 @@
                     </div>
                 </div>
                 <div class="col-12 col-sm-6 col-md-4">
-                    <label class="custom-label">EC (Encumbrance Certificate)</label>
+                    <label class="custom-label">EC (Encumbrance Certificate) <span class="text-danger">*</span></label>
                     <label for="buildingEcUpload" class="btn-upload-dashed btn-upload-attach-Enclosure w-100 mb-0 mt-2 upload-clickable">
                         <i class="bi bi-upload"></i>
                         @(string.IsNullOrEmpty(_buildingForm.UploadedECDocumentPath) ? "Upload EC" : "Replace EC")
@@ -510,7 +494,7 @@
             </div>
             <div class="row g-3 mb-3 align-items-end">
                 <div class="col-12 col-sm-6 col-md-4">
-                    <label class="custom-label">Property Document</label>
+                    <label class="custom-label">Property Document <span class="text-danger">*</span></label>
                     <label for="buildingPropertyUpload" class="btn-upload-dashed btn-upload-attach-Enclosure w-100 mb-0 mt-2 upload-clickable">
                         <i class="bi bi-upload"></i>
                         @(string.IsNullOrEmpty(_buildingForm.UploadedBuildingDocumentPath) ? "Upload Property Doc" : "Replace Property Doc")
@@ -525,7 +509,7 @@
                     }
                 </div>
                 <div class="col-12 col-sm-6 col-md-4">
-                    <label class="custom-label">Valuation Certificate</label>
+                    <label class="custom-label">Valuation Certificate <span class="text-danger">*</span></label>
                     <label for="buildingValuationUpload" class="btn-upload-dashed btn-upload-attach-Enclosure w-100 mb-0 mt-2 upload-clickable">
                         <i class="bi bi-upload"></i>
                         @(string.IsNullOrEmpty(_buildingForm.UploadedValuationCertificatePath) ? "Upload Valuation Cert" : "Replace Valuation Cert")
@@ -580,21 +564,18 @@
                         {
                             <span class="doc-chip">
                                 <a href="@GetFileUrl(item.UploadedECDocumentPath)" class="btn-action-text btn-view text-decoration-none"><span class="badge bg-success"><i class="bi bi-eye"></i> EC</span></a>
-                                <i class="bi bi-x-circle-fill text-danger doc-remove-x" @onclick="() => RemoveLandECFile(item)"></i>
                             </span>
                         }
                         @if (!string.IsNullOrEmpty(item.UploadedLandDocumentPath))
                         {
                             <span class="doc-chip">
                                 <a href="@GetFileUrl(item.UploadedLandDocumentPath)" class="btn-action-text btn-view text-decoration-none"><span class="badge bg-success"><i class="bi bi-eye"></i> Property</span></a>
-                                <i class="bi bi-x-circle-fill text-danger doc-remove-x" @onclick="() => RemoveLandPropertyDocFile(item)"></i>
                             </span>
                         }
                         @if (!string.IsNullOrEmpty(item.UploadedValuationCertificatePath))
                         {
                             <span class="doc-chip">
                                 <a href="@GetFileUrl(item.UploadedValuationCertificatePath)" class="btn-action-text btn-view text-decoration-none"><span class="badge bg-success"><i class="bi bi-eye"></i> Valuation</span></a>
-                                <i class="bi bi-x-circle-fill text-danger doc-remove-x" @onclick="() => RemoveLandValuationFile(item)"></i>
                             </span>
                         }
                     </div>
@@ -621,21 +602,18 @@
                         {
                             <span class="doc-chip">
                                 <a href="@GetFileUrl(item.UploadedECDocumentPath)" class="btn-action-text btn-view text-decoration-none"><span class="badge bg-success"><i class="bi bi-eye"></i> EC</span></a>
-                                <i class="bi bi-x-circle-fill text-danger doc-remove-x" @onclick="() => RemoveBuildingECFile(item)"></i>
                             </span>
                         }
                         @if (!string.IsNullOrEmpty(item.UploadedBuildingDocumentPath))
                         {
                             <span class="doc-chip">
                                 <a href="@GetFileUrl(item.UploadedBuildingDocumentPath)" class="btn-action-text btn-view text-decoration-none"><span class="badge bg-success"><i class="bi bi-eye"></i> Property</span></a>
-                                <i class="bi bi-x-circle-fill text-danger doc-remove-x" @onclick="() => RemoveBuildingPropertyDocFile(item)"></i>
                             </span>
                         }
                         @if (!string.IsNullOrEmpty(item.UploadedValuationCertificatePath))
                         {
                             <span class="doc-chip">
                                 <a href="@GetFileUrl(item.UploadedValuationCertificatePath)" class="btn-action-text btn-view text-decoration-none"><span class="badge bg-success"><i class="bi bi-eye"></i> Valuation</span></a>
-                                <i class="bi bi-x-circle-fill text-danger doc-remove-x" @onclick="() => RemoveBuildingValuationFile(item)"></i>
                             </span>
                         }
                     </div>
@@ -834,30 +812,6 @@
                     <button class="btn btn-secondary" @onclick="() => _showDeleteModal = false">Cancel</button>
                     <button class="btn btn-danger" @onclick="ExecuteDelete">Delete</button>
                 </div>
-            </div>
-        </div>
-    </div>
-}
-
-@if (_showDocDeleteModal)
-{
-    <div class="del-modal-backdrop reg-del-modal" @onclick="CancelDocDelete">
-        <div class="del-modal" @onclick:stopPropagation="true">
-            <div class="del-modal-icon">
-                <i class="bi bi-exclamation-triangle-fill"></i>
-            </div>
-            <h3 class="del-modal-title">Delete @_docDeleteDisplayName?</h3>
-            <p class="del-modal-body">
-                You are about to delete <strong>@_docDeleteFileName</strong>
-            </p>
-            <p class="del-modal-warning">This action cannot be undone.</p>
-            <div class="del-modal-actions">
-                <button type="button" class="del-btn del-btn-cancel" @onclick="CancelDocDelete">
-                    Cancel
-                </button>
-                <button type="button" class="del-btn del-btn-delete" @onclick="ConfirmDocDelete">
-                    <i class="bi bi-trash3-fill"></i> Delete
-                </button>
             </div>
         </div>
     </div>
@@ -1086,10 +1040,21 @@
                 return;
             }
         }
+        var missing = DealerMandatoryDocuments.Missing(_landForm);
+        if (missing.Count > 0)
+        {
+            ShowMessage($"Upload the mandatory Land documents: {string.Join(", ", missing)}.", true);
+            return;
+        }
         _landForm.DealerId = DealerId ?? 0;
         if (_landForm.Id > 0)
         {
-            await Http.PutAsJsonAsync($"api/DealerAssetLand/{_landForm.Id}", _landForm);
+            var update = await Http.PutAsJsonAsync($"api/DealerAssetLand/{_landForm.Id}", _landForm);
+            if (!update.IsSuccessStatusCode)
+            {
+                ShowMessage($"Failed to save Land: {await update.Content.ReadAsStringAsync()}", true);
+                return;
+            }
             var idx = _landAssets.FindIndex(l => l.Id == _landForm.Id);
             if (idx >= 0) _landAssets[idx] = _landForm;
         }
@@ -1100,6 +1065,11 @@
             {
                 var result = await resp.Content.ReadFromJsonAsync<CreateResponse<DealerAssetLand>>();
                 if (result?.Data != null) { _landForm.Id = result.Data.Id; _landAssets.Add(_landForm); }
+            }
+            else
+            {
+                ShowMessage($"Failed to save Land: {await resp.Content.ReadAsStringAsync()}", true);
+                return;
             }
         }
         _landForm = new();
@@ -1131,10 +1101,21 @@
                 return;
             }
         }
+        var missing = DealerMandatoryDocuments.Missing(_buildingForm);
+        if (missing.Count > 0)
+        {
+            ShowMessage($"Upload the mandatory Building documents: {string.Join(", ", missing)}.", true);
+            return;
+        }
         _buildingForm.DealerId = DealerId ?? 0;
         if (_buildingForm.Id > 0)
         {
-            await Http.PutAsJsonAsync($"api/DealerAssetBuilding/{_buildingForm.Id}", _buildingForm);
+            var update = await Http.PutAsJsonAsync($"api/DealerAssetBuilding/{_buildingForm.Id}", _buildingForm);
+            if (!update.IsSuccessStatusCode)
+            {
+                ShowMessage($"Failed to save Building: {await update.Content.ReadAsStringAsync()}", true);
+                return;
+            }
             var idx = _buildingAssets.FindIndex(b => b.Id == _buildingForm.Id);
             if (idx >= 0) _buildingAssets[idx] = _buildingForm;
         }
@@ -1145,6 +1126,11 @@
             {
                 var result = await resp.Content.ReadFromJsonAsync<CreateResponse<DealerAssetBuilding>>();
                 if (result?.Data != null) { _buildingForm.Id = result.Data.Id; _buildingAssets.Add(_buildingForm); }
+            }
+            else
+            {
+                ShowMessage($"Failed to save Building: {await resp.Content.ReadAsStringAsync()}", true);
+                return;
             }
         }
         _buildingForm = new();
@@ -1269,6 +1255,13 @@
             return;
         }
 
+        var incomplete = DealerMandatoryDocuments.Missing(_landAssets, _buildingAssets);
+        if (incomplete.Count > 0)
+        {
+            ShowMessage($"Edit these assets and upload the missing documents before proceeding. {string.Join("; ", incomplete)}.", true);
+            return;
+        }
+
         _isSaving = true;
         try
         {
@@ -1303,32 +1296,6 @@
         finally
         {
             _isSaving = false;
-        }
-    }
-
-    // Consent: save flag, zero credit limit fields, navigate directly to Enclosures.
-    private async Task HandleConsent()
-    {
-        if (!DealerId.HasValue || DealerId.Value <= 0) return;
-        _isConsentSaving = true;
-        try
-        {
-            _dealer.IsCreditLimitConsentGiven = true;
-            // Zero out the credit limit values stored on the dealer record.
-            _dealer.CashCreditLimit = 0;
-            _dealer.CapitalInvestment = 0;
-            var response = await Http.PutAsJsonAsync($"api/DealerRegistration/{DealerId}", _dealer);
-            response.EnsureSuccessStatusCode();
-            FormStepData.MarkStepError(9, false);
-            Nav.NavigateTo($"/Enclosures?dealerId={DealerId}{FlowParam}");
-        }
-        catch (Exception ex)
-        {
-            ShowMessage($"Failed to save consent: {ex.Message}", true);
-        }
-        finally
-        {
-            _isConsentSaving = false;
         }
     }
 
@@ -1555,131 +1522,6 @@
             ShowMessage($"Upload error: {ex.Message}", true);
         }
         return null;
-    }
-
-    private bool _showDocDeleteModal = false;
-    private string _docDeleteDisplayName = "";
-    private string _docDeleteFileName = "";
-    private Func<Task>? _docDeleteAction;
-
-    private void OpenDocDeleteModal(string displayName, string filePath, Func<Task> onConfirm)
-    {
-        if (string.IsNullOrEmpty(filePath)) return;
-        _docDeleteDisplayName = displayName;
-        _docDeleteFileName = GetFileName(filePath);
-        _docDeleteAction = onConfirm;
-        _showDocDeleteModal = true;
-    }
-
-    private void CancelDocDelete()
-    {
-        _showDocDeleteModal = false;
-        _docDeleteAction = null;
-        _docDeleteDisplayName = "";
-        _docDeleteFileName = "";
-    }
-
-    private async Task ConfirmDocDelete()
-    {
-        try
-        {
-            if (_docDeleteAction != null)
-                await _docDeleteAction.Invoke();
-            ShowMessage($"{_docDeleteDisplayName} deleted successfully", false);
-        }
-        catch (Exception ex)
-        {
-            ShowMessage($"Failed to delete: {ex.Message}", true);
-        }
-        finally
-        {
-            CancelDocDelete();
-        }
-    }
-
-    private async Task DeleteFileFromServer(string filePath)
-    {
-        if (string.IsNullOrEmpty(filePath) || !filePath.Contains("/")) return;
-        try
-        {
-            await Http.DeleteAsync($"api/DealerFile/delete?filePath={Uri.EscapeDataString(filePath)}");
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Failed to delete file from server: {ex.Message}");
-        }
-    }
-
-    private void RemoveLandECFile(DealerAssetLand land)
-    {
-        var l = land;
-        OpenDocDeleteModal($"EC Document ({l.LandName})", l.UploadedECDocumentPath ?? "", async () =>
-        {
-            var path = l.UploadedECDocumentPath!;
-            l.UploadedECDocumentPath = null;
-            await Http.PutAsJsonAsync($"api/DealerAssetLand/{l.Id}", l);
-            await DeleteFileFromServer(path);
-        });
-    }
-
-    private void RemoveLandPropertyDocFile(DealerAssetLand land)
-    {
-        var l = land;
-        OpenDocDeleteModal($"Property Document ({l.LandName})", l.UploadedLandDocumentPath ?? "", async () =>
-        {
-            var path = l.UploadedLandDocumentPath!;
-            l.UploadedLandDocumentPath = null;
-            await Http.PutAsJsonAsync($"api/DealerAssetLand/{l.Id}", l);
-            await DeleteFileFromServer(path);
-        });
-    }
-
-    private void RemoveLandValuationFile(DealerAssetLand land)
-    {
-        var l = land;
-        OpenDocDeleteModal($"Valuation Certificate ({l.LandName})", l.UploadedValuationCertificatePath ?? "", async () =>
-        {
-            var path = l.UploadedValuationCertificatePath!;
-            l.UploadedValuationCertificatePath = null;
-            await Http.PutAsJsonAsync($"api/DealerAssetLand/{l.Id}", l);
-            await DeleteFileFromServer(path);
-        });
-    }
-
-    private void RemoveBuildingECFile(DealerAssetBuilding building)
-    {
-        var b = building;
-        OpenDocDeleteModal($"EC Document ({b.BuildingName})", b.UploadedECDocumentPath ?? "", async () =>
-        {
-            var path = b.UploadedECDocumentPath!;
-            b.UploadedECDocumentPath = null;
-            await Http.PutAsJsonAsync($"api/DealerAssetBuilding/{b.Id}", b);
-            await DeleteFileFromServer(path);
-        });
-    }
-
-    private void RemoveBuildingPropertyDocFile(DealerAssetBuilding building)
-    {
-        var b = building;
-        OpenDocDeleteModal($"Property Document ({b.BuildingName})", b.UploadedBuildingDocumentPath ?? "", async () =>
-        {
-            var path = b.UploadedBuildingDocumentPath!;
-            b.UploadedBuildingDocumentPath = null;
-            await Http.PutAsJsonAsync($"api/DealerAssetBuilding/{b.Id}", b);
-            await DeleteFileFromServer(path);
-        });
-    }
-
-    private void RemoveBuildingValuationFile(DealerAssetBuilding building)
-    {
-        var b = building;
-        OpenDocDeleteModal($"Valuation Certificate ({b.BuildingName})", b.UploadedValuationCertificatePath ?? "", async () =>
-        {
-            var path = b.UploadedValuationCertificatePath!;
-            b.UploadedValuationCertificatePath = null;
-            await Http.PutAsJsonAsync($"api/DealerAssetBuilding/{b.Id}", b);
-            await DeleteFileFromServer(path);
-        });
     }
 
     private string GetFileName(string? path)
