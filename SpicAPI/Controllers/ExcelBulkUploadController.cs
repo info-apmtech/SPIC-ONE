@@ -24,7 +24,7 @@ namespace SpicAPI.Controllers
 		private static readonly HashSet<string> SupportedCategories =
 			new(StringComparer.Ordinal)
 			{
-				"One", "Two", "Three", "Four", "Five", "Six", "Seven"
+				"One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"
 			};
 
 		private readonly IExcelBulkUploadService _uploadService;

@@ -165,6 +165,60 @@ namespace SPIC.Core.Entities
         public string UpdatedBy { get; set; }
     }
 
+    /// <summary>
+    /// IFMS "Company Dealer Wise Report" for a sale period (normally one month).
+    /// Kept apart from <see cref="WholesalerStockAsOnToday"/> (a daily snapshot) and
+    /// from <see cref="SalesAndReceipt"/>: one row per dealer, product and period.
+    /// </summary>
+    public class WholesalerStock
+    {
+        [Key]
+        public int Id { get; set; }
+
+        // First Pt Sale Period From / To, as printed at the top of the report.
+        public DateTime PeriodFrom { get; set; }
+        public DateTime PeriodTo { get; set; }
+        // Second Pt Sale Period From / To.
+        public DateTime? SecondPeriodFrom { get; set; }
+        public DateTime? SecondPeriodTo { get; set; }
+
+        public int? CompanyId { get; set; }
+        public int? PlantId { get; set; }
+
+        public int? ProductId { get; set; }
+        public int? IfmsProductId { get; set; }
+
+        public int? StateId { get; set; }
+        public int? DistrictId { get; set; }
+
+        public int? DealershipNatureId { get; set; }
+        public string? AgencyName { get; set; }
+
+        public int? DealerRegistrationId { get; set; }
+        public int? IfmsDealerId { get; set; }
+        public int? IfmsId { get; set; }//Dealer Id in Excel
+
+        public decimal OpeningBalance { get; set; }
+        public decimal CompWsSale { get; set; }
+        public decimal CompWsSaleRcpt { get; set; }
+        public decimal ReceivedFromWs { get; set; }
+        public decimal ReceivedFromWsAck { get; set; }
+        public decimal WsRtSale { get; set; }
+        public decimal WsRtSaleRcpt { get; set; }
+        public decimal WsWsSale { get; set; }
+        public decimal WsWsSaleRcpt { get; set; }
+        public decimal TotalSalesByWs { get; set; }
+        public decimal StockTransferWsToRetailer { get; set; }
+        public decimal StockTransferWsToRetailerAck { get; set; }
+        // Closing stock with the wholesaler for the period; may be negative.
+        public decimal BalanceWithWs { get; set; }
+        public decimal TotalAckToWs { get; set; }
+
+        public DateTime CreatedAt { get; set; }
+        public DateTime UpdatedAt { get; set; }
+        public string UpdatedBy { get; set; }
+    }
+
     public class SalesCompanySale
     {
         [Key]

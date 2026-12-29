@@ -18871,6 +18871,118 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("WelfareApplicationDocuments");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.WholesalerStock", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AgencyName")
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("BalanceWithWs")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("CompWsSale")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("CompWsSaleRcpt")
+                        .HasColumnType("numeric");
+
+                    b.Property<int?>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("DealerRegistrationId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("DealershipNatureId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("DistrictId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("IfmsDealerId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("IfmsId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("IfmsProductId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("OpeningBalance")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTime>("PeriodFrom")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime>("PeriodTo")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("PlantId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ProductId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("ReceivedFromWs")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("ReceivedFromWsAck")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTime?>("SecondPeriodFrom")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime?>("SecondPeriodTo")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("StateId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("StockTransferWsToRetailer")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("StockTransferWsToRetailerAck")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("TotalAckToWs")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("TotalSalesByWs")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("WsRtSale")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("WsRtSaleRcpt")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("WsWsSale")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("WsWsSaleRcpt")
+                        .HasColumnType("numeric");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PeriodTo", "PeriodFrom");
+
+                    b.ToTable("WholesalerStocks");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.WholesalerStockAsOnToday", b =>
                 {
                     b.Property<int>("Id")

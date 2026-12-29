@@ -39,6 +39,7 @@ internal static class IfmsDealerIdentityAndDuplicateTests
 		Step("15. Legacy NULL DistrictId in-place backfill preserves PLANT rows and rejects ambiguous multiples", LegacyNullDistrictRecovery);
 		Step("16. Conflicting persisted multi-IfmsDealer mappings fail safely", ConflictingPersistedMappingsRejected);
 		Step("17. Stock location can be a warehouse or a rake point", WarehouseOrRakePoint);
+		Step("18. Wholesaler Stock (Company Dealer Wise Report) goes to its own table by sale period", WholesalerStockBySalePeriod);
 	}
 
 	private static AppDbContext CreateDb()
@@ -673,6 +674,68 @@ internal static class IfmsDealerIdentityAndDuplicateTests
 		Check.That("A name in neither master is rejected", !unknown.Success && unknown.Message.Contains("Missing Warehouse", StringComparison.Ordinal));
 		Check.Equal("No warehouse is created", 1, db.Warehouses.Count());
 	}
+
+	private static string EightCsv(string periodFrom, string periodTo, params string[] dataRows) =>
+		",,,Company Dealer Wise Report,,,,Date : 07-12-2026\n\n" +
+		$"First Pt Sale Period From :{periodFrom},First Pt Sale Period To :{periodTo},Second Pt Sale Period From :{periodFrom},Second Pt Sale Period To :{periodTo},,\n\n" +
+		"SerialNumber,Company,Plant,Product,State,District,Dealer Id,Dealer Nature,Agency Name,WholeSaler OB As on 01-04-2024,COMP-WS SALE,COMP-WS SALE RCPT,RECEIVED from WS,RECEIVED from WS ACK,WS-RT SALE,WS-RT SALE RCPT,WS-WS Sale,WS-WS Sale RCPT,Total Sales By WS,Stock Transfer From WS to Retailer,Stock Transfer From WS to Retailer Ack,Balance With WS,Total Ack To WS,\n" +
+		string.Join("\n", dataRows);
+
+	private static void WholesalerStockBySalePeriod()
+	{
+		using var db = CreateDb();
+		// The portal export wraps text cells in single quotes.
+		const string first = "1','SPIC','SPIC Tuticorin','Neem Coated Urea(45 Kg)','Tamil Nadu','Madurai','880001','Private Wholsaler','Period Stock One',5.5,10,10,,,4,4,,,4,,,11.5,4,";
+		const string deficit = "2','SPIC','SPIC Tuticorin','Neem Coated Urea(45 Kg)','Tamil Nadu','Erode','880002','Private Wholsaler','Period Stock Two',0.0,,,,,,,,,0.0,,,-15.075,0.0,";
+
+		var april = ImportCsv(db, "Eight", EightCsv("01-04-2024", "30-04-2024", first, deficit), reportDate: null);
+		Check.That("April file imports both rows", april.Success && april.RowsInserted == 2, april.Message);
+		var saved = db.WholesalerStocks.OrderBy(x => x.IfmsId).ToList();
+		Check.That("Sale period is read from the file",
+			saved.Count == 2 && saved.All(x => x.PeriodFrom == new DateTime(2024, 4, 1) && x.PeriodTo == new DateTime(2024, 4, 30) &&
+				x.SecondPeriodTo == new DateTime(2024, 4, 30)));
+		Check.That("Columns and dealer link are stored",
+			saved[0].OpeningBalance == 5.5m && saved[0].CompWsSale == 10m && saved[0].BalanceWithWs == 11.5m &&
+			saved[0].IfmsId == 880001 && saved[0].IfmsDealerId.HasValue && saved[0].DistrictId == 10 && saved[0].PlantId == 2);
+		Check.That("Negative Balance With WS is kept", saved[1].BalanceWithWs == -15.075m);
+
+		var again = ImportCsv(db, "Eight", EightCsv("01-04-2024", "30-04-2024", first, deficit), reportDate: null);
+		Check.That("Same period again updates, no duplicates", again.Success && again.RowsInserted == 0 && again.RowsUpdated == 2, again.Message);
+
+		var may = ImportCsv(db, "Eight", EightCsv("01-05-2024", "31-05-2024", first), reportDate: null);
+		Check.That("Another period adds its own rows", may.Success && may.RowsInserted == 1 && db.WholesalerStocks.Count() == 3, may.Message);
+
+		Check.Equal("Sales and Receipt table untouched", 0, db.SalesAndReceipts.Count());
+		Check.Equal("Wholesaler Stock As On Today table untouched", 0, db.WholesalerStockAsOnTodays.Count());
+
+		var noPeriod = ImportCsv(db, "Eight", ThreeCsv("1,SPIC,SPIC,Neem Coated Urea(45 Kg),Tamil Nadu,Madurai,880003,Private Wholsaler,No Period,1,0,0,0,0,0,0,0,0,0,0,0,1,0"), reportDate: null);
+		Check.That("A file without the sale period line is rejected",
+			!noPeriod.Success && noPeriod.Message.Contains("sale period", StringComparison.OrdinalIgnoreCase), noPeriod.Message);
+		Check.Equal("Rejected file writes nothing", 3, db.WholesalerStocks.Count());
+
+		// One registered dealer listed under two Dealer Ids is two report lines.
+		db.DealerRegistrations.Add(NewReg(301, "Twin Code Agro", 1, 10, d => { d.WholesalemFMSCode = "880010"; d.RetailmFMSCode = "880011"; }));
+		db.SaveChanges();
+		const string twinA = "1','SPIC','SPIC Tuticorin','Neem Coated Urea(45 Kg)','Tamil Nadu','Madurai','880010','Private Wholsaler','Twin Code Agro',1,,,,,,,,,0,,,1,0,";
+		const string twinB = "2','SPIC','SPIC Tuticorin','Neem Coated Urea(45 Kg)','Tamil Nadu','Madurai','880011','Private Wholsaler','Twin Code Agro',2,,,,,,,,,0,,,2,0,";
+		var twins = ImportCsv(db, "Eight", EightCsv("01-06-2024", "30-06-2024", twinA, twinB), reportDate: null);
+		Check.That("Two Dealer Ids of one registered dealer both import", twins.Success && twins.RowsInserted == 2, twins.Message);
+		var twinsAgain = ImportCsv(db, "Eight", EightCsv("01-06-2024", "30-06-2024", twinA, twinB), reportDate: null);
+		Check.That("and re-upload updates both", twinsAgain.Success && twinsAgain.RowsInserted == 0 && twinsAgain.RowsUpdated == 2, twinsAgain.Message);
+
+		// A Dealer Id seen in one period keeps its IFMS dealer when another Dealer Id
+		// with the same name and place shows up first in the next period.
+		const string sameNameA = "1','SPIC','SPIC Tuticorin','Neem Coated Urea(45 Kg)','Tamil Nadu','Erode','880020','Private Wholsaler','Main Store Erode',1,,,,,,,,,0,,,1,0,";
+		const string sameNameB = "1','SPIC','SPIC Tuticorin','Neem Coated Urea(45 Kg)','Tamil Nadu','Erode','880021','Private Wholsaler','Main Store Erode',1,,,,,,,,,0,,,1,0,";
+		ImportCsv(db, "Eight", EightCsv("01-07-2024", "31-07-2024", sameNameA), reportDate: null);
+		var next = ImportCsv(db, "Eight", EightCsv("01-08-2024", "31-08-2024", sameNameB, sameNameA.Replace("1','SPIC", "2','SPIC")), reportDate: null);
+		var dealerA = db.WholesalerStocks.Where(x => x.IfmsId == 880020).Select(x => x.IfmsDealerId).Distinct().ToList();
+		var dealerB = db.WholesalerStocks.Where(x => x.IfmsId == 880021).Select(x => x.IfmsDealerId).Distinct().ToList();
+		Check.That("Same-name dealers keep separate IFMS dealers across periods",
+			next.Success && dealerA.Count == 1 && dealerB.Count == 1 && dealerA[0] != dealerB[0],
+			$"{next.Message} A=[{string.Join(",", dealerA)}] B=[{string.Join(",", dealerB)}]");
+	}
+
 	private static void Step(string name, Action action)
 	{
 		Console.WriteLine($"  Case: {name}");

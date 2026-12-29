@@ -39,6 +39,10 @@ namespace Spic.Infrastructure.Data
                 .HasForeignKey(u => u.DesignationId)
                 .OnDelete(DeleteBehavior.Restrict);
 
+            // Every upload and report reads WholesalerStocks one sale period at a time.
+            builder.Entity<WholesalerStock>()
+                .HasIndex(x => new { x.PeriodTo, x.PeriodFrom });
+
             // Seed LyingWithMaster
             var staticDate = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             builder.Entity<LyingWithMaster>().HasData(
@@ -1535,6 +1539,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<SalesCompanySale> SalesCompanySales { get; set; }//  IFMS Company sales
         public DbSet<DptReport> DptReports { get; set; }//  IFMS DPT Report
         public DbSet<WholesalerStockAsOnToday> WholesalerStockAsOnTodays { get; set; }//  IFMS Wholesaler stock as on today
+        public DbSet<WholesalerStock> WholesalerStocks { get; set; }//  IFMS Company Dealer Wise Report (wholesaler stock per sale period)
         public DbSet<RackPoint> RackPoints { get; set; }
         public DbSet<Port> Ports { get; set; }
         public DbSet<Bank> Banks { get; set; }

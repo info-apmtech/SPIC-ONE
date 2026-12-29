@@ -97,7 +97,7 @@ namespace Spic.Infrastructure.Services
 					"district", "companyproduct", "unit", "quantity", "quantity(mt)",
 					"receivedquantity", "status", "entrydate"
 				}
-				: categoryId == "Three"
+				: categoryId is "Three" or "Eight"
 				? new[]
 				{
 					"company", "plant", "product", "state", "district", "agencyname",
@@ -129,7 +129,7 @@ namespace Spic.Infrastructure.Services
 			{
 				if (categoryId == "One") return rowValues.Contains("statename") && rowValues.Contains("retailerid");
 				if (categoryId == "Two") return rowValues.Contains("transactionid") && rowValues.Contains("dealername");
-				if (categoryId == "Three")
+				if (categoryId is "Three" or "Eight")
 				{
 					return rowValues.Contains("company") &&
 						rowValues.Contains("plant") &&
@@ -144,8 +144,36 @@ namespace Spic.Infrastructure.Services
 
 			string globalPlantStr = null;
 			string globalProductStr = null;
+			// Category Eight (Company Dealer Wise Report) prints its sale periods above the
+			// header row, e.g. "First Pt Sale Period From :01-04-2024".
+			DateTime? firstPeriodFrom = null, firstPeriodTo = null;
+			DateTime? secondPeriodFrom = null, secondPeriodTo = null;
+			void ExtractSalePeriod(string cellText)
+			{
+				var separator = cellText.IndexOf(':');
+				if (separator <= 0)
+					return;
+
+				var label = new string(cellText[..separator].Where(char.IsLetterOrDigit).ToArray())
+					.ToLowerInvariant();
+				if (label is not ("firstptsaleperiodfrom" or "firstptsaleperiodto" or
+					"secondptsaleperiodfrom" or "secondptsaleperiodto"))
+				{
+					return;
+				}
+
+				var value = ToUtcDate(ParseDate(cellText[(separator + 1)..], 0, cellText[..separator].Trim()));
+				if (label == "firstptsaleperiodfrom") firstPeriodFrom ??= value;
+				else if (label == "firstptsaleperiodto") firstPeriodTo ??= value;
+				else if (label == "secondptsaleperiodfrom") secondPeriodFrom ??= value;
+				else secondPeriodTo ??= value;
+			}
+
 			void ExtractCategoryTitle(string cellText)
 			{
+				if (categoryId == "Eight" && !string.IsNullOrWhiteSpace(cellText))
+					ExtractSalePeriod(cellText);
+
 				if (!string.IsNullOrWhiteSpace(cellText))
 				{
 					if ((categoryId == "Six" && cellText.StartsWith("State-Wise Global Stock Reconciliation", StringComparison.OrdinalIgnoreCase)) ||
@@ -224,7 +252,7 @@ namespace Spic.Infrastructure.Services
 								for (int i = 0; i < rowValues.Count; i++)
 								{
 									var h = rowValues[i];
-									if (categoryId == "Three" && h.StartsWith("wholesalerob")) h = "wholesalerob";
+									if (categoryId is "Three" or "Eight" && h.StartsWith("wholesalerob")) h = "wholesalerob";
 									if (!string.IsNullOrEmpty(h) && !headerMap.ContainsKey(h))
 										headerMap[h] = i;
 								}
@@ -293,7 +321,7 @@ namespace Spic.Infrastructure.Services
 							for (int c = 1; c <= lastCol; c++)
 							{
 								var h = rowValues[c - 1];
-								if (categoryId == "Three" && h.StartsWith("wholesalerob")) h = "wholesalerob";
+								if (categoryId is "Three" or "Eight" && h.StartsWith("wholesalerob")) h = "wholesalerob";
 								if (!string.IsNullOrEmpty(h) && !headerMap.ContainsKey(h))
 									headerMap[h] = c;
 							}
@@ -362,6 +390,19 @@ namespace Spic.Infrastructure.Services
 					var foundHeaders = string.Join(", ", records[0].Keys);
 					return Failed($"Missing required column: {rc}. Found headers: {foundHeaders}");
 				}
+			}
+
+			if (categoryId == "Eight")
+			{
+				if (!firstPeriodFrom.HasValue || !firstPeriodTo.HasValue)
+				{
+					return Failed(
+						"The sale period could not be read from the report. The file must keep the line " +
+						"'First Pt Sale Period From :dd-MM-yyyy, First Pt Sale Period To :dd-MM-yyyy' above the column headers.");
+				}
+
+				if (firstPeriodTo.Value < firstPeriodFrom.Value)
+					return Failed("First Pt Sale Period To cannot be before First Pt Sale Period From.");
 			}
 
 			if (categoryId is "Six" or "Seven")
@@ -1482,7 +1523,7 @@ namespace Spic.Infrastructure.Services
 						wholesalerMobile = preloadDealerMobile;
 					}
 
-					if (categoryId is "One" or "Two" or "Three" or "Five")
+					if (categoryId is "One" or "Two" or "Three" or "Five" or "Eight")
 					{
 						EnsureValidDealerName(preloadDealerName, preloadRowNumber, "Dealer/Retailer/Agency");
 					}
@@ -1525,7 +1566,7 @@ namespace Spic.Infrastructure.Services
 						DealerName = preloadDealerName,
 						DealerMobileNo = preloadDealerMobile,
 						DealerTypeName = categoryId == "One" ? string.Empty : GetCell(sourceRow, "dealertype"),
-						NatureName = categoryId == "Three"
+						NatureName = categoryId is "Three" or "Eight"
 							? OptionalText(sourceRow, "dealernature")
 							: GetCell(sourceRow, "dealershipnature"),
 						CompanyName = categoryId is "Two" or "Four"
@@ -1766,7 +1807,7 @@ namespace Spic.Infrastructure.Services
 				// Preload read-only External IFMS ID relationships from existing report tables
 				// strictly for external IDs and same-location candidate IfmsDealers present in
 				// this upload (avoids full historical table scans and per-row queries).
-				if (categoryId is "One" or "Two" or "Three" or "Four" or "Five")
+				if (categoryId is "One" or "Two" or "Three" or "Four" or "Five" or "Eight")
 				{
 					var neededExtIds = new HashSet<int>();
 					var neededLocationDealerIds = new HashSet<int>();
@@ -1903,6 +1944,16 @@ namespace Spic.Infrastructure.Services
 							.ToListAsync(cancellationToken);
 						foreach (var l in wsStockLinks) RecordPersistedLink(l.ExtId, l.StateId, l.DistrictId, l.DealerId);
 
+						// Period stock (category Eight) rows carry the same Dealer Id link, so a
+						// dealer first seen in one month keeps its IfmsDealer in the next.
+						var periodStockLinks = await _db.WholesalerStocks
+							.AsNoTracking()
+							.Where(x => x.IfmsDealerId.HasValue && x.IfmsId.HasValue && keys.Contains(x.IfmsId.Value))
+							.Select(x => new { ExtId = x.IfmsId!.Value, x.StateId, x.DistrictId, DealerId = x.IfmsDealerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var l in periodStockLinks) RecordPersistedLink(l.ExtId, l.StateId, l.DistrictId, l.DealerId);
+
 						var wsBuyerLinks = await _db.SalesWholesalers
 							.AsNoTracking()
 							.Where(x => x.IfmsDealerId.HasValue && x.IfmsDealerSalesId.HasValue && keys.Contains(x.IfmsDealerSalesId.Value))
@@ -1956,6 +2007,14 @@ namespace Spic.Infrastructure.Services
 							.ToListAsync(cancellationToken);
 						foreach (var o in wsStockOwners) RecordOwnerOnly(o.ExtId, o.DealerId);
 
+						var periodStockOwners = await _db.WholesalerStocks
+							.AsNoTracking()
+							.Where(x => x.IfmsDealerId.HasValue && x.IfmsId.HasValue && dealerIds.Contains(x.IfmsDealerId.Value))
+							.Select(x => new { ExtId = x.IfmsId!.Value, DealerId = x.IfmsDealerId!.Value })
+							.Distinct()
+							.ToListAsync(cancellationToken);
+						foreach (var o in periodStockOwners) RecordOwnerOnly(o.ExtId, o.DealerId);
+
 						var wsBuyerOwners = await _db.SalesWholesalers
 							.AsNoTracking()
 							.Where(x => x.IfmsDealerId.HasValue && x.IfmsDealerSalesId.HasValue && dealerIds.Contains(x.IfmsDealerId.Value))
@@ -2006,7 +2065,7 @@ namespace Spic.Infrastructure.Services
 							prepared.RowNumber,
 							"wholesaler");
 					}
-					else if (categoryId is "One" or "Two" or "Three" or "Five")
+					else if (categoryId is "One" or "Two" or "Three" or "Five" or "Eight")
 					{
 						dealerResolutionByRow[prepared.Index] = ResolveDealer(
 							prepared.DealerExternalId,
@@ -2054,6 +2113,10 @@ namespace Spic.Infrastructure.Services
 				var salesReceiptByExternalKey = new Dictionary<string, List<SalesAndReceipt>>(StringComparer.Ordinal);
 				var salesReceiptLegacyNullByScope = new Dictionary<string, List<SalesAndReceipt>>(StringComparer.Ordinal);
 				var claimedSalesReceiptRecordIds = new HashSet<int>();
+
+				var periodStockByKey = new Dictionary<string, WholesalerStock>(StringComparer.Ordinal);
+				var periodStockByExternalKey = new Dictionary<string, List<WholesalerStock>>(StringComparer.Ordinal);
+				var claimedPeriodStockIds = new HashSet<int>();
 
 				var warehouseLegacyNullByScope = new Dictionary<string, List<WarehouseDistrictGlobalStockReconciliation>>(StringComparer.Ordinal);
 				var claimedWarehouseReconIds = new HashSet<int>();
@@ -2119,6 +2182,25 @@ namespace Spic.Infrastructure.Services
 								row.StateId, row.ProductId, row.IfmsProductId, null,
 								row.CompanyId, row.PlantId, row.CreatedAt);
 							AddToBucket(salesReceiptLegacyNullByScope, legacyKey, row);
+						}
+					}
+				}
+				else if (categoryId == "Eight")
+				{
+					var periodFrom = firstPeriodFrom!.Value;
+					var periodTo = firstPeriodTo!.Value;
+					var existingRows = await _db.WholesalerStocks
+						.Where(x => x.PeriodFrom == periodFrom && x.PeriodTo == periodTo)
+						.ToListAsync(cancellationToken);
+					BuildLatest(existingRows, PeriodStockKey, x => x.UpdatedAt, periodStockByKey, result);
+					foreach (var row in existingRows)
+					{
+						if (row.IfmsId.HasValue)
+						{
+							var extScopeKey = ExternalReportKey(
+								row.IfmsId.Value, row.ProductId, row.IfmsProductId, null,
+								row.StateId, row.DistrictId, row.CompanyId, row.PlantId, row.PeriodTo);
+							AddToBucket(periodStockByExternalKey, extScopeKey, row);
 						}
 					}
 				}
@@ -2256,7 +2338,7 @@ namespace Spic.Infrastructure.Services
 						var productStr = preparedMaster.ProductName;
 						var dealerMobileNo = preparedMaster.DealerMobileNo;
 
-						if (categoryId is "One" or "Two" or "Three" or "Five")
+						if (categoryId is "One" or "Two" or "Three" or "Five" or "Eight")
 						{
 							EnsureValidDealerName(agencyNameStr, rowNumber, "Dealer/Retailer/Agency");
 						}
@@ -2269,7 +2351,7 @@ namespace Spic.Infrastructure.Services
 								"Wholesaler agency");
 						}
 
-						if (categoryId is "One" or "Two" or "Three" or "Four" or "Five")
+						if (categoryId is "One" or "Two" or "Three" or "Four" or "Five" or "Eight")
 						{
 							if (string.IsNullOrWhiteSpace(stateStr))
 								throw new UploadValidationException($"Row {rowNumber}: State is required.");
@@ -2687,6 +2769,124 @@ namespace Spic.Infrastructure.Services
 							srRecord.TotalAckToWs = totalAckToWs;
 							srRecord.UpdatedAt = now;
 							srRecord.UpdatedBy = currentUserId;
+						}
+						else if (categoryId == "Eight")
+						{
+							var openingBalance = ParseDecimal(row, "wholesalerob", rowNumber);
+							var compWsSale = ParseDecimal(row, "comp-wssale", rowNumber);
+							var compWsSaleRcpt = ParseDecimal(row, "comp-wssalercpt", rowNumber);
+							var receivedFromWs = ParseDecimal(row, "receivedfromws", rowNumber);
+							var receivedFromWsAck = ParseDecimal(row, "receivedfromwsack", rowNumber);
+							var wsRtSale = ParseDecimal(row, "ws-rtsale", rowNumber);
+							var wsRtSaleRcpt = ParseDecimal(row, "ws-rtsalercpt", rowNumber);
+							var wsWsSale = ParseDecimal(row, "ws-wssale", rowNumber);
+							var wsWsSaleRcpt = ParseDecimal(row, "ws-wssalercpt", rowNumber);
+							var totalSalesByWs = ParseDecimal(row, "totalsalesbyws", rowNumber);
+							var stockTransferWsToRetailer = ParseDecimal(row, "stocktransferfromwstoretailer", rowNumber);
+							var stockTransferWsToRetailerAck = ParseDecimal(row, "stocktransferfromwstoretailerack", rowNumber);
+							var balanceWithWs = ParseDecimal(row, "balancewithws", rowNumber);
+							var totalAckToWs = ParseDecimal(row, "totalacktows", rowNumber);
+
+							// Same rules as Sales & Receipt: only Balance With WS may be negative
+							// (the report itself says so when the two sale periods differ).
+							EnsureNonNegative(openingBalance, rowNumber, "wholesalerob");
+							EnsureNonNegative(compWsSale, rowNumber, "comp-wssale");
+							EnsureNonNegative(compWsSaleRcpt, rowNumber, "comp-wssalercpt");
+							EnsureNonNegative(receivedFromWs, rowNumber, "receivedfromws");
+							EnsureNonNegative(receivedFromWsAck, rowNumber, "receivedfromwsack");
+							EnsureNonNegative(wsRtSale, rowNumber, "ws-rtsale");
+							EnsureNonNegative(wsRtSaleRcpt, rowNumber, "ws-rtsalercpt");
+							EnsureNonNegative(wsWsSale, rowNumber, "ws-wssale");
+							EnsureNonNegative(wsWsSaleRcpt, rowNumber, "ws-wssalercpt");
+							EnsureNonNegative(totalSalesByWs, rowNumber, "totalsalesbyws");
+							EnsureNonNegative(stockTransferWsToRetailer, rowNumber, "stocktransferfromwstoretailer");
+							EnsureNonNegative(stockTransferWsToRetailerAck, rowNumber, "stocktransferfromwstoretailerack");
+							EnsureNonNegative(totalAckToWs, rowNumber, "totalacktows");
+
+							var periodFrom = firstPeriodFrom!.Value;
+							var periodTo = firstPeriodTo!.Value;
+							var parsedExternalId = ParseOptionalExternalId(preparedMaster.DealerExternalId);
+							var periodStockBusinessKey = PeriodStockKey(
+								dealerRegistrationId, ifmsDealerId, agencyNameStr, parsedExternalId,
+								productId, ifmsProductId, productStr, stateId, districtId, companyId, plantId,
+								periodTo);
+							if (!ShouldProcessUploadedKey(uploadedBusinessKeys, periodStockBusinessKey, RowFingerprint(row), rowNumber, result))
+								continue;
+
+							WholesalerStock? periodStock = null;
+							if (periodStockByKey.TryGetValue(periodStockBusinessKey, out var exactPeriodStock) &&
+								(exactPeriodStock.Id == 0 || !claimedPeriodStockIds.Contains(exactPeriodStock.Id)))
+							{
+								periodStock = exactPeriodStock;
+							}
+							else if (parsedExternalId.HasValue)
+							{
+								var extScopeKey = ExternalReportKey(
+									parsedExternalId.Value, productId, ifmsProductId, productStr,
+									stateId, districtId, companyId, plantId, periodTo);
+								if (periodStockByExternalKey.TryGetValue(extScopeKey, out var extMatches))
+								{
+									var unclaimedExt = extMatches
+										.Where(x => x.Id == 0 || !claimedPeriodStockIds.Contains(x.Id))
+										.ToList();
+									if (unclaimedExt.Count > 1)
+									{
+										throw new UploadValidationException(
+											$"Row {rowNumber}: Multiple existing Wholesaler Stock records match external ID {parsedExternalId.Value} for the same product, plant, state, district and sale period.");
+									}
+									if (unclaimedExt.Count == 1)
+										periodStock = unclaimedExt[0];
+								}
+							}
+
+							if (periodStock is null)
+							{
+								periodStock = new WholesalerStock
+								{
+									CreatedAt = now,
+									PeriodFrom = periodFrom,
+									PeriodTo = periodTo,
+									StateId = stateId,
+									DistrictId = districtId
+								};
+								_db.WholesalerStocks.Add(periodStock);
+								periodStockByKey[periodStockBusinessKey] = periodStock;
+								result.RowsInserted++;
+							}
+							else
+							{
+								if (periodStock.Id > 0)
+									claimedPeriodStockIds.Add(periodStock.Id);
+								result.RowsUpdated++;
+							}
+
+							periodStock.SecondPeriodFrom = secondPeriodFrom;
+							periodStock.SecondPeriodTo = secondPeriodTo;
+							periodStock.DealerRegistrationId = dealerRegistrationId;
+							periodStock.IfmsDealerId = ifmsDealerId;
+							periodStock.CompanyId = companyId;
+							periodStock.PlantId = plantId;
+							periodStock.ProductId = productId;
+							periodStock.IfmsProductId = ifmsProductId;
+							periodStock.DealershipNatureId = natureId;
+							periodStock.AgencyName = agencyNameStr;
+							periodStock.IfmsId = parsedExternalId ?? periodStock.IfmsId;
+							periodStock.OpeningBalance = openingBalance;
+							periodStock.CompWsSale = compWsSale;
+							periodStock.CompWsSaleRcpt = compWsSaleRcpt;
+							periodStock.ReceivedFromWs = receivedFromWs;
+							periodStock.ReceivedFromWsAck = receivedFromWsAck;
+							periodStock.WsRtSale = wsRtSale;
+							periodStock.WsRtSaleRcpt = wsRtSaleRcpt;
+							periodStock.WsWsSale = wsWsSale;
+							periodStock.WsWsSaleRcpt = wsWsSaleRcpt;
+							periodStock.TotalSalesByWs = totalSalesByWs;
+							periodStock.StockTransferWsToRetailer = stockTransferWsToRetailer;
+							periodStock.StockTransferWsToRetailerAck = stockTransferWsToRetailerAck;
+							periodStock.BalanceWithWs = balanceWithWs;
+							periodStock.TotalAckToWs = totalAckToWs;
+							periodStock.UpdatedAt = now;
+							periodStock.UpdatedBy = currentUserId;
 						}
 						else if (categoryId == "Four")
 						{
@@ -3249,7 +3449,7 @@ namespace Spic.Infrastructure.Services
 
 		private static readonly HashSet<string> SupportedCategories = new(StringComparer.Ordinal)
 		{
-			"One", "Two", "Three", "Four", "Five", "Six", "Seven"
+			"One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"
 		};
 
 		private static bool RequiresReportDate(string categoryId) =>
@@ -3699,6 +3899,23 @@ namespace Spic.Infrastructure.Services
 			IdPart(stateId), IdPart(districtId),
 			ProductIdentity(productId, ifmsProductId, productName),
 			IdPart(companyId), IdPart(plantId), DayKey(reportDate));
+
+		private static string PeriodStockKey(WholesalerStock x) => PeriodStockKey(
+			x.DealerRegistrationId, x.IfmsDealerId, x.AgencyName, x.IfmsId,
+			x.ProductId, x.IfmsProductId, null,
+			x.StateId, x.DistrictId, x.CompanyId, x.PlantId, x.PeriodTo);
+
+		// The file's own Dealer Id is part of the key: two Dealer Ids that resolve to the
+		// same registered dealer are two report lines, not one conflicting record.
+		private static string PeriodStockKey(
+			int? registrationId, int? ifmsId, string? dealerName, int? externalDealerId,
+			int? productId, int? ifmsProductId, string? productName,
+			int? stateId, int? districtId, int? companyId, int? plantId,
+			DateTime periodTo) => string.Join('|',
+			DealerIdentity(registrationId, ifmsId, dealerName), IdPart(externalDealerId),
+			IdPart(stateId), IdPart(districtId),
+			ProductIdentity(productId, ifmsProductId, productName),
+			IdPart(companyId), IdPart(plantId), DayKey(periodTo));
 
 		private static string CompanySaleKey(SalesCompanySale x) =>
 			CompanySaleKey(x.TransactionId, x.InvoiceNo, x.ProductId, x.IfmsProductId, null);
