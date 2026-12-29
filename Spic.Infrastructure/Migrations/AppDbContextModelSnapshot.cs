@@ -18492,6 +18492,9 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<decimal>("ProductionImports")
                         .HasColumnType("numeric");
 
+                    b.Property<int?>("RakePointId")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("Receipt")
                         .HasColumnType("numeric");
 

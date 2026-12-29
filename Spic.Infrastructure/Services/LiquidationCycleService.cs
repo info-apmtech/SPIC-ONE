@@ -339,9 +339,8 @@ namespace Spic.Infrastructure.Services
             }
 
             // Each state's own latest upload, so a state uploaded earlier is not dropped.
-            var rawWarehouseRowsQuery = warehouseBase.Where(x => !warehouseBase.Any(newer =>
-                newer.StateId == x.StateId &&
-                newer.CreatedAt.Date > x.CreatedAt.Date));
+            var rawWarehouseRowsQuery = await warehouseBase.WhereLatestDayPerStateAsync(
+                x => x.StateId, x => x.CreatedAt, cancellationToken);
 
             var warehouseBalances = new Dictionary<LocationProductKey, WarehouseBalance>();
 
@@ -352,6 +351,7 @@ namespace Spic.Infrastructure.Services
                     {
                         Id = x.Id,
                         WarehouseId = x.WarehouseId,
+                        RakePointId = x.RakePointId,
                         PlantId = x.PlantId,
                         StateId = x.StateId,
                         DistrictId = x.DistrictId,
@@ -369,6 +369,7 @@ namespace Spic.Infrastructure.Services
                     .GroupBy(x => new
                     {
                         WarehouseId = x.WarehouseId ?? 0,
+                        RakePointId = x.RakePointId ?? 0,
                         PlantId = x.PlantId ?? 0,
                         StateId = x.StateId ?? 0,
                         DistrictId = x.DistrictId ?? 0,
@@ -564,9 +565,8 @@ namespace Spic.Infrastructure.Services
             }
 
             // Each state's own latest upload, so a state uploaded earlier is not dropped.
-            var rawStockRowsQuery = stockBase.Where(x => !stockBase.Any(newer =>
-                newer.StateId == x.StateId &&
-                newer.StockDate.Date > x.StockDate.Date));
+            var rawStockRowsQuery = await stockBase.WhereLatestDayPerStateAsync(
+                x => x.StateId, x => x.StockDate, cancellationToken);
 
             var latestStock = new Dictionary<DealerProductKey, WholesalerBalance>();
 
@@ -883,9 +883,8 @@ namespace Spic.Infrastructure.Services
             }
 
             // Each state's own latest upload, so a state uploaded earlier is not dropped.
-            var rawSnapshotRowsQuery = stockBase.Where(x => !stockBase.Any(newer =>
-                newer.StateId == x.StateId &&
-                newer.CreatedAt.Date > x.CreatedAt.Date));
+            var rawSnapshotRowsQuery = await stockBase.WhereLatestDayPerStateAsync(
+                x => x.StateId, x => x.CreatedAt, cancellationToken);
 
             var stockByKey = new Dictionary<RetailerProductKey, RetailerBalance>();
 
@@ -1660,6 +1659,7 @@ namespace Spic.Infrastructure.Services
         {
             public int Id { get; set; }
             public int? WarehouseId { get; set; }
+            public int? RakePointId { get; set; }
             public int? PlantId { get; set; }
             public int? StateId { get; set; }
             public int? DistrictId { get; set; }

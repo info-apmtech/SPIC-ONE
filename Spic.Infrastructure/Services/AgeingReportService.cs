@@ -305,11 +305,9 @@ namespace Spic.Infrastructure.Services
 			}
 
 			var scopedWholesalerCandidates = wholesalerCandidates;
-			var wholesalerSnapshotRows = await scopedWholesalerCandidates
-				.Where(row => !scopedWholesalerCandidates.Any(candidate =>
-					candidate.StateId == row.StateId &&
-					candidate.StockDate.Date > row.StockDate.Date))
-				.ToListAsync(cancellationToken);
+			var wholesalerSnapshotQuery = await scopedWholesalerCandidates.WhereLatestDayPerStateAsync(
+				x => x.StateId, x => x.StockDate, cancellationToken);
+			var wholesalerSnapshotRows = await wholesalerSnapshotQuery.ToListAsync(cancellationToken);
 
 			result.WholesalerRows = wholesalerSnapshotRows
 				.GroupBy(WholesalerBusinessKey)
@@ -337,11 +335,9 @@ namespace Spic.Infrastructure.Services
 			}
 
 			var scopedDptCandidates = dptCandidates;
-			var dptSnapshotRows = await scopedDptCandidates
-				.Where(row => !scopedDptCandidates.Any(candidate =>
-					candidate.StateId == row.StateId &&
-					candidate.CreatedAt.Date > row.CreatedAt.Date))
-				.ToListAsync(cancellationToken);
+			var dptSnapshotQuery = await scopedDptCandidates.WhereLatestDayPerStateAsync(
+				x => x.StateId, x => x.CreatedAt, cancellationToken);
+			var dptSnapshotRows = await dptSnapshotQuery.ToListAsync(cancellationToken);
 
 			result.DptRows = dptSnapshotRows
 				.GroupBy(DptBusinessKey)
@@ -369,11 +365,9 @@ namespace Spic.Infrastructure.Services
 			}
 
 			var scopedWarehouseCandidates = warehouseCandidates;
-			var warehouseSnapshotRows = await scopedWarehouseCandidates
-				.Where(row => !scopedWarehouseCandidates.Any(candidate =>
-					candidate.StateId == row.StateId &&
-					candidate.CreatedAt.Date > row.CreatedAt.Date))
-				.ToListAsync(cancellationToken);
+			var warehouseSnapshotQuery = await scopedWarehouseCandidates.WhereLatestDayPerStateAsync(
+				x => x.StateId, x => x.CreatedAt, cancellationToken);
+			var warehouseSnapshotRows = await warehouseSnapshotQuery.ToListAsync(cancellationToken);
 
 			result.WarehouseRows = warehouseSnapshotRows
 				.GroupBy(WarehouseBusinessKey)
@@ -1803,6 +1797,7 @@ namespace Spic.Infrastructure.Services
 			WarehouseDistrictGlobalStockReconciliation row) =>
 			string.Join("|",
 				IdPart(row.WarehouseId),
+				IdPart(row.RakePointId),
 				IdPart(row.StateId),
 				IdPart(row.DistrictId),
 				IdPart(row.PlantId),

@@ -158,14 +158,55 @@ public sealed class MissingMasterCollector
             .ToList();
 
         var lines = ordered
-            .Select(e => $"Missing {e.Kind}: {e.Value} — row{(e.RowNumbers.Count == 1 ? "" : "s")} {string.Join(", ", e.RowNumbers)}")
+            .Select(e => $"Missing {e.Kind}: {e.Value} — {DescribeRows(e.RowNumbers)}")
             .ToList();
 
         var message =
-            $"Upload stopped. No {entityLabel} records were created and no master data was added. " +
-            $"Create the following master record(s), then upload the same file again:" +
-            Environment.NewLine + string.Join(Environment.NewLine, lines);
+            $"Upload stopped. No {entityLabel} records were created and no master data was added." +
+            Environment.NewLine + Environment.NewLine +
+            "Your file uses names that are not set up in the system yet:" +
+            Environment.NewLine + string.Join(Environment.NewLine, lines) +
+            Environment.NewLine + Environment.NewLine +
+            "What to do: add these names to the master data (ask your administrator if you cannot), " +
+            "or correct the spelling in your file. Then upload the same file again.";
 
         return (message, lines);
+    }
+
+    /// <summary>
+    /// "row 12", "rows 4, 9" or "rows 4–337 (334 rows)": consecutive rows are shown as a
+    /// range, so one missing name on every row does not fill the screen with numbers.
+    /// </summary>
+    private static string DescribeRows(IReadOnlyList<int> rowNumbers)
+    {
+        const int maxParts = 8;
+
+        var rows = rowNumbers.Distinct().Order().ToList();
+        var parts = new List<string>();
+        var shown = 0;
+        var collapsed = false;
+
+        for (var start = 0; start < rows.Count && parts.Count < maxParts;)
+        {
+            var end = start;
+            while (end + 1 < rows.Count && rows[end + 1] == rows[end] + 1)
+                end++;
+
+            // A run of two reads better as "4, 5" than "4–5".
+            if (end - start < 2)
+                end = start;
+            else
+                collapsed = true;
+
+            parts.Add(end == start ? $"{rows[start]}" : $"{rows[start]}–{rows[end]}");
+            shown += end - start + 1;
+            start = end + 1;
+        }
+
+        var text = $"row{(rows.Count == 1 ? "" : "s")} {string.Join(", ", parts)}";
+        if (shown < rows.Count)
+            return $"{text} and {rows.Count - shown} more ({rows.Count} rows)";
+
+        return collapsed ? $"{text} ({rows.Count} rows)" : text;
     }
 }
