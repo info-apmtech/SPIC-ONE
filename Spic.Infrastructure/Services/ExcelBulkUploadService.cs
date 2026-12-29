@@ -728,12 +728,22 @@ namespace Spic.Infrastructure.Services
 					.GroupBy(d => $"{NormalizeKey(d.DistrictName)}_{d.StateId}")
 					.ToDictionary(g => g.Key, g => g.First().Id);
 
-				var subDistrictDict = (await _db.SubDistricts
-						.Where(sd => sd.SubDistrictName != null)
-						.Select(sd => new { sd.Id, sd.SubDistrictName, sd.DistrictId })
-						.ToListAsync(cancellationToken))
+				var subDistrictRows = await _db.SubDistricts
+					.Where(sd => sd.SubDistrictName != null)
+					.Select(sd => new { sd.Id, sd.SubDistrictName, sd.DistrictId })
+					.ToListAsync(cancellationToken);
+				var subDistrictDict = subDistrictRows
 					.GroupBy(sd => $"{NormalizeKey(sd.SubDistrictName)}_{sd.DistrictId}")
 					.ToDictionary(g => g.Key, g => g.First().Id);
+
+				// Districts are reorganised over time, so a file may list a sub-district under a
+				// district the master still holds under its former parent. Such a name is taken
+				// from the same state when exactly one sub-district carries it there.
+				var districtStateById = districtRows.ToDictionary(d => d.Id, d => d.StateId);
+				var subDistrictByState = subDistrictRows
+					.Where(sd => districtStateById.ContainsKey(sd.DistrictId))
+					.GroupBy(sd => $"{NormalizeKey(sd.SubDistrictName)}_{districtStateById[sd.DistrictId]}")
+					.ToDictionary(g => g.Key, g => g.Select(sd => sd.Id).Distinct().ToList());
 
 				var rawRegDealers = await _db.DealerRegistrations
 					.Where(d => d.FirmName != null)
@@ -1420,6 +1430,18 @@ namespace Spic.Infrastructure.Services
 					: new();
 				var rakePointByName = new Dictionary<string, int>(StringComparer.Ordinal);
 
+				// A Seven location that is neither a warehouse nor a rake point is an IFMS depot
+				// label ("SPIC Anantapur"). Those live in their own list, scoped by state because
+				// two states can share a district name, and are added on first sight.
+				var ifmsDepotByKey = categoryId == "Seven"
+					? (await _db.IfmsDepots.AsNoTracking()
+							.Select(d => new { d.Id, d.Name, d.StateId })
+							.ToListAsync(cancellationToken))
+						.GroupBy(d => IfmsDepotKey(d.Name, d.StateId), StringComparer.Ordinal)
+						.ToDictionary(g => g.Key, g => g.First().Id, StringComparer.Ordinal)
+					: new Dictionary<string, int>(StringComparer.Ordinal);
+				var ifmsDepotRows = new List<PreparedMasterRow>();
+
 				// -----------------------------------------------------------------
 				// PRELOAD AND BATCH-CREATE EVERY MASTER USED BY THIS FILE.
 				//
@@ -1705,6 +1727,11 @@ namespace Spic.Infrastructure.Services
 
 					if (subDistrictDict.TryGetValue($"{NormalizeKey(prepared.SubDistrictName)}_{districtId}", out var id))
 						prepared.SubDistrictId = id;
+					else if (prepared.StateId is int subDistrictStateId &&
+						subDistrictByState.TryGetValue(
+							$"{NormalizeKey(prepared.SubDistrictName)}_{subDistrictStateId}", out var sameStateIds) &&
+						sameStateIds.Count == 1)
+						prepared.SubDistrictId = sameStateIds[0];
 					else
 						missingMasters.Add("SubDistrict", prepared.SubDistrictName, prepared.RowNumber);
 				}
@@ -1755,6 +1782,8 @@ namespace Spic.Infrastructure.Services
 								$"Row {prepared.RowNumber}: '{prepared.WarehouseName}' matches more than one rake point " +
 								$"(codes {string.Join(", ", matches.Select(m => m.RakePointCode))}). " +
 								"Correct the name in the file or in the Rake Point master.");
+						else if (categoryId == "Seven")
+							ifmsDepotRows.Add(prepared);
 						else
 							RequireExisting("Warehouse", prepared.WarehouseName, warehouseDict, prepared.RowNumber);
 					}
@@ -1771,6 +1800,36 @@ namespace Spic.Infrastructure.Services
 
 				if (missingMasters.HasAny)
 					throw new MissingMasterUploadException(missingMasters);
+
+				// Only reached when every other master resolved, so a rejected file adds no depot.
+				var newIfmsDepots = new Dictionary<string, IfmsDepot>(StringComparer.Ordinal);
+				foreach (var prepared in ifmsDepotRows)
+				{
+					var depotKey = IfmsDepotKey(prepared.WarehouseName, prepared.StateId);
+					if (ifmsDepotByKey.ContainsKey(depotKey) || newIfmsDepots.ContainsKey(depotKey))
+						continue;
+
+					var depot = new IfmsDepot
+					{
+						Name = string.Join(' ', prepared.WarehouseName.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)),
+						StateId = prepared.StateId,
+						DistrictId = prepared.DistrictId,
+						IsActive = true,
+						CreatedAt = now,
+						UpdatedAt = now,
+						UpdatedBy = currentUserId
+					};
+					_db.IfmsDepots.Add(depot);
+					newIfmsDepots[depotKey] = depot;
+				}
+
+				if (newIfmsDepots.Count > 0)
+				{
+					await _db.SaveChangesAsync(cancellationToken);
+					foreach (var (depotKey, depot) in newIfmsDepots)
+						ifmsDepotByKey[depotKey] = depot.Id;
+					result.Warnings.Add($"IFMS Depots auto-created: {newIfmsDepots.Count}");
+				}
 
 				foreach (var prepared in activePreparedRows)
 				{
@@ -2294,7 +2353,7 @@ namespace Spic.Infrastructure.Services
 						if (!row.DistrictId.HasValue && row.StateId.HasValue)
 						{
 							var legacyKey = WarehouseReconciliationKey(
-								row.WarehouseId, row.RakePointId, row.StateId, null, row.PlantId,
+								row.WarehouseId, row.RakePointId, row.IfmsDepotId, row.StateId, null, row.PlantId,
 								row.ProductId, row.IfmsProductId, null, row.CreatedAt);
 							AddToBucket(warehouseLegacyNullByScope, legacyKey, row);
 						}
@@ -3218,7 +3277,12 @@ namespace Spic.Infrastructure.Services
 								NormalizeKey(preparedMaster.WarehouseName), out var matchedRakePointId)
 								? matchedRakePointId
 								: null;
-							var whseId = rakePointId.HasValue
+							int? ifmsDepotId = !rakePointId.HasValue && ifmsDepotByKey.TryGetValue(
+								IfmsDepotKey(preparedMaster.WarehouseName, stateId), out var matchedIfmsDepotId) &&
+								!warehouseDict.ContainsKey(NormalizeKey(preparedMaster.WarehouseName))
+								? matchedIfmsDepotId
+								: null;
+							var whseId = rakePointId.HasValue || ifmsDepotId.HasValue
 								? null
 								: GetPreloadedMasterId(
 									warehouseDict,
@@ -3248,7 +3312,7 @@ namespace Spic.Infrastructure.Services
 							EnsureNonNegative(closingStock, rowNumber, "closingstock");
 
 							var warehouseReconciliationBusinessKey = WarehouseReconciliationKey(
-								whseId, rakePointId, stateId, distId, plantId, productId, ifmsProductId, productStr, reportDateUtc!.Value);
+								whseId, rakePointId, ifmsDepotId, stateId, distId, plantId, productId, ifmsProductId, productStr, reportDateUtc!.Value);
 							if (!ShouldProcessUploadedKey(uploadedBusinessKeys, warehouseReconciliationBusinessKey, RowFingerprint(row), rowNumber, result))
 								continue;
 
@@ -3261,7 +3325,7 @@ namespace Spic.Infrastructure.Services
 							else if (distId.HasValue && stateId.HasValue)
 							{
 								var legacyWarehouseKey = WarehouseReconciliationKey(
-									whseId, rakePointId, stateId, null, plantId, productId, ifmsProductId, productStr, reportDateUtc.Value);
+									whseId, rakePointId, ifmsDepotId, stateId, null, plantId, productId, ifmsProductId, productStr, reportDateUtc.Value);
 								if (warehouseLegacyNullByScope.TryGetValue(legacyWarehouseKey, out var legacyMatches))
 								{
 									var unclaimedLegacy = legacyMatches
@@ -3303,6 +3367,7 @@ namespace Spic.Infrastructure.Services
 							recon.IfmsProductId = ifmsProductId;
 							recon.WarehouseId = whseId;
 							recon.RakePointId = rakePointId;
+							recon.IfmsDepotId = ifmsDepotId;
 							recon.OpeningStockAtLocation = openingStockLoc;
 							recon.OpeningStockGIT = openingGit;
 							recon.ProductionImports = production;
@@ -3955,14 +4020,17 @@ namespace Spic.Infrastructure.Services
 
 		private static string WarehouseReconciliationKey(WarehouseDistrictGlobalStockReconciliation x) =>
 			WarehouseReconciliationKey(
-				x.WarehouseId, x.RakePointId, x.StateId, x.DistrictId, x.PlantId,
+				x.WarehouseId, x.RakePointId, x.IfmsDepotId, x.StateId, x.DistrictId, x.PlantId,
 				x.ProductId, x.IfmsProductId, null, x.CreatedAt);
 
+		private static string IfmsDepotKey(string? name, int? stateId) =>
+			$"{NormalizeKey(name)}_{IdPart(stateId)}";
+
 		private static string WarehouseReconciliationKey(
-			int? warehouseId, int? rakePointId, int? stateId, int? districtId, int? plantId,
+			int? warehouseId, int? rakePointId, int? ifmsDepotId, int? stateId, int? districtId, int? plantId,
 			int? productId, int? ifmsProductId, string? productName,
 			DateTime reportDate) => string.Join('|',
-			IdPart(warehouseId), IdPart(rakePointId), IdPart(stateId), IdPart(districtId), IdPart(plantId),
+			IdPart(warehouseId), IdPart(rakePointId), IdPart(ifmsDepotId), IdPart(stateId), IdPart(districtId), IdPart(plantId),
 			ProductIdentity(productId, ifmsProductId, productName), DayKey(reportDate));
 
 		private static void BuildLatest<TEntity>(

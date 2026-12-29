@@ -352,6 +352,7 @@ namespace Spic.Infrastructure.Services
                         Id = x.Id,
                         WarehouseId = x.WarehouseId,
                         RakePointId = x.RakePointId,
+                        IfmsDepotId = x.IfmsDepotId,
                         PlantId = x.PlantId,
                         StateId = x.StateId,
                         DistrictId = x.DistrictId,
@@ -370,6 +371,7 @@ namespace Spic.Infrastructure.Services
                     {
                         WarehouseId = x.WarehouseId ?? 0,
                         RakePointId = x.RakePointId ?? 0,
+                        IfmsDepotId = x.IfmsDepotId ?? 0,
                         PlantId = x.PlantId ?? 0,
                         StateId = x.StateId ?? 0,
                         DistrictId = x.DistrictId ?? 0,
@@ -1660,6 +1662,7 @@ namespace Spic.Infrastructure.Services
             public int Id { get; set; }
             public int? WarehouseId { get; set; }
             public int? RakePointId { get; set; }
+            public int? IfmsDepotId { get; set; }
             public int? PlantId { get; set; }
             public int? StateId { get; set; }
             public int? DistrictId { get; set; }

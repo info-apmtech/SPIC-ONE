@@ -9596,6 +9596,42 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("IfmsDealers");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.IfmsDepot", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("DistrictId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("StateId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("IfmsDepots");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.IfmsProduct", b =>
                 {
                     b.Property<int>("Id")
@@ -18472,6 +18508,9 @@ namespace Spic.Infrastructure.Migrations
                         .HasColumnType("numeric");
 
                     b.Property<int?>("DistrictId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("IfmsDepotId")
                         .HasColumnType("integer");
 
                     b.Property<int?>("IfmsProductId")

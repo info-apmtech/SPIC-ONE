@@ -1133,6 +1133,7 @@ namespace Spic.Infrastructure.Services
 				"|",
 				IdPart(row.WarehouseId),
 				IdPart(row.RakePointId),
+				IdPart(row.IfmsDepotId),
 				IdPart(row.StateId),
 				IdPart(row.DistrictId),
 				IdPart(row.PlantId),
@@ -1830,6 +1831,18 @@ namespace Spic.Infrastructure.Services
 					.Where(x => rakePointIds.Contains(x.Id))
 					.ToDictionaryAsync(x => x.Id, x => x.Name ?? string.Empty);
 
+			var ifmsDepotIds = warehouseRows
+				.Where(x => x.IfmsDepotId.HasValue)
+				.Select(x => x.IfmsDepotId!.Value)
+				.Distinct()
+				.ToList();
+			var ifmsDepotNames = ifmsDepotIds.Count == 0
+				? new Dictionary<int, string>()
+				: await _db.Set<IfmsDepot>()
+					.AsNoTracking()
+					.Where(x => ifmsDepotIds.Contains(x.Id))
+					.ToDictionaryAsync(x => x.Id, x => x.Name ?? string.Empty);
+
 			var projections = new List<GridProjection>(
 				wholesalerRows.Count + dptRows.Count + warehouseRows.Count);
 
@@ -1954,7 +1967,10 @@ namespace Spic.Infrastructure.Services
 							: row.RakePointId.HasValue &&
 								rakePointNames.TryGetValue(row.RakePointId.Value, out var rakePointName)
 								? rakePointName
-								: "Warehouse";
+								: row.IfmsDepotId.HasValue &&
+									ifmsDepotNames.TryGetValue(row.IfmsDepotId.Value, out var ifmsDepotName)
+									? ifmsDepotName
+									: "Warehouse";
 
 				var ageingDays = ResolveWarehouseAgeingDays(today, row);
 
