@@ -163,7 +163,8 @@
                        Title="Existing Credit Limit Sales"
                        FileName="CreditLimitSales"
                        ExportColumns="GetExportColumns()"
-                       SearchText="@_searchText">
+                       EmptyTitle="@(string.IsNullOrWhiteSpace(_searchText) ? null : "No results found")"
+                       EmptyMessage="@(string.IsNullOrWhiteSpace(_searchText) ? null : $"Nothing matches \"{_searchText.Trim()}\". Try a different search.")">
 
             <FilterControls>
                 <div class="search-box">
@@ -172,7 +173,7 @@
                            placeholder="Search code/name..."
                            @bind="_searchText"
                            @bind:event="oninput"
-                           @bind:after="StateHasChanged" />
+                           @bind:after="OnSearchChanged" />
                 </div>
             </FilterControls>
 
@@ -777,6 +778,12 @@
 
     // Search & filter
     private string _searchText = "";
+    private CancellationTokenSource? _searchDelay;
+    // Built once per load, so searching and rendering never re-scan the lookup lists.
+    private List<(CreditLimitSalesForm Item, string Text)> _searchIndex = new();
+    private Dictionary<CreditLimitSalesForm, int> _rowNumbers = new();
+    private Dictionary<int, string> _stateNames = new(), _productNames = new(), _categoryNames = new(),
+        _productGroupNames = new(), _dealerNames = new(), _financialYearNames = new();
     private string? _currentUserId;
     private int _bulkUploadFinancialYearId = 0;
     private List<FinancialYearDto> _financialYears = new();
@@ -842,6 +849,7 @@
         {
             _isLoading = true;
             _allItems = await Http.GetFromJsonAsync<List<CreditLimitSalesForm>>("api/creditlimitsales/all") ?? new();
+            BuildSearchIndex();
             ApplyFilter();
         }
         catch (Exception ex)
@@ -872,11 +880,55 @@
             ShowMessage($"Failed to download sample template: {ex.Message}", true);
         }
     }
+    private void BuildSearchIndex()
+    {
+        _stateNames = ToNames(_states, x => x.Id, x => x.StateName);
+        _productNames = ToNames(_productsList, x => x.Id, x => x.Name);
+        _categoryNames = ToNames(_categoriesList, x => x.Id, x => x.Name);
+        _productGroupNames = ToNames(_productGroupsList, x => x.Id, x => x.Name);
+        _dealerNames = ToNames(_dealersAll, x => x.Id, x => x.FirmName);
+        _financialYearNames = ToNames(_financialYears, x => x.Id, x => x.Name);
+
+        // Same values as the export columns (except S:No), newest first.
+        _searchIndex = _allItems
+            .OrderByDescending(x => x.Id)
+            .Select(x => (x, string.Join('\n',
+                GetStateName(x.StateId), GetFinancialYearName(x.FinancialYearId), x.CustomerNumber,
+                GetDealerName(x.CustomerId), GetProductName(x.ProductId), GetProductGroupName(x.ProductGroupId),
+                GetCategoryName(x.CategoryId), x.Quantity.ToString("F2"), x.GrossAmount.ToString("F2"))))
+            .ToList();
+    }
+
+    private static Dictionary<int, string> ToNames<T>(IEnumerable<T> source, Func<T, int> id, Func<T, string> name) =>
+        source.GroupBy(id).ToDictionary(g => g.Key, g => name(g.First()));
+
+    private static string NameOf(Dictionary<int, string> names, int id) =>
+        id == 0 ? "N/A" : names.GetValueOrDefault(id) ?? id.ToString();
+
     private void ApplyFilter()
     {
-        _filteredItems = _allItems
-            .OrderByDescending(x => x.Id)
+        var query = _searchText.Trim();
+        _filteredItems = _searchIndex
+            .Where(x => query.Length == 0 || x.Text.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .Select(x => x.Item)
             .ToList();
+        _rowNumbers = _filteredItems.Select((item, i) => (item, i)).ToDictionary(x => x.item, x => x.i + 1);
+    }
+
+    // Waits for a pause in typing, so a fast typist triggers one search instead of one per key.
+    private async Task OnSearchChanged()
+    {
+        _searchDelay?.Cancel();
+        var delay = _searchDelay = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(300, delay.Token);
+        }
+        catch (TaskCanceledException)
+        {
+            return;
+        }
+        ApplyFilter();
     }
 
     // Triggers when either the Dealer Code or Dealer Name dropdown is selected
@@ -1088,17 +1140,10 @@
 
     // Helper mapping methods for Data Table display
     // Updated to return "N/A" if 0, preventing missing data blanks
-    private string GetStateName(int id) =>
-        id == 0 ? "N/A" : _states.FirstOrDefault(s => s.Id == id)?.StateName ?? id.ToString();
-
-    private string GetProductName(int id) =>
-        id == 0 ? "N/A" : _productsList.FirstOrDefault(p => p.Id == id)?.Name ?? id.ToString();
-
-    private string GetCategoryName(int id) =>
-        id == 0 ? "N/A" : _categoriesList.FirstOrDefault(c => c.Id == id)?.Name ?? id.ToString();
-
-    private string GetDealerName(int id) =>
-        id == 0 ? "N/A" : _dealersAll.FirstOrDefault(d => d.Id == id)?.FirmName ?? id.ToString();
+    private string GetStateName(int id) => NameOf(_stateNames, id);
+    private string GetProductName(int id) => NameOf(_productNames, id);
+    private string GetCategoryName(int id) => NameOf(_categoryNames, id);
+    private string GetDealerName(int id) => NameOf(_dealerNames, id);
 
     private void OpenUploadModal()
     {
@@ -1219,7 +1264,7 @@
     {
         return new List<ExportColumn<CreditLimitSalesForm>>
     {
-        new ExportColumn<CreditLimitSalesForm> { Header = "S:No",          ValueSelector = item => (_filteredItems.IndexOf(item) + 1).ToString() },
+        new ExportColumn<CreditLimitSalesForm> { Header = "S:No",          ValueSelector = item => _rowNumbers.GetValueOrDefault(item).ToString() },
         new ExportColumn<CreditLimitSalesForm> { Header = "State",         ValueSelector = item => GetStateName(item.StateId) },
         new ExportColumn<CreditLimitSalesForm> { Header = "Dealer Code",   ValueSelector = item => item.CustomerNumber ?? "" },
         new ExportColumn<CreditLimitSalesForm> { Header = "Dealer Name",   ValueSelector = item => GetDealerName(item.CustomerId) },
@@ -1256,8 +1301,7 @@ new ExportColumn<CreditLimitSalesForm> { Header = "Category", ValueSelector = it
         catch { }
         return null;
     }
-    private string GetFinancialYearName(int id) =>
-    id == 0 ? "N/A" : _financialYears.FirstOrDefault(f => f.Id == id)?.Name ?? id.ToString();
+    private string GetFinancialYearName(int id) => NameOf(_financialYearNames, id);
     public class CreditLimitSalesForm
     {
         public int Id { get; set; }
@@ -1303,6 +1347,5 @@ new ExportColumn<CreditLimitSalesForm> { Header = "Category", ValueSelector = it
         _bulkUploadFinancialYearId = 0;
         _uploadFileKey++;           // reset file chooser for next time
     }
-    private string GetProductGroupName(int id) =>
-        id == 0 ? "N/A" : _productGroupsList.FirstOrDefault(pg => pg.Id == id)?.Name ?? id.ToString();
+    private string GetProductGroupName(int id) => NameOf(_productGroupNames, id);
 }

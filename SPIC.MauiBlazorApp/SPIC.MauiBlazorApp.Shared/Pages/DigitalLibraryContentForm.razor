@@ -174,10 +174,11 @@ else
                         <input type="text" placeholder="@($"Enter a descriptive {KindNoun.ToLowerInvariant()} title...")" @bind="Draft.Title" @bind:event="oninput" />
                     </label>
                     @CategoryField(KindNoun + " Category", "Select Category")
-                </div>
-                <div class="pf-field">
-                    <span>Tags</span>
-                    @TagsEditor
+                    @SubCategoryField("Subcategory", "Select a category first", "Select Subcategory", showManageLink: true)
+                    <div class="pf-field">
+                        <span>Tags</span>
+                        @TagsEditor
+                    </div>
                 </div>
                 <label class="pf-field">
                     <span>Short Description</span>
@@ -758,7 +759,7 @@ else
         </div>
     };
 
-    // Sub-category select narrowed to the chosen category, with "+ Add new sub-category…" (products, brochures).
+    // Sub-category select narrowed to the chosen category, with "+ Add new sub-category…" (all kinds).
     private RenderFragment SubCategoryField(string label, string emptyText, string pickText, bool showManageLink) => __builder =>
     {
         <div class="pf-field">
