@@ -1,0 +1,179 @@
+﻿@page "/RoomBookingReport"
+@using System
+@using System.Collections.Generic
+@using System.Net.Http
+@using System.Net.Http.Json
+@using System.Threading
+@using System.Threading.Tasks
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<div class="container-fluid py-3">
+    <h3>Guest House Reports</h3>
+    <p class="text-muted">Download Booking and Billing reports in their respective client formats.</p>
+    @if (_message != null)
+    {
+        <div role="alert" class="alert @(_error ? "alert-danger" : "alert-success")">@_message</div>
+    }
+    @if (_loading)
+    {
+        <div role="status"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Loading guest houses...</div>
+    }
+    else if (!_loaded)
+    {
+        <button type="button" class="btn btn-outline-success" @onclick="LoadAsync">Retry</button>
+    }
+    else
+    {
+        <fieldset disabled="@_exporting">
+            <div class="card mb-3">
+                <div class="card-body">
+                    <div class="row g-3">
+                        <div class="col-md-4">
+                            <label for="gh-report-house" class="form-label">Guest House</label>
+                            <select id="gh-report-house" class="form-select" @bind="_houseId">
+                                <option value="0">All Guest Houses</option>
+                                @foreach (var house in _houses)
+                                {
+                                    <option @key="house.Id" value="@house.Id">@house.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="gh-report-from" class="form-label">From Date</label>
+                            <input id="gh-report-from" type="date" class="form-control" @bind="_fromDate" />
+                        </div>
+                        <div class="col-md-4">
+                            <label for="gh-report-to" class="form-label">To Date</label>
+                            <input id="gh-report-to" type="date" class="form-control" @bind="_toDate" />
+                        </div>
+                    </div>
+                    <small class="text-muted d-block mt-2">Booking Report filters by booking creation date; Billing Report filters by bill date. Leave dates blank for all dates.</small>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+                        <button type="button" class="btn btn-outline-success rounded-pill" @onclick="() => ExportAsync(false)">
+                            <i class="bi bi-file-earmark-spreadsheet"></i> Booking Report
+                        </button>
+                        <button type="button" class="btn btn-outline-success rounded-pill" @onclick="() => ExportAsync(true)">
+                            <i class="bi bi-file-earmark-spreadsheet"></i> Billing Report
+                        </button>
+                    </div>
+                    @if (_exporting)
+                    {
+                        <div class="text-muted mt-3" role="status" aria-live="polite">
+                            <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>@_exportLabel
+                        </div>
+                    }
+                </div>
+            </div>
+        </fieldset>
+    }
+</div>
+
+@code {
+    private const string Api = "api/GuestHouseReport/";
+    private const string DownloadModule = "./_content/SPIC.MauiBlazorApp.Shared/js/dealerClientReport.js";
+    private sealed class HouseOption { public int Id { get; set; } public string Name { get; set; } = ""; }
+    private readonly CancellationTokenSource _lifetime = new();
+    private List<HouseOption> _houses = new();
+    private int _houseId;
+    private DateTime? _fromDate, _toDate;
+    private bool _loading, _loaded, _exporting, _error, _disposed;
+    private string? _message;
+    private string _exportLabel = "";
+    private IJSObjectReference? _module;
+    private Task? _activeExport;
+    private Task? _activeLoad;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private Task LoadAsync()
+    {
+        if (_disposed || _loading) return Task.CompletedTask;
+        return _activeLoad = LoadCoreAsync(_lifetime.Token);
+    }
+
+    private async Task LoadCoreAsync(CancellationToken ct)
+    {
+        _loading = true;
+        _loaded = false;
+        _message = null;
+        _error = false;
+        try
+        {
+            var houses = await Http.GetFromJsonAsync<List<HouseOption>>(Api + "options", ct)
+                ?? throw new InvalidOperationException("No guest house options returned.");
+            ct.ThrowIfCancellationRequested();
+            _houses = houses;
+            _loaded = true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { if (!_disposed) { _error = true; _message = ex.Message; } }
+        finally { _loading = false; }
+    }
+
+    private Task ExportAsync(bool bills)
+    {
+        if (_disposed || !_loaded || _exporting) return Task.CompletedTask;
+        if ((_fromDate.HasValue && _toDate.HasValue && _fromDate.Value.Date > _toDate.Value.Date)
+            || _toDate?.Date == DateTime.MaxValue.Date)
+        {
+            _error = true;
+            _message = "Invalid date range. From date must not exceed To date.";
+            return Task.CompletedTask;
+        }
+        return _activeExport = ExportCoreAsync(bills, _lifetime.Token);
+    }
+
+    private async Task ExportCoreAsync(bool bills, CancellationToken ct)
+    {
+        _exporting = true;
+        _error = false;
+        _message = null;
+        _exportLabel = bills ? "Generating Billing Report..." : "Generating Booking Report...";
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, Api + (bills ? "export-bills" : "export"))
+            {
+                Content = JsonContent.Create(new { GuestHouseId = _houseId, FromDate = _fromDate, ToDate = _toDate })
+            };
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                _error = true;
+                _message = $"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync(ct)}";
+                return;
+            }
+            ct.ThrowIfCancellationRequested();
+            // Cache only for this page instance; disposal awaits the active export.
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", DownloadModule);
+            ct.ThrowIfCancellationRequested();
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            using var streamRef = new DotNetStreamReference(stream, leaveOpen: true);
+            var filename = bills ? $"Guest_House_Billing_Report_{DateTime.Today:yyyyMMdd}.xlsx"
+                                 : $"Guest_House_Booking_Report_{DateTime.Today:yyyyMMdd}.xlsx";
+            await _module.InvokeVoidAsync("downloadReport", filename, streamRef);
+            if (!_disposed) _message = "Report generated. Download requested.";
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { if (!_disposed) { _error = true; _message = $"Export failed: {ex.Message}"; } }
+        finally { _exporting = false; }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _lifetime.Cancel();
+        try
+        {
+            if (_activeLoad != null) await _activeLoad;
+            if (_activeExport != null) await _activeExport;
+            if (_module != null) await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+        catch (OperationCanceledException) { }
+        finally { _lifetime.Dispose(); }
+    }
+}

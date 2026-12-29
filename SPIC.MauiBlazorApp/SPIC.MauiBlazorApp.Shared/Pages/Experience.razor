@@ -302,8 +302,9 @@
 	private List<DealerExperience> _experiences = new();
 	private List<Competitor> _companyAll = new();
 	private DealerExperience _form = new() { IsActive = true };
-	private int _yearsOfExperience;
+	private int? _yearsOfExperience; // null = empty box
 
+	private bool _yearsLoaded;
 	private bool _isEditMode;
 	private bool _isSaving;
 	private bool _isDeleting;
@@ -365,7 +366,11 @@
 		{
 			var dealer = await Http.GetFromJsonAsync<JsonObject>($"api/DealerRegistration/{DealerId!.Value}");
 			if (dealer != null && dealer["yearsofExperiance"] != null)
-				_yearsOfExperience = dealer["yearsofExperiance"]!.GetValue<int>();
+			{
+				var years = dealer["yearsofExperiance"]!.GetValue<int>();
+				_yearsOfExperience = years > 0 ? years : null; // stored 0 = nothing saved
+			}
+			_yearsLoaded = true;
 		}
 		catch { Toast.Error("Could not load the dealer's years of experience."); }
 	}
@@ -373,12 +378,13 @@
 	private async Task SaveYearsOfExperience()
 	{
 		if (!DealerId.HasValue || DealerId.Value <= 0) return;
+		if (!_yearsLoaded && _yearsOfExperience == null) return;
 		try
 		{
 			var dealer = await Http.GetFromJsonAsync<JsonObject>($"api/DealerRegistration/{DealerId.Value}");
 			if (dealer != null)
 			{
-				dealer["yearsofExperiance"] = _yearsOfExperience;
+				dealer["yearsofExperiance"] = _yearsOfExperience ?? 0;
 				await Http.PutAsJsonAsync($"api/DealerRegistration/{DealerId.Value}", dealer);
 			}
 		}
@@ -510,7 +516,7 @@
 			return;
 		}
 		await SaveYearsOfExperience();
-		var hasError = _yearsOfExperience <= 0 || _experiences.Count == 0;
+		var hasError = (_yearsOfExperience ?? 0) <= 0 || _experiences.Count == 0;
 		FormStepData.MarkStepError(2, hasError);
 		Loading.Show();
 		Nav.NavigateTo($"/AnnualSales?dealerId={DealerId}{FlowParam}");

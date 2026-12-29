@@ -308,6 +308,8 @@ namespace SPIC.Core.Entities
 		public int? StateId { get; set; }
         public int? DistrictId { get; set; }
         public int? WarehouseId { get; set; }
+        // Set instead of WarehouseId when the uploaded location is a rake point.
+        public int? RakePointId { get; set; }
 
         public decimal OpeningStockAtLocation { get; set; }
         public decimal OpeningStockGIT { get; set; }

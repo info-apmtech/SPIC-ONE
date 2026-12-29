@@ -1290,6 +1290,19 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<bool>("IsMultiDayEvent")
                         .HasColumnType("boolean");
 
+                    b.Property<decimal?>("NoteApprovalAmount")
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTime?>("NoteApprovalDate")
+                        .HasColumnType("date");
+
+                    b.Property<byte[]>("NoteApprovalFileData")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("NoteApprovalFileName")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
                     b.Property<string>("Remarks")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
@@ -8973,6 +8986,45 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("GuestHouseRoomTypes");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.GuestHouseRoomTypeImage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("text");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("FileName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FilePath")
+                        .HasColumnType("text");
+
+                    b.Property<int>("GuestHouseRoomTypeId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsPrimary")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GuestHouseRoomTypeId");
+
+                    b.ToTable("GuestHouseRoomTypeImages", (string)null);
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouseWhatsAppConsent", b =>
                 {
                     b.Property<int>("Id")
@@ -13596,6 +13648,145 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("PannaiPlans");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.PannaiReceiptException", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("CancellationReason")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("CancelledByName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("CancelledByUserId")
+                        .HasColumnType("text");
+
+                    b.Property<int>("CurrentAttemptCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("RaisedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("RaisedByName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("RaisedByUserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Reason")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ReceiptNo")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Remarks")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("ResolvedByName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ResolvedByUserId")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SubmissionId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SubmissionId");
+
+                    b.HasIndex("SubmissionId", "ReceiptNo")
+                        .IsUnique()
+                        .HasFilter("\"Status\" <> 5");
+
+                    b.ToTable("PannaiReceiptExceptions");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.PannaiReceiptResendAttempt", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AttemptNo")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("EmployeeRemarks")
+                        .HasColumnType("text");
+
+                    b.Property<int>("ExceptionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ProofFileId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly?>("ResendCourierDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("ResendCourierNo")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("ResendGroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("ResponseType")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ReviewOutcome")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ReviewRemarks")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("ReviewedByName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReviewedByUserId")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("SentAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("SentByName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("SentByUserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProofFileId");
+
+                    b.HasIndex("ResendGroupId");
+
+                    b.HasIndex("ExceptionId", "AttemptNo")
+                        .IsUnique();
+
+                    b.ToTable("PannaiReceiptResendAttempts");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.PannaiReceiptStock", b =>
                 {
                     b.Property<int>("Id")
@@ -13786,6 +13977,9 @@ namespace Spic.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("EmployeeRemarks")
+                        .HasColumnType("text");
+
                     b.Property<string>("OfficeRemarks")
                         .HasColumnType("text");
 
@@ -13948,6 +14142,9 @@ namespace Spic.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("RegistrationSeq")
+                        .HasColumnType("integer");
+
                     b.Property<DateOnly?>("StartMonth")
                         .HasColumnType("date");
 
@@ -13970,11 +14167,12 @@ namespace Spic.Infrastructure.Migrations
                     b.HasIndex("RegistrationNo")
                         .IsUnique();
 
-                    b.HasIndex("SubmissionId");
-
                     b.HasIndex("SubscriberId");
 
                     b.HasIndex("RegionId", "EntryStatus");
+
+                    b.HasIndex("SubmissionId", "ReceiptNo")
+                        .IsUnique();
 
                     b.ToTable("PannaiSubscriptions");
                 });
@@ -18294,6 +18492,9 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<decimal>("ProductionImports")
                         .HasColumnType("numeric");
 
+                    b.Property<int?>("RakePointId")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("Receipt")
                         .HasColumnType("numeric");
 
@@ -19576,6 +19777,17 @@ namespace Spic.Infrastructure.Migrations
                     b.Navigation("GuestHouseRoom");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.GuestHouseRoomTypeImage", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.GuestHouseRoomType", "RoomType")
+                        .WithMany("Images")
+                        .HasForeignKey("GuestHouseRoomTypeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("RoomType");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouseWhatsAppConsent", b =>
                 {
                     b.HasOne("SPIC.Core.Entities.GuestHouseBooking", "GuestHouseBooking")
@@ -19936,6 +20148,35 @@ namespace Spic.Infrastructure.Migrations
                         .HasForeignKey("SubmissionId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.PannaiReceiptException", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.PannaiSubmission", "Submission")
+                        .WithMany()
+                        .HasForeignKey("SubmissionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Submission");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.PannaiReceiptResendAttempt", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.PannaiReceiptException", "Exception")
+                        .WithMany("Attempts")
+                        .HasForeignKey("ExceptionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("SPIC.Core.Entities.PannaiFile", "ProofFile")
+                        .WithMany()
+                        .HasForeignKey("ProofFileId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Exception");
+
+                    b.Navigation("ProofFile");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.PannaiReceiptStock", b =>
@@ -20649,6 +20890,8 @@ namespace Spic.Infrastructure.Migrations
 
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouseRoomType", b =>
                 {
+                    b.Navigation("Images");
+
                     b.Navigation("Rooms");
                 });
 
@@ -20691,6 +20934,11 @@ namespace Spic.Infrastructure.Migrations
             modelBuilder.Entity("SPIC.Core.Entities.NotificationMessage", b =>
                 {
                     b.Navigation("Attachments");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.PannaiReceiptException", b =>
+                {
+                    b.Navigation("Attempts");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.PannaiRegionProposal", b =>

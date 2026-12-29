@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -38,6 +38,7 @@ internal static class IfmsDealerIdentityAndDuplicateTests
 		Step("14. Later DealerRegistration preserves historical IfmsDealerId on update and uses RegId for new rows", LaterDealerRegistrationPreservation);
 		Step("15. Legacy NULL DistrictId in-place backfill preserves PLANT rows and rejects ambiguous multiples", LegacyNullDistrictRecovery);
 		Step("16. Conflicting persisted multi-IfmsDealer mappings fail safely", ConflictingPersistedMappingsRejected);
+		Step("17. Stock location can be a warehouse or a rake point", WarehouseOrRakePoint);
 	}
 
 	private static AppDbContext CreateDb()
@@ -237,24 +238,57 @@ internal static class IfmsDealerIdentityAndDuplicateTests
 			NewReg(203, "Dup Shared", 1, 10, d => d.DealerCode = "820002"));
 		db.SaveChanges();
 
-		// State mismatch
+		// State mismatch: the other State's registration is not linked, the file's dealer is kept
 		var badState = ImportCsv(db, "One", OneCsv("1,Andhra Pradesh,Guntur,Tenali,820001,Madurai Dealer,,Private Retailer,SPIC,SPIC,Neem Coated Urea(45 Kg),1,0,0,1,1"));
-		Check.That("State mismatch fails upload cleanly", !badState.Success && badState.Message.Contains("StateId does not match", StringComparison.Ordinal));
-		Check.Equal("No IfmsDealer fallback on state mismatch", 0, db.IfmsDealers.Count());
+		Check.That("State mismatch still imports", badState.Success && badState.RowsInserted == 1);
+		Check.That("State mismatch emits warning", badState.Warnings.Any(w => w.Contains("registered in another State", StringComparison.Ordinal)));
+		Check.That("State mismatch is not linked to the registration", db.DptReports.Single().DealerRegistrationId is null);
+		Check.Equal("State mismatch saves an IFMS dealer", 1, db.IfmsDealers.Count());
 
-		// District mismatch
-		var badDist = ImportCsv(db, "One", OneCsv("1,Tamil Nadu,Erode,Bhavani,820001,Madurai Dealer,,Private Retailer,SPIC,SPIC,Neem Coated Urea(45 Kg),1,0,0,1,1"));
-		Check.That("District mismatch fails upload cleanly", !badDist.Success && badDist.Message.Contains("DistrictId does not match", StringComparison.Ordinal));
-		Check.Equal("No IfmsDealer fallback on district mismatch", 0, db.IfmsDealers.Count());
+		// District mismatch: the file's district is used and the difference is only a warning
+		var otherDist = ImportCsv(db, "One", OneCsv("1,Tamil Nadu,Erode,Bhavani,820001,Madurai Dealer,,Private Retailer,SPIC,SPIC,Neem Coated Urea(45 Kg),1,0,0,1,1"));
+		Check.That("District mismatch still imports", otherDist.Success && otherDist.RowsInserted == 1);
+		Check.That("District mismatch emits warning", otherDist.Warnings.Any(w => w.Contains("The file's district was used", StringComparison.Ordinal)));
+		var savedOtherDist = db.DptReports.OrderByDescending(x => x.Id).First();
+		Check.Equal("District mismatch keeps DealerRegistration link", 201, savedOtherDist.DealerRegistrationId ?? 0);
+		Check.Equal("District is saved from the file", db.Districts.Single(d => d.DistrictName == "Erode").Id, savedOtherDist.DistrictId ?? 0);
+		Check.Equal("Registered district is not changed", 10, db.DealerRegistrations.Single(d => d.Id == 201).DistrictId ?? 0);
 
-		// Multiple DealerRegistration matches
-		var multi = ImportCsv(db, "One", OneCsv("1,Tamil Nadu,Madurai,Melur,820002,Dup Shared,,Private Retailer,SPIC,SPIC,Neem Coated Urea(45 Kg),1,0,0,1,1"));
-		Check.That("Multiple DealerRegistration match fails safely", !multi.Success && multi.Message.Contains("more than one DealerRegistration", StringComparison.Ordinal));
-		Check.Equal("No IfmsDealer fallback on ambiguous DealerRegistration", 0, db.IfmsDealers.Count());
+		// One ID on different firms, none like the file's name: not linked to either
+		db.DealerRegistrations.AddRange(
+			NewReg(204, "First Firm", 1, 10, d => d.RetailmFMSCode = "820003"),
+			NewReg(205, "Second Company", 1, 10, d => d.DealerCode = "820003"));
+		db.SaveChanges();
+		var unknown = ImportCsv(db, "One", OneCsv("1,Tamil Nadu,Madurai,Melur,820003,Zeta Traders,,Private Retailer,SPIC,SPIC,Neem Coated Urea(45 Kg),1,0,0,1,1"));
+		Check.That("Unrelated firms still import", unknown.Success && unknown.RowsInserted == 1);
+		Check.That("Unrelated firms are not linked", db.DptReports.OrderByDescending(x => x.Id).First().DealerRegistrationId is null);
+
+		// One ID on different firms: the closest name is linked
+		var closest = ImportCsv(db, "One", OneCsv("1,Tamil Nadu,Erode,Bhavani,820003,Second Companie,,Private Retailer,SPIC,SPIC,Neem Coated Urea(45 Kg),1,0,0,1,1"));
+		Check.That("Closest name imports", closest.Success && closest.RowsInserted == 1);
+		Check.Equal("Closest name is linked", 205, db.DptReports.OrderByDescending(x => x.Id).First().DealerRegistrationId ?? 0);
+
+		// One ID on several registrations of the same firm: oldest is used, file's district is kept
+		var sameFirm = ImportCsv(db, "One", OneCsv("1,Tamil Nadu,Erode,Bhavani,820002,Dup Shared,,Private Retailer,SPIC,SPIC,Neem Coated Urea(45 Kg),1,0,0,1,1"));
+		Check.That("Same firm registered twice imports", sameFirm.Success && sameFirm.RowsInserted == 1);
+		Check.That("Same firm registered twice emits warning", sameFirm.Warnings.Any(w => w.Contains("several registrations", StringComparison.Ordinal)));
+		var sameFirmRow = db.DptReports.OrderByDescending(x => x.Id).First();
+		Check.Equal("Oldest registration is linked", 202, sameFirmRow.DealerRegistrationId ?? 0);
+		Check.Equal("File district is kept", db.Districts.Single(d => d.DistrictName == "Erode").Id, sameFirmRow.DistrictId ?? 0);
 	}
 
 	private static void DealerRegistrationNameWarning()
 	{
+		using (var repeated = CreateDb())
+		{
+			var header = OneCsv().Split('\n')[0];
+			var joined = ImportCsv(repeated, "One", OneCsv(
+				"1,Tamil Nadu,Madurai,Melur,840001,Joined File Dealer,,Private Retailer,SPIC,SPIC,Neem Coated Urea(45 Kg),1,0,0,1,1",
+				header,
+				"2,Tamil Nadu,Madurai,Melur,840002,Another Joined Dealer,,Private Retailer,SPIC,SPIC,Neem Coated Urea(45 Kg),1,0,0,1,1"));
+			Check.That("Repeated header line is skipped", joined.Success && joined.RowsInserted == 2);
+		}
+
 		using var db = CreateDb();
 		db.DealerRegistrations.Add(NewReg(301, "Registered Official Traders", 1, 10, d => d.RetailmFMSCode = "830001"));
 		db.SaveChanges();
@@ -604,10 +638,41 @@ internal static class IfmsDealerIdentityAndDuplicateTests
 		db.SaveChanges();
 
 		var conflict = ImportCsv(db, "Three", ThreeCsv("1,SPIC,SPIC,Neem Coated Urea(45 Kg),Tamil Nadu,Madurai,960001,Private Retailer,Conflict One,1,0,0,0,0,0,0,0,0,0,0,0,1,0"));
-		Check.That("Conflicting persisted multi-IfmsDealer mappings for same external ID fail safely",
-			!conflict.Success && conflict.Message.Contains("conflicting persisted IFMS dealer mappings", StringComparison.Ordinal));
+		Check.That("Two saved dealers for one ID still import", conflict.Success && conflict.RowsInserted == 1);
+		Check.Equal("The dealer with the file's name is used", 701, db.SalesAndReceipts.Single().IfmsDealerId ?? 0);
+		Check.Equal("No third dealer is created", 2, db.IfmsDealers.Count());
 	}
 
+	private static void WarehouseOrRakePoint()
+	{
+		using var db = CreateDb();
+		var now = ReportDate;
+		RakePointMaster Rake(int id, string name, string code) => new()
+		{
+			Id = id, Name = name, RakePointCode = code, IsActive = true,
+			CreatedAt = now, UpdatedAt = now, CreatedBy = "seed", UpdatedBy = "seed"
+		};
+		db.RakePointMasters.AddRange(Rake(1, "Erode Rkpt", "PED"), Rake(2, "Salem - Rkpt", "PSA"), Rake(3, "Salem-Rkpt.", "PSB"));
+		db.SaveChanges();
+		string Row(string location, int stock) => $"Tamil Nadu,Madurai,{location},{stock},0,0,0,0,0,0,0,0,{stock}";
+		ExcelBulkUploadResult Upload(params string[] rows) => ImportCsv(db, "Seven", SevenCsv("SPIC", "Neem Coated Urea(45 Kg)", rows));
+
+		var mixed = Upload(Row("SPIC Madurai", 7), Row("Erode-Rkpt", 9));
+		var saved = db.WarehouseDistrictGlobalStockReconciliations.OrderBy(x => x.ClosingStock).ToList();
+		Check.That("Warehouse and rake point rows both import", mixed.Success && mixed.RowsInserted == 2);
+		Check.That("Each row is linked to its own master",
+			saved.Count == 2 && saved[0].WarehouseId == 1 && saved[0].RakePointId == null &&
+			saved[1].WarehouseId == null && saved[1].RakePointId == 1);
+
+		var again = Upload(Row("SPIC Madurai", 7), Row("Erode-Rkpt", 11));
+		Check.That("Uploading again updates the same rows", again.Success && again.RowsInserted == 0 && again.RowsUpdated == 2);
+
+		var ambiguous = Upload(Row("Salem Rkpt", 1));
+		Check.That("A name on two rake points is rejected", !ambiguous.Success && ambiguous.Message.Contains("more than one rake point", StringComparison.Ordinal));
+		var unknown = Upload(Row("Nowhere-Rkpt", 1));
+		Check.That("A name in neither master is rejected", !unknown.Success && unknown.Message.Contains("Missing Warehouse", StringComparison.Ordinal));
+		Check.Equal("No warehouse is created", 1, db.Warehouses.Count());
+	}
 	private static void Step(string name, Action action)
 	{
 		Console.WriteLine($"  Case: {name}");

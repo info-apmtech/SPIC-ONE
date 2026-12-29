@@ -109,6 +109,11 @@ public partial class CSR2Controller
             var other = c.Expenses.Where(x => !matched.Contains(x.Id)).OrderBy(x => x.Id).ToList();
             T(64, string.Join("; ", other.Select(x => $"{x.ExpenseInformation?.Name ?? ("ID " + x.ExpenseInformationId)}: {x.ActualAmount ?? 0m}; Bill {x.BillNo}; Date {x.ExpenseDate:dd-MM-yyyy}")));
             N(65, other.Sum(x => x.ActualAmount ?? 0)); N(66, c.Expenses.Sum(x => x.ActualAmount ?? 0));
+            // Note approval details are stored on CSR2; retain blank cells when absent.
+            T(67, c.NoteApprovalFileName);
+            D(68, c.NoteApprovalDate);
+            if (c.NoteApprovalAmount.HasValue) N(69, c.NoteApprovalAmount.Value);
+            // Column 70 (NoteApprovalDescription) has no confirmed persisted source.
             // Legacy workflow fields not equivalent to current audit fields remain blank.
             // MO fields only when validator's actual recorded role is known to be MO.
             if (!string.IsNullOrWhiteSpace(c.ValidateBy) && logins.Any(x => x.UserId == c.ValidateBy && string.Equals(x.Role.ToString(), "MO", StringComparison.OrdinalIgnoreCase)))
@@ -149,4 +154,5 @@ public partial class CSR2Controller
         using var stream = new MemoryStream(); wb.SaveAs(stream);
         return File(stream.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"CSR_Field_Programs_{startDate:yyyyMMdd}_{to:yyyyMMdd}.xlsx");
     }
+
 }

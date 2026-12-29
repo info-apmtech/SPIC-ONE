@@ -26,6 +26,8 @@ namespace SpicAPI.Controllers
     [Route("api/[controller]")]
     public partial class CSR2Controller : ControllerBase
     {
+        // TEMPORARY TEST ONLY: set the DEBUG value to true after testing.
+        private const bool RequireEventPhoto = true;
         private readonly AppDbContext _db;
         private readonly IWebHostEnvironment _env;
         public CSR2Controller(AppDbContext db, IWebHostEnvironment env) { _db = db; _env = env; }
@@ -1644,6 +1646,95 @@ namespace SpicAPI.Controllers
         }
 
 
+
+        // A valid Note Approval covers excess expense for CSR-2 approval eligibility; CSR-1 budget is not changed.
+        private sealed class NoteApprovalRecord
+        {
+            public string FileName { get; set; } = "";
+            public DateTime Date { get; set; }
+            public decimal Amount { get; set; }
+            public byte[] Bytes { get; set; } = Array.Empty<byte>();
+        }
+        private async Task<NoteApprovalRecord?> ReadNoteAsync(int id)
+        {
+            return await _db.Set<CSR2>().AsNoTracking()
+                .Where(x => x.Id == id && x.NoteApprovalDate.HasValue &&
+                    x.NoteApprovalAmount.HasValue && x.NoteApprovalFileData != null &&
+                    x.NoteApprovalFileName != null)
+                .Select(x => new NoteApprovalRecord
+                {
+                    FileName = x.NoteApprovalFileName!,
+                    Date = x.NoteApprovalDate!.Value,
+                    Amount = x.NoteApprovalAmount!.Value,
+                    Bytes = x.NoteApprovalFileData!
+                }).FirstOrDefaultAsync(HttpContext.RequestAborted);
+        }
+        private async Task<bool> HasRequiredNoteAsync(int id, decimal budget)
+        {
+            var total = (await _db.Set<CSR2Expense>().Where(x => x.CSR2Id == id).SumAsync(x => (decimal?)x.ActualAmount, HttpContext.RequestAborted)) ?? 0m;
+            if (total <= budget) return true;
+            var note = await ReadNoteAsync(id);
+            return note != null && !string.IsNullOrWhiteSpace(note.FileName) && note.Bytes.Length > 0 && note.Date.Year > 1 && note.Date.Date <= DateTime.Today && note.Amount > 0m && note.Amount >= total - budget;
+        }
+        [HttpGet("{id:int}/note-approval")]
+        public async Task<IActionResult> GetNoteApproval(int id)
+        {
+            var report = await _db.Set<CSR2>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, HttpContext.RequestAborted);
+            if (report == null || await ApprovedCsr1Async(report.CSR1Id) == null) return NotFound();
+            var note = await ReadNoteAsync(id);
+            return note == null ? NotFound() : Ok(new { note.FileName, note.Date, note.Amount });
+        }
+        [HttpGet("{id:int}/note-approval/file")]
+        public async Task<IActionResult> GetNoteApprovalFile(int id)
+        {
+            var report = await _db.Set<CSR2>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, HttpContext.RequestAborted);
+            if (report == null || await ApprovedCsr1Async(report.CSR1Id) == null) return NotFound();
+            var note = await ReadNoteAsync(id);
+            return note == null ? NotFound() : File(note.Bytes, "application/octet-stream", note.FileName);
+        }
+        [HttpPost("{id:int}/note-approval")]
+        [RequestSizeLimit(12L * 1024 * 1024)]
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> SaveNoteApproval(int id, [FromForm] string date, [FromForm] string amount, [FromForm] IFormFile? file)
+        {
+            var report = await _db.Set<CSR2>().FirstOrDefaultAsync(x => x.Id == id, HttpContext.RequestAborted);
+            if (report == null) return NotFound();
+            var csr1 = await ApprovedCsr1Async(report.CSR1Id);
+            if (csr1 == null) return NotFound();
+            if (!await CanEditCSR2Async(csr1, report) || await IsTwoTabDraftAssigneeAsync(csr1, report)) return Forbid();
+            var total = (await _db.Set<CSR2Expense>().Where(x => x.CSR2Id == id).SumAsync(x => (decimal?)x.ActualAmount, HttpContext.RequestAborted)) ?? 0m;
+            if (total <= csr1.Budget) return BadRequest("Note approval is required only for excess expenses.");
+            if (!DateTime.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate) || parsedDate.Year <= 1 || parsedDate.Date > DateTime.Today || !decimal.TryParse(amount, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedAmount) || parsedAmount < total - csr1.Budget)
+                return BadRequest("Enter a valid note date and amount covering the excess expense.");
+            var note = new NoteApprovalRecord
+            {
+                FileName = report.NoteApprovalFileName ?? "",
+                Bytes = report.NoteApprovalFileData ?? Array.Empty<byte>()
+            };
+            if (file != null)
+            {
+                var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+                if (file.Length <= 0 || file.Length > 10L * 1024 * 1024 || !new[] { ".pdf", ".jpg", ".jpeg", ".png" }.Contains(ext)) return BadRequest("Invalid note file type or size.");
+                using var ms = new MemoryStream();
+                await file.CopyToAsync(ms, HttpContext.RequestAborted);
+                note.Bytes = ms.ToArray(); note.FileName = Path.GetFileName(file.FileName);
+            }
+            if (note.Bytes.Length == 0) return BadRequest("Upload Note Approval.");
+            if (parsedAmount != decimal.Round(parsedAmount, 2) || parsedAmount > 9999999999999999.99m)
+                return BadRequest("Enter an approval amount with at most two decimal places within the supported range.");
+            if (string.IsNullOrWhiteSpace(note.FileName) || note.FileName.Length > 255)
+                return BadRequest("Invalid note file name (maximum 255 characters).");
+            note.Date = parsedDate.Date; note.Amount = parsedAmount;
+            report.NoteApprovalDate = DateTime.SpecifyKind(note.Date, DateTimeKind.Unspecified);
+            report.NoteApprovalAmount = note.Amount;
+            report.NoteApprovalFileName = note.FileName;
+            report.NoteApprovalFileData = note.Bytes;
+            report.UpdatedAt = DateTime.UtcNow;
+            report.UpdatedBy = Actor;
+            await _db.SaveChangesAsync(HttpContext.RequestAborted);
+            return Ok(new { note.FileName, note.Date, note.Amount });
+        }
+
         [HttpPost("{id:int}/submit")]
         public async Task<IActionResult> Submit(int id)
         {
@@ -1688,10 +1779,10 @@ namespace SpicAPI.Controllers
 
             if (!isJmdoLogin)
             {
-                if (!report.Media.Any(x => x.MediaType == "Photo"))
+                if (RequireEventPhoto && !report.Media.Any(x => x.MediaType == "Photo"))
                     return BadRequest("At least one Event Photo is required.");
 
-                if (!report.Media.Any(x => x.MediaType == "Video"))
+                if (RequireEventPhoto && !report.Media.Any(x => x.MediaType == "Video"))
                     return BadRequest("At least one Event Video is required.");
             }
 
@@ -1700,6 +1791,9 @@ namespace SpicAPI.Controllers
 
             if (!report.Employees.Any())
                 return BadRequest("At least one SPIC Employee is required.");
+
+            if (!await IsTwoTabDraftAssigneeAsync(csr1, report) && !await HasRequiredNoteAsync(id, csr1.Budget))
+                return BadRequest("Complete Note Approval details before applying CSR-2.");
 
             report.Status = CSR2Status.Submitted;
             report.SubmittedAt = DateTime.UtcNow;
@@ -1755,6 +1849,9 @@ namespace SpicAPI.Controllers
             }
 
             var now = DateTime.UtcNow;
+            if (!await HasRequiredNoteAsync(id, csr1.Budget))
+                return BadRequest("Complete Note Approval details before validating CSR-2.");
+
             report.Status = CSR2Status.Validated;
             report.ValidateBy = Actor;
             report.ValidateAt = now;
@@ -1779,6 +1876,7 @@ namespace SpicAPI.Controllers
             var isHqScope = string.Equals(scope, "HQ", StringComparison.OrdinalIgnoreCase);
             var effectiveRoles = await GetEffectiveCSR2RolesAsync();
             var requiresMultiLevel = await RequiresCSR2MultiLevelApprovalAsync(report);
+            if (!await HasRequiredNoteAsync(id, csr1.Budget)) return BadRequest("Complete Note Approval details before approving CSR-2.");
             var now = DateTime.UtcNow;
 
             if (requiresMultiLevel)

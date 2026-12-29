@@ -124,34 +124,74 @@
     display: none;
 }
 
+/* Print sheet: exact Custom Dot Matrix 3600 specs (7.6cm x 5.1cm, 0.5cm top/side margins). */
 .psl-sheet {
+    box-sizing: border-box;
+    padding: 0.5cm;
+}
+
+/* 1 label per sheet: 8.6 cm roll (1 across x 1 down) */
+.psl-sheet--1 {
+    display: block;
+    width: 8.6cm;
+}
+
+/* 12 labels per sheet: 16.47 cm roll (2 across x 6 down, horizontal pitch 7.87cm => 0.27cm col gap) */
+.psl-sheet--12 {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 4mm;
+    grid-template-columns: repeat(2, 7.6cm);
+    column-gap: 0.27cm;
+    row-gap: 0;
+    width: 16.47cm;
 }
 
 .psl-label {
-    padding: 3mm 4mm;
-    border: 1px dashed #777;
-    border-radius: 2mm;
+    width: 7.6cm;
+    height: 5.1cm;
+    padding: 0.35cm 0.45cm;
+    box-sizing: border-box;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 0.25mm dashed #777;
+    border-radius: 1mm;
     break-inside: avoid;
     page-break-inside: avoid;
-    min-height: 36mm;
+}
+
+.psl-sheet--1 .psl-label {
+    break-after: page;
+    page-break-after: always;
+}
+
+.psl-sheet--1 .psl-label:last-child {
+    break-after: auto;
+    page-break-after: auto;
 }
 
 .psl-label .psl-label__body {
-    font-size: 10.5pt;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    font-size: 10pt;
+    line-height: 1.35;
     color: #000;
+    gap: 1px;
 }
 
 .psl-label .psl-label__name {
     font-size: 11.5pt;
+    line-height: 1.25;
 }
 
 .psl-label .psl-label__foot {
-    font-size: 8pt;
+    font-size: 8.5pt;
     color: #000;
-    border-top-color: #999;
+    border-top: 0.2mm solid #888;
+    margin-top: 3px;
+    padding-top: 3px;
 }
 
 @media print {

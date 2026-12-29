@@ -1,0 +1,352 @@
+﻿@page "/SDWADealerReport"
+@using System
+@using System.Collections.Generic
+@using System.Linq
+@using System.Net.Http
+@using System.Net.Http.Json
+@using System.Threading.Tasks
+@using Microsoft.AspNetCore.Components
+@using Microsoft.JSInterop
+
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<div class="container-fluid py-3">
+    <h3>Dealer Master Report - Client Format</h3>
+    <p class="text-muted">Export one row per dealer using 117 selected client report columns.</p>
+
+    @if (!string.IsNullOrWhiteSpace(_message))
+    {
+        <div class="alert @(_error ? "alert-danger" : "alert-success")" role="alert">@_message</div>
+    }
+    @if (_loading)
+    {
+        <p>Loading report options...</p>
+    }
+    else if (_options == null)
+    {
+        <button class="btn btn-outline-primary" @onclick="LoadOptionsAsync">Retry</button>
+    }
+    else
+    {
+        <fieldset disabled="@_exporting">
+            <div class="card mb-3">
+                <div class="card-body">
+                    <h5>Location filters</h5>
+                    <div class="row g-3">
+                        <div class="col-md-4">
+                            <label class="form-label" for="report-state">State</label>
+                            <select id="report-state" class="form-select" value="@_request.StateId" @onchange="StateChanged">
+                                <option value="0">All States</option>
+                                @foreach (var item in _options.States)
+                                {
+                                    <option value="@item.Id">@item.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="report-region">Region</label>
+                            <select id="report-region" class="form-select" value="@_request.RegionId" @onchange="RegionChanged">
+                                <option value="0">All Regions</option>
+                                @foreach (var item in _options.Regions.Where(x => _request.StateId == 0 || x.StateId == _request.StateId))
+                                {
+                                    <option value="@item.Id">@item.Name</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label" for="report-hq">HQ</label>
+                            <select id="report-hq" class="form-select" @bind="_request.HqId">
+                                <option value="0">All HQs</option>
+                                @foreach (var item in _options.Headquarters.Where(x =>
+                                    (_request.RegionId == 0 || x.RegionId == _request.RegionId) &&
+                                    (_request.StateId == 0 || _options.Regions.Any(r => r.Id == x.RegionId && r.StateId == _request.StateId))))
+                                {
+                                    <option value="@item.Id">@item.Name</option>
+                                }
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="card mb-3">
+                <div class="card-body">
+                    <h5 class="mb-2">Beneficiary Reports</h5>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 py-2" disabled="@_exporting" @onclick="ExportBeneficiariesAsync">
+                            Proprietor Beneficiary Report
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 py-2" disabled="@_exporting" @onclick="ExportPartnerBeneficiariesAsync">
+                            Partner Beneficiary Report
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 py-2" disabled="@_exporting" @onclick="ExportSubDealerBeneficiariesAsync">
+                            Sub Dealer Beneficiary Report
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 py-2" disabled="@_exporting" @onclick="ExportEmployeeBeneficiariesAsync">
+                            Employee Beneficiary Report
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 py-2" disabled="@_exporting" @onclick="ExportWelfareAsync">
+                            Welfare Scheme Report
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="form-check mb-3">
+                <input id="report-dbmemid" class="form-check-input" type="checkbox" @bind="_request.UseCurrentIdForDbmemid" />
+                <label for="report-dbmemid" class="form-check-label">Use SPIC ONE registration ID for DBMEMID (not the original legacy ID)</label>
+            </div>
+            <button type="button" class="btn btn-success" disabled="@_exporting" @onclick="ExportAsync">
+                @(_exporting ? "Generating report..." : "Export DealerInfo Excel")
+            </button>
+        </fieldset>
+    }
+</div>
+
+@code {
+    private OptionsDto? _options;
+    private readonly ExportRequest _request = new();
+    private bool _loading, _exporting, _error;
+    private string? _message;
+
+    protected override Task OnInitializedAsync() => LoadOptionsAsync();
+
+    private async Task LoadOptionsAsync()
+    {
+        _loading = true; _message = null;
+        try
+        {
+            _options = await Http.GetFromJsonAsync<OptionsDto>("api/DealerClientReport/options");
+            if (_options == null) throw new InvalidOperationException("No report options returned.");
+
+        }
+        catch (Exception ex) { _options = null; ShowError(ex.Message); }
+        finally { _loading = false; }
+    }
+
+    private void StateChanged(ChangeEventArgs e)
+    {
+        _request.StateId = int.TryParse(e.Value?.ToString(), out int id) ? id : 0;
+        _request.RegionId = 0; _request.HqId = 0;
+    }
+    private void RegionChanged(ChangeEventArgs e)
+    {
+        _request.RegionId = int.TryParse(e.Value?.ToString(), out int id) ? id : 0;
+        _request.HqId = 0;
+    }
+    private void ShowError(string message) { _error = true; _message = message; }
+
+    private async Task ExportBeneficiariesAsync()
+    {
+        if (_exporting) return;
+        _exporting = true; _message = null;
+        try
+        {
+            using var response = await Http.PostAsJsonAsync(
+                "api/DealerClientReport/export-proprietor-beneficiaries",
+                new { _request.StateId, _request.RegionId, _request.HqId });
+            if (!response.IsSuccessStatusCode)
+            {
+                ShowError($"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}");
+                return;
+            }
+            var fileName = $"Proprietor_Beneficiary_Report_{DateTime.Today:yyyyMMdd}.xlsx";
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/SPIC.MauiBlazorApp.Shared/js/dealerClientReport.js");
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            using var streamRef = new DotNetStreamReference(stream, leaveOpen: true);
+            await module.InvokeVoidAsync("downloadReport", fileName, streamRef);
+            _error = false; _message = "Proprietor Beneficiary Report generated. Download requested.";
+        }
+        catch (Exception ex) { ShowError($"Export failed: {ex.Message}"); }
+        finally { _exporting = false; }
+    }
+
+    private async Task ExportPartnerBeneficiariesAsync()
+    {
+        if (_exporting) return;
+        _exporting = true; _message = null;
+        try
+        {
+            using var response = await Http.PostAsJsonAsync(
+                "api/DealerClientReport/export-partner-beneficiaries",
+                new { _request.StateId, _request.RegionId, _request.HqId });
+            if (!response.IsSuccessStatusCode)
+            {
+                ShowError($"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}");
+                return;
+            }
+            var fileName = $"Partner_Beneficiary_Report_{DateTime.Today:yyyyMMdd}.xlsx";
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/SPIC.MauiBlazorApp.Shared/js/dealerClientReport.js");
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            using var streamRef = new DotNetStreamReference(stream, leaveOpen: true);
+            await module.InvokeVoidAsync("downloadReport", fileName, streamRef);
+            _error = false; _message = "Partner Beneficiary Report generated. Download requested.";
+        }
+        catch (Exception ex) { ShowError($"Export failed: {ex.Message}"); }
+        finally { _exporting = false; }
+    }
+
+    private async Task ExportSubDealerBeneficiariesAsync()
+    {
+        if (_exporting) return;
+        _exporting = true; _message = null;
+        try
+        {
+            // Reuse the existing permission-scoped Sub Dealer list API.
+            using var source = await Http.GetAsync("api/subdealeremployee/all-subdealers");
+            if (!source.IsSuccessStatusCode)
+            {
+                ShowError($"Sub dealer load failed ({(int)source.StatusCode}): {await source.Content.ReadAsStringAsync()}");
+                return;
+            }
+            var rows = await source.Content.ReadFromJsonAsync<List<SubDealerReportRow>>();
+            if (rows == null) { ShowError("No sub dealer data returned."); return; }
+            using var response = await Http.PostAsJsonAsync(
+                "api/DealerClientReport/export-subdealer-beneficiaries",
+                new { _request.StateId, _request.RegionId, _request.HqId, Rows = rows });
+            if (!response.IsSuccessStatusCode)
+            {
+                ShowError($"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}");
+                return;
+            }
+            var fileName = $"Sub_Dealer_Beneficiary_Report_{DateTime.Today:yyyyMMdd}.xlsx";
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/SPIC.MauiBlazorApp.Shared/js/dealerClientReport.js");
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            using var streamRef = new DotNetStreamReference(stream, leaveOpen: true);
+            await module.InvokeVoidAsync("downloadReport", fileName, streamRef);
+            _error = false; _message = "Sub Dealer Beneficiary Report generated. Download requested.";
+        }
+        catch (Exception ex) { ShowError($"Export failed: {ex.Message}"); }
+        finally { _exporting = false; }
+    }
+
+    private sealed class SubDealerReportRow
+    {
+        public long? BeneficiaryId { get; set; }
+        public string? DealerCode { get; set; }
+        public string? MainDealerFirmName { get; set; }
+        public string? HQ { get; set; }
+        public string? BranchDistrict { get; set; }
+        public string? SubDealerCode { get; set; }
+        public string? SubDealerName { get; set; }
+        public string? SubDealerDistrict { get; set; }
+        public string? NomineeName { get; set; }
+        public string? BeneficiaryName { get; set; }
+        public DateTime? DOB { get; set; }
+        public string? Relationship { get; set; }
+    }
+
+    private async Task ExportEmployeeBeneficiariesAsync()
+    {
+        if (_exporting) return;
+        _exporting = true; _message = null;
+        try
+        {
+            // Reuse the existing permission-scoped Employee list API.
+            using var source = await Http.GetAsync("api/subdealeremployee/all-employees");
+            if (!source.IsSuccessStatusCode)
+            {
+                ShowError($"Employee load failed ({(int)source.StatusCode}): {await source.Content.ReadAsStringAsync()}");
+                return;
+            }
+            var rows = await source.Content.ReadFromJsonAsync<List<EmployeeReportRow>>();
+            if (rows == null) { ShowError("No employee data returned."); return; }
+            using var response = await Http.PostAsJsonAsync(
+                "api/DealerClientReport/export-employee-beneficiaries",
+                new { _request.StateId, _request.RegionId, _request.HqId, Rows = rows });
+            if (!response.IsSuccessStatusCode)
+            {
+                ShowError($"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}");
+                return;
+            }
+            var fileName = $"Employee_Beneficiary_Report_{DateTime.Today:yyyyMMdd}.xlsx";
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/SPIC.MauiBlazorApp.Shared/js/dealerClientReport.js");
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            using var streamRef = new DotNetStreamReference(stream, leaveOpen: true);
+            await module.InvokeVoidAsync("downloadReport", fileName, streamRef);
+            _error = false; _message = "Employee Beneficiary Report generated. Download requested.";
+        }
+        catch (Exception ex) { ShowError($"Export failed: {ex.Message}"); }
+        finally { _exporting = false; }
+    }
+
+    private sealed class EmployeeReportRow
+    {
+        public long? BeneficiaryId { get; set; }
+        public string? DealerCode { get; set; }
+        public string? EmployeeName { get; set; }
+        public string? BeneficiaryName { get; set; }
+        public DateTime? DOB { get; set; }
+        public string? Relationship { get; set; }
+        public string? MaritalStatus { get; set; }
+        public string? EducationalQualification { get; set; }
+    }
+
+    private async Task ExportWelfareAsync()
+    {
+        if (_exporting) return;
+        _exporting = true; _message = null;
+        try
+        {
+            using var response = await Http.PostAsJsonAsync(
+                "api/DealerClientReport/export-welfare-schemes",
+                new { _request.StateId, _request.RegionId, _request.HqId });
+            if (!response.IsSuccessStatusCode)
+            {
+                ShowError($"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}");
+                return;
+            }
+            var fileName = $"Welfare_Scheme_Report_{DateTime.Today:yyyyMMdd}.xlsx";
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/SPIC.MauiBlazorApp.Shared/js/dealerClientReport.js");
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            using var streamRef = new DotNetStreamReference(stream, leaveOpen: true);
+            await module.InvokeVoidAsync("downloadReport", fileName, streamRef);
+            _error = false; _message = "Welfare Scheme Report generated. Download requested.";
+        }
+        catch (Exception ex) { ShowError($"Export failed: {ex.Message}"); }
+        finally { _exporting = false; }
+    }
+
+    private async Task ExportAsync()
+    {
+        if (_exporting) return;
+        _exporting = true; _message = null;
+        try
+        {
+            using var response = await Http.PostAsJsonAsync("api/DealerClientReport/export", _request);
+            if (!response.IsSuccessStatusCode)
+            {
+                ShowError($"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}");
+                return;
+            }
+            var fileName = $"Dealer_Client_Report_{DateTime.Today:yyyyMMdd}.xlsx";
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/SPIC.MauiBlazorApp.Shared/js/dealerClientReport.js");
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            using var streamRef = new DotNetStreamReference(stream, leaveOpen: true);
+            await module.InvokeVoidAsync("downloadReport", fileName, streamRef);
+            _error = false; _message = "Report generated. Download requested.";
+        }
+        catch (Exception ex) { ShowError($"Export failed: {ex.Message}"); }
+        finally { _exporting = false; }
+    }
+
+    private sealed class ExportRequest
+    {
+        public int StateId { get; set; }
+        public int RegionId { get; set; }
+        public int HqId { get; set; }
+        public bool UseCurrentIdForDbmemid { get; set; }
+    }
+    private sealed class OptionsDto
+    {
+        public List<LocationOption> States { get; set; } = new();
+        public List<LocationOption> Regions { get; set; } = new();
+        public List<LocationOption> Headquarters { get; set; } = new();
+    }
+    private sealed class LocationOption
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public int StateId { get; set; }
+        public int RegionId { get; set; }
+    }
+}

@@ -226,10 +226,38 @@
 						<input type="text" class="form-control-custom w-100" placeholder="e.g. AC Deluxe Room"
 							   @bind="_roomTypeForm.Name" @ref="_firstInputRef" />
 					</div>
-					<div class="col-md-6 col-lg-3">
+					<div class="col-md-6 col-lg-2">
 						<label class="form-label-custom">Maximum Persons Per Room <span class="required-asterisk">*</span></label>
 						<input type="number" min="1" max="20" class="form-control-custom w-100" placeholder="e.g. 3"
 							   @bind="_roomTypeForm.MaxPersons" />
+					</div>
+					<div class="col-md-6 col-lg-4">
+						<label class="form-label-custom">Room Type Image</label>
+						<div class="d-flex align-items-center gap-3">
+							@if (!string.IsNullOrEmpty(_roomTypeImagePreview))
+							{
+								<img src="@_roomTypeImagePreview" alt="Selected room type image preview"
+									 style="height:56px;width:96px;object-fit:cover;border-radius:6px;border:1px solid #dee2e6;" />
+							}
+							else if (!string.IsNullOrEmpty(_roomTypeForm.ImagePath))
+							{
+								<img src="@GetImageUrl(_roomTypeForm.ImagePath)" alt="Current room type image"
+									 style="height:56px;width:96px;object-fit:cover;border-radius:6px;border:1px solid #dee2e6;" />
+							}
+							<label class="btn-outline-green mb-0" style="cursor:pointer;position:relative;">
+								<i class="bi bi-upload"></i>
+								@((_roomTypeImagePreview != null || !string.IsNullOrEmpty(_roomTypeForm.ImagePath)) ? "Replace Image" : "Upload Image")
+								<InputFile hidden OnChange="OnRoomTypeImageSelected" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" />
+							</label>
+							@if (!string.IsNullOrEmpty(_roomTypeImageUploadMsg))
+							{
+								<span class="@(_roomTypeImageUploadError ? "text-danger" : "text-muted") small">@_roomTypeImageUploadMsg</span>
+							}
+						</div>
+						@if (!_isEditing && !string.IsNullOrEmpty(_roomTypeImagePreview))
+						{
+							<small class="text-muted">The selected image will be attached to the Room Type when you save it.</small>
+						}
 					</div>
 				}
 				else
@@ -458,6 +486,7 @@
 
 				<TableHeader>
 					<th>Room Type Name</th>
+					<th>Image</th>
 					<th>Max Persons</th>
 					<th>Rooms Mapped</th>
 					<th>Status</th>
@@ -467,6 +496,13 @@
 
 				<TableRow Context="item">
 					<td>@item.Name</td>
+					<td>
+						@if (!string.IsNullOrEmpty(item.ImagePath))
+						{
+							<img src="@GetImageUrl(item.ImagePath)" alt="@item.Name"
+								 style="height:36px;width:60px;object-fit:cover;border-radius:4px;border:1px solid #dee2e6;" />
+						}
+					</td>
 					<td>@(item.MaxPersons?.ToString() ?? "-")</td>
 					<td>@item.RoomCount</td>
 					<td>
@@ -804,6 +840,13 @@
 	private string? _pendingHouseImageContentType;
 	private string? _houseImagePreview;
 
+	private string? _roomTypeImageUploadMsg;
+	private bool _roomTypeImageUploadError;
+	private byte[]? _pendingRoomTypeImage;
+	private string? _pendingRoomTypeImageName;
+	private string? _pendingRoomTypeImageContentType;
+	private string? _roomTypeImagePreview;
+
 	// Search & filter
 	private string _searchText = "";
 	private string _statusFilter = "All";
@@ -1134,6 +1177,18 @@
 						_imageUploadMsg = uploaded ? "Image uploaded." : (_imageUploadMsg ?? "Image upload failed. Use Edit to retry.");
 					}
 				}
+				else if (ActiveTab == TabRoomType && _pendingRoomTypeImage != null)
+				{
+					var createdId = ParseCreateId(await response.Content.ReadAsStringAsync());
+					if (createdId > 0)
+					{
+						var uploaded = await UploadRoomTypeImageAsync(createdId);
+						if (!uploaded)
+						{
+							ShowMessage($"Room Type created, but image upload failed: {_roomTypeImageUploadMsg ?? "Use Edit to retry."}", true);
+						}
+					}
+				}
 			}
 
 			ResetForm();
@@ -1180,8 +1235,15 @@
 			{
 				Name = roomType.Name,
 				IsActive = roomType.IsActive,
-				MaxPersons = roomType.MaxPersons
+				MaxPersons = roomType.MaxPersons,
+				ImagePath = roomType.ImagePath
 			};
+			_roomTypeImageUploadMsg = null;
+			_roomTypeImageUploadError = false;
+			_pendingRoomTypeImage = null;
+			_pendingRoomTypeImageName = null;
+			_pendingRoomTypeImageContentType = null;
+			_roomTypeImagePreview = null;
 		}
 		else if (ActiveTab == TabRooms && item is GuestHouseRoomGridDto room)
 		{
@@ -1309,6 +1371,12 @@
 		_pendingHouseImageName = null;
 		_pendingHouseImageContentType = null;
 		_houseImagePreview = null;
+		_roomTypeImageUploadMsg = null;
+		_roomTypeImageUploadError = false;
+		_pendingRoomTypeImage = null;
+		_pendingRoomTypeImageName = null;
+		_pendingRoomTypeImageContentType = null;
+		_roomTypeImagePreview = null;
 	}
 
 	private void ShowMessage(string message, bool isError)
@@ -1497,6 +1565,124 @@
 		}
 	}
 
+	private async Task OnRoomTypeImageSelected(InputFileChangeEventArgs e)
+	{
+		if (!CanSave) return;
+		var file = e.File;
+		if (file == null) return;
+
+		_roomTypeImageUploadMsg = null;
+		_roomTypeImageUploadError = false;
+		try
+		{
+			var ext = System.IO.Path.GetExtension(file.Name).ToLowerInvariant();
+			if (ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp")
+			{
+				_roomTypeImageUploadError = true;
+				_roomTypeImageUploadMsg = "Only JPG, JPEG, PNG, or WEBP images are allowed.";
+				return;
+			}
+
+			if (file.Size <= 0 || file.Size > 5 * 1024 * 1024)
+			{
+				_roomTypeImageUploadError = true;
+				_roomTypeImageUploadMsg = "Image must be 5 MB or less.";
+				return;
+			}
+
+			byte[] buffer;
+			await using (var stream = file.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024))
+			{
+				using var ms = new MemoryStream();
+				await stream.CopyToAsync(ms);
+				buffer = ms.ToArray();
+			}
+
+			var contentType = string.IsNullOrWhiteSpace(file.ContentType)
+				? (ext == ".png" ? "image/png" : ext == ".webp" ? "image/webp" : "image/jpeg")
+				: file.ContentType;
+			_pendingRoomTypeImage = buffer;
+			_pendingRoomTypeImageName = file.Name;
+			_pendingRoomTypeImageContentType = contentType;
+			_roomTypeImagePreview = $"data:{contentType};base64,{Convert.ToBase64String(buffer)}";
+			StateHasChanged();
+
+			if (_isEditing && _editingId.HasValue)
+			{
+				if (await UploadRoomTypeImageAsync(_editingId.Value))
+				{
+					_roomTypeImageUploadError = false;
+					_roomTypeImageUploadMsg = "Image uploaded.";
+				}
+				else
+				{
+					// Preserve the previously saved image in the UI if replacement failed.
+					_roomTypeImagePreview = null;
+					_pendingRoomTypeImage = null;
+					_pendingRoomTypeImageName = null;
+					_pendingRoomTypeImageContentType = null;
+				}
+			}
+			else
+			{
+				_roomTypeImageUploadError = false;
+				_roomTypeImageUploadMsg = "Image selected. It will be attached when you save this Room Type.";
+			}
+			StateHasChanged();
+		}
+		catch (Exception ex)
+		{
+			_roomTypeImageUploadError = true;
+			_roomTypeImageUploadMsg = $"Error reading image: {ex.Message}";
+			_roomTypeImagePreview = null;
+			_pendingRoomTypeImage = null;
+			_pendingRoomTypeImageName = null;
+			_pendingRoomTypeImageContentType = null;
+			StateHasChanged();
+		}
+	}
+
+	private async Task<bool> UploadRoomTypeImageAsync(int roomTypeId)
+	{
+		try
+		{
+			_roomTypeImageUploadError = false;
+			_roomTypeImageUploadMsg = "Uploading image...";
+			StateHasChanged();
+
+			using var content = new MultipartFormDataContent();
+			using var ms = new MemoryStream(_pendingRoomTypeImage ?? Array.Empty<byte>());
+			var streamContent = new StreamContent(ms);
+			streamContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(_pendingRoomTypeImageContentType ?? "application/octet-stream");
+			content.Add(streamContent, "file", _pendingRoomTypeImageName ?? "roomtype.jpg");
+
+			var response = await Http.PostAsync($"api/GuestHouseMaster/room-types/{roomTypeId}/image", content);
+			var body = await response.Content.ReadAsStringAsync();
+
+			if (!response.IsSuccessStatusCode)
+			{
+				_roomTypeImageUploadError = true;
+				_roomTypeImageUploadMsg = ParseErrorMessage(body);
+				return false;
+			}
+
+			await LoadTabData();
+			var updated = _roomTypesAll.FirstOrDefault(rt => rt.Id == roomTypeId);
+			if (updated != null) _roomTypeForm.ImagePath = updated.ImagePath;
+			_roomTypeImagePreview = null;
+			_pendingRoomTypeImage = null;
+			_pendingRoomTypeImageName = null;
+			_pendingRoomTypeImageContentType = null;
+			return true;
+		}
+		catch (Exception ex)
+		{
+			_roomTypeImageUploadError = true;
+			_roomTypeImageUploadMsg = $"Upload error: {ex.Message}";
+			return false;
+		}
+	}
+
 	private static int ParseCreateId(string body)
 	{
 		try
@@ -1616,6 +1802,7 @@
 		public string Name { get; set; } = "";
 		public bool IsActive { get; set; }
 		public int? MaxPersons { get; set; }
+		public string? ImagePath { get; set; }
 		public int RoomCount { get; set; }
 		public DateTime CreatedAt { get; set; }
 		public DateTime UpdatedAt { get; set; }
@@ -1664,6 +1851,7 @@
 		public string Name { get; set; } = "";
 		public bool IsActive { get; set; } = true;
 		public int? MaxPersons { get; set; }
+		public string? ImagePath { get; set; }
 	}
 
 	public class GuestHouseRoomFormModel

@@ -65,7 +65,7 @@ namespace Spic.Infrastructure.Services
 			_db = db;
 		}
 
-		private static DateTime Today() => DateTime.UtcNow.Date;
+		private static DateTime Today() => SPIC.Core.IndiaClock.Today;
 
 		public async Task<PendingAckDashboardDto> GetDashboardAsync(
 			PendingAckFilter filter,
@@ -520,7 +520,18 @@ namespace Spic.Infrastructure.Services
 				});
 		}
 
-		private static IQueryable<SalesCompanySale> ApplyCompanyFilters(
+		private IQueryable<int> RegisteredDealersInScope(PendingAckFilter filter)
+		{
+			var regionIds = filter.RegionIds;
+			var hqIds = filter.HeadQuarterIds;
+
+			return _db.Set<DealerRegistration>()
+				.Where(dealer =>
+					(regionIds.Count == 0 || regionIds.Contains(dealer.Region)) &&
+					(hqIds.Count == 0 || hqIds.Contains(dealer.HQ)))
+				.Select(dealer => dealer.Id);
+		}
+		private IQueryable<SalesCompanySale> ApplyCompanyFilters(
 			IQueryable<SalesCompanySale> query,
 			PendingAckFilter filter,
 			List<int> registrationIds,
@@ -547,6 +558,15 @@ namespace Spic.Infrastructure.Services
 				query = query.Where(x =>
 					x.StateId.HasValue &&
 					filter.StateIds.Contains(x.StateId.Value));
+			}
+
+			if (filter.RegionIds.Count > 0 || filter.HeadQuarterIds.Count > 0)
+			{
+				// Region/HQ are known only for registered dealers, as in the other stock reports.
+				var dealers = RegisteredDealersInScope(filter);
+				query = query.Where(x =>
+					x.DealerRegistrationId.HasValue &&
+					dealers.Contains(x.DealerRegistrationId.Value));
 			}
 
 			if (filter.DistrictIds.Count > 0)
@@ -587,7 +607,7 @@ namespace Spic.Infrastructure.Services
 			return query;
 		}
 
-		private static IQueryable<SalesWholesaler> ApplyWholesalerFilters(
+		private IQueryable<SalesWholesaler> ApplyWholesalerFilters(
 			IQueryable<SalesWholesaler> query,
 			PendingAckFilter filter,
 			List<int> registrationIds,
@@ -614,6 +634,15 @@ namespace Spic.Infrastructure.Services
 				query = query.Where(x =>
 					x.StateId.HasValue &&
 					filter.StateIds.Contains(x.StateId.Value));
+			}
+
+			if (filter.RegionIds.Count > 0 || filter.HeadQuarterIds.Count > 0)
+			{
+				// Region/HQ are known only for registered dealers, as in the other stock reports.
+				var dealers = RegisteredDealersInScope(filter);
+				query = query.Where(x =>
+					x.DealerId.HasValue &&
+					dealers.Contains(x.DealerId.Value));
 			}
 
 			if (filter.DistrictIds.Count > 0)
@@ -677,6 +706,15 @@ namespace Spic.Infrastructure.Services
 				query = query.Where(x =>
 					x.StateId.HasValue &&
 					filter.StateIds.Contains(x.StateId.Value));
+			}
+
+			if (filter.RegionIds.Count > 0 || filter.HeadQuarterIds.Count > 0)
+			{
+				// Region/HQ are known only for registered dealers, as in the other stock reports.
+				var dealers = RegisteredDealersInScope(filter);
+				query = query.Where(x =>
+					x.DealerRegistrationId.HasValue &&
+					dealers.Contains(x.DealerRegistrationId.Value));
 			}
 
 			if (filter.DistrictIds.Count > 0)
@@ -1429,6 +1467,8 @@ namespace Spic.Infrastructure.Services
 		private static void NormalizeFilter(PendingAckFilter filter)
 		{
 			filter.StateIds ??= new List<int>();
+			filter.RegionIds ??= new List<int>();
+			filter.HeadQuarterIds ??= new List<int>();
 			filter.DistrictIds ??= new List<int>();
 			filter.DealerTypeIds ??= new List<int>();
 			filter.ProductIds ??= new List<int>();

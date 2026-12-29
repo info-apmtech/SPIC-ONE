@@ -34,7 +34,7 @@ namespace SpicAPI.Controllers
 			[FromBody] StockReportFilter? filter)
 		{
 			filter ??= new StockReportFilter();
-			SpecialAdminScope.ApplyScope(User, filter);
+			SpecialAdminScope.ApplyReportScope(User, filter);
 			var data = await _service.GetDashboardAsync(filter);
 
 			return Ok(data);
@@ -45,7 +45,7 @@ namespace SpicAPI.Controllers
 			[FromBody] StockReportFilter? filter)
 		{
 			filter ??= new StockReportFilter();
-			SpecialAdminScope.ApplyScope(User, filter);
+			SpecialAdminScope.ApplyReportScope(User, filter);
 			var rows = await _service.GetAllRowsAsync(filter);
 
 			using var workbook = new XLWorkbook();
