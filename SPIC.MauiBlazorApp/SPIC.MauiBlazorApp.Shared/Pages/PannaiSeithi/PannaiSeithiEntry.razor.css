@@ -35,13 +35,6 @@
     margin: 0 0 4px;
 }
 
-.pse-form-title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-}
-
 .pse-pager {
     display: flex;
     align-items: center;
@@ -56,8 +49,25 @@
     margin: 12px 0 0;
 }
 
-.pse-form {
-    margin-top: 16px;
+/* Inline per-row editing (replaces the old single "Subscriber Details" card above the list - the
+   row being edited swaps its read-only cells for these, and SpicDataTable's ExpandedRow renders
+   .pse-detail right under it for the Subscription Plan/Valid Till summary and the decision panel). */
+.pse-cell-input {
+    min-width: 110px;
+    padding: 6px 8px;
+    font-size: 13px;
+}
+
+.pse-detail {
+    padding: 12px 16px 16px;
+    background: #f7faf8;
+}
+
+.pse-detail__head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
 }
 
 .pse-panel {
