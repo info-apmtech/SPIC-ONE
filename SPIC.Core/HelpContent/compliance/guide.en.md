@@ -202,7 +202,7 @@ hotspots-phone: 1 @ 6.9,8.2,86.2,5.7 | 2 @ 3.1,7.2,93.8,12 | 3 @ 3.1,7.2,93.8,12
 Use the **Add New Document / Request** form on the **Certificates** page to record a licence or certificate and send it for approval.
 
 1. In **Document / Application Type**, choose the type. The form changes and shows only the fields this type needs. A red star marks a required field.
-2. Fill the fields, for example **State**, **Region**, **HQ**, **Entity (dealer)**, **Specialty**, **Date of Issue**, **Date of Expiry** and **Reminder Days**. Choose the State first, then the Region, then the HQ.
+2. Fill the fields, for example **State**, **Region**, **HQ**, **Entity**, **Specialty**, **Date of Issue**, **Date of Expiry** and **Reminder Days**. Choose the State first, then the Region, then the HQ.
 3. Under **Upload Doc**, tap **Upload A File** or drag the file into the box. Add **Remarks / Notes** if needed.
 4. Press **Submit Document** to send it for approval, or **Save as draft** to finish later. **Clear Form** empties the form.
 5. Your new record appears on the right under **Submitted Records & Status**. Tap **Details** to follow it.
@@ -214,7 +214,7 @@ Use the **Add New Document / Request** form on the **Certificates** page to reco
 | Field | What to enter |
 |---|---|
 | **Document / Application Type** | The kind of certificate. Required. |
-| **Entity (dealer)** | Type the dealer's name or code and pick it from the list. |
+| **Entity** | Type the dealer's name or code and pick it from the list. |
 | **Date of Expiry** | The last valid day. Reminders count back from this date. |
 | **Reminder Days** | How many days before expiry the reminder starts. |
 | **Upload Doc** | PDF, JPG, PNG, WEBP, DOC or DOCX, up to 10 MB each. |

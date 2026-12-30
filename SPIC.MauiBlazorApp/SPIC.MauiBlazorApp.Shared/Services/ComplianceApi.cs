@@ -229,6 +229,12 @@ public sealed class ComplianceApi : ApiClientBase, IDisposable
     public Task<bool> DeleteDocumentTypeAsync(int id) =>
         SendAsync(HttpMethod.Delete, $"document-types/{id}", null, "delete the document type");
 
+    public Task<List<CmpEmployeeDto>?> GetEmployeeOptionsAsync(CancellationToken ct = default) =>
+        GetAsync<List<CmpEmployeeDto>>("lookups/employees", "the employees", ct);
+
+    public Task<List<CmpLookupDto>?> GetFertilizersAsync(CancellationToken ct = default) =>
+        GetAsync<List<CmpLookupDto>>("lookups/fertilizers", "the fertilizers", ct);
+
     public Task<List<CmpSpecialtyDto>?> GetSpecialtiesAsync(CancellationToken ct = default) =>
         GetAsync<List<CmpSpecialtyDto>>("specialties", "the specialties", ct);
 
@@ -487,11 +493,11 @@ public sealed record CmpFileContent(string FileName, string ContentType, byte[] 
 /// </summary>
 public static class CmpText
 {
-    /// <summary>The ten fields in the order the forms and the field checklist show them.</summary>
+    /// <summary>The fields in the order the forms and the field checklist show them.</summary>
     public static readonly IReadOnlyList<ComplianceFieldKey> FieldOrder = new[]
     {
-        ComplianceFieldKey.State, ComplianceFieldKey.Region, ComplianceFieldKey.HQ, ComplianceFieldKey.Entity,
-        ComplianceFieldKey.Specialty, ComplianceFieldKey.DateOfIssue, ComplianceFieldKey.DateOfExpiry,
+        ComplianceFieldKey.State, ComplianceFieldKey.Region, ComplianceFieldKey.HQ, ComplianceFieldKey.Entity, ComplianceFieldKey.DealerId,
+        ComplianceFieldKey.Specialty, ComplianceFieldKey.Fertilizer, ComplianceFieldKey.DateOfIssue,ComplianceFieldKey.DateOfExpiry,
         ComplianceFieldKey.ReminderDays, ComplianceFieldKey.UploadDoc, ComplianceFieldKey.Remarks
     };
 
@@ -500,7 +506,8 @@ public static class CmpText
         ComplianceFieldKey.State => "State",
         ComplianceFieldKey.Region => "Region",
         ComplianceFieldKey.HQ => "HQ",
-        ComplianceFieldKey.Entity => "Entity (dealer)",
+        ComplianceFieldKey.Entity => "Entity",
+        ComplianceFieldKey.DealerId => "DealerId",
         ComplianceFieldKey.Specialty => "Specialty",
         ComplianceFieldKey.DateOfIssue => "Date of Issue",
         ComplianceFieldKey.DateOfExpiry => "Date of Expiry",
@@ -508,6 +515,12 @@ public static class CmpText
         ComplianceFieldKey.UploadDoc => "Upload Doc",
         ComplianceFieldKey.Remarks => "Remarks",
         _ => k.ToString()
+    };
+
+    public static string Company(ComplianceEntityCompany c) => c switch
+    {
+        ComplianceEntityCompany.Spic => "SPIC",
+        _ => c.ToString()
     };
 
     /// <summary>Short label for chips in lists.</summary>

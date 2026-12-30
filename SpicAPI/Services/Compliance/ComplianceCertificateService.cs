@@ -178,6 +178,13 @@ public sealed class ComplianceCertificateService
 
     // ---------------------------------------------------------------- values + validation
 
+    private static readonly string[] FertilizerCategoryNames = { "fertilizer", "fertiliser", "fertilizers", "fertilisers" };
+
+    /// <summary>Active products in the Fertilizer category.</summary>
+    public static IQueryable<Product> FertilizerProducts(AppDbContext db) =>
+        db.Products.AsNoTracking()
+            .Where(p => p.IsActive && FertilizerCategoryNames.Contains(p.Category!.Name.Trim().ToLower()));
+
     private static bool Visible(ComplianceDocumentType type, ComplianceFieldKey key) =>
         type.Fields.Any(f => f.FieldKey == key && f.IsVisible);
 
@@ -194,8 +201,18 @@ public sealed class ComplianceCertificateService
         var stateId = Pick(ComplianceFieldKey.State, dto.StateId);
         var regionId = Pick(ComplianceFieldKey.Region, dto.RegionId);
         var hqId = Pick(ComplianceFieldKey.HQ, dto.HeadquarterId);
-        var dealerId = Pick(ComplianceFieldKey.Entity, dto.EntityDealerId);
-        var specialtyId = Pick(ComplianceFieldKey.Specialty, dto.SpecialtyId);
+        var dealerId = Pick(ComplianceFieldKey.DealerId, dto.EntityDealerId);
+        var company = Visible(type, ComplianceFieldKey.Entity) ? dto.EntityCompany : null;
+        if (company is { } chosen && !Enum.IsDefined(chosen)) return "Unknown entity.";
+        int[] PickMany(ComplianceFieldKey k, List<int>? v) => Visible(type, k)
+            ? (v ?? new()).Where(i => i > 0).Distinct().ToArray() : Array.Empty<int>();
+        var specialtyIds = PickMany(ComplianceFieldKey.Specialty, dto.SpecialtyIds);
+        var fertilizerIds = PickMany(ComplianceFieldKey.Fertilizer, dto.FertilizerProductIds);
+        // Only newly added values are checked, so an old certificate keeps one that was since retired.
+        var newFertilizers = fertilizerIds.Except(cert.FertilizerProductIds).ToArray();
+        if (newFertilizers.Length > 0
+            && await FertilizerProducts(_db).CountAsync(p => newFertilizers.Contains(p.Id)) != newFertilizers.Length)
+            return "A selected fertilizer does not exist or is inactive.";
         var issue = Visible(type, ComplianceFieldKey.DateOfIssue) ? dto.DateOfIssue?.Date : null;
         var expiry = Visible(type, ComplianceFieldKey.DateOfExpiry) ? dto.DateOfExpiry?.Date : null;
         var reminder = Visible(type, ComplianceFieldKey.ReminderDays) ? dto.ReminderDays : null;
@@ -238,9 +255,10 @@ public sealed class ComplianceCertificateService
             if (!c.IsAdmin && mine.Count > 0 && !mine.Contains(stateId.Value))
                 return "You can only record certificates for your own state.";
         }
-        if (specialtyId is not null && specialtyId != cert.SpecialtyId
-            && !await _db.ComplianceSpecialties.AsNoTracking().AnyAsync(s => s.Id == specialtyId && s.IsActive))
-            return "The selected specialty does not exist or is inactive.";
+        var newSpecialties = specialtyIds.Except(cert.SpecialtyIds).ToArray();
+        if (newSpecialties.Length > 0
+            && await _db.ComplianceSpecialties.AsNoTracking().CountAsync(s => newSpecialties.Contains(s.Id) && s.IsActive) != newSpecialties.Length)
+            return "A selected specialty does not exist or is inactive.";
 
         if (dealerId is null)
         {
@@ -255,7 +273,7 @@ public sealed class ComplianceCertificateService
                             && ((d.DealerCode != null && d.DealerCode != "") || (d.GreenStarCode != null && d.GreenStarCode != "")))
                 .Select(d => new { d.FirmName, d.DealerCode, d.GreenStarCode })
                 .FirstOrDefaultAsync();
-            if (dealer is null) return "The selected entity is not an active dealer.";
+            if (dealer is null) return "The selected dealer is not active.";
             cert.EntityDealerId = dealerId;
             cert.EntityName = dealer.FirmName is { Length: > 300 } ? dealer.FirmName[..300] : dealer.FirmName;
             cert.EntityCode = !string.IsNullOrWhiteSpace(dealer.DealerCode) ? dealer.DealerCode : dealer.GreenStarCode;
@@ -264,7 +282,9 @@ public sealed class ComplianceCertificateService
         cert.StateId = stateId;
         cert.RegionId = regionId;
         cert.HeadquarterId = hqId;
-        cert.SpecialtyId = specialtyId;
+        cert.EntityCompany = company;
+        cert.SpecialtyIds = specialtyIds;
+        cert.FertilizerProductIds = fertilizerIds;
         cert.DateOfIssue = issue;
         cert.DateOfExpiry = expiry;
         cert.ReminderDays = reminder ?? type.DefaultReminderDays;
@@ -290,8 +310,10 @@ public sealed class ComplianceCertificateService
             ComplianceFieldKey.State => cert.StateId is not null,
             ComplianceFieldKey.Region => cert.RegionId is not null,
             ComplianceFieldKey.HQ => cert.HeadquarterId is not null,
-            ComplianceFieldKey.Entity => cert.EntityDealerId is not null,
-            ComplianceFieldKey.Specialty => cert.SpecialtyId is not null,
+            ComplianceFieldKey.Entity => cert.EntityCompany is not null,
+            ComplianceFieldKey.DealerId => cert.EntityDealerId is not null,
+            ComplianceFieldKey.Specialty => cert.SpecialtyIds.Length > 0,
+            ComplianceFieldKey.Fertilizer => cert.FertilizerProductIds.Length > 0,
             ComplianceFieldKey.DateOfIssue => cert.DateOfIssue is not null,
             ComplianceFieldKey.DateOfExpiry => cert.DateOfExpiry is not null,
             ComplianceFieldKey.ReminderDays => cert.ReminderDays is not null,
@@ -541,7 +563,7 @@ public sealed class ComplianceCertificateService
 
     public sealed class Names
     {
-        public Dictionary<int, string> Types = new(), States = new(), Regions = new(), Hqs = new(), Specialties = new();
+        public Dictionary<int, string> Types = new(), States = new(), Regions = new(), Hqs = new(), Specialties = new(), Fertilizers = new();
         public Dictionary<string, string> Users = new();
     }
 
@@ -552,7 +574,7 @@ public sealed class ComplianceCertificateService
         var stateIds = certs.Where(c => c.StateId != null).Select(c => c.StateId!.Value).Distinct().ToList();
         var regionIds = certs.Where(c => c.RegionId != null).Select(c => c.RegionId!.Value).Distinct().ToList();
         var hqIds = certs.Where(c => c.HeadquarterId != null).Select(c => c.HeadquarterId!.Value).Distinct().ToList();
-        var specIds = certs.Where(c => c.SpecialtyId != null).Select(c => c.SpecialtyId!.Value).Distinct().ToList();
+        var specIds = certs.SelectMany(c => c.SpecialtyIds).Distinct().ToList();
         var userIds = certs.Select(c => c.CreatedByUserId)
             .Concat(certs.SelectMany(c => c.Files).Select(f => f.UploadedByUserId))
             .Concat(certs.SelectMany(c => c.Files).Where(f => f.DeletedBy != null).Select(f => f.DeletedBy!))
@@ -568,11 +590,20 @@ public sealed class ComplianceCertificateService
             n.Hqs = await _db.Headquarters.AsNoTracking().Where(h => hqIds.Contains(h.Id)).ToDictionaryAsync(h => h.Id, h => h.HeadquarterName);
         if (specIds.Count > 0)
             n.Specialties = await _db.ComplianceSpecialties.AsNoTracking().Where(s => specIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Name);
+        var fertilizerIds = certs.SelectMany(c => c.FertilizerProductIds).Distinct().ToList();
+        if (fertilizerIds.Count > 0)
+            n.Fertilizers = await _db.Products.AsNoTracking().Where(p => fertilizerIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Name);
         if (userIds.Count > 0)
-            n.Users = (await _db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
+            n.Users =(await _db.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
                     .Select(u => new { u.Id, u.Name, u.UserName }).ToListAsync())
                 .ToDictionary(u => u.Id, u => u.Name ?? u.UserName ?? u.Id);
         return n;
+    }
+
+    public static string? NamesOf(Dictionary<int, string> d, int[] ids)
+    {
+        var names = ids.Where(d.ContainsKey).Select(i => d[i]).OrderBy(n => n).ToList();
+        return names.Count == 0 ? null : string.Join(", ", names);
     }
 
     public static string? NameOf(Dictionary<int, string> d, int? id) => id is int i && d.TryGetValue(i, out var v) ? v : null;
@@ -597,8 +628,11 @@ public sealed class ComplianceCertificateService
         r.EntityDealerId = c.EntityDealerId;
         r.EntityName = c.EntityName;
         r.EntityCode = c.EntityCode;
-        r.SpecialtyId = c.SpecialtyId;
-        r.SpecialtyName = Get(n.Specialties, c.SpecialtyId);
+        r.EntityCompany = c.EntityCompany;
+        r.SpecialtyIds = c.SpecialtyIds.ToList();
+        r.SpecialtyName = NamesOf(n.Specialties, c.SpecialtyIds);
+        r.FertilizerProductIds = c.FertilizerProductIds.ToList();
+        r.FertilizerName = NamesOf(n.Fertilizers, c.FertilizerProductIds);
         r.DateOfIssue = c.DateOfIssue;
         r.DateOfExpiry = c.DateOfExpiry;
         r.ReminderDays = c.ReminderDays;

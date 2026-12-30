@@ -428,8 +428,10 @@
     private RenderFragment SubLine(CmpCertificateRowDto c) => __builder =>
     {
         var bits = new List<string>();
+        if (c.EntityCompany is { } company) bits.Add(CmpText.Company(company));
         if (c.EntityName is not null) bits.Add(c.EntityName);
         if (c.SpecialtyName is not null) bits.Add(c.SpecialtyName);
+        if (c.FertilizerName is not null) bits.Add(c.FertilizerName);
         if (c.VersionNo > 1) bits.Add($"v{c.VersionNo}{(c.IsRenewal ? " · Renewal" : "")}");
         if (!c.IsCurrent && c.Status == ComplianceStatus.Approved) bits.Add("Superseded");
         if (bits.Count > 0)

@@ -1424,6 +1424,7 @@ namespace Spic.Infrastructure.Data
             });
 
             builder.Entity<CmpDocumentTypeRole>().HasKey(x => new { x.DocumentTypeId, x.RoleId });
+            builder.Entity<CmpDocumentTypeEmployee>().HasKey(x => new { x.DocumentTypeId, x.UserId });
 
             ConfigureNotifications(builder);
         }
@@ -1829,6 +1830,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<ComplianceNotification> ComplianceNotifications => Set<ComplianceNotification>();
 
         public DbSet<CmpDocumentTypeRole> CmpDocumentTypeRoles => Set<CmpDocumentTypeRole>();
+        public DbSet<CmpDocumentTypeEmployee> CmpDocumentTypeEmployees => Set<CmpDocumentTypeEmployee>();
         public DbSet<ComplianceRenewalReceiptAttachment> ComplianceRenewalReceiptAttachments => Set<ComplianceRenewalReceiptAttachment>();
         //// Notifications
         public DbSet<NotificationMessage> NotificationMessages => Set<NotificationMessage>();

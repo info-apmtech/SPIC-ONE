@@ -413,13 +413,16 @@
 
     private const ComplianceFieldKey TypeKey = (ComplianceFieldKey)(-1);
     private static readonly ComplianceFieldKey[] LocationKeys =
-        { ComplianceFieldKey.State, ComplianceFieldKey.Region, ComplianceFieldKey.HQ, ComplianceFieldKey.Entity, ComplianceFieldKey.Specialty };
+        { ComplianceFieldKey.State, ComplianceFieldKey.Region, ComplianceFieldKey.HQ, ComplianceFieldKey.Entity, ComplianceFieldKey.DealerId,
+          ComplianceFieldKey.Specialty, ComplianceFieldKey.Fertilizer };
     private static readonly ComplianceFieldKey[] DateKeys =
         { ComplianceFieldKey.DateOfIssue, ComplianceFieldKey.DateOfExpiry, ComplianceFieldKey.ReminderDays };
 
     private sealed class Model
     {
-        public int? TypeId, StateId, RegionId, HqId, DealerId, SpecialtyId, Reminder;
+        public int? TypeId, StateId, RegionId, HqId, DealerId, Reminder;
+        public ComplianceEntityCompany? Company;
+        public HashSet<int> SpecialtyIds = new(), FertilizerIds = new();
         public string? DealerText, Remarks;
         public DateTime? Issue, Expiry;
     }
@@ -456,6 +459,13 @@
     private string Invalid(ComplianceFieldKey k) => _errors.ContainsKey(k) ? "is-invalid" : "";
 
     // ---------------------------------------------------------------- load / edit mode
+
+    private List<CmpLookupDto> _fertilizers = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _fertilizers = await Api.GetFertilizersAsync() ?? new();
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -506,7 +516,9 @@
             HqId = cert.HeadquarterId,
             DealerId = cert.EntityDealerId,
             DealerText = cert.EntityDealerId is null ? null : $"{cert.EntityName} — {cert.EntityCode ?? "-"}",
-            SpecialtyId = cert.SpecialtyId,
+            Company = cert.EntityCompany,
+            SpecialtyIds = cert.SpecialtyIds.ToHashSet(),
+            FertilizerIds = cert.FertilizerProductIds.ToHashSet(),
             Issue = cert.DateOfIssue,
             Expiry = cert.DateOfExpiry,
             Reminder = cert.ReminderDays ?? _type.DefaultReminderDays,
@@ -525,8 +537,10 @@
         if (c.StateId is not null) keys.Add(ComplianceFieldKey.State);
         if (c.RegionId is not null) keys.Add(ComplianceFieldKey.Region);
         if (c.HeadquarterId is not null) keys.Add(ComplianceFieldKey.HQ);
-        if (c.EntityDealerId is not null) keys.Add(ComplianceFieldKey.Entity);
-        if (c.SpecialtyId is not null) keys.Add(ComplianceFieldKey.Specialty);
+        if (c.EntityCompany is not null) keys.Add(ComplianceFieldKey.Entity);
+        if (c.EntityDealerId is not null) keys.Add(ComplianceFieldKey.DealerId);
+        if (c.SpecialtyIds.Count > 0) keys.Add(ComplianceFieldKey.Specialty);
+        if (c.FertilizerProductIds.Count > 0) keys.Add(ComplianceFieldKey.Fertilizer);
         keys.AddRange(new[] { ComplianceFieldKey.DateOfIssue, ComplianceFieldKey.DateOfExpiry, ComplianceFieldKey.ReminderDays,
             ComplianceFieldKey.UploadDoc, ComplianceFieldKey.Remarks });
         return new CmpDocumentTypeDto
@@ -623,7 +637,7 @@
     {
         _m.DealerId = d?.Id;
         _m.DealerText = d is null ? null : CmpDealerPicker.Display(d);
-        if (d is not null) _errors.Remove(ComplianceFieldKey.Entity);
+        if (d is not null) _errors.Remove(ComplianceFieldKey.DealerId);
     }
 
     // ---------------------------------------------------------------- fields
@@ -666,24 +680,26 @@
                     </select>
                     break;
                 case ComplianceFieldKey.Entity:
+                    <select id="@id" class="cmp-select @Invalid(k)" disabled="@disabled" value="@(_m.Company?.ToString() ?? "")"
+                            @onchange="e => { _m.Company = Enum.TryParse<ComplianceEntityCompany>(e.Value?.ToString(), out var v) ? v : null; _errors.Remove(k); }">
+                        <option value="">Select Entity</option>
+                        @foreach (var c in Enum.GetValues<ComplianceEntityCompany>())
+                        {
+                            <option value="@c.ToString()">@CmpText.Company(c)</option>
+                        }
+                    </select>
+                    break;
+                case ComplianceFieldKey.DealerId:
                     <CmpDealerPicker InputId="@id" StateId="_m.StateId" RegionId="_m.RegionId" HqId="_m.HqId" Value="_m.DealerId" Text="@_m.DealerText"
                                      Selected="OnDealer" Invalid="@_errors.ContainsKey(k)" Disabled="@disabled" />
                     break;
                 case ComplianceFieldKey.Specialty:
-                    <select id="@id" class="cmp-select @Invalid(k)" disabled="@disabled" value="@(_m.SpecialtyId?.ToString() ?? "")"
-                            @onchange="e => { _m.SpecialtyId = int.TryParse(e.Value?.ToString(), out var v) ? v : null; _errors.Remove(k); }">
-                        <option value="">Select Specialty</option>
-                        @foreach (var s in Specialties)
-                        {
-                            <option value="@s.Id">@s.Name</option>
-                        }
-                        @if (_m.SpecialtyId is int sid && Specialties.All(s => s.Id != sid) && _cert?.SpecialtyName is { } sn)
-                        {
-                            <option value="@sid">@sn</option>
-                        }
-                    </select>
+                    @MultiSelect(k, Specialties.Select(s => (s.Id, s.Name)).ToList(), _m.SpecialtyIds, disabled)
                     break;
-                case ComplianceFieldKey.DateOfIssue:
+                case ComplianceFieldKey.Fertilizer:
+                    @MultiSelect(k, _fertilizers.Select(f => (f.Id, f.Name)).ToList(), _m.FertilizerIds, disabled)
+                    break;
+case ComplianceFieldKey.DateOfIssue:
                     <input id="@id" type="date" class="cmp-input @Invalid(k)" disabled="@disabled" @bind="_m.Issue" @bind:after="() => ClearError(k)" />
                     break;
                 case ComplianceFieldKey.DateOfExpiry:
@@ -700,6 +716,35 @@
             }
             @Error(k)
         </div>
+    };
+
+    /// <summary>Checkbox list for a field that takes several values.</summary>
+    private RenderFragment MultiSelect(ComplianceFieldKey k, List<(int Id, string Name)> options, HashSet<int> selected, bool disabled) => __builder =>
+    {
+        void Set(int value, bool on)
+        {
+            if (on) selected.Add(value); else selected.Remove(value);
+            _errors.Remove(k);
+        }
+        <div id="@($"cmp-f-{k.ToString().ToLowerInvariant()}")" class="cmp-fieldlist @Invalid(k)" style="max-height:180px;overflow-y:auto;padding:10px" role="group" aria-label="@Label(k)">
+            @foreach (var o in options)
+            {
+                <label style="display:block;margin-bottom:6px" @key="o.Id">
+                    <input type="checkbox" checked="@selected.Contains(o.Id)" disabled="@disabled" @onchange="e => Set(o.Id, e.Value is true)" /> @o.Name
+                </label>
+            }
+            @foreach (var old in selected.Where(i => options.All(o => o.Id != i)).ToList())
+            {
+                <label style="display:block;margin-bottom:6px" @key="old">
+                    <input type="checkbox" checked="true" disabled="@disabled" @onchange="e => Set(old, e.Value is true)" /> Previously selected (no longer available)
+                </label>
+            }
+            @if (options.Count == 0 && selected.Count == 0)
+            {
+                <span class="cmp-muted">Nothing to select.</span>
+            }
+        </div>
+        <p class="cmp-help">@selected.Count selected</p>
     };
 
     private static string Label(ComplianceFieldKey k) => k switch
@@ -732,8 +777,10 @@
                     ComplianceFieldKey.State => _m.StateId is null,
                     ComplianceFieldKey.Region => _m.RegionId is null,
                     ComplianceFieldKey.HQ => _m.HqId is null,
-                    ComplianceFieldKey.Entity => _m.DealerId is null,
-                    ComplianceFieldKey.Specialty => _m.SpecialtyId is null,
+                    ComplianceFieldKey.Entity => _m.Company is null,
+                    ComplianceFieldKey.DealerId => _m.DealerId is null,
+                    ComplianceFieldKey.Specialty => _m.SpecialtyIds.Count == 0,
+                    ComplianceFieldKey.Fertilizer => _m.FertilizerIds.Count == 0,
                     ComplianceFieldKey.DateOfIssue => _m.Issue is null,
                     ComplianceFieldKey.DateOfExpiry => _m.Expiry is null,
                     ComplianceFieldKey.ReminderDays => _m.Reminder is null,
@@ -761,8 +808,10 @@
         StateId = IsVisible(ComplianceFieldKey.State) ? _m.StateId : null,
         RegionId = IsVisible(ComplianceFieldKey.Region) ? _m.RegionId : null,
         HeadquarterId = IsVisible(ComplianceFieldKey.HQ) ? _m.HqId : null,
-        EntityDealerId = IsVisible(ComplianceFieldKey.Entity) ? _m.DealerId : null,
-        SpecialtyId = IsVisible(ComplianceFieldKey.Specialty) ? _m.SpecialtyId : null,
+        EntityCompany = IsVisible(ComplianceFieldKey.Entity) ? _m.Company : null,
+        EntityDealerId = IsVisible(ComplianceFieldKey.DealerId) ? _m.DealerId : null,
+        SpecialtyIds = IsVisible(ComplianceFieldKey.Specialty) ? _m.SpecialtyIds.ToList() : new(),
+        FertilizerProductIds = IsVisible(ComplianceFieldKey.Fertilizer) ? _m.FertilizerIds.ToList() : new(),
         DateOfIssue = IsVisible(ComplianceFieldKey.DateOfIssue) ? _m.Issue : null,
         DateOfExpiry = IsVisible(ComplianceFieldKey.DateOfExpiry) ? _m.Expiry : null,
         ReminderDays = IsVisible(ComplianceFieldKey.ReminderDays) ? _m.Reminder : null,
