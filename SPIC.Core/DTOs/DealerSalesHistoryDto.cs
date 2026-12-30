@@ -4,6 +4,7 @@ public class DealerSalesHistoryDto
 {
     public decimal AverageQuantityLifted3Years { get; set; }
     public decimal LastYearQuantityLifted { get; set; }
+    public decimal AverageTurnover3YearsLakhs { get; set; }
     public string QuantityRangeLabel { get; set; } = string.Empty;
     public string QuantityRangeValue { get; set; } = string.Empty;
     public bool IsSubDealerEligible { get; set; }

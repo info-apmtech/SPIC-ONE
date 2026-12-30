@@ -343,13 +343,8 @@ namespace SpicAPI.Controllers
                     plan.Errors.Add($"Row {entry.RowNumber}: EmployeeID '{entry.EmployeeId}' not found. No records will be created.");
                     continue;
                 }
-                if (employeeMatches.Count != 1)
-                {
-                    plan.Errors.Add($"Row {entry.RowNumber}: EmployeeID '{entry.EmployeeId}' is duplicated in DB; fix manually.");
-                    continue;
-                }
-
-                var loginMatches = loginMap[employeeMatches[0].Id]
+                // One person may have several records with the same Employee ID; UserName picks the login.
+                var loginMatches = employeeMatches.SelectMany(e => loginMap[e.Id])
                     .Where(l => !string.IsNullOrWhiteSpace(l.UserId) &&
                         usernames.TryGetValue(l.UserId, out var name) &&
                         name == Key(entry.UserName))

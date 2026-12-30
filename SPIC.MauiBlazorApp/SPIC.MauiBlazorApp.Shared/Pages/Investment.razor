@@ -1,4 +1,4 @@
-@page "/Investment"
+﻿@page "/Investment"
 @using System.Net.Http.Json
 @using Microsoft.AspNetCore.Components.Forms
 @using SPIC.Core.Entities
@@ -170,7 +170,7 @@
     }
 
     @* ── Consent Banner ── *@
-    @if (!IsViewOnly && !string.Equals(Flow, "restricted", StringComparison.OrdinalIgnoreCase))
+    @if (!IsViewOnly && !IsNewDealerFlow && !string.Equals(Flow, "restricted", StringComparison.OrdinalIgnoreCase))
     {
         @if (_dealer.IsCreditLimitConsentGiven)
         {
@@ -184,6 +184,22 @@
                     <button type="button" class="consent-remove-btn" @onclick="HandleRemoveConsent" disabled="@_isConsentSaving">
                         @if (_isConsentSaving) { <span class="spinner-border spinner-border-sm"></span> }
                         else { <text>Remove Consent</text> }
+                    </button>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="consent-offer-banner mb-4">
+                <div class="consent-offer-inner">
+                    <span class="consent-offer-icon"><i class="bi bi-info-circle-fill"></i></span>
+                    <div class="consent-offer-text">
+                        <strong>Skip Credit Limit Details</strong>
+                        <span>If you give consent, the Credit Limit steps are skipped and recorded as zero.</span>
+                    </div>
+                    <button type="button" class="consent-give-btn" @onclick="HandleGiveConsent" disabled="@_isConsentSaving">
+                        @if (_isConsentSaving) { <span class="spinner-border spinner-border-sm"></span> }
+                        else { <text>Give Consent</text> }
                     </button>
                 </div>
             </div>
@@ -1296,6 +1312,28 @@
         finally
         {
             _isSaving = false;
+        }
+    }
+
+    // Give consent: skip the Credit Limit steps. Offered to existing dealers only.
+    private async Task HandleGiveConsent()
+    {
+        if (!DealerId.HasValue || DealerId.Value <= 0) return;
+        _isConsentSaving = true;
+        try
+        {
+            _dealer.IsCreditLimitConsentGiven = true;
+            var response = await Http.PutAsJsonAsync($"api/DealerRegistration/{DealerId}", _dealer);
+            response.EnsureSuccessStatusCode();
+        }
+        catch (Exception ex)
+        {
+            _dealer.IsCreditLimitConsentGiven = false;
+            ShowMessage($"Failed to give consent: {ex.Message}", true);
+        }
+        finally
+        {
+            _isConsentSaving = false;
         }
     }
 
