@@ -240,7 +240,7 @@ confidence: ok
 **Certificates** पेज पर **Add New Document / Request** फ़ॉर्म से लाइसेंस या प्रमाणपत्र दर्ज करें और मंज़ूरी के लिए भेजें।
 
 1. **Document / Application Type** में प्रकार चुनें। फ़ॉर्म बदल जाता है और सिर्फ़ इस प्रकार के लिए ज़रूरी फ़ील्ड दिखाता है। ज़रूरी फ़ील्ड पर लाल तारा होता है।
-2. फ़ील्ड भरें, जैसे **State**, **Region**, **HQ**, **Entity (dealer)**, **Specialty**, **Date of Issue**, **Date of Expiry** और **Reminder Days**। पहले State, फिर Region, फिर HQ चुनें।
+2. फ़ील्ड भरें, जैसे **State**, **Region**, **HQ**, **Entity**, **Specialty**, **Date of Issue**, **Date of Expiry** और **Reminder Days**। पहले State, फिर Region, फिर HQ चुनें।
 3. **Upload Doc** के नीचे **Upload A File** पर टैप करें या फ़ाइल को बॉक्स में खींचकर छोड़ें। ज़रूरत हो तो **Remarks / Notes** लिखें।
 4. मंज़ूरी के लिए भेजने को **Submit Document** दबाएँ, या बाद में पूरा करने के लिए **Save as draft** दबाएँ। **Clear Form** फ़ॉर्म खाली कर देता है।
 5. आपकी नई एंट्री दाईं ओर **Submitted Records & Status** के नीचे दिखती है। उसे देखते रहने के लिए **Details** पर टैप करें।
@@ -252,7 +252,7 @@ confidence: ok
 | फ़ील्ड | क्या भरें |
 |---|---|
 | **Document / Application Type** | प्रमाणपत्र का प्रकार। ज़रूरी। |
-| **Entity (dealer)** | डीलर का नाम या कोड टाइप करें और सूची से चुनें। |
+| **Entity** | डीलर का नाम या कोड टाइप करें और सूची से चुनें। |
 | **Date of Expiry** | मान्य रहने का आख़िरी दिन। रिमाइंडर इसी तारीख से पीछे गिने जाते हैं। |
 | **Reminder Days** | समाप्ति से कितने दिन पहले रिमाइंडर शुरू हो। |
 | **Upload Doc** | PDF, JPG, PNG, WEBP, DOC या DOCX, हर एक 10 MB तक। |

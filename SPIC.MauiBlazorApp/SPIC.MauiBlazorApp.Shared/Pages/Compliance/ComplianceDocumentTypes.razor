@@ -95,6 +95,7 @@
                     <th>Document Type</th>
                     <th>Visible Fields</th>
                     <th>Roles</th>
+                    <th>Employees</th>
                     <th class="cmp-nowrap">Reminder</th>
                     <th>Status</th>
                     @if (CanUpdate || CanDelete)
@@ -117,6 +118,7 @@
                     </td>
                     <td><CmpFieldChips Type="t" /></td>
                     <td>@RoleNames(t)</td>
+                    <td>@EmployeeNames(t)</td>
                     <td class="cmp-nowrap">@CmpText.Days(t.DefaultReminderDays)</td>
                     <td><CmpStatusPill Active="t.IsActive" /></td>
                     @if (CanUpdate || CanDelete)
@@ -152,6 +154,7 @@
                     }
                     <CmpFieldChips Type="t" />
                     <div class="cmp-mcard__row"><span class="cmp-mcard__label">Roles</span><span>@RoleNames(t)</span></div>
+                    <div class="cmp-mcard__row"><span class="cmp-mcard__label">Employees</span><span>@EmployeeNames(t)</span></div>
                     <div class="cmp-mcard__row"><span class="cmp-mcard__label">Default reminder</span><span>@CmpText.Days(t.DefaultReminderDays)</span></div>
                 </CardTemplate>
 
@@ -371,6 +374,35 @@
                     </div>
 
                     <div class="cmp-field">
+                        <label class="cmp-label" for="cmp-emp-search">Employee</label>
+                        @if (_employeeOptions is null)
+                        {
+                            <p class="cmp-help">Employees are not loaded.</p>
+                            <button type="button" class="cmp-btn cmp-btn--ghost cmp-btn--sm" @onclick="LoadEmployeesAsync" disabled="@_saving">Retry</button>
+                        }
+                        else
+                        {
+                            <input id="cmp-emp-search" class="cmp-input" placeholder="Search by name, username or role..." @bind="_employeeSearch" @bind:event="oninput" disabled="@_saving" />
+                            <div class="cmp-fieldlist" style="max-height:200px;overflow-y:auto;padding:10px">
+                                @foreach (var e in FilteredEmployees)
+                                {
+                                    <label style="display:block;margin-bottom:6px" @key="e.UserId">
+                                        <input type="checkbox" checked="@_selectedUserIds.Contains(e.UserId)" disabled="@_saving" @onchange="a => SetEmployee(e.UserId, a.Value is true)" />
+                                        @e.Name - @e.UserName - @e.Role
+                                    </label>
+                                }
+                                @foreach (var e in UnlistedEmployees)
+                                {
+                                    <label style="display:block;margin-bottom:6px" @key="e">
+                                        <input type="checkbox" checked="true" disabled="@_saving" @onchange="a => SetEmployee(e, a.Value is true)" /> Previously assigned inactive employee
+                                    </label>
+                                }
+                            </div>
+                            <p class="cmp-help">@_selectedUserIds.Count employee(s) selected. They can use this type in addition to the selected roles.</p>
+                        }
+                    </div>
+
+                    <div class="cmp-field">
                         <label class="cmp-label cmp-req" for="cmp-dt-days">Default Reminder Days</label>
                         <div class="cmp-input-group" style="max-width:200px">
                             <input id="cmp-dt-days" type="number" min="0" max="3650" class="cmp-input @(ReminderInvalid ? "is-invalid" : "")"
@@ -498,6 +530,7 @@
         new() { Header = "Default Reminder Days", ValueSelector = t => t.DefaultReminderDays.ToString() },
         new() { Header = "Approvals", ValueSelector = t => Approvals(t) },
         new() { Header = "Roles", ValueSelector = t => RoleNames(t) },
+        new() { Header = "Employees", ValueSelector = t => EmployeeNames(t) },
         new() { Header = "Status", ValueSelector = t => t.IsActive ? "Active" : "Inactive" },
         new() { Header = "Certificates", ValueSelector = t => t.CertificateCount.ToString() }
     };
@@ -542,6 +575,7 @@
         .Where(r => string.IsNullOrWhiteSpace(_roleSearch) || r.Name.Contains(_roleSearch.Trim(), StringComparison.OrdinalIgnoreCase));
     private bool AllRolesSelected => _roleOptions is { Count: > 0 } && _roleOptions.All(r => _selectedRoleIds.Contains(r.Id));
     private static string RoleNames(CmpDocumentTypeDto t) => t.Roles.Count == 0 ? "-" : string.Join(", ", t.Roles.Select(r => r.Name));
+    private static string EmployeeNames(CmpDocumentTypeDto t) => t.Employees.Count == 0 ? "-" : string.Join(", ", t.Employees.Select(e => e.Name));
     private void SetRole(int id, bool selected)
     {
         if (selected) _selectedRoleIds.Add(id); else _selectedRoleIds.Remove(id);
@@ -578,7 +612,28 @@
         return Task.CompletedTask;
     }
 
-    private bool ReminderInvalid => _form.DefaultReminderDays is < 0 or > 3650;
+    private List<CmpEmployeeDto>? _employeeOptions;
+    private HashSet<string> _selectedUserIds = new();
+    private string _employeeSearch = "";
+
+    private IEnumerable<CmpEmployeeDto> FilteredEmployees => (_employeeOptions ?? new())
+        .Where(e => string.IsNullOrWhiteSpace(_employeeSearch) ||
+            $"{e.Name} {e.UserName} {e.Role}".Contains(_employeeSearch.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private List<string> UnlistedEmployees => _selectedUserIds
+        .Where(id => _employeeOptions?.Any(e => e.UserId == id) != true).ToList();
+
+    private void SetEmployee(string userId, bool selected)
+    {
+        if (selected) _selectedUserIds.Add(userId); else _selectedUserIds.Remove(userId);
+    }
+
+    private async Task LoadEmployeesAsync()
+    {
+        _employeeOptions = await Api.GetEmployeeOptionsAsync(_cts.Token);
+    }
+
+    private bool ReminderInvalid =>_form.DefaultReminderDays is < 0 or > 3650;
 
     private sealed class FieldRow
     {
@@ -670,7 +725,8 @@
         if (!CanEntry) return;
         _editing = null;
         _selectedRoleIds = new();
-        _form = new CmpDocumentTypeSaveDto { DefaultReminderDays = 30, IsActive = true };
+        _selectedUserIds = new();
+        _form =new CmpDocumentTypeSaveDto { DefaultReminderDays = 30, IsActive = true };
         // Same defaults as the server: State, both dates, reminder and upload required; remarks optional.
         _fields = CmpText.FieldOrder.Select(k => new FieldRow
         {
@@ -682,6 +738,7 @@
         }).ToList();
         OpenDrawer();
         await LoadRolesAsync();
+        await LoadEmployeesAsync();
     }
 
     private async Task OpenEdit(CmpDocumentTypeDto t)
@@ -689,6 +746,7 @@
         if (!CanUpdate) return;
         _editing = t;
         _selectedRoleIds = t.Roles.Select(r => r.Id).ToHashSet();
+        _selectedUserIds = t.Employees.Select(e => e.UserId).ToHashSet();
         _form = new CmpDocumentTypeSaveDto
         {
             Name = t.Name,
@@ -707,10 +765,12 @@
         }).ToList();
         OpenDrawer();
         await LoadRolesAsync();
+        await LoadEmployeesAsync();
     }
 
     private void OpenDrawer()
     {
+        _employeeSearch = "";
         _tried = false;
         _roleSearch = "";
         _roleOptions = null;
@@ -734,8 +794,10 @@
     {
         ComplianceFieldKey.Region => "within State",
         ComplianceFieldKey.HQ => "within Region",
-        ComplianceFieldKey.Entity => "dealer list",
+        ComplianceFieldKey.Entity => "SPIC / GreenStar / Both",
+        ComplianceFieldKey.DealerId => "dealer list",
         ComplianceFieldKey.Specialty => "Specialties tab",
+        ComplianceFieldKey.Fertilizer => "product list",
         _ => null
     };
 
@@ -786,6 +848,7 @@
             return;
         }
         _form.RoleIds = _selectedRoleIds.OrderBy(id => id).ToList();
+        _form.EmployeeUserIds = _selectedUserIds.ToList();
         _form.Name = _form.Name.Trim();
         _form.Description = string.IsNullOrWhiteSpace(_form.Description) ? null : _form.Description.Trim();
         _form.Fields = _fields.Select((f, i) => new CmpDocumentTypeFieldDto

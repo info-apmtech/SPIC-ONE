@@ -32,9 +32,11 @@ internal static class ComplianceDocumentTypeRoleAccess
         if (caller.IsComplianceBlocked || ComplianceAccess.IsBlockedPrincipal(user)) return query.Where(t => false);
         if (caller.IsAdmin) return query;
         var roleIds = RoleIds(user);
-        if (roleIds.Length == 0) return query.Where(t => false);
+        var uid = caller.UserId;
+        // A type is selectable through one of the caller's roles or because they are listed on it.
         return query.Where(t => db.CmpDocumentTypeRoles.Any(m =>
-            m.DocumentTypeId == t.Id && roleIds.Contains(m.RoleId)));
+            m.DocumentTypeId == t.Id && roleIds.Contains(m.RoleId))
+            || db.CmpDocumentTypeEmployees.Any(e => e.DocumentTypeId == t.Id && e.UserId == uid));
     }
 
     private static int[] RoleIds(ClaimsPrincipal user) =>
@@ -46,7 +48,6 @@ internal static class ComplianceDocumentTypeRoleAccess
     {
         if (caller.IsAdmin) return visible;
         var roleIds = RoleIds(user);
-        if (roleIds.Length == 0) return visible.Where(c => false);
         var states = caller.AssignedStateIds.Concat(new[] { caller.StateId })
             .Where(id => id > 0).Distinct().ToArray();
         var userId = caller.UserId;
@@ -56,7 +57,8 @@ internal static class ComplianceDocumentTypeRoleAccess
             visible = visible.Where(c => (c.StateId.HasValue && states.Contains(c.StateId.Value)) ||
                 (!c.StateId.HasValue && c.CreatedByUserId == userId));
         return visible.Where(c => db.CmpDocumentTypeRoles.Any(m =>
-            m.DocumentTypeId == c.DocumentTypeId && roleIds.Contains(m.RoleId)));
+            m.DocumentTypeId == c.DocumentTypeId && roleIds.Contains(m.RoleId))
+            || db.CmpDocumentTypeEmployees.Any(e => e.DocumentTypeId == c.DocumentTypeId && e.UserId == userId));
     }
 
     // Shared by certificates, renewal tracking, dashboard and reports.

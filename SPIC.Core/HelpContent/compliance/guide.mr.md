@@ -240,7 +240,7 @@ confidence: ok
 **Certificates** पेजवरील **Add New Document / Request** फॉर्म वापरून परवाना किंवा प्रमाणपत्र नोंदवा आणि मंजुरीसाठी पाठवा.
 
 1. **Document / Application Type** मध्ये प्रकार निवडा. फॉर्म बदलतो आणि या प्रकाराला लागणारी फील्डच दाखवतो. आवश्यक फील्डवर लाल तारा असतो.
-2. फील्ड भरा, उदा. **State**, **Region**, **HQ**, **Entity (dealer)**, **Specialty**, **Date of Issue**, **Date of Expiry** आणि **Reminder Days**. आधी State, मग Region, मग HQ निवडा.
+2. फील्ड भरा, उदा. **State**, **Region**, **HQ**, **Entity**, **Specialty**, **Date of Issue**, **Date of Expiry** आणि **Reminder Days**. आधी State, मग Region, मग HQ निवडा.
 3. **Upload Doc** खाली **Upload A File** वर टॅप करा किंवा फाईल बॉक्समध्ये ओढून सोडा. गरज असल्यास **Remarks / Notes** लिहा.
 4. मंजुरीसाठी पाठवण्यासाठी **Submit Document** दाबा, किंवा नंतर पूर्ण करण्यासाठी **Save as draft** दाबा. **Clear Form** फॉर्म रिकामा करतो.
 5. तुमची नवीन नोंद उजवीकडे **Submitted Records & Status** खाली दिसते. ती पाहत राहण्यासाठी **Details** वर टॅप करा.
@@ -252,7 +252,7 @@ confidence: ok
 | फील्ड | काय भरायचे |
 |---|---|
 | **Document / Application Type** | प्रमाणपत्राचा प्रकार. आवश्यक. |
-| **Entity (dealer)** | डीलरचे नाव किंवा कोड टाइप करा आणि यादीतून निवडा. |
+| **Entity** | डीलरचे नाव किंवा कोड टाइप करा आणि यादीतून निवडा. |
 | **Date of Expiry** | वैध असलेला शेवटचा दिवस. रिमाइंडर या तारखेपासून मागे मोजले जातात. |
 | **Reminder Days** | मुदतीच्या किती दिवस आधी रिमाइंडर सुरू व्हावा. |
 | **Upload Doc** | PDF, JPG, PNG, WEBP, DOC किंवा DOCX, प्रत्येकी 10 MB पर्यंत. |

@@ -17,8 +17,13 @@ public enum ComplianceValidity { NotApplicable = 0, Valid = 1, ExpiringSoon = 2,
 
 public enum ComplianceFieldKey
 {
-    State, Region, HQ, Entity, Specialty, DateOfIssue, DateOfExpiry, ReminderDays, UploadDoc, Remarks
+    State, Region, HQ, Entity, Specialty, DateOfIssue, DateOfExpiry, ReminderDays, UploadDoc, Remarks,
+    Fertilizer, // new keys are appended: the API sends them as numbers
+    DealerId
 }
+
+/// <summary>The certificate's Entity field: which company it is for.</summary>
+public enum ComplianceEntityCompany { Spic = 1, GreenStar = 2, Both = 3 }
 
 public enum ComplianceHistoryAction
 {
@@ -115,12 +120,16 @@ public class ComplianceCertificate
     public int? RegionId { get; set; }
     public int? HeadquarterId { get; set; }
 
-    /// <summary>The entity is a dealer; the name and code are snapshots taken when it was chosen.</summary>
+    public ComplianceEntityCompany? EntityCompany { get; set; }
+
+    /// <summary>The chosen dealer (DealerId field); the name and code are snapshots taken when it was chosen.</summary>
     public int? EntityDealerId { get; set; }
     [MaxLength(300)] public string? EntityName { get; set; }
     [MaxLength(100)] public string? EntityCode { get; set; }
 
-    public int? SpecialtyId { get; set; }
+    public int[] SpecialtyIds { get; set; } = Array.Empty<int>();
+    /// <summary>Products.Id of the chosen fertilisers.</summary>
+    public int[] FertilizerProductIds { get; set; } = Array.Empty<int>();
     public DateTime? DateOfIssue { get; set; }
     public DateTime? DateOfExpiry { get; set; }
     public int? ReminderDays { get; set; }

@@ -121,8 +121,10 @@
         if (c.StateName is not null) values.Add(("State", c.StateName));
         if (c.RegionName is not null) values.Add(("Region", c.RegionName));
         if (c.HeadquarterName is not null) values.Add(("HQ", c.HeadquarterName));
-        if (c.EntityName is not null) values.Add(("Entity", $"{c.EntityName} — {c.EntityCode ?? "-"}"));
+        if (c.EntityCompany is { } company) values.Add(("Entity", CmpText.Company(company)));
+        if (c.EntityName is not null) values.Add(("Dealer", $"{c.EntityName} — {c.EntityCode ?? "-"}"));
         if (c.SpecialtyName is not null) values.Add(("Specialty", c.SpecialtyName));
+        if (c.FertilizerName is not null) values.Add(("Fertilizer", c.FertilizerName));
         values.Add(("Date of Issue", CmpText.DateDash(c.DateOfIssue)));
         values.Add(("Date of Expiry", CmpText.DateDash(c.DateOfExpiry)));
         var live = c.Files.Where(f => !f.IsDeleted).ToList();

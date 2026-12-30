@@ -26,6 +26,15 @@ public class CmpDocumentTypeDto
     public int CertificateCount { get; set; }
     public List<CmpDocumentTypeFieldDto> Fields { get; set; } = new();
     public List<CmpLookupDto> Roles { get; set; } = new();
+    public List<CmpEmployeeDto> Employees { get; set; } = new();
+}
+
+public class CmpEmployeeDto
+{
+    public string UserId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string UserName { get; set; } = string.Empty;
+    public string Role { get; set; } = string.Empty;
 }
 
 public class CmpDocumentTypeSaveDto
@@ -41,6 +50,8 @@ public class CmpDocumentTypeSaveDto
     public List<CmpDocumentTypeFieldDto>? Fields { get; set; }
     // Null on update preserves mappings; empty explicitly clears them.
     public List<int>? RoleIds { get; set; }
+    // Same rule as RoleIds.
+    public List<string>? EmployeeUserIds { get; set; }
 }
 
 public class CmpStatusDto
@@ -166,8 +177,11 @@ public class CmpCertificateRowDto
     public int? EntityDealerId { get; set; }
     public string? EntityName { get; set; }
     public string? EntityCode { get; set; }
-    public int? SpecialtyId { get; set; }
+    public ComplianceEntityCompany? EntityCompany { get; set; }
+    public List<int> SpecialtyIds { get; set; } = new();
     public string? SpecialtyName { get; set; }
+    public List<int> FertilizerProductIds { get; set; } = new();
+    public string? FertilizerName { get; set; }
 
     public DateTime? DateOfIssue { get; set; }
     public DateTime? DateOfExpiry { get; set; }
@@ -263,7 +277,9 @@ public class CmpCertificateSaveDto
     public int? RegionId { get; set; }
     public int? HeadquarterId { get; set; }
     public int? EntityDealerId { get; set; }
-    public int? SpecialtyId { get; set; }
+    public ComplianceEntityCompany? EntityCompany { get; set; }
+    public List<int> SpecialtyIds { get; set; } = new();
+    public List<int> FertilizerProductIds { get; set; } = new();
     public DateTime? DateOfIssue { get; set; }
     public DateTime? DateOfExpiry { get; set; }
     public int? ReminderDays { get; set; }
@@ -474,7 +490,9 @@ public class CmpReportRowDto
     public string? HeadquarterName { get; set; }
     public string? EntityName { get; set; }
     public string? EntityCode { get; set; }
+    public ComplianceEntityCompany? EntityCompany { get; set; }
     public string? SpecialtyName { get; set; }
+    public string? FertilizerName { get; set; }
     public DateTime? DateOfIssue { get; set; }
     public DateTime? DateOfExpiry { get; set; }
     public int? ReminderDays { get; set; }

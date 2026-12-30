@@ -141,8 +141,10 @@
                         @Row("State", c.StateName)
                         @if (c.RegionName is not null) { @Row("Region", c.RegionName) }
                         @if (c.HeadquarterName is not null) { @Row("HQ", c.HeadquarterName) }
-                        @if (c.EntityName is not null) { @Row("Entity", $"{c.EntityName} — {c.EntityCode ?? "-"}") }
+                        @if (c.EntityCompany is { } company) { @Row("Entity", CmpText.Company(company)) }
+                        @if (c.EntityName is not null) { @Row("Dealer", $"{c.EntityName} — {c.EntityCode ?? "-"}") }
                         @if (c.SpecialtyName is not null) { @Row("Specialty", c.SpecialtyName) }
+                        @if (c.FertilizerName is not null) { @Row("Fertilizer", c.FertilizerName) }
                         @Row("Date of issue", CmpText.Date(c.DateOfIssue))
                         @Row("Date of expiry", CmpText.Date(c.DateOfExpiry))
                         @Row("Reminder", CmpText.Days(c.ReminderDays))
