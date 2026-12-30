@@ -875,6 +875,7 @@ namespace Spic.Infrastructure.Services
 				"|",
 				IdPart(row.WarehouseId),
 				IdPart(row.RakePointId),
+				IdPart(row.IfmsDepotId),
 				IdPart(row.StateId),
 				IdPart(row.DistrictId),
 				IdPart(row.PlantId),

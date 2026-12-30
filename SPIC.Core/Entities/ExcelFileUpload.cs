@@ -350,6 +350,24 @@ namespace SPIC.Core.Entities
         public string UpdatedBy { get; set; }
     }
 
+    /// <summary>
+    /// A Warehouse/Location name from the IFMS district-wise reconciliation report that is neither a
+    /// Logistics warehouse nor a rake point, e.g. "SPIC Anantapur". IFMS uses one such label per
+    /// company per district, so it is kept here, away from the Logistics warehouse master.
+    /// </summary>
+    public class IfmsDepot
+    {
+        [Key]
+        public int Id { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public int? StateId { get; set; }
+        public int? DistrictId { get; set; }
+        public bool IsActive { get; set; } = true;
+        public DateTime CreatedAt { get; set; }
+        public DateTime UpdatedAt { get; set; }
+        public string UpdatedBy { get; set; } = string.Empty;
+    }
+
     public class WarehouseDistrictGlobalStockReconciliation
     {
         [Key]
@@ -364,6 +382,8 @@ namespace SPIC.Core.Entities
         public int? WarehouseId { get; set; }
         // Set instead of WarehouseId when the uploaded location is a rake point.
         public int? RakePointId { get; set; }
+        // Set instead of both when the location is an IFMS depot label that is in neither master.
+        public int? IfmsDepotId { get; set; }
 
         public decimal OpeningStockAtLocation { get; set; }
         public decimal OpeningStockGIT { get; set; }

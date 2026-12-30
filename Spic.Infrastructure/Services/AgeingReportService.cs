@@ -1798,6 +1798,7 @@ namespace Spic.Infrastructure.Services
 			string.Join("|",
 				IdPart(row.WarehouseId),
 				IdPart(row.RakePointId),
+				IdPart(row.IfmsDepotId),
 				IdPart(row.StateId),
 				IdPart(row.DistrictId),
 				IdPart(row.PlantId),

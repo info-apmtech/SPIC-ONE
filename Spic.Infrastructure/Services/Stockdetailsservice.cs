@@ -468,6 +468,7 @@ namespace Spic.Infrastructure.Services
 					(candidate.DistrictId ?? 0) == (current.DistrictId ?? 0) &&
 					(candidate.WarehouseId ?? 0) == (current.WarehouseId ?? 0) &&
 						(candidate.RakePointId ?? 0) == (current.RakePointId ?? 0) &&
+						(candidate.IfmsDepotId ?? 0) == (current.IfmsDepotId ?? 0) &&
 					(candidate.PlantId ?? 0) == (current.PlantId ?? 0) &&
 					(candidate.ProductId ?? 0) == (current.ProductId ?? 0) &&
 					(candidate.IfmsProductId ?? 0) == (current.IfmsProductId ?? 0) &&

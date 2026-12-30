@@ -458,6 +458,16 @@ internal static class IfmsDealerIdentityAndDuplicateTests
 
 		var missingSd = ImportCsv(db, "One", OneCsv("1,Tamil Nadu,Madurai,NoSuchTaluk,920003,D3,,Private Retailer,SPIC,SPIC,Neem Coated Urea(45 Kg),1,0,0,1,1"));
 		Check.That("Missing SubDistrict fails validation", !missingSd.Success && missingSd.MissingMasters.Any(m => m.Kind == "SubDistrict"));
+
+		// A sub-district listed under another district of the same state (district reorganised
+		// since the master was loaded) resolves to that existing sub-district.
+		var moved = ImportCsv(db, "One", OneCsv("1,Tamil Nadu,Madurai,Bhavani,920004,D4,,Private Retailer,SPIC,SPIC,Neem Coated Urea(45 Kg),1,0,0,1,1"));
+		Check.That("SubDistrict under another district of the same state is accepted", moved.Success && moved.RowsInserted == 1);
+		var d4 = db.DptReports.SingleOrDefault(x => x.IfmsId == 920004);
+		Check.That("Moved SubDistrict keeps the file's district and uses the existing sub-district", d4 != null && d4.DistrictId == 10 && d4.SubDistrictId == 101);
+
+		var otherState = ImportCsv(db, "One", OneCsv("1,Andhra Pradesh,Guntur,Melur,920005,D5,,Private Retailer,SPIC,SPIC,Neem Coated Urea(45 Kg),1,0,0,1,1"));
+		Check.That("SubDistrict that exists only in another state is still missing", !otherState.Success && otherState.MissingMasters.Any(m => m.Kind == "SubDistrict"));
 	}
 
 	private static void DateFormatsAndReceiptDate()
@@ -670,8 +680,23 @@ internal static class IfmsDealerIdentityAndDuplicateTests
 
 		var ambiguous = Upload(Row("Salem Rkpt", 1));
 		Check.That("A name on two rake points is rejected", !ambiguous.Success && ambiguous.Message.Contains("more than one rake point", StringComparison.Ordinal));
-		var unknown = Upload(Row("Nowhere-Rkpt", 1));
-		Check.That("A name in neither master is rejected", !unknown.Success && unknown.Message.Contains("Missing Warehouse", StringComparison.Ordinal));
+		// A location in neither master is an IFMS depot label ("SPIC <district>"): it is kept in
+		// its own list instead of being rejected or added to the Logistics warehouse master.
+		var depot = Upload(Row("SPIC Dindigul", 4));
+		var depotRow = db.WarehouseDistrictGlobalStockReconciliations.SingleOrDefault(x => x.ClosingStock == 4);
+		var savedDepot = db.IfmsDepots.SingleOrDefault();
+		Check.That("A name in neither master imports as an IFMS depot", depot.Success && depot.RowsInserted == 1, depot.Message);
+		Check.That("The IFMS depot keeps the name, state and district",
+			savedDepot != null && savedDepot.Name == "SPIC Dindigul" && savedDepot.StateId == 1 && savedDepot.DistrictId == 10);
+		Check.That("The row is linked to the IFMS depot only",
+			depotRow != null && savedDepot != null && depotRow.IfmsDepotId == savedDepot.Id &&
+			depotRow.WarehouseId == null && depotRow.RakePointId == null);
+		var depotAgain = Upload(Row("spic  dindigul", 4));
+		Check.That("Uploading the depot again updates the same row", depotAgain.Success && depotAgain.RowsInserted == 0 && depotAgain.RowsUpdated == 1, depotAgain.Message);
+		Check.Equal("The IFMS depot is not duplicated", 1, db.IfmsDepots.Count());
+		var otherStateDepot = ImportCsv(db, "Seven", SevenCsv("SPIC", "Neem Coated Urea(45 Kg)", "Andhra Pradesh,Guntur,SPIC Dindigul,3,0,0,0,0,0,0,0,0,3"));
+		Check.That("The same depot name in another state is a separate IFMS depot",
+			otherStateDepot.Success && db.IfmsDepots.Count() == 2 && db.IfmsDepots.Count(x => x.StateId == 2) == 1, otherStateDepot.Message);
 		Check.Equal("No warehouse is created", 1, db.Warehouses.Count());
 	}
 
