@@ -1,8 +1,9 @@
-namespace SPIC.Core.Entities
+﻿namespace SPIC.Core.Entities
 {
     /// <summary>
     /// Mandatory uploads of the dealer registration wizard, shared by the pages and the API
-    /// so both name the same missing documents.
+    /// so both name the same missing documents. They are mandatory for new dealers only;
+    /// existing dealers may upload them but are never blocked.
     /// </summary>
     public static class DealerMandatoryDocuments
     {
@@ -27,9 +28,13 @@ namespace SPIC.Core.Entities
         public static List<string> Removed(DealerAssetBuilding current, DealerAssetBuilding incoming) =>
             Missing(incoming).Except(Missing(current)).ToList();
 
+        public static bool IsMandatoryFor(DealerRegistration? dealer) => dealer?.IsNewDealerRegistration == true;
+
         /// <summary>ITR (both years) and the specimen signature of each company the dealer belongs to.</summary>
         public static List<string> Missing(DealerRegistration dealer, DealerRegistrationDocuments? documents)
         {
+            if (!IsMandatoryFor(dealer)) return new List<string>();
+
             var required = new List<(string, string?)>
             {
                 ("IT Returns for Last Year", documents?.FY1ITReturnFilePath),

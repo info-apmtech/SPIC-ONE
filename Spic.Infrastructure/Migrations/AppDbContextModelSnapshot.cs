@@ -13584,6 +13584,9 @@ namespace Spic.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("AllocationId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("FileName")
                         .IsRequired()
                         .HasColumnType("text");
@@ -13595,10 +13598,13 @@ namespace Spic.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("ReceiptNo")
+                        .HasColumnType("integer");
+
                     b.Property<long>("SizeBytes")
                         .HasColumnType("bigint");
 
-                    b.Property<int>("SubmissionId")
+                    b.Property<int?>("SubmissionId")
                         .HasColumnType("integer");
 
                     b.Property<DateTime>("UploadedAt")
@@ -13611,6 +13617,8 @@ namespace Spic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("SubmissionId");
+
+                    b.HasIndex("AllocationId", "ReceiptNo");
 
                     b.ToTable("PannaiFiles");
                 });
@@ -20294,11 +20302,17 @@ namespace Spic.Infrastructure.Migrations
 
             modelBuilder.Entity("SPIC.Core.Entities.PannaiFile", b =>
                 {
+                    b.HasOne("SPIC.Core.Entities.PannaiAllocation", "Allocation")
+                        .WithMany()
+                        .HasForeignKey("AllocationId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.HasOne("SPIC.Core.Entities.PannaiSubmission", null)
                         .WithMany("Files")
                         .HasForeignKey("SubmissionId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Allocation");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.PannaiReceiptException", b =>

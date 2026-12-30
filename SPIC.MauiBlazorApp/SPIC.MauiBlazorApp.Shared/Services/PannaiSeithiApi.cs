@@ -115,6 +115,14 @@ public sealed partial class PannaiSeithiApi : ApiClientBase, IDisposable
         UploadAsync<List<PsFileDto>>($"submissions/{submissionId}/files?kind={(int)kind}", "files", files, MaxFileBytes, "upload the file");
     public Task<bool> DeleteFileAsync(int id) => SendAsync(HttpMethod.Delete, $"files/{id}", null, "remove the file");
 
+    // ---- My Receipts: receipt-copy uploads ---------------------------------------------------
+
+    public Task<List<PsReceiptUploadStatusDto>?> ReceiptUploadsAsync(int allocationId) =>
+        GetAsync<List<PsReceiptUploadStatusDto>>($"allocations/{allocationId}/receipt-uploads", "the receipt uploads");
+
+    public Task<PsReceiptUploadStatusDto?> UploadReceiptCopyAsync(int allocationId, int receiptNo, IBrowserFile file) =>
+        UploadAsync<PsReceiptUploadStatusDto>($"allocations/{allocationId}/receipt-uploads/{receiptNo}", "file", new[] { file }, MaxFileBytes, "upload the receipt copy");
+
     // ---- receipt-level discrepancies (Office ID) and resend (employee) ----------------------
 
     public Task<PsSubmissionDto?> RaiseExceptionsAsync(int submissionId, PsRaiseExceptionDto dto) =>

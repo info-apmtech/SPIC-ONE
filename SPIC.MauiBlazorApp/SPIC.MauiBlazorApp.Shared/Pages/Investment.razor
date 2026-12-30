@@ -317,7 +317,7 @@
                     </div>
                     <div class="row g-3 mb-4 align-items-end">
                         <div class="col-12 col-sm-6">
-                            <label class="custom-label">EC (Encumbrance Certificate) <span class="text-danger">*</span></label>
+                            <label class="custom-label">EC (Encumbrance Certificate) @if (IsUploadMandatory) { <span class="text-danger">*</span> }</label>
                             <label for="landEcUpload" class="btn-upload-dashed btn-upload-attach-Enclosure w-100 mb-0 mt-2 upload-clickable">
                                 <i class="bi bi-upload"></i>
                                 @(string.IsNullOrEmpty(_landForm.UploadedECDocumentPath) ? "Upload EC" : "Replace EC")
@@ -329,7 +329,7 @@
                             }
                         </div>
                         <div class="col-12 col-sm-6">
-                            <label class="custom-label">Property Document <span class="text-danger">*</span></label>
+                            <label class="custom-label">Property Document @if (IsUploadMandatory) { <span class="text-danger">*</span> }</label>
                             <label for="landPropertyUpload" class="btn-upload-dashed btn-upload-attach-Enclosure w-100 mb-0 mt-2 upload-clickable">
                                 <i class="bi bi-upload"></i>
                                 @(string.IsNullOrEmpty(_landForm.UploadedLandDocumentPath) ? "Upload Property Doc" : "Replace Property Doc")
@@ -343,7 +343,7 @@
                     </div>
                     <div class="row g-3 mb-4 align-items-end">
                         <div class="col-12 col-sm-6">
-                            <label class="custom-label">Valuation Certificate <span class="text-danger">*</span></label>
+                            <label class="custom-label">Valuation Certificate @if (IsUploadMandatory) { <span class="text-danger">*</span> }</label>
                             <label for="landValuationUpload" class="btn-upload-dashed btn-upload-attach-Enclosure w-100 mb-0 mt-2 upload-clickable">
                                 <i class="bi bi-upload"></i>
                                 @(string.IsNullOrEmpty(_landForm.UploadedValuationCertificatePath) ? "Upload Valuation Cert" : "Replace Valuation Cert")
@@ -493,7 +493,7 @@
                     </div>
                 </div>
                 <div class="col-12 col-sm-6 col-md-4">
-                    <label class="custom-label">EC (Encumbrance Certificate) <span class="text-danger">*</span></label>
+                    <label class="custom-label">EC (Encumbrance Certificate) @if (IsUploadMandatory) { <span class="text-danger">*</span> }</label>
                     <label for="buildingEcUpload" class="btn-upload-dashed btn-upload-attach-Enclosure w-100 mb-0 mt-2 upload-clickable">
                         <i class="bi bi-upload"></i>
                         @(string.IsNullOrEmpty(_buildingForm.UploadedECDocumentPath) ? "Upload EC" : "Replace EC")
@@ -510,7 +510,7 @@
             </div>
             <div class="row g-3 mb-3 align-items-end">
                 <div class="col-12 col-sm-6 col-md-4">
-                    <label class="custom-label">Property Document <span class="text-danger">*</span></label>
+                    <label class="custom-label">Property Document @if (IsUploadMandatory) { <span class="text-danger">*</span> }</label>
                     <label for="buildingPropertyUpload" class="btn-upload-dashed btn-upload-attach-Enclosure w-100 mb-0 mt-2 upload-clickable">
                         <i class="bi bi-upload"></i>
                         @(string.IsNullOrEmpty(_buildingForm.UploadedBuildingDocumentPath) ? "Upload Property Doc" : "Replace Property Doc")
@@ -525,7 +525,7 @@
                     }
                 </div>
                 <div class="col-12 col-sm-6 col-md-4">
-                    <label class="custom-label">Valuation Certificate <span class="text-danger">*</span></label>
+                    <label class="custom-label">Valuation Certificate @if (IsUploadMandatory) { <span class="text-danger">*</span> }</label>
                     <label for="buildingValuationUpload" class="btn-upload-dashed btn-upload-attach-Enclosure w-100 mb-0 mt-2 upload-clickable">
                         <i class="bi bi-upload"></i>
                         @(string.IsNullOrEmpty(_buildingForm.UploadedValuationCertificatePath) ? "Upload Valuation Cert" : "Replace Valuation Cert")
@@ -844,6 +844,8 @@
     private bool IsViewOnly => string.Equals(Mode, "view", StringComparison.OrdinalIgnoreCase);
     private bool IsNewDealerFlow => string.Equals(Flow, "new", StringComparison.OrdinalIgnoreCase);
     private string FlowParam => IsNewDealerFlow ? "&flow=new" : "";
+    // Land / building uploads are mandatory for new dealers, optional for existing ones.
+    private bool IsUploadMandatory => IsNewDealerFlow || DealerMandatoryDocuments.IsMandatoryFor(_dealer);
     private DealerReg _dealer = new();
     private List<Bank> _banks = new();
     private List<DealerAssetBank> _bankAssets = new();
@@ -1057,7 +1059,7 @@
             }
         }
         var missing = DealerMandatoryDocuments.Missing(_landForm);
-        if (missing.Count > 0)
+        if (IsUploadMandatory && missing.Count > 0)
         {
             ShowMessage($"Upload the mandatory Land documents: {string.Join(", ", missing)}.", true);
             return;
@@ -1118,7 +1120,7 @@
             }
         }
         var missing = DealerMandatoryDocuments.Missing(_buildingForm);
-        if (missing.Count > 0)
+        if (IsUploadMandatory && missing.Count > 0)
         {
             ShowMessage($"Upload the mandatory Building documents: {string.Join(", ", missing)}.", true);
             return;
@@ -1272,7 +1274,7 @@
         }
 
         var incomplete = DealerMandatoryDocuments.Missing(_landAssets, _buildingAssets);
-        if (incomplete.Count > 0)
+        if (IsUploadMandatory && incomplete.Count > 0)
         {
             ShowMessage($"Edit these assets and upload the missing documents before proceeding. {string.Join("; ", incomplete)}.", true);
             return;
