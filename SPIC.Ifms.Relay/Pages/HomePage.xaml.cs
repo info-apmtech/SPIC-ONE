@@ -287,6 +287,41 @@ namespace SPIC.Ifms.Relay.Pages
 			LastContactValue.Text = Describe(RelaySettings.LastContactUtc);
 		}
 
+		private async void OnRunNowClicked(object? sender, EventArgs e)
+		{
+			// Each run signs in to the portal and costs an OTP SMS per company, so
+			// one stray tap should not start one.
+			var go = await DisplayAlertAsync(
+				"Run the IFMS download now?",
+				"This downloads yesterday's reports and uploads them to SPIC ONE. The portal will send an OTP to this phone for each company.",
+				"Run now",
+				"Cancel");
+
+			if (!go)
+				return;
+
+			RunNowButton.IsEnabled = false;
+			ShowResult(RunNowResultLabel, true, "Asking the server…");
+
+			try
+			{
+				var result = await RelayClient.RunNowAsync();
+
+				ShowResult(RunNowResultLabel, result.Success, result.Message);
+
+				if (result.Success)
+					RelayLog.Ok("Run now queued");
+				else
+					RelayLog.Fail($"Run now refused: {result.Message}");
+
+				LastContactValue.Text = Describe(RelaySettings.LastContactUtc);
+			}
+			finally
+			{
+				RunNowButton.IsEnabled = true;
+			}
+		}
+
 		private void OnAllowBackgroundClicked(object? sender, EventArgs e)
 		{
 			var message = BatteryOptimisation.RequestIgnore();

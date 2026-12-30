@@ -267,6 +267,12 @@ namespace SpicAPI.Controllers
 					Name = rt.Name,
 					IsActive = rt.IsActive,
 					MaxPersons = rt.MaxPersons,
+					ImagePath = rt.Images
+						.Where(i => i.IsActive)
+						.OrderBy(i => i.IsPrimary ? 0 : 1)
+						.ThenBy(i => i.DisplayOrder)
+						.Select(i => i.FilePath)
+						.FirstOrDefault(),
 					RoomCount = rt.Rooms.Count,
 					CreatedAt = rt.CreatedAt,
 					UpdatedAt = rt.UpdatedAt
@@ -628,6 +634,12 @@ namespace SpicAPI.Controllers
 			if (await _db.GuestHouseRooms.AnyAsync(r => r.RoomTypeId == id))
 				return Conflict(new { Success = false, Message = "Cannot delete this Room Type because it has rooms mapped to it. Unlink or delete those rooms first." });
 
+			var rtImages = await _db.GuestHouseRoomTypeImages
+				.Where(i => i.GuestHouseRoomTypeId == id)
+				.ToListAsync();
+			if (rtImages.Count > 0)
+				_db.GuestHouseRoomTypeImages.RemoveRange(rtImages);
+
 			_db.GuestHouseRoomTypes.Remove(roomType);
 			try
 			{
@@ -637,7 +649,101 @@ namespace SpicAPI.Controllers
 			{
 				return Conflict(new { Success = false, Message = "Cannot delete this Room Type because other records still depend on it. Unlink or delete those rooms first." });
 			}
+
+			var roomTypeFolder = Path.Combine(_env.ContentRootPath, "Uploads", "RoomType", id.ToString());
+			if (Directory.Exists(roomTypeFolder))
+			{
+				try { Directory.Delete(roomTypeFolder, recursive: true); } catch { /* best effort cleanup after DB delete */ }
+			}
+
 			return Ok(new { Success = true, Message = "Room Type deleted successfully." });
+		}
+
+		// POST /api/GuestHouseMaster/room-types/{id}/image
+		// Uploads/replaces the cover image of a room type. Stored separately under Uploads/RoomType/{id}
+		// and linked through GuestHouseRoomTypeImages. Preserves the previous image if validation, disk write, or DB save fails.
+		[HttpPost("room-types/{id:int}/image")]
+		[RequestSizeLimit(6 * 1024 * 1024)]
+		public async Task<IActionResult> UploadRoomTypeImage(int id, IFormFile? file)
+		{
+			var actorId = GuestHouseReceptionistScope.ActorId(User);
+			if (actorId is null)
+				return Unauthorized(new { Success = false, Message = "Authentication required." });
+
+			if (file == null || file.Length == 0)
+				return BadRequest(new { Success = false, Message = "No file uploaded." });
+
+			var roomType = await _db.GuestHouseRoomTypes.FindAsync(id);
+			if (roomType == null)
+				return NotFound(new { Success = false, Message = "Room Type not found." });
+
+			var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+			var allowedExts = new[] { ".jpg", ".jpeg", ".png", ".webp" };
+			if (!allowedExts.Contains(ext))
+				return BadRequest(new { Success = false, Message = "Only JPG, PNG, or WEBP images are allowed." });
+
+			if (file.Length > 5 * 1024 * 1024)
+				return BadRequest(new { Success = false, Message = "Image must be 5 MB or less." });
+
+			var uploadsRoot = Path.Combine(_env.ContentRootPath, "Uploads");
+			var folder = Path.Combine(uploadsRoot, "RoomType", id.ToString());
+			Directory.CreateDirectory(folder);
+
+			var storedName = $"cover_{DateTime.UtcNow:yyyyMMddHHmmssfff}{ext}";
+			var physicalPath = Path.Combine(folder, storedName);
+
+			try
+			{
+				await using var stream = new FileStream(physicalPath, FileMode.Create);
+				await file.CopyToAsync(stream);
+			}
+			catch (Exception ex)
+			{
+				_logger.LogError(ex, "Failed writing Room Type image file for RoomTypeId={RoomTypeId}", id);
+				if (System.IO.File.Exists(physicalPath))
+				{
+					try { System.IO.File.Delete(physicalPath); } catch { }
+				}
+				return StatusCode(500, new { Success = false, Message = "Failed to store image file. Existing image preserved." });
+			}
+
+			var relativePath = $"RoomType/{id}/{storedName}";
+
+			try
+			{
+				var existing = await _db.GuestHouseRoomTypeImages
+					.Where(i => i.GuestHouseRoomTypeId == id)
+					.ToListAsync();
+				foreach (var img in existing)
+				{
+					img.IsPrimary = false;
+					img.IsActive = false;
+				}
+
+				_db.GuestHouseRoomTypeImages.Add(new GuestHouseRoomTypeImage
+				{
+					GuestHouseRoomTypeId = id,
+					FileName = Path.GetFileName(file.FileName),
+					FilePath = relativePath,
+					IsPrimary = true,
+					DisplayOrder = 0,
+					IsActive = true,
+					CreatedBy = actorId,
+					CreatedAt = DateTime.UtcNow
+				});
+				await _db.SaveChangesAsync();
+			}
+			catch (Exception ex)
+			{
+				_logger.LogError(ex, "Failed saving Room Type image metadata for RoomTypeId={RoomTypeId}", id);
+				if (System.IO.File.Exists(physicalPath))
+				{
+					try { System.IO.File.Delete(physicalPath); } catch { }
+				}
+				return StatusCode(500, new { Success = false, Message = "Failed to save image metadata. Existing image preserved." });
+			}
+
+			return Ok(new { Success = true, Message = "Image uploaded successfully.", FilePath = relativePath });
 		}
 
 		[HttpPatch("room-types/{id:int}/status")]
@@ -1270,6 +1376,7 @@ namespace SpicAPI.Controllers
 		public string Name { get; set; } = "";
 		public bool IsActive { get; set; }
 		public int? MaxPersons { get; set; }
+		public string? ImagePath { get; set; }
 		public int RoomCount { get; set; }
 		public DateTime CreatedAt { get; set; }
 		public DateTime UpdatedAt { get; set; }

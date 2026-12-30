@@ -8986,6 +8986,45 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("GuestHouseRoomTypes");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.GuestHouseRoomTypeImage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("CreatedBy")
+                        .HasColumnType("text");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("FileName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("FilePath")
+                        .HasColumnType("text");
+
+                    b.Property<int>("GuestHouseRoomTypeId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsPrimary")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GuestHouseRoomTypeId");
+
+                    b.ToTable("GuestHouseRoomTypeImages", (string)null);
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouseWhatsAppConsent", b =>
                 {
                     b.Property<int>("Id")
@@ -9555,6 +9594,42 @@ namespace Spic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("IfmsDealers");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.IfmsDepot", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("DistrictId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("StateId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("IfmsDepots");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.IfmsProduct", b =>
@@ -18443,6 +18518,9 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<int?>("DistrictId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("IfmsDepotId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("IfmsProductId")
                         .HasColumnType("integer");
 
@@ -18460,6 +18538,9 @@ namespace Spic.Infrastructure.Migrations
 
                     b.Property<decimal>("ProductionImports")
                         .HasColumnType("numeric");
+
+                    b.Property<int?>("RakePointId")
+                        .HasColumnType("integer");
 
                     b.Property<decimal>("Receipt")
                         .HasColumnType("numeric");
@@ -18835,6 +18916,118 @@ namespace Spic.Infrastructure.Migrations
                     b.HasIndex("WelfareApplicationId");
 
                     b.ToTable("WelfareApplicationDocuments");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.WholesalerStock", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AgencyName")
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("BalanceWithWs")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("CompWsSale")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("CompWsSaleRcpt")
+                        .HasColumnType("numeric");
+
+                    b.Property<int?>("CompanyId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("DealerRegistrationId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("DealershipNatureId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("DistrictId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("IfmsDealerId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("IfmsId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("IfmsProductId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("OpeningBalance")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTime>("PeriodFrom")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime>("PeriodTo")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("PlantId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ProductId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("ReceivedFromWs")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("ReceivedFromWsAck")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTime?>("SecondPeriodFrom")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime?>("SecondPeriodTo")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("StateId")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal>("StockTransferWsToRetailer")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("StockTransferWsToRetailerAck")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("TotalAckToWs")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("TotalSalesByWs")
+                        .HasColumnType("numeric");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("WsRtSale")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("WsRtSaleRcpt")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("WsWsSale")
+                        .HasColumnType("numeric");
+
+                    b.Property<decimal>("WsWsSaleRcpt")
+                        .HasColumnType("numeric");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PeriodTo", "PeriodFrom");
+
+                    b.ToTable("WholesalerStocks");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.WholesalerStockAsOnToday", b =>
@@ -19741,6 +19934,17 @@ namespace Spic.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("GuestHouseRoom");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.GuestHouseRoomTypeImage", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.GuestHouseRoomType", "RoomType")
+                        .WithMany("Images")
+                        .HasForeignKey("GuestHouseRoomTypeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("RoomType");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouseWhatsAppConsent", b =>
@@ -20851,6 +21055,8 @@ namespace Spic.Infrastructure.Migrations
 
             modelBuilder.Entity("SPIC.Core.Entities.GuestHouseRoomType", b =>
                 {
+                    b.Navigation("Images");
+
                     b.Navigation("Rooms");
                 });
 

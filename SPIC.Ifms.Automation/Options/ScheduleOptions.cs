@@ -32,6 +32,17 @@ namespace SPIC.Ifms.Automation.Options
 		public bool CatchUpMissedRuns { get; set; } = true;
 		public int CatchUpWindowHours { get; set; } = 6;
 
+		/// <summary>
+		/// When the run skipped its login because the OTP relay phone was offline,
+		/// keep watching for the phone until this local time (HH:mm) and run as soon
+		/// as it checks in again. The phone has been going quiet overnight; without
+		/// this the day waited for someone to press Run now.
+		/// </summary>
+		public string RelayWaitUntil { get; set; } = "21:00";
+
+		/// <summary>How often to look for the phone while waiting for it.</summary>
+		public int RelayWaitPollMinutes { get; set; } = 2;
+
 		/// <summary>Whole-run attempts before the night is declared a failure.</summary>
 		public int MaxAttempts { get; set; } = 3;
 

@@ -55,6 +55,13 @@ ENV ASPNETCORE_URLS=http://+:8080 \
     ASPNETCORE_FORWARDEDHEADERS_ENABLED=true \
     DOTNET_RUNNING_IN_CONTAINER=true
 
+# Memory. The container has 2 GiB and the OCR / PDF / ONNX libraries hold a lot of it outside the .NET heap,
+# which the garbage collector cannot see. Left at its defaults the heap alone may grow to 75% of the limit,
+# and the two together got the container killed (exit 137). GC values are hexadecimal: 0x3C = 60%.
+ENV DOTNET_GCHeapHardLimitPercent=3C \
+    DOTNET_GCConserveMemory=7 \
+    MALLOC_ARENA_MAX=2
+
 USER app
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "SpicAPI.dll"]

@@ -137,6 +137,7 @@ namespace SPIC.Ifms.Automation.Reports
 			var reports = new List<ReportSummary>();
 			string? fatalError = null;
 			var configurationProblem = false;
+			var relayOfflineSkip = false;
 			var reachable = false;
 			var loggedIn = false;
 			string? captchaMethod = null;
@@ -162,6 +163,7 @@ namespace SPIC.Ifms.Automation.Reports
 					// Signing in now would only send OTP SMS that nobody can forward.
 					// The retry run, or tomorrow's, tries again once the phone is back.
 					fatalError = relayOffline;
+					relayOfflineSkip = true;
 				}
 				else
 				{
@@ -271,6 +273,7 @@ namespace SPIC.Ifms.Automation.Reports
 				AccountsSucceeded = accountsSucceeded,
 				ErrorMessage = fatalError,
 				IsConfigurationProblem = configurationProblem,
+				RelayOffline = relayOfflineSkip,
 				Reports = reports
 			};
 

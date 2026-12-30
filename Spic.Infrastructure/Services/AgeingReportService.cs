@@ -58,7 +58,7 @@ namespace Spic.Infrastructure.Services
 			_db = db ?? throw new ArgumentNullException(nameof(db));
 		}
 
-		private static DateTime Today() => DateTime.UtcNow.Date;
+		private static DateTime Today() => SPIC.Core.IndiaClock.Today;
 
 		public async Task<AgeingDashboardDto> GetDashboardAsync(
 			AgeingReportFilter filter,
@@ -305,11 +305,9 @@ namespace Spic.Infrastructure.Services
 			}
 
 			var scopedWholesalerCandidates = wholesalerCandidates;
-			var wholesalerSnapshotRows = await scopedWholesalerCandidates
-				.Where(row => !scopedWholesalerCandidates.Any(candidate =>
-					candidate.StateId == row.StateId &&
-					candidate.StockDate.Date > row.StockDate.Date))
-				.ToListAsync(cancellationToken);
+			var wholesalerSnapshotQuery = await scopedWholesalerCandidates.WhereLatestDayPerStateAsync(
+				x => x.StateId, x => x.StockDate, cancellationToken);
+			var wholesalerSnapshotRows = await wholesalerSnapshotQuery.ToListAsync(cancellationToken);
 
 			result.WholesalerRows = wholesalerSnapshotRows
 				.GroupBy(WholesalerBusinessKey)
@@ -337,11 +335,9 @@ namespace Spic.Infrastructure.Services
 			}
 
 			var scopedDptCandidates = dptCandidates;
-			var dptSnapshotRows = await scopedDptCandidates
-				.Where(row => !scopedDptCandidates.Any(candidate =>
-					candidate.StateId == row.StateId &&
-					candidate.CreatedAt.Date > row.CreatedAt.Date))
-				.ToListAsync(cancellationToken);
+			var dptSnapshotQuery = await scopedDptCandidates.WhereLatestDayPerStateAsync(
+				x => x.StateId, x => x.CreatedAt, cancellationToken);
+			var dptSnapshotRows = await dptSnapshotQuery.ToListAsync(cancellationToken);
 
 			result.DptRows = dptSnapshotRows
 				.GroupBy(DptBusinessKey)
@@ -369,11 +365,9 @@ namespace Spic.Infrastructure.Services
 			}
 
 			var scopedWarehouseCandidates = warehouseCandidates;
-			var warehouseSnapshotRows = await scopedWarehouseCandidates
-				.Where(row => !scopedWarehouseCandidates.Any(candidate =>
-					candidate.StateId == row.StateId &&
-					candidate.CreatedAt.Date > row.CreatedAt.Date))
-				.ToListAsync(cancellationToken);
+			var warehouseSnapshotQuery = await scopedWarehouseCandidates.WhereLatestDayPerStateAsync(
+				x => x.StateId, x => x.CreatedAt, cancellationToken);
+			var warehouseSnapshotRows = await warehouseSnapshotQuery.ToListAsync(cancellationToken);
 
 			result.WarehouseRows = warehouseSnapshotRows
 				.GroupBy(WarehouseBusinessKey)
@@ -1019,6 +1013,10 @@ namespace Spic.Infrastructure.Services
 						Id = x.Id,
 						Name = x.FirmName,
 						DealerCode = x.DealerCode,
+						HeadQuarterName = _db.Headquarters
+							.Where(hq => hq.Id == x.HQ)
+							.Select(hq => hq.HeadquarterName)
+							.FirstOrDefault(),
 						MobileNo = x.WhatsAppNumber ??
 							x.OfficialContactNumber ??
 							x.AlternativeNumber
@@ -1068,7 +1066,7 @@ namespace Spic.Infrastructure.Services
 					StateName = Lookup(states, row.StateId),
 					DistrictName = Lookup(districts, row.DistrictId),
 					SubDistrictName = null,
-					HeadQuarterName = null,
+					HeadQuarterName = registered?.HeadQuarterName,
 					DealerName = FirstNonBlank(row.AgencyName, registered?.Name, ifms?.Name),
 					DealerCode = registered?.DealerCode,
 					MobileNo = FirstNonBlank(registered?.MobileNo, ifms?.MobileNo),
@@ -1119,7 +1117,7 @@ namespace Spic.Infrastructure.Services
 					StateName = Lookup(states, row.StateId),
 					DistrictName = Lookup(districts, row.DistrictId),
 					SubDistrictName = Lookup(subDistricts, row.SubDistrictId),
-					HeadQuarterName = null,
+					HeadQuarterName = registered?.HeadQuarterName,
 					DealerName = FirstNonBlank(row.RetailerName, registered?.Name, ifms?.Name),
 					DealerCode = registered?.DealerCode,
 					MobileNo = FirstNonBlank(row.MobileNo, registered?.MobileNo, ifms?.MobileNo),
@@ -1799,6 +1797,8 @@ namespace Spic.Infrastructure.Services
 			WarehouseDistrictGlobalStockReconciliation row) =>
 			string.Join("|",
 				IdPart(row.WarehouseId),
+				IdPart(row.RakePointId),
+				IdPart(row.IfmsDepotId),
 				IdPart(row.StateId),
 				IdPart(row.DistrictId),
 				IdPart(row.PlantId),
@@ -2045,6 +2045,7 @@ namespace Spic.Infrastructure.Services
 			public int Id { get; set; }
 			public string? Name { get; set; }
 			public string? DealerCode { get; set; }
+			public string? HeadQuarterName { get; set; }
 			public string? MobileNo { get; set; }
 		}
 

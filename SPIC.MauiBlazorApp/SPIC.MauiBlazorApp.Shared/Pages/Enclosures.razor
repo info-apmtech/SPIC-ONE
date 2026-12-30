@@ -700,10 +700,7 @@
 										<div class="file-info">
 											<i class="bi bi-file-earmark-pdf"></i><div>
 											<div class="file-name">
-												@GetFileName(l.UploadedECDocumentPath) @if (CanDelete)
-												{
-													<i class="bi bi-x-circle-fill text-danger ms-2" style="cursor:pointer;" @onclick="() => RemoveLandECFile(l)" @onclick:preventDefault="true" @onclick:stopPropagation="true"></i>
-												}
+												@GetFileName(l.UploadedECDocumentPath)
 											</div>										<div class="file-meta">EC Document</div>
 										</div>
 									</div>
@@ -757,10 +754,7 @@
 									<div class="file-info">
 										<i class="bi bi-file-earmark-pdf"></i><div>
 										<div class="file-name">
-											@GetFileName(l.UploadedLandDocumentPath) @if (CanDelete)
-											{
-												<i class="bi bi-x-circle-fill text-danger ms-2" style="cursor:pointer;" @onclick="() => RemoveLandPropertyDocFile(l)" @onclick:preventDefault="true" @onclick:stopPropagation="true"></i>
-											}
+											@GetFileName(l.UploadedLandDocumentPath)
 										</div>										<div class="file-meta">Property Document</div>
 									</div>
 								</div>
@@ -814,10 +808,7 @@
 								<div class="file-info">
 									<i class="bi bi-file-earmark-pdf"></i><div>
 									<div class="file-name">
-										@GetFileName(l.UploadedValuationCertificatePath) @if (CanDelete)
-										{
-											<i class="bi bi-x-circle-fill text-danger ms-2" style="cursor:pointer;" @onclick="() => RemoveLandValuationFile(l)" @onclick:preventDefault="true" @onclick:stopPropagation="true"></i>
-										}
+										@GetFileName(l.UploadedValuationCertificatePath)
 									</div>										<div class="file-meta">Valuation Certificate</div>
 								</div>
 							</div>
@@ -879,10 +870,7 @@
 							<div class="file-info">
 								<i class="bi bi-file-earmark-pdf"></i><div>
 								<div class="file-name">
-									@GetFileName(b.UploadedECDocumentPath) @if (CanDelete)
-									{
-										<i class="bi bi-x-circle-fill text-danger ms-2" style="cursor:pointer;" @onclick="() => RemoveBuildingECFile(b)" @onclick:preventDefault="true" @onclick:stopPropagation="true"></i>
-									}
+									@GetFileName(b.UploadedECDocumentPath)
 								</div>										<div class="file-meta">EC Document</div>
 							</div>
 						</div>
@@ -936,10 +924,7 @@
 						<div class="file-info">
 							<i class="bi bi-file-earmark-pdf"></i><div>
 							<div class="file-name">
-								@GetFileName(b.UploadedBuildingDocumentPath) @if (CanDelete)
-								{
-									<i class="bi bi-x-circle-fill text-danger ms-2" style="cursor:pointer;" @onclick="() => RemoveBuildingPropertyDocFile(b)" @onclick:preventDefault="true" @onclick:stopPropagation="true"></i>
-								}
+								@GetFileName(b.UploadedBuildingDocumentPath)
 							</div>										<div class="file-meta">Property Document</div>
 						</div>
 					</div>
@@ -993,10 +978,7 @@
 					<div class="file-info">
 						<i class="bi bi-file-earmark-pdf"></i><div>
 						<div class="file-name">
-							@GetFileName(b.UploadedValuationCertificatePath) @if (CanDelete)
-							{
-								<i class="bi bi-x-circle-fill text-danger ms-2" style="cursor:pointer;" @onclick="() => RemoveBuildingValuationFile(b)" @onclick:preventDefault="true" @onclick:stopPropagation="true"></i>
-							}
+							@GetFileName(b.UploadedValuationCertificatePath)
 						</div>										<div class="file-meta">Valuation Certificate</div>
 					</div>
 				</div>
@@ -1053,7 +1035,7 @@
 							</div>
 						</div>
 						<div class="badge-group">
-							<span class="badge-opt">Optional</span>
+							<span class="badge-req">Required</span>
 							@if (!string.IsNullOrEmpty(_docs.FY1ITReturnFilePath))
 							{
 								<span class="badge-up"><i class="bi bi-check2"></i> Uploaded</span>
@@ -1135,7 +1117,7 @@
 							</div>
 						</div>
 						<div class="badge-group">
-							<span class="badge-opt">Optional</span>
+							<span class="badge-req">Required</span>
 							@if (!string.IsNullOrEmpty(_docs.FY2ITReturnFilePath))
 							{
 								<span class="badge-up"><i class="bi bi-check2"></i> Uploaded</span>
@@ -2209,7 +2191,7 @@
 @if (_dealer.InSpic)
 {
 	<div class="main-card">
-		<h3 class="section-title mb-3">Spic Specimen Signature <span class="badge-opt ms-2">Optional</span></h3>
+		<h3 class="section-title mb-3">Spic Specimen Signature <span class="badge-req ms-2">Required</span></h3>
 		<div class="row g-4">
 			<div class="col-md-6">
 				<div class="dl-box">
@@ -2269,7 +2251,7 @@
 @if (_dealer.InGreenStar)
 {
 	<div class="main-card">
-		<h3 class="section-title mb-3">Greenstar Specimen Signature <span class="badge-opt ms-2">Optional</span></h3>
+		<h3 class="section-title mb-3">Greenstar Specimen Signature <span class="badge-req ms-2">Required</span></h3>
 		<div class="row g-4">
 			<div class="col-md-6">
 				<div class="dl-box">
@@ -2585,6 +2567,13 @@
 
 		if (_isAuthorizationLetterRequired)
 			requiredPaths.Add(_docs.AuthorizationLetterFilePath);
+
+		requiredPaths.Add(_docs.FY1ITReturnFilePath);
+		requiredPaths.Add(_docs.FY2ITReturnFilePath);
+		if (_dealer.InSpic)
+			requiredPaths.Add(_docs.SpecimanFilePath);
+		if (_dealer.InGreenStar)
+			requiredPaths.Add(_docs.GreenstarSpecimanFilePath);
 
 		foreach (var p in _partners)
 		{
@@ -3247,86 +3236,6 @@
 		}
 	}
 
-	// ── Land asset documents ──
-	private void RemoveLandECFile(DealerAssetLand land)
-	{
-		var l = land;
-		OpenDeleteModal($"EC Document ({l.LandName})", l.UploadedECDocumentPath ?? "", async () =>
-		{
-			var path = l.UploadedECDocumentPath!;
-			l.UploadedECDocumentPath = null;
-			await SaveLandAsset(l);
-			await DeleteFileFromServer(path);
-			CalculateProgress();
-		});
-	}
-
-	private void RemoveLandPropertyDocFile(DealerAssetLand land)
-	{
-		var l = land;
-		OpenDeleteModal($"Property Document ({l.LandName})", l.UploadedLandDocumentPath ?? "", async () =>
-		{
-			var path = l.UploadedLandDocumentPath!;
-			l.UploadedLandDocumentPath = null;
-			await SaveLandAsset(l);
-			await DeleteFileFromServer(path);
-			CalculateProgress();
-		});
-	}
-
-	private void RemoveLandValuationFile(DealerAssetLand land)
-	{
-		var l = land;
-		OpenDeleteModal($"Valuation Certificate ({l.LandName})", l.UploadedValuationCertificatePath ?? "", async () =>
-		{
-			var path = l.UploadedValuationCertificatePath!;
-			l.UploadedValuationCertificatePath = null;
-			await SaveLandAsset(l);
-			await DeleteFileFromServer(path);
-			CalculateProgress();
-		});
-	}
-
-	// ── Building asset documents ──
-	private void RemoveBuildingECFile(DealerAssetBuilding building)
-	{
-		var b = building;
-		OpenDeleteModal($"EC Document ({b.BuildingName})", b.UploadedECDocumentPath ?? "", async () =>
-		{
-			var path = b.UploadedECDocumentPath!;
-			b.UploadedECDocumentPath = null;
-			await SaveBuildingAsset(b);
-			await DeleteFileFromServer(path);
-			CalculateProgress();
-		});
-	}
-
-	private void RemoveBuildingPropertyDocFile(DealerAssetBuilding building)
-	{
-		var b = building;
-		OpenDeleteModal($"Property Document ({b.BuildingName})", b.UploadedBuildingDocumentPath ?? "", async () =>
-		{
-			var path = b.UploadedBuildingDocumentPath!;
-			b.UploadedBuildingDocumentPath = null;
-			await SaveBuildingAsset(b);
-			await DeleteFileFromServer(path);
-			CalculateProgress();
-		});
-	}
-
-	private void RemoveBuildingValuationFile(DealerAssetBuilding building)
-	{
-		var b = building;
-		OpenDeleteModal($"Valuation Certificate ({b.BuildingName})", b.UploadedValuationCertificatePath ?? "", async () =>
-		{
-			var path = b.UploadedValuationCertificatePath!;
-			b.UploadedValuationCertificatePath = null;
-			await SaveBuildingAsset(b);
-			await DeleteFileFromServer(path);
-			CalculateProgress();
-		});
-	}
-
 	// --- Specimen Download ---
 	private async Task DownloadGreenstarSpecimen()
 	{
@@ -3694,6 +3603,18 @@
 			Nav.NavigateTo($"/FinalSubmission?dealerId={DealerId}&mode=view{FlowParam}");
 			return;
 		}
+		var missing = DealerMandatoryDocuments.Missing(_dealer, _docs);
+		missing.AddRange(DealerMandatoryDocuments.Missing(_landAssets, _buildingAssets));
+		if (missing.Count > 0)
+		{
+			FormStepData.MarkStepError(12, true);
+			var text = $"Upload the mandatory documents before proceeding: {string.Join("; ", missing)}.";
+			ShowMessage(text, true);
+			// The banner is at the top of a long page; the toast is visible next to the button.
+			Toast.Error(text);
+			return;
+		}
+
 		_isSaving = true;
 		_message = null;
 

@@ -255,17 +255,17 @@ namespace SpicAPI.Controllers
             var originalRegionId = login.RegionId;
             var originalHeadquartersId = login.HeadquartersId;
 
-            // Employee Code has no unique index and no application-level guard
-            // anywhere in the solution, so the duplicate check is added here.
+            // Several records may share one Employee Code (one person, several logins), so
+            // the duplicate checks apply only when the caller changes the value.
             var codeLower = employeeCode.ToLower();
-            var codeTaken = await _employeeRepo.GetAll()
+            var codeTaken = codeLower != (employee.EmployeeCode ?? string.Empty).Trim().ToLower() && await _employeeRepo.GetAll()
                 .AnyAsync(x => x.Id != employee.Id && x.EmployeeCode.ToLower() == codeLower);
             if (codeTaken)
                 return BadRequest(new { message = "Employee Code is already in use." });
 
             // EmployeeInformation.Email is likewise unindexed and unconstrained.
             var emailLower = email.ToLower();
-            var employeeEmailTaken = await _employeeRepo.GetAll()
+            var employeeEmailTaken = emailLower != (employee.Email ?? string.Empty).Trim().ToLower() && await _employeeRepo.GetAll()
                 .AnyAsync(x => x.Id != employee.Id && x.Email.ToLower() == emailLower);
             if (employeeEmailTaken)
                 return BadRequest(new { message = "Email is already used by another employee." });

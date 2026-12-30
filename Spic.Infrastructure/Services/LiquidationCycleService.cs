@@ -203,7 +203,9 @@ namespace Spic.Infrastructure.Services
         {
             var from = ToUtcStart(filter.DateFrom);
             var toExclusive = ToUtcExclusiveEnd(filter.DateTo);
-            var asOfDate = filter.DateTo?.Date ?? DateTime.UtcNow.Date;
+            var today = SPIC.Core.IndiaClock.Today;
+            // A future Date To (a financial year end) must not add days to the ageing.
+            var asOfDate = filter.DateTo?.Date < today ? filter.DateTo.Value.Date : today;
             var dealerIds = SplitDealerKeys(filter.DealerKeys);
             var productIds = SplitProductKeys(filter);
 
@@ -336,23 +338,21 @@ namespace Spic.Infrastructure.Services
                 warehouseBase = warehouseBase.Where(x => x.CreatedAt < toExclusive.Value);
             }
 
-            var latestWarehouseReportValue = await warehouseBase
-                .Select(x => (DateTime?)x.CreatedAt)
-                .MaxAsync(cancellationToken);
+            // Each state's own latest upload, so a state uploaded earlier is not dropped.
+            var rawWarehouseRowsQuery = await warehouseBase.WhereLatestDayPerStateAsync(
+                x => x.StateId, x => x.CreatedAt, cancellationToken);
 
             var warehouseBalances = new Dictionary<LocationProductKey, WarehouseBalance>();
 
-            if (latestWarehouseReportValue.HasValue)
+            
             {
-                var snapshotStart = latestWarehouseReportValue.Value.Date;
-                var snapshotEnd = snapshotStart.AddDays(1);
-
-                var rawWarehouseRows = await warehouseBase
-                    .Where(x => x.CreatedAt >= snapshotStart && x.CreatedAt < snapshotEnd)
+                var rawWarehouseRows = await rawWarehouseRowsQuery
                     .Select(x => new WarehouseSnapshot
                     {
                         Id = x.Id,
                         WarehouseId = x.WarehouseId,
+                        RakePointId = x.RakePointId,
+                        IfmsDepotId = x.IfmsDepotId,
                         PlantId = x.PlantId,
                         StateId = x.StateId,
                         DistrictId = x.DistrictId,
@@ -370,6 +370,8 @@ namespace Spic.Infrastructure.Services
                     .GroupBy(x => new
                     {
                         WarehouseId = x.WarehouseId ?? 0,
+                        RakePointId = x.RakePointId ?? 0,
+                        IfmsDepotId = x.IfmsDepotId ?? 0,
                         PlantId = x.PlantId ?? 0,
                         StateId = x.StateId ?? 0,
                         DistrictId = x.DistrictId ?? 0,
@@ -394,7 +396,7 @@ namespace Spic.Infrastructure.Services
                         {
                             Id = group.Max(x => x.Id),
                             ClosingStock = group.Sum(x => x.ClosingStock),
-                            SnapshotDate = snapshotStart
+                            SnapshotDate = group.Max(x => x.ReportDate).Date
                         });
             }
 
@@ -564,19 +566,15 @@ namespace Spic.Infrastructure.Services
                 stockBase = stockBase.Where(x => x.StockDate < toExclusive.Value);
             }
 
-            var latestStockDateValue = await stockBase
-                .Select(x => (DateTime?)x.StockDate)
-                .MaxAsync(cancellationToken);
+            // Each state's own latest upload, so a state uploaded earlier is not dropped.
+            var rawStockRowsQuery = await stockBase.WhereLatestDayPerStateAsync(
+                x => x.StateId, x => x.StockDate, cancellationToken);
 
             var latestStock = new Dictionary<DealerProductKey, WholesalerBalance>();
 
-            if (latestStockDateValue.HasValue)
+            
             {
-                var snapshotStart = latestStockDateValue.Value.Date;
-                var snapshotEnd = snapshotStart.AddDays(1);
-
-                var rawStockRows = await stockBase
-                    .Where(x => x.StockDate >= snapshotStart && x.StockDate < snapshotEnd)
+                var rawStockRows = await rawStockRowsQuery
                     .Select(x => new WholesalerStockSnapshot
                     {
                         Id = x.Id,
@@ -639,7 +637,7 @@ namespace Spic.Infrastructure.Services
                                 ProductId = representative.ProductId,
                                 IfmsProductId = representative.IfmsProductId,
                                 Stock = group.Sum(x => x.Stock),
-                                SnapshotDate = snapshotStart
+                                SnapshotDate = group.Max(x => x.StockDate).Date
                             };
                         });
             }
@@ -886,19 +884,15 @@ namespace Spic.Infrastructure.Services
                 stockBase = stockBase.Where(x => x.CreatedAt < toExclusive.Value);
             }
 
-            var latestDptReportValue = await stockBase
-                .Select(x => (DateTime?)x.CreatedAt)
-                .MaxAsync(cancellationToken);
+            // Each state's own latest upload, so a state uploaded earlier is not dropped.
+            var rawSnapshotRowsQuery = await stockBase.WhereLatestDayPerStateAsync(
+                x => x.StateId, x => x.CreatedAt, cancellationToken);
 
             var stockByKey = new Dictionary<RetailerProductKey, RetailerBalance>();
 
-            if (latestDptReportValue.HasValue)
+            
             {
-                var snapshotStart = latestDptReportValue.Value.Date;
-                var snapshotEnd = snapshotStart.AddDays(1);
-
-                var rawSnapshotRows = await stockBase
-                    .Where(x => x.CreatedAt >= snapshotStart && x.CreatedAt < snapshotEnd)
+                var rawSnapshotRows = await rawSnapshotRowsQuery
                     .Select(x => new RetailerSnapshot
                     {
                         Id = x.Id,
@@ -953,7 +947,7 @@ namespace Spic.Infrastructure.Services
                                 IfmsProductId = representative.IfmsProductId,
                                 MobileNo = representative.MobileNo,
                                 ClosingBalance = group.Sum(x => x.ClosingBalance),
-                                SnapshotDate = snapshotStart
+                                SnapshotDate = group.Max(x => x.ReportDate).Date
                             };
                         });
             }
@@ -1667,6 +1661,8 @@ namespace Spic.Infrastructure.Services
         {
             public int Id { get; set; }
             public int? WarehouseId { get; set; }
+            public int? RakePointId { get; set; }
+            public int? IfmsDepotId { get; set; }
             public int? PlantId { get; set; }
             public int? StateId { get; set; }
             public int? DistrictId { get; set; }

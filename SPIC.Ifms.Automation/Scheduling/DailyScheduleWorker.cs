@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Spic.Infrastructure.Data;
 using SPIC.Core.Entities;
+using SPIC.Core.Interfaces;
 using SPIC.Ifms.Automation.Options;
 using SPIC.Ifms.Automation.Reports;
 
@@ -68,7 +69,7 @@ namespace SPIC.Ifms.Automation.Scheduling
 					"Today's scheduled run was missed and is still inside the {Hours}h catch-up window; running now.",
 					_options.CatchUpWindowHours);
 
-				await RunWithRetriesAsync(IfmsRunTrigger.Schedule, stoppingToken);
+				await RunScheduledAsync(IfmsRunTrigger.Schedule, stoppingToken);
 			}
 
 			while (!stoppingToken.IsCancellationRequested)
@@ -89,16 +90,124 @@ namespace SPIC.Ifms.Automation.Scheduling
 					return;
 				}
 
-				await RunWithRetriesAsync(IfmsRunTrigger.Schedule, stoppingToken);
+				await RunScheduledAsync(IfmsRunTrigger.Schedule, stoppingToken);
 			}
 		}
+
+		/// <summary>
+		/// The scheduled run, plus the wait for the relay phone: when the run did not
+		/// sign in because the phone was offline, watch for the phone and run again
+		/// as soon as it checks in, until Schedule:RelayWaitUntil.
+		/// </summary>
+		private async Task RunScheduledAsync(IfmsRunTrigger trigger, CancellationToken stoppingToken)
+		{
+			var outcome = await RunWithRetriesAsync(trigger, stoppingToken);
+
+			while (outcome == RunOutcome.RelayOffline && !stoppingToken.IsCancellationRequested)
+			{
+				if (!await WaitForRelayAsync(stoppingToken))
+					return;
+
+				outcome = await RunWithRetriesAsync(IfmsRunTrigger.Retry, stoppingToken);
+			}
+		}
+
+		private enum RunOutcome
+		{
+			Finished,
+			RelayOffline
+		}
+
+		/// <summary>
+		/// Waits until the relay phone checks in again. False when the day's run no
+		/// longer needs doing (someone ran it by hand), the cut-off has passed, or the
+		/// service is stopping.
+		/// </summary>
+		private async Task<bool> WaitForRelayAsync(CancellationToken stoppingToken)
+		{
+			var reportDate = NowInZone().Date.AddDays(_options.ReportDateOffsetDays).Date;
+			var cutOff = NowInZone().Date.Add(ParseRunAt(_options.RelayWaitUntil, _logger, new TimeSpan(21, 0, 0)));
+			var poll = TimeSpan.FromMinutes(Math.Max(1, _options.RelayWaitPollMinutes));
+
+			_logger.LogWarning(
+				"The relay phone is offline, so the run did not sign in. Waiting for the phone to check in " +
+				"again; the run starts by itself as soon as it does (until {CutOff:HH:mm} {Zone}).",
+				cutOff, _timeZone.Id);
+
+			while (!stoppingToken.IsCancellationRequested)
+			{
+				try
+				{
+					await Task.Delay(poll, stoppingToken);
+				}
+				catch (OperationCanceledException)
+				{
+					return false;
+				}
+
+				if (NowInZone() >= cutOff)
+				{
+					_logger.LogError(
+						"The relay phone did not check in before {CutOff:HH:mm}; no run today unless someone presses Run now.",
+						cutOff);
+					return false;
+				}
+
+				try
+				{
+					await using var scope = _scopeFactory.CreateAsyncScope();
+					var db = scope.ServiceProvider.GetRequiredService<IfmsDbContext>();
+
+					var runs = await db.IfmsAutomationRuns
+						.AsNoTracking()
+						.Where(r => r.ReportDate == reportDate)
+						.Select(r => r.Status)
+						.ToListAsync(stoppingToken);
+
+					if (runs.Any(s => s is IfmsRunStatus.Succeeded or IfmsRunStatus.PartiallySucceeded))
+					{
+						_logger.LogInformation(
+							"The run for {ReportDate:dd-MMM-yyyy} was done another way (Run now); no longer waiting for the phone.",
+							reportDate);
+						return false;
+					}
+
+					// A Run now in progress: let it finish, then look again.
+					if (runs.Any(s => s is IfmsRunStatus.Pending or IfmsRunStatus.Running))
+						continue;
+
+					var devices = scope.ServiceProvider.GetRequiredService<IIfmsRelayDeviceStore>();
+					var lastSeen = await devices.LastSeenAcrossActiveAsync(stoppingToken);
+
+					if (lastSeen.HasValue && DateTime.UtcNow - lastSeen.Value < RelayFreshWithin)
+					{
+						_logger.LogInformation("The relay phone is checking in again; starting the run now.");
+						return true;
+					}
+				}
+				catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+				{
+					return false;
+				}
+				catch (Exception ex)
+				{
+					// A database blip is no reason to give up the day; look again next poll.
+					_logger.LogWarning("Could not check the relay phone while waiting for it: {Message}", ex.Message);
+				}
+			}
+
+			return false;
+		}
+
+		/// <summary>The phone polls every minute; a check-in this recent means it is back.</summary>
+		private static readonly TimeSpan RelayFreshWithin = TimeSpan.FromMinutes(5);
 
 		/// <summary>
 		/// Retries the whole run — new browser, new login — when a night fails.
 		/// Deliberately whole-run: nearly every transient failure at this hour is
 		/// the portal being half-awake, and a fresh session is the cure.
 		/// </summary>
-		private async Task RunWithRetriesAsync(IfmsRunTrigger trigger, CancellationToken stoppingToken)
+		private async Task<RunOutcome> RunWithRetriesAsync(IfmsRunTrigger trigger, CancellationToken stoppingToken)
 		{
 			var reportDate = NowInZone().Date.AddDays(_options.ReportDateOffsetDays);
 			var maxAttempts = Math.Max(1, _options.MaxAttempts);
@@ -106,7 +215,7 @@ namespace SPIC.Ifms.Automation.Scheduling
 			for (var attempt = 1; attempt <= maxAttempts; attempt++)
 			{
 				if (stoppingToken.IsCancellationRequested)
-					return;
+					return RunOutcome.Finished;
 
 				try
 				{
@@ -118,7 +227,12 @@ namespace SPIC.Ifms.Automation.Scheduling
 						stoppingToken);
 
 					if (summary.Status == IfmsRunStatus.Succeeded)
-						return;
+						return RunOutcome.Finished;
+
+					// Retrying on the fifteen-minute clock only produces more skipped
+					// runs; RunScheduledAsync waits for the phone instead.
+					if (summary.RelayOffline)
+						return RunOutcome.RelayOffline;
 
 					// Nothing about a missing login gets better by waiting fifteen
 					// minutes and trying again; it just produces three identical
@@ -130,7 +244,7 @@ namespace SPIC.Ifms.Automation.Scheduling
 							"Not retrying — fix the configuration and use Run now, or wait for " +
 							"tomorrow's schedule.",
 							summary.RunId);
-						return;
+						return RunOutcome.Finished;
 					}
 
 					// A partial success has already imported what it could and has
@@ -142,12 +256,12 @@ namespace SPIC.Ifms.Automation.Scheduling
 						_logger.LogWarning(
 							"Run {RunId} was partial; not retrying automatically so the successful " +
 							"imports are not repeated.", summary.RunId);
-						return;
+						return RunOutcome.Finished;
 					}
 				}
 				catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
 				{
-					return;
+					return RunOutcome.Finished;
 				}
 				catch (Exception ex)
 				{
@@ -165,12 +279,13 @@ namespace SPIC.Ifms.Automation.Scheduling
 					}
 					catch (OperationCanceledException)
 					{
-						return;
+						return RunOutcome.Finished;
 					}
 				}
 			}
 
 			_logger.LogError("The nightly run failed all {Attempts} attempts.", maxAttempts);
+			return RunOutcome.Finished;
 		}
 
 		/// <summary>
@@ -254,7 +369,10 @@ namespace SPIC.Ifms.Automation.Scheduling
 			return TimeZoneInfo.Local;
 		}
 
-		private static TimeSpan ParseRunAt(string value, ILogger logger)
+		private static TimeSpan ParseRunAt(string value, ILogger logger) =>
+			ParseRunAt(value, logger, new TimeSpan(4, 5, 0));
+
+		private static TimeSpan ParseRunAt(string value, ILogger logger, TimeSpan fallback)
 		{
 			if (TimeSpan.TryParseExact(value, "hh\\:mm", CultureInfo.InvariantCulture, out var parsed))
 				return parsed;
@@ -262,8 +380,8 @@ namespace SPIC.Ifms.Automation.Scheduling
 			if (TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out parsed))
 				return parsed;
 
-			logger.LogError("Schedule:RunAt '{Value}' is not a HH:mm time; defaulting to 04:05.", value);
-			return new TimeSpan(4, 5, 0);
+			logger.LogError("Schedule time '{Value}' is not a HH:mm time; defaulting to {Fallback:hh\\:mm}.", value, fallback);
+			return fallback;
 		}
 	}
 }

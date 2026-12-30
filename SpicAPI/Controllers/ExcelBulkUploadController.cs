@@ -24,7 +24,7 @@ namespace SpicAPI.Controllers
 		private static readonly HashSet<string> SupportedCategories =
 			new(StringComparer.Ordinal)
 			{
-				"One", "Two", "Three", "Four", "Five", "Six", "Seven"
+				"One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"
 			};
 
 		private readonly IExcelBulkUploadService _uploadService;
@@ -86,6 +86,11 @@ namespace SpicAPI.Controllers
 					Message = "Sign in, or supply a valid X-Automation-Key."
 				});
 			}
+
+			// The File Upload menu is Admin only; the server has to say the same.
+			// The nightly automation is let through by its key instead.
+			if (!automated && !User.IsInRole("Admin"))
+				return StatusCode(StatusCodes.Status403Forbidden, new { Success = false, Message = "Only an Admin can upload files." });
 
 			if (file is null || file.Length == 0)
 			{

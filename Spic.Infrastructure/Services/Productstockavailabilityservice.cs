@@ -293,11 +293,9 @@ namespace Spic.Infrastructure.Services
 			// Latest snapshot is resolved per State inside the already-filtered scope.
 			// A newer upload in one State no longer hides another State's latest data.
 			var scopedQuery = query;
-			var snapshotRows = await scopedQuery
-				.Where(row => !scopedQuery.Any(candidate =>
-					candidate.StateId == row.StateId &&
-					candidate.StockDate.Date > row.StockDate.Date))
-				.ToListAsync(cancellationToken);
+			var snapshotQuery = await scopedQuery.WhereLatestDayPerStateAsync(
+				x => x.StateId, x => x.StockDate, cancellationToken);
+			var snapshotRows = await snapshotQuery.ToListAsync(cancellationToken);
 
 			if (snapshotRows.Count == 0)
 			{
@@ -371,11 +369,9 @@ namespace Spic.Infrastructure.Services
 			}
 
 			var scopedQuery = query;
-			var snapshotRows = await scopedQuery
-				.Where(row => !scopedQuery.Any(candidate =>
-					candidate.StateId == row.StateId &&
-					candidate.CreatedAt.Date > row.CreatedAt.Date))
-				.ToListAsync(cancellationToken);
+			var snapshotQuery = await scopedQuery.WhereLatestDayPerStateAsync(
+				x => x.StateId, x => x.CreatedAt, cancellationToken);
+			var snapshotRows = await snapshotQuery.ToListAsync(cancellationToken);
 
 			if (snapshotRows.Count == 0)
 			{
@@ -448,11 +444,9 @@ namespace Spic.Infrastructure.Services
 			}
 
 			var scopedQuery = query;
-			var snapshotRows = await scopedQuery
-				.Where(row => !scopedQuery.Any(candidate =>
-					candidate.StateId == row.StateId &&
-					candidate.CreatedAt.Date > row.CreatedAt.Date))
-				.ToListAsync(cancellationToken);
+			var snapshotQuery = await scopedQuery.WhereLatestDayPerStateAsync(
+				x => x.StateId, x => x.CreatedAt, cancellationToken);
+			var snapshotRows = await snapshotQuery.ToListAsync(cancellationToken);
 
 			if (snapshotRows.Count == 0)
 			{
@@ -880,6 +874,8 @@ namespace Spic.Infrastructure.Services
 			return string.Join(
 				"|",
 				IdPart(row.WarehouseId),
+				IdPart(row.RakePointId),
+				IdPart(row.IfmsDepotId),
 				IdPart(row.StateId),
 				IdPart(row.DistrictId),
 				IdPart(row.PlantId),

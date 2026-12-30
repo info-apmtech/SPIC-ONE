@@ -102,11 +102,12 @@ namespace Spic.Infrastructure.Services
 			var productIds = SplitProductKeys(filter);
 			var period = ResolvePeriod(filter);
 
-			// Opening stock is the latest available snapshot on or before DateFrom.
+			// Opening stock is the latest available snapshot before DateFrom. DateFrom's
+			// own sales are counted in the period, so its snapshot cannot open it.
 			var openingStockByState = await LoadCombinedStockByStateAsync(
 				filter,
 				productIds,
-				period.PeriodStart,
+				period.PeriodStart.AddDays(-1),
 				cancellationToken);
 
 			// Closing stock is the latest available snapshot on or before DateTo.
@@ -466,6 +467,8 @@ namespace Spic.Infrastructure.Services
 					(candidate.StateId ?? 0) == (current.StateId ?? 0) &&
 					(candidate.DistrictId ?? 0) == (current.DistrictId ?? 0) &&
 					(candidate.WarehouseId ?? 0) == (current.WarehouseId ?? 0) &&
+						(candidate.RakePointId ?? 0) == (current.RakePointId ?? 0) &&
+						(candidate.IfmsDepotId ?? 0) == (current.IfmsDepotId ?? 0) &&
 					(candidate.PlantId ?? 0) == (current.PlantId ?? 0) &&
 					(candidate.ProductId ?? 0) == (current.ProductId ?? 0) &&
 					(candidate.IfmsProductId ?? 0) == (current.IfmsProductId ?? 0) &&
@@ -932,12 +935,13 @@ namespace Spic.Infrastructure.Services
 
 		private static ReportingPeriod ResolvePeriod(StockDetailsFilter filter)
 		{
-			var today = DateTime.UtcNow.Date;
-
-			var rangeStart = filter.DateFrom?.Date ??
-				new DateTime(today.Year, today.Month, 1);
+			var today = SPIC.Core.IndiaClock.Today;
 
 			var rangeEnd = filter.DateTo?.Date ?? today;
+
+			// With only To Date set, the period is that date's month up to it.
+			var rangeStart = filter.DateFrom?.Date ??
+				new DateTime(rangeEnd.Year, rangeEnd.Month, 1);
 
 			if (rangeEnd < rangeStart)
 			{
@@ -1000,7 +1004,7 @@ namespace Spic.Infrastructure.Services
 
 			return new StockDetailsLabelsDto
 			{
-				OpeningAsOn = periodStart.ToString("d MMM", LabelCulture),
+				OpeningAsOn = periodStart.AddDays(-1).ToString("d MMM", LabelCulture),
 				SuppliesMonth = suppliesLabel,
 				SalesBeforeRange = salesBeforeRange,
 				SalesOnDay = asOnDate.ToString("d MMM", LabelCulture),

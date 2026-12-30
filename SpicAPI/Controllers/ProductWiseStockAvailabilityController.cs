@@ -29,7 +29,7 @@ namespace SpicAPI.Controllers
 			CancellationToken cancellationToken)
 		{
 			filter ??= new ProductStockAvailabilityFilter();
-			SpecialAdminScope.ApplyScope(User, filter);
+			SpecialAdminScope.ApplyReportScope(User, filter);
 			var data = await _service.GetDashboardAsync(
 				filter,
 				cancellationToken);
@@ -43,7 +43,7 @@ namespace SpicAPI.Controllers
 			CancellationToken cancellationToken)
 		{
 			filter ??= new ProductStockAvailabilityFilter();
-			SpecialAdminScope.ApplyScope(User, filter);
+			SpecialAdminScope.ApplyReportScope(User, filter);
 			var exportFilter = CloneForExport(filter);
 
 			var data = await _service.GetDashboardAsync(exportFilter, cancellationToken);

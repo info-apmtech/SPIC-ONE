@@ -187,6 +187,47 @@ namespace SPIC.Ifms.Relay.Services
 			}
 		}
 
+		/// <summary>
+		/// Asks the automation to download yesterday's reports now, the same as the
+		/// Run now button on the SPIC ONE IFMS page. The server refuses (with a
+		/// sentence saying so) while a run is already queued or in progress.
+		/// </summary>
+		public static async Task<RelayResult> RunNowAsync(CancellationToken cancellationToken = default)
+		{
+			if (!RelaySettings.IsConfigured)
+				return RelayResult.NotPaired;
+
+			try
+			{
+				using var request = Build(HttpMethod.Post, "api/IfmsAutomation/devices/run-now");
+				using var response = await Http.SendAsync(request, cancellationToken);
+				var body = await response.Content.ReadAsStringAsync(cancellationToken);
+
+				if (!response.IsSuccessStatusCode)
+					return new RelayResult(false, Describe(response.StatusCode, body));
+
+				Touch();
+
+				string? message = null;
+				try
+				{
+					message = JsonSerializer.Deserialize(body, RelayJson.Default.ServerMessage)?.Message;
+				}
+				catch (JsonException)
+				{
+					// Fall back to the fixed sentence below.
+				}
+
+				return new RelayResult(true, string.IsNullOrWhiteSpace(message)
+					? "Queued. The download starts within about twenty seconds."
+					: message);
+			}
+			catch (Exception ex)
+			{
+				return RelayResult.From(ex);
+			}
+		}
+
 		/// <summary>The pending CAPTCHA, if any, and how the last run went, in one call.</summary>
 		public static async Task<RelayResult<RelayStatus>> GetStatusAsync(
 			CancellationToken cancellationToken = default)

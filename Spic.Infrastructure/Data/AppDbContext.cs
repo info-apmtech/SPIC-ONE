@@ -39,6 +39,10 @@ namespace Spic.Infrastructure.Data
                 .HasForeignKey(u => u.DesignationId)
                 .OnDelete(DeleteBehavior.Restrict);
 
+            // Every upload and report reads WholesalerStocks one sale period at a time.
+            builder.Entity<WholesalerStock>()
+                .HasIndex(x => new { x.PeriodTo, x.PeriodFrom });
+
             // Seed LyingWithMaster
             var staticDate = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             builder.Entity<LyingWithMaster>().HasData(
@@ -123,7 +127,15 @@ namespace Spic.Infrastructure.Data
                 entity.Property(rt => rt.Name).IsRequired().HasMaxLength(150);
                 entity.HasIndex(rt => rt.Name);
             });
-
+            builder.Entity<GuestHouseRoomTypeImage>(entity =>
+            {
+                entity.ToTable("GuestHouseRoomTypeImages");
+                entity.HasKey(i => i.Id);
+                entity.HasOne(i => i.RoomType)
+                    .WithMany(rt => rt.Images)
+                    .HasForeignKey(i => i.GuestHouseRoomTypeId)
+                    .OnDelete(DeleteBehavior.Cascade);
+            });
             builder.Entity<GuestHouseRoom>(entity =>
             {
                 entity.HasOne(r => r.RoomTypeMaster)
@@ -1532,6 +1544,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<SalesCompanySale> SalesCompanySales { get; set; }//  IFMS Company sales
         public DbSet<DptReport> DptReports { get; set; }//  IFMS DPT Report
         public DbSet<WholesalerStockAsOnToday> WholesalerStockAsOnTodays { get; set; }//  IFMS Wholesaler stock as on today
+        public DbSet<WholesalerStock> WholesalerStocks { get; set; }//  IFMS Company Dealer Wise Report (wholesaler stock per sale period)
         public DbSet<RackPoint> RackPoints { get; set; }
         public DbSet<Port> Ports { get; set; }
         public DbSet<Bank> Banks { get; set; }
@@ -1576,6 +1589,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<IfmsProduct> IfmsProducts { get; set; }
         public DbSet<PVTMaster> PVTMasters { get; set; }
         public DbSet<RakePointMaster> RakePointMasters { get; set; }
+        public DbSet<IfmsDepot> IfmsDepots { get; set; }
         public DbSet<SubDealerRegistration> SubDealerRegistrations { get; set; }
         public DbSet<LogisticsApprovalHistory> LogisticsHistory { get; set; }
 
@@ -1597,6 +1611,7 @@ namespace Spic.Infrastructure.Data
         public DbSet<GuestHouseRoomType> GuestHouseRoomTypes { get; set; }
         public DbSet<GuestHouseRoom> GuestHouseRooms { get; set; }
         public DbSet<GuestHouseImage> GuestHouseImages { get; set; }
+        public DbSet<GuestHouseRoomTypeImage> GuestHouseRoomTypeImages { get; set; }
         //public DbSet<GuestHouseRoomImage> GuestHouseRoomImages { get; set; }
         //public DbSet<GuestHouseRoomAmenity> GuestHouseRoomAmenities { get; set; }
         public DbSet<GuestHouseRoomAvailability> GuestHouseRoomAvailabilities { get; set; }
