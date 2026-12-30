@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -1949,9 +1949,10 @@ namespace SpicAPI.Controllers
             var missingDocuments = DealerMandatoryDocuments.Missing(
                 dealer,
                 await _db.Set<DealerRegistrationDocuments>().AsNoTracking().FirstOrDefaultAsync(x => x.DealerId == id));
-            missingDocuments.AddRange(DealerMandatoryDocuments.Missing(
-                await _db.DealerAssetLands.AsNoTracking().Where(x => x.DealerId == id).ToListAsync(),
-                await _db.DealerAssetBuildings.AsNoTracking().Where(x => x.DealerId == id).ToListAsync()));
+            if (DealerMandatoryDocuments.IsMandatoryFor(dealer))
+                missingDocuments.AddRange(DealerMandatoryDocuments.Missing(
+                    await _db.DealerAssetLands.AsNoTracking().Where(x => x.DealerId == id).ToListAsync(),
+                    await _db.DealerAssetBuildings.AsNoTracking().Where(x => x.DealerId == id).ToListAsync()));
             if (missingDocuments.Count > 0)
             {
                 return BadRequest(new
@@ -4376,12 +4377,12 @@ namespace SpicAPI.Controllers
     public class DealerAssetBankController(IGenericRepository<DealerAssetBank> repo) : GenericCrudController<DealerAssetBank>(repo);
 
     [Route("api/[controller]")]
-    public class DealerAssetLandController(IGenericRepository<DealerAssetLand> repo) : GenericCrudController<DealerAssetLand>(repo)
+    public class DealerAssetLandController(IGenericRepository<DealerAssetLand> repo, AppDbContext db) : GenericCrudController<DealerAssetLand>(repo)
     {
         public override async Task<IActionResult> Create([FromBody] DealerAssetLand entity)
         {
             var missing = DealerMandatoryDocuments.Missing(entity);
-            if (missing.Count > 0)
+            if (missing.Count > 0 && await IsUploadMandatory(entity.DealerId))
                 return BadRequest(new { message = $"Upload the mandatory Land documents: {string.Join(", ", missing)}." });
             return await base.Create(entity);
         }
@@ -4392,19 +4393,23 @@ namespace SpicAPI.Controllers
             var current = await _repo.GetWhere(x => x.Id == id).AsNoTracking().FirstOrDefaultAsync();
             if (current == null) return NotFound();
             var removed = DealerMandatoryDocuments.Removed(current, entity);
-            if (removed.Count > 0)
+            if (removed.Count > 0 && await IsUploadMandatory(current.DealerId))
                 return BadRequest(new { message = $"Mandatory Land documents cannot be removed, only replaced: {string.Join(", ", removed)}." });
             return await base.Update(id, entity);
         }
+
+        private async Task<bool> IsUploadMandatory(int dealerId) =>
+            DealerMandatoryDocuments.IsMandatoryFor(
+                await db.Set<DealerRegistration>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == dealerId));
     }
 
     [Route("api/[controller]")]
-    public class DealerAssetBuildingController(IGenericRepository<DealerAssetBuilding> repo) : GenericCrudController<DealerAssetBuilding>(repo)
+    public class DealerAssetBuildingController(IGenericRepository<DealerAssetBuilding> repo, AppDbContext db) : GenericCrudController<DealerAssetBuilding>(repo)
     {
         public override async Task<IActionResult> Create([FromBody] DealerAssetBuilding entity)
         {
             var missing = DealerMandatoryDocuments.Missing(entity);
-            if (missing.Count > 0)
+            if (missing.Count > 0 && await IsUploadMandatory(entity.DealerId))
                 return BadRequest(new { message = $"Upload the mandatory Building documents: {string.Join(", ", missing)}." });
             return await base.Create(entity);
         }
@@ -4415,10 +4420,14 @@ namespace SpicAPI.Controllers
             var current = await _repo.GetWhere(x => x.Id == id).AsNoTracking().FirstOrDefaultAsync();
             if (current == null) return NotFound();
             var removed = DealerMandatoryDocuments.Removed(current, entity);
-            if (removed.Count > 0)
+            if (removed.Count > 0 && await IsUploadMandatory(current.DealerId))
                 return BadRequest(new { message = $"Mandatory Building documents cannot be removed, only replaced: {string.Join(", ", removed)}." });
             return await base.Update(id, entity);
         }
+
+        private async Task<bool> IsUploadMandatory(int dealerId) =>
+            DealerMandatoryDocuments.IsMandatoryFor(
+                await db.Set<DealerRegistration>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == dealerId));
     }
 
     [Route("api/[controller]")]

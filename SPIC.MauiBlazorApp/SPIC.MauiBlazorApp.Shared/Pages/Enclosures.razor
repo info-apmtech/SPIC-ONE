@@ -1,4 +1,4 @@
-@page "/Enclosures"
+﻿@page "/Enclosures"
 @using System.Net.Http.Json
 @using Microsoft.AspNetCore.Components.Forms
 @using DealerReg = SPIC.Core.Entities.DealerRegistration
@@ -681,7 +681,7 @@
 											<div class="doc-desc">Encumbrance Certificate for @l.LandName</div>
 										</div>
 										<div class="badge-group">
-											<span class="badge-req">Required</span>
+											<span class="@(IsUploadMandatory ? "badge-req" : "badge-opt")">@(IsUploadMandatory ? "Required" : "Optional")</span>
 											@if (!string.IsNullOrEmpty(l.UploadedECDocumentPath))
 											{
 												<span class="badge-up"><i class="bi bi-check2"></i> Uploaded</span>
@@ -735,7 +735,7 @@
 										<div class="doc-desc">Property document for @l.LandName</div>
 									</div>
 									<div class="badge-group">
-										<span class="badge-req">Required</span>
+										<span class="@(IsUploadMandatory ? "badge-req" : "badge-opt")">@(IsUploadMandatory ? "Required" : "Optional")</span>
 										@if (!string.IsNullOrEmpty(l.UploadedLandDocumentPath))
 										{
 											<span class="badge-up"><i class="bi bi-check2"></i> Uploaded</span>
@@ -789,7 +789,7 @@
 									<div class="doc-desc">Valuation certificate for @l.LandName</div>
 								</div>
 								<div class="badge-group">
-									<span class="badge-req">Required</span>
+									<span class="@(IsUploadMandatory ? "badge-req" : "badge-opt")">@(IsUploadMandatory ? "Required" : "Optional")</span>
 									@if (!string.IsNullOrEmpty(l.UploadedValuationCertificatePath))
 									{
 										<span class="badge-up"><i class="bi bi-check2"></i> Uploaded</span>
@@ -851,7 +851,7 @@
 								<div class="doc-desc">Encumbrance Certificate for @b.BuildingName</div>
 							</div>
 							<div class="badge-group">
-								<span class="badge-req">Required</span>
+								<span class="@(IsUploadMandatory ? "badge-req" : "badge-opt")">@(IsUploadMandatory ? "Required" : "Optional")</span>
 								@if (!string.IsNullOrEmpty(b.UploadedECDocumentPath))
 								{
 									<span class="badge-up"><i class="bi bi-check2"></i> Uploaded</span>
@@ -905,7 +905,7 @@
 							<div class="doc-desc">Property document for @b.BuildingName</div>
 						</div>
 						<div class="badge-group">
-							<span class="badge-req">Required</span>
+							<span class="@(IsUploadMandatory ? "badge-req" : "badge-opt")">@(IsUploadMandatory ? "Required" : "Optional")</span>
 							@if (!string.IsNullOrEmpty(b.UploadedBuildingDocumentPath))
 							{
 								<span class="badge-up"><i class="bi bi-check2"></i> Uploaded</span>
@@ -959,7 +959,7 @@
 						<div class="doc-desc">Valuation certificate for @b.BuildingName</div>
 					</div>
 					<div class="badge-group">
-						<span class="badge-req">Required</span>
+						<span class="@(IsUploadMandatory ? "badge-req" : "badge-opt")">@(IsUploadMandatory ? "Required" : "Optional")</span>
 						@if (!string.IsNullOrEmpty(b.UploadedValuationCertificatePath))
 						{
 							<span class="badge-up"><i class="bi bi-check2"></i> Uploaded</span>
@@ -1035,7 +1035,7 @@
 							</div>
 						</div>
 						<div class="badge-group">
-							<span class="badge-req">Required</span>
+							<span class="@(IsUploadMandatory ? "badge-req" : "badge-opt")">@(IsUploadMandatory ? "Required" : "Optional")</span>
 							@if (!string.IsNullOrEmpty(_docs.FY1ITReturnFilePath))
 							{
 								<span class="badge-up"><i class="bi bi-check2"></i> Uploaded</span>
@@ -1117,7 +1117,7 @@
 							</div>
 						</div>
 						<div class="badge-group">
-							<span class="badge-req">Required</span>
+							<span class="@(IsUploadMandatory ? "badge-req" : "badge-opt")">@(IsUploadMandatory ? "Required" : "Optional")</span>
 							@if (!string.IsNullOrEmpty(_docs.FY2ITReturnFilePath))
 							{
 								<span class="badge-up"><i class="bi bi-check2"></i> Uploaded</span>
@@ -2191,7 +2191,7 @@
 @if (_dealer.InSpic)
 {
 	<div class="main-card">
-		<h3 class="section-title mb-3">Spic Specimen Signature <span class="badge-req ms-2">Required</span></h3>
+		<h3 class="section-title mb-3">Spic Specimen Signature <span class="@(IsUploadMandatory ? "badge-req" : "badge-opt") ms-2">@(IsUploadMandatory ? "Required" : "Optional")</span></h3>
 		<div class="row g-4">
 			<div class="col-md-6">
 				<div class="dl-box">
@@ -2251,7 +2251,7 @@
 @if (_dealer.InGreenStar)
 {
 	<div class="main-card">
-		<h3 class="section-title mb-3">Greenstar Specimen Signature <span class="badge-req ms-2">Required</span></h3>
+		<h3 class="section-title mb-3">Greenstar Specimen Signature <span class="@(IsUploadMandatory ? "badge-req" : "badge-opt") ms-2">@(IsUploadMandatory ? "Required" : "Optional")</span></h3>
 		<div class="row g-4">
 			<div class="col-md-6">
 				<div class="dl-box">
@@ -2523,6 +2523,9 @@
 		catch { Toast.Error("Could not load building assets."); }
 	}
 
+	// ITR, specimen signature and asset uploads are mandatory for new dealers only.
+	private bool IsUploadMandatory => DealerMandatoryDocuments.IsMandatoryFor(_dealer);
+
 	private void CalculateProgress()
 	{
 		var requiredPaths = new List<string?>
@@ -2568,13 +2571,15 @@
 		if (_isAuthorizationLetterRequired)
 			requiredPaths.Add(_docs.AuthorizationLetterFilePath);
 
-		requiredPaths.Add(_docs.FY1ITReturnFilePath);
-		requiredPaths.Add(_docs.FY2ITReturnFilePath);
-		if (_dealer.InSpic)
-			requiredPaths.Add(_docs.SpecimanFilePath);
-		if (_dealer.InGreenStar)
-			requiredPaths.Add(_docs.GreenstarSpecimanFilePath);
-
+		if (IsUploadMandatory)
+		{
+			requiredPaths.Add(_docs.FY1ITReturnFilePath);
+			requiredPaths.Add(_docs.FY2ITReturnFilePath);
+			if (_dealer.InSpic)
+				requiredPaths.Add(_docs.SpecimanFilePath);
+			if (_dealer.InGreenStar)
+				requiredPaths.Add(_docs.GreenstarSpecimanFilePath);
+		}
 		foreach (var p in _partners)
 		{
 			requiredPaths.Add(p.ProprietorImagePath);
@@ -2585,14 +2590,14 @@
 			}
 		}
 
-		foreach (var l in _landAssets)
+		foreach (var l in IsUploadMandatory ? _landAssets : new())
 		{
 			requiredPaths.Add(l.UploadedECDocumentPath);
 			requiredPaths.Add(l.UploadedLandDocumentPath);
 			requiredPaths.Add(l.UploadedValuationCertificatePath);
 		}
 
-		foreach (var b in _buildingAssets)
+		foreach (var b in IsUploadMandatory ? _buildingAssets : new())
 		{
 			requiredPaths.Add(b.UploadedECDocumentPath);
 			requiredPaths.Add(b.UploadedBuildingDocumentPath);
@@ -3604,7 +3609,8 @@
 			return;
 		}
 		var missing = DealerMandatoryDocuments.Missing(_dealer, _docs);
-		missing.AddRange(DealerMandatoryDocuments.Missing(_landAssets, _buildingAssets));
+		if (IsUploadMandatory)
+			missing.AddRange(DealerMandatoryDocuments.Missing(_landAssets, _buildingAssets));
 		if (missing.Count > 0)
 		{
 			FormStepData.MarkStepError(12, true);
