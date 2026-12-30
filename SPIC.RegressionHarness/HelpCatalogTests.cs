@@ -75,6 +75,40 @@ internal static class HelpCatalogTests
 		SignedOutUserSeesNothing();
 		AdminSeesEverything();
 		DeskFollowsMenuNotOpenRoute();
+		JmdoSeesSampleStepsReachedFromTasks();
+	}
+
+	// The Sample Collection menu is hidden from JMDO, but the Soil Sample task opens the pages behind it.
+	private static void JmdoSeesSampleStepsReachedFromTasks()
+	{
+		const string samples = """
+			---
+			module: samples
+			title: Samples
+			order: 1
+			---
+
+			::: section list
+			title: My collections
+			routes: /SampleCollection
+
+			Find a collection.
+			:::
+
+			::: section collect
+			title: Collect a sample
+			routes: /SampleCollection/new
+
+			Record the sample.
+			:::
+			""";
+		var lib = HelpLibraryTests.Library(("help/samples/guide.en.md", samples));
+		Check.Equal("JMDO with Tasks Allocation sees collect, not the list", "collect",
+			Ids(Catalog(TestLogin.As(AppRole.JMDO, "TasksAllocation.View,SampleCollection.View"), lib)));
+		Check.Equal("JMDO without Tasks Allocation sees neither", "",
+			Ids(Catalog(TestLogin.As(AppRole.JMDO, "SampleCollection.View"), lib)));
+		Check.Equal("MDO still sees both", "list,collect",
+			Ids(Catalog(TestLogin.As(AppRole.MDO, "SampleCollection.View"), lib)));
 	}
 
 	private static void AdminSeesEverything() =>

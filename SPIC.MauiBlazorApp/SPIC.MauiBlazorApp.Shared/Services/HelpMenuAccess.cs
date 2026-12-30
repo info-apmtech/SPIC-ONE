@@ -46,8 +46,12 @@ namespace SPIC.MauiBlazorApp.Shared.Services
                 // NavMenu also shows Publicity Review to RMD (view-only tracking).
                 case "publicityreview":
                     return login.CanViewPublicityReview && (login.UserRole == AppRole.RMD || login.CanSeeMenu(PagePermission.PublicityReview));
-                // NavMenu hides these two from JMDO.
+                // NavMenu hides these two from JMDO. The Soil Sample task on Tasks Allocation still
+                // opens the collect, payment and consignment pages under /SampleCollection, so only
+                // the list itself has no way in.
                 case "samplecollection" when login.UserRole == AppRole.JMDO:
+                    return !path.Equals("/SampleCollection", StringComparison.OrdinalIgnoreCase)
+                           && login.CanSeeMenu(PagePermission.TasksAllocation);
                 case "consignmenthistory" when login.UserRole == AppRole.JMDO:
                     return false;
                 // A farmer's "Community near me" menu leads into the same community.
