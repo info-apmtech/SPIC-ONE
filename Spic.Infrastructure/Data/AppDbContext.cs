@@ -543,7 +543,12 @@ namespace Spic.Infrastructure.Data
                 entity.HasOne(x => x.Allocation).WithMany().HasForeignKey(x => x.AllocationId).OnDelete(DeleteBehavior.Restrict);
                 entity.HasMany(x => x.Files).WithOne().HasForeignKey(f => f.SubmissionId).OnDelete(DeleteBehavior.Restrict);
             });
-            builder.Entity<PannaiFile>(entity => entity.HasIndex(x => x.SubmissionId));
+            builder.Entity<PannaiFile>(entity =>
+            {
+                entity.HasIndex(x => x.SubmissionId);
+                entity.HasIndex(x => new { x.AllocationId, x.ReceiptNo });
+                entity.HasOne(x => x.Allocation).WithMany().HasForeignKey(x => x.AllocationId).OnDelete(DeleteBehavior.Cascade);
+            });
             builder.Entity<PannaiRegistrationCounter>(entity => entity.HasKey(x => new { x.FyStartYear, x.RegionId }));
             builder.Entity<PannaiSubscriber>(entity => entity.HasIndex(x => x.Mobile));
             builder.Entity<PannaiSubscription>(entity =>

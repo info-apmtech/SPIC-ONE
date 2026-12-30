@@ -167,6 +167,7 @@
                     <td>@a.AllocatedAt.ToLocalTime().ToString("dd MMM yyyy")</td>
                     <td class="pub-row-actions">
                         <button type="button" class="pub-icon-btn" aria-label="View submissions for @a.AllocationNo" title="View submissions" @onclick="() => ViewAllocation(a.Id)"><i class="bi bi-eye"></i></button>
+                        <button type="button" class="pub-icon-btn pub-icon-btn--violet" aria-label="Upload receipt copies for @a.AllocationNo" title="Upload Receipts" @onclick="() => OpenUploadDrawer(a)"><i class="bi bi-camera"></i></button>
                         @if (a.Pending > 0)
                         {
                             <button type="button" class="pub-icon-btn pub-icon-btn--green" aria-label="Submit collection for @a.AllocationNo" title="Submit Collection & Courier Details" @onclick="() => GoSubmit(a.Id)"><i class="bi bi-send"></i></button>
@@ -176,6 +177,7 @@
 
                 <CardActions Context="a">
                     <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => ViewAllocation(a.Id)"><i class="bi bi-eye"></i> View</button>
+                    <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="() => OpenUploadDrawer(a)"><i class="bi bi-camera"></i> Upload Receipts</button>
                     @if (a.Pending > 0)
                     {
                         <button type="button" class="pub-btn pub-btn--primary pub-btn--sm" @onclick="() => GoSubmit(a.Id)"><i class="bi bi-send"></i> Submit</button>
@@ -184,6 +186,8 @@
             </SpicDataTable>
         </section>
     }
+
+    <PsReceiptUploadDrawer Open="_uploadDrawerOpen" Allocation="_uploadAllocation" OnClose="CloseUploadDrawer" />
 
     @if (_pickerOpen && _all is not null)
     {
@@ -265,6 +269,11 @@
 
     private bool _pickerOpen;
     private int? _pickerAllocationId;
+
+    private bool _uploadDrawerOpen;
+    private PsAllocationDto? _uploadAllocation;
+    private void OpenUploadDrawer(PsAllocationDto a) { _uploadAllocation = a; _uploadDrawerOpen = true; }
+    private void CloseUploadDrawer() => _uploadDrawerOpen = false;
 
     protected override async Task OnInitializedAsync()
     {
