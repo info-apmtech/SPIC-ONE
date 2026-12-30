@@ -42,12 +42,12 @@ Each row is a role and each box is a step. Your row is marked "You". Tap a step 
 - sm | type: lane | color: #c026d3 | roles: SMD, SMM
   title: SM
   sub: State Marketing Manager
-- avp | type: lane | color: #7c3aed | roles: AVP, Director, Admin, CorporateAdmin, SuperAdmin
-  title: AVP
-  sub: Final approval
 - office | type: lane | color: #0d9488 | roles: CommonRole | designations: AVP Office
   title: AVP Office
   sub: New dealers only
+- avp | type: lane | color: #7c3aed | roles: AVP, Director, Admin, CorporateAdmin, SuperAdmin
+  title: AVP
+  sub: Final approval
 - submit | lane: mo | col: 1 | icon: bi-send | color: #64748b | next: rm-check
   title: Submit the application
   status: Submitted
@@ -60,18 +60,18 @@ Each row is a role and each box is a step. Your row is marked "You". Tap a step 
   title: Correct and submit again
   status: Sent Back
   text: A reviewer sent the application back with a reason and the parts to fix. The previous level corrects them and sends it on again.
-- sm-check | lane: sm | col: 3 | icon: bi-clipboard-check | color: #c026d3 | next: avp-check | return: rm-check | screen: review-approve
+- sm-check | lane: sm | col: 3 | icon: bi-clipboard-check | color: #c026d3 | next: office-ids | return: rm-check | screen: review-approve
   title: SM checks it
   status: In SMM
   text: The SM sees the RM credit limit, enters the SM credit limit and presses **Proceed to AVP**, or sends it back to the RM.
-- avp-check | lane: avp | col: 4 | icon: bi-patch-check | color: #7c3aed | next: office-ids | return: sm-check | screen: review-approve
+- office-ids | lane: office | col: 4 | icon: bi-upc-scan | color: #16a34a | next: avp-check | screen: avp-office-ids
+  title: Enter the Dealer IDs
+  status: Pending
+  text: For a new dealer, AVP Office enters the SPIC and GFL Dealer IDs. An existing dealer skips this step.
+- avp-check | lane: avp | col: 5 | icon: bi-patch-check | color: #7c3aed | return: sm-check | screen: review-approve
   title: AVP approves it
   status: In AVP
   text: The AVP sees both earlier limits, enters the final credit limit and presses **Approve**. The dealer becomes active.
-- office-ids | lane: office | col: 5 | icon: bi-upc-scan | color: #16a34a | screen: avp-office-ids
-  title: Enter the Dealer IDs
-  status: Verified
-  text: For a new dealer, AVP Office enters the SPIC and GFL Dealer IDs. An existing dealer is complete after the AVP approval.
 :::
 
 ::: section statuses
