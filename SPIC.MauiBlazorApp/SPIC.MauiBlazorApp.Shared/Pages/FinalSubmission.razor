@@ -1,4 +1,4 @@
-@page "/FinalSubmission"
+﻿@page "/FinalSubmission"
 @* FINAL-SUBMISSION-V4: Trade Deposit Summary removed; enclosure cards show names only. *@
 @using System.Net.Http.Json
 @using DealerReg = SPIC.Core.Entities.DealerRegistration
@@ -1130,6 +1130,13 @@
             _enclosureItems.Add(new($"EC — Building: {b.BuildingName}", !string.IsNullOrEmpty(b.UploadedECDocumentPath)));
             _enclosureItems.Add(new($"Property Doc — Building: {b.BuildingName}", !string.IsNullOrEmpty(b.UploadedBuildingDocumentPath)));
             _enclosureItems.Add(new($"Valuation — Building: {b.BuildingName}", !string.IsNullOrEmpty(b.UploadedValuationCertificatePath)));
+        }
+
+        // For existing dealers these uploads are optional: list them only when uploaded.
+        if (!SPIC.Core.Entities.DealerMandatoryDocuments.IsMandatoryFor(_dealer))
+        {
+            string[] optional = { "IT Returns", "SPIC Specimen", "Greenstar Specimen", "EC —", "Property Doc —", "Valuation —" };
+            _enclosureItems.RemoveAll(d => !d.Uploaded && optional.Any(prefix => d.Name.StartsWith(prefix)));
         }
 
         _docTotalCount = _enclosureItems.Count;
