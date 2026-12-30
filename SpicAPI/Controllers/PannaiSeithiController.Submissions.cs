@@ -426,10 +426,15 @@ namespace SpicAPI.Controllers
             if (string.IsNullOrWhiteSpace(path) || path.Contains("..") || path.Contains(':') || !path.StartsWith("PannaiSeithi/", StringComparison.OrdinalIgnoreCase))
                 return NotFound();
             var normalized = path.Replace('\\', '/').TrimStart('/');
-            var submissionId = await _db.PannaiFiles.AsNoTracking().Where(f => f.Path == normalized).Select(f => (int?)f.SubmissionId).FirstOrDefaultAsync();
-            if (submissionId is null) return NotFound();
-            // Only people who can see the submission may open its proofs.
-            if (!await (await ScopedSubmissionsAsync()).AnyAsync(s => s.Id == submissionId)) return NotFound();
+            var owner = await _db.PannaiFiles.AsNoTracking().Where(f => f.Path == normalized)
+                .Select(f => new { f.SubmissionId, f.AllocationId }).FirstOrDefaultAsync();
+            if (owner is null) return NotFound();
+            var allowed = owner.AllocationId is int allocId
+                // Only people who can see the allocation may open its receipt copies.
+                ? await (await ScopedAllocationsAsync()).AnyAsync(a => a.Id == allocId)
+                // Only people who can see the submission may open its proofs.
+                : owner.SubmissionId is int subId && await (await ScopedSubmissionsAsync()).AnyAsync(s => s.Id == subId);
+            if (!allowed) return NotFound();
             var root = UploadsRoot();
             var full = Path.GetFullPath(Path.Combine(root, normalized.Replace('/', Path.DirectorySeparatorChar)));
             if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !System.IO.File.Exists(full)) return NotFound();

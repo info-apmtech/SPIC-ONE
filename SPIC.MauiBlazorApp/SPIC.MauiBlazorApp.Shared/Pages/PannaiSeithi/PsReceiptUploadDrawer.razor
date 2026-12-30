@@ -1,0 +1,197 @@
+@using SPIC.Core.DTOs
+@using SPIC.MauiBlazorApp.Shared.Components.DataDisplay
+@using SPIC.MauiBlazorApp.Shared.Components.Publicity
+@using SPIC.MauiBlazorApp.Shared.Services
+@using Microsoft.AspNetCore.Components.Forms
+@inject PannaiSeithiApi Api
+@inject IJSRuntime JS
+
+@*
+    My Receipts - Upload Receipt Copies: a right-side drawer, opened from PannaiSeithiReceipts.razor's
+    "Upload Receipts" row action. One scanned/photographed copy per receipt number inside the
+    allocation's own range (GET/POST api/PannaiSeithi/allocations/{id}/receipt-uploads).
+*@
+
+@if (Open && Allocation is not null)
+{
+    <div class="pub-modal psru-drawer-host" @onkeydown="@(e => { if (e.Key == "Escape") Close(); })">
+        <div class="pub-modal__backdrop" @onclick="Close"></div>
+        <div class="psru-drawer" role="dialog" aria-modal="true" aria-labelledby="psru-title">
+            <div class="pub-modal__header">
+                <div>
+                    <h2 class="pub-h2" id="psru-title"><i class="bi bi-camera pub-tint--green"></i> Upload Receipt Copies</h2>
+                    <span class="pub-muted">@Allocation.AllocationNo · @Allocation.ReceiptFrom - @Allocation.ReceiptTo · @Allocation.Books Book(s)</span>
+                </div>
+                <button type="button" class="pub-icon-btn" aria-label="Close" @onclick="Close"><i class="bi bi-x-lg"></i></button>
+            </div>
+
+            @if (_loading)
+            {
+                <div class="pub-modal__body"><Skeleton Variant="table" Rows="6" LoadingText="Loading receipt copies..." /></div>
+            }
+            else
+            {
+                <div class="psru-counts">
+                    <span class="pub-pill pub-pill--green">Uploaded @UploadedCount</span>
+                    <span class="pub-pill pub-pill--amber">Pending @PendingCount</span>
+                    <span class="pub-pill pub-pill--blue">Total @(_rows?.Count ?? 0)</span>
+                </div>
+
+                <div class="psru-tabs">
+                    <button type="button" class="psru-tab @(_tab == "all" ? "is-active" : "")" @onclick="@(() => _tab = "all")">All</button>
+                    <button type="button" class="psru-tab @(_tab == "uploaded" ? "is-active" : "")" @onclick="@(() => _tab = "uploaded")">Uploaded</button>
+                    <button type="button" class="psru-tab @(_tab == "pending" ? "is-active" : "")" @onclick="@(() => _tab = "pending")">Pending</button>
+                </div>
+
+                <div class="pub-search psru-search"><i class="bi bi-search"></i><input class="pub-input" placeholder="Search receipt number..." @bind="_q" @bind:event="oninput" aria-label="Search receipt number" /></div>
+
+                <div class="psru-body">
+                    <div class="psru-list">
+                        <div class="psru-list-head">
+                            <span>Receipt No.</span>
+                            <span>Upload Status</span>
+                        </div>
+                        <div class="psru-list-rows">
+                            @foreach (var r in FilteredRows)
+                            {
+                                <button type="button" class="psru-row @(_selected?.ReceiptNo == r.ReceiptNo ? "is-selected" : "")" @onclick="() => Select(r)">
+                                    <span class="psru-row__no">@r.ReceiptNo</span>
+                                    <span class="pub-pill @(r.Uploaded ? "pub-pill--green" : "pub-pill--amber")"><i class="bi @(r.Uploaded ? "bi-check-circle-fill" : "bi-clock-fill")"></i> @(r.Uploaded ? "Uploaded" : "Pending")</span>
+                                </button>
+                            }
+                            @if (FilteredRows.Count == 0)
+                            {
+                                <p class="pub-hint">No receipts match.</p>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="psru-detail">
+                        @if (_selected is null)
+                        {
+                            <p class="pub-hint">Select a receipt number to view or upload its copy.</p>
+                        }
+                        else
+                        {
+                            <h3 class="pub-h3">Receipt @_selected.ReceiptNo</h3>
+                            @if (_selected.Uploaded && !_replacing)
+                            {
+                                <div class="psru-preview">
+                                    @if (_previewUrl is not null && IsImage(_selected.FileName))
+                                    {
+                                        <img src="@_previewUrl" alt="Receipt @_selected.ReceiptNo copy" />
+                                    }
+                                    <p class="pub-muted">@_selected.FileName · Uploaded @_selected.UploadedAt?.ToLocalTime().ToString("dd MMM yyyy HH:mm") by @_selected.UploadedByName</p>
+                                    <div class="psru-detail-actions">
+                                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="OpenFile"><i class="bi bi-eye"></i> View</button>
+                                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => _replacing = true)"><i class="bi bi-arrow-repeat"></i> Replace</button>
+                                    </div>
+                                </div>
+                            }
+                            else
+                            {
+                                <p class="pub-hint">Pending Upload</p>
+                                <PubDrop Compact="true" Multiple="false" Accept="@PannaiSeithiApi.Accept" Formats="PDF, JPG, PNG, WEBP"
+                                         Title="Take Photo / Choose File" Subtitle="" Files="_pendingFile" FilesChanged="OnFileChanged" />
+                                <div class="psru-detail-actions">
+                                    <button type="button" class="pub-btn pub-btn--primary pub-btn--sm" disabled="@(_pendingFile.Count == 0 || _saving)" @onclick="SaveAsync">
+                                        <i class="bi bi-save"></i> Save Receipt Copy
+                                    </button>
+                                    @if (_replacing)
+                                    {
+                                        <button type="button" class="pub-btn pub-btn--line pub-btn--sm" @onclick="@(() => { _replacing = false; _pendingFile = new(); })">Cancel</button>
+                                    }
+                                </div>
+                            }
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public PsAllocationDto? Allocation { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private bool _loading;
+    private List<PsReceiptUploadStatusDto>? _rows;
+    private string _tab = "all";
+    private string _q = "";
+    private PsReceiptUploadStatusDto? _selected;
+    private bool _replacing;
+    private bool _saving;
+    private List<IBrowserFile> _pendingFile = new();
+    private string? _previewUrl;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Open && Allocation is not null && _rows is null) await LoadAsync();
+        if (!Open) { _rows = null; _selected = null; _replacing = false; _pendingFile = new(); _tab = "all"; _q = ""; }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (Allocation is null) return;
+        _loading = true;
+        _rows = await Api.ReceiptUploadsAsync(Allocation.Id) ?? new();
+        _loading = false;
+    }
+
+    private int UploadedCount => _rows?.Count(r => r.Uploaded) ?? 0;
+    private int PendingCount => (_rows?.Count ?? 0) - UploadedCount;
+
+    private List<PsReceiptUploadStatusDto> FilteredRows
+    {
+        get
+        {
+            IEnumerable<PsReceiptUploadStatusDto> items = _rows ?? new();
+            if (_tab == "uploaded") items = items.Where(r => r.Uploaded);
+            else if (_tab == "pending") items = items.Where(r => !r.Uploaded);
+            if (!string.IsNullOrWhiteSpace(_q) && int.TryParse(_q, out var n)) items = items.Where(r => r.ReceiptNo == n);
+            else if (!string.IsNullOrWhiteSpace(_q)) items = items.Where(r => r.ReceiptNo.ToString().Contains(_q));
+            return items.OrderBy(r => r.ReceiptNo).ToList();
+        }
+    }
+
+    private async Task Select(PsReceiptUploadStatusDto r)
+    {
+        _selected = r;
+        _replacing = false;
+        _pendingFile = new();
+        _previewUrl = r.Uploaded ? await Api.FileDataUrlAsync(r.Path) : null;
+    }
+
+    private static bool IsImage(string? fileName) =>
+        fileName is not null && (fileName.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".webp", StringComparison.OrdinalIgnoreCase));
+
+    private void OnFileChanged(List<IBrowserFile> files) => _pendingFile = files;
+
+    private async Task OpenFile()
+    {
+        if (_selected is not null) await Api.OpenFileAsync(JS, _selected.Path);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (Allocation is null || _selected is null || _pendingFile.Count == 0) return;
+        _saving = true;
+        var result = await Api.UploadReceiptCopyAsync(Allocation.Id, _selected.ReceiptNo, _pendingFile[0]);
+        _saving = false;
+        if (result is null) return;
+        _replacing = false;
+        _pendingFile = new();
+        var idx = _rows!.FindIndex(r => r.ReceiptNo == result.ReceiptNo);
+        if (idx >= 0) _rows[idx] = result;
+        _selected = result;
+        _previewUrl = await Api.FileDataUrlAsync(result.Path);
+    }
+
+    private async Task Close()
+    {
+        if (OnClose.HasDelegate) await OnClose.InvokeAsync();
+    }
+}

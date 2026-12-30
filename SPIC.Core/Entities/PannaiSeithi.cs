@@ -24,7 +24,7 @@ public enum PannaiPaymentMethod { OnlineTransfer = 0, Cheque = 1, DemandDraft = 
 /// terminal outcome exists).</summary>
 public enum PannaiSubmissionStatus { Pending = 0, Clarification = 1, Verified = 2, PartiallyVerified = 3 }
 
-public enum PannaiFileKind { PaymentProof = 0, CourierProof = 1, ResendProof = 2 }
+public enum PannaiFileKind { PaymentProof = 0, CourierProof = 1, ResendProof = 2, ReceiptCopy = 3 }
 
 /// <summary>Only the receipt-level reasons raise a PannaiReceiptException; Quantity Mismatch, Courier
 /// Issue and Payment Issue reuse the existing whole-submission Request Clarification workflow instead
@@ -179,16 +179,23 @@ public class PannaiSubmission
     public List<PannaiFile> Files { get; set; } = new();
 }
 
+/// <summary>A proof/evidence file. SubmissionId is set for every Payment/Courier/Resend proof (the
+/// original usage); AllocationId + ReceiptNo are set instead for a Kind.ReceiptCopy row, one per
+/// receipt number of an allocation - the two usages are mutually exclusive, never both set.</summary>
 public class PannaiFile
 {
     public int Id { get; set; }
-    public int SubmissionId { get; set; }
+    public int? SubmissionId { get; set; }
     public PannaiFileKind Kind { get; set; }
     public string FileName { get; set; } = "";
     public string Path { get; set; } = "";
     public long SizeBytes { get; set; }
     public DateTime UploadedAt { get; set; } = DateTime.UtcNow;
     public string UploadedByName { get; set; } = "";
+
+    public int? AllocationId { get; set; }
+    public PannaiAllocation? Allocation { get; set; }
+    public int? ReceiptNo { get; set; }
 }
 
 /// <summary>Region-wise registration-number counter, one row per (FY, region); incremented under a row
