@@ -5,7 +5,7 @@
 @inject ComplianceApi Api
 
 @*
-    Entity (dealer) type-ahead for CmpCertificateForm: searches GET lookups/dealers, narrowed by the chosen
+    DealerId type-ahead for CmpCertificateForm: searches GET lookups/dealers, narrowed by the chosen
     state / region / HQ, and shows "Firm name — code". Keyboard: type to search, Down/Up to move, Enter to
     pick, Escape to close. Clearing or changing the text clears the chosen dealer.
 
@@ -17,7 +17,7 @@
     <input id="@InputId" type="text" class="cmp-input @(Invalid ? "is-invalid" : "")" autocomplete="off"
            role="combobox" aria-autocomplete="list" aria-expanded="@(_open ? "true" : "false")" aria-controls="@($"{InputId}-list")"
            aria-activedescendant="@(_open && _active >= 0 ? $"{InputId}-opt-{_active}" : null)"
-           placeholder="Select Entity" value="@_text" disabled="@Disabled"
+           placeholder="Select Dealer" value="@_text" disabled="@Disabled"
            @oninput="OnInput" @onfocus="OnFocus" @onblur="OnBlur" @onkeydown="OnKeyDown" />
     @if (_open)
     {

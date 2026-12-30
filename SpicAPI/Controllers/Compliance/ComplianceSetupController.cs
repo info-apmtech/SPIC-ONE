@@ -114,6 +114,65 @@ namespace SpicAPI.Controllers.Compliance
                 .Select(id => new CmpDocumentTypeRole { DocumentTypeId = documentTypeId, RoleId = id }));
         }
 
+        /// <summary>Active employee logins (Name, User Name, Role).</summary>
+        private async Task<List<CmpEmployeeDto>> EmployeesAsync()
+        {
+            var rows = await (from login in _db.Employeelogins.AsNoTracking()
+                              join user in _db.Users.AsNoTracking() on login.UserId equals user.Id
+                              join info in _db.EmployeeInformation.AsNoTracking() on login.EmployeeInformationID equals info.Id
+                              where login.IsActive
+                              orderby info.Name
+                              select new { user.Id, info.Name, user.UserName, login.Role }).ToListAsync();
+            return rows.GroupBy(r => r.Id).Select(g => g.First())
+                .Select(r => new CmpEmployeeDto { UserId = r.Id, Name = r.Name, UserName = r.UserName ?? "", Role = r.Role.ToString() })
+                .ToList();
+        }
+
+        [HttpGet("lookups/employees")]
+        public async Task<IActionResult> LookupEmployees()
+        {
+            if (!await HasAny("Entry", PagePermission.ComplianceDocumentTypes)
+                && !await HasAny("Update", PagePermission.ComplianceDocumentTypes))
+                return Forbid();
+            return Ok(await EmployeesAsync());
+        }
+
+        private async Task AttachEmployeesAsync(params CmpDocumentTypeDto[] types)
+        {
+            var ids = types.Select(t => t.Id).ToArray();
+            var rows = await _db.CmpDocumentTypeEmployees.AsNoTracking()
+                .Where(x => ids.Contains(x.DocumentTypeId)).ToListAsync();
+            if (rows.Count == 0) return;
+            var employees = (await EmployeesAsync()).ToDictionary(e => e.UserId);
+            foreach (var type in types)
+                type.Employees = rows.Where(r => r.DocumentTypeId == type.Id)
+                    .Select(r => employees.GetValueOrDefault(r.UserId)
+                        ?? new CmpEmployeeDto { UserId = r.UserId, Name = "Inactive employee" })
+                    .OrderBy(e => e.Name).ToList();
+        }
+
+        private async Task SyncDocumentTypeEmployeesAsync(int documentTypeId, List<string>? userIds)
+        {
+            if (userIds is null) return;
+            var wanted = userIds.Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet();
+            var existing = await _db.CmpDocumentTypeEmployees
+                .Where(x => x.DocumentTypeId == documentTypeId).ToListAsync();
+            var existingIds = existing.Select(x => x.UserId).ToHashSet();
+            _db.CmpDocumentTypeEmployees.RemoveRange(existing.Where(x => !wanted.Contains(x.UserId)));
+            _db.CmpDocumentTypeEmployees.AddRange(wanted.Where(id => !existingIds.Contains(id))
+                .Select(id => new CmpDocumentTypeEmployee { DocumentTypeId = documentTypeId, UserId = id }));
+        }
+
+        [HttpGet("lookups/fertilizers")]
+        public async Task<IActionResult> LookupFertilizers()
+        {
+            if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
+            var rows = await ComplianceCertificateService.FertilizerProducts(_db)
+                .OrderBy(p => p.Name)
+                .Select(p => new CmpLookupDto { Id = p.Id, Name = p.Name }).ToListAsync();
+            return Ok(rows);
+        }
+
         private async Task<Dictionary<int, int>> CertificateCountsAsync() =>
             await _db.ComplianceCertificates.AsNoTracking()
                 .GroupBy(c => c.DocumentTypeId)
@@ -170,7 +229,9 @@ namespace SpicAPI.Controllers.Compliance
             var types = await _db.ComplianceDocumentTypes.AsNoTracking().Include(t => t.Fields)
                 .OrderBy(t => t.Name).ToListAsync();
             var roles = await LoadDocumentTypeRolesAsync(types.Select(t => t.Id));
-            return Ok(types.Select(t => ToDto(t, counts.GetValueOrDefault(t.Id), roles.GetValueOrDefault(t.Id) ?? new())).ToList());
+            var result = types.Select(t => ToDto(t, counts.GetValueOrDefault(t.Id), roles.GetValueOrDefault(t.Id) ?? new())).ToList();
+            await AttachEmployeesAsync(result.ToArray());
+            return Ok(result);
         }
 
         /// <summary>Dropdown source for any signed-in user; includes the field rules.</summary>
@@ -206,7 +267,9 @@ namespace SpicAPI.Controllers.Compliance
                 .FirstOrDefaultAsync(x => x.Id == id);
             if (t is null) return NotFound(new { message = "Document type not found." });
             var count = await _db.ComplianceCertificates.CountAsync(c => c.DocumentTypeId == id);
-            return Ok(ToDto(t, count, await LoadDocumentTypeRolesAsync(id)));
+            var result = ToDto(t, count, await LoadDocumentTypeRolesAsync(id));
+            await AttachEmployeesAsync(result);
+            return Ok(result);
         }
 
         [HttpPost("document-types")]
@@ -242,6 +305,7 @@ namespace SpicAPI.Controllers.Compliance
             {
                 await _db.SaveChangesAsync(); // Generate the document type ID first.
                 await SyncDocumentTypeRolesAsync(entity.Id, dto.RoleIds);
+                await SyncDocumentTypeEmployeesAsync(entity.Id, dto.EmployeeUserIds);
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
             }
@@ -250,7 +314,9 @@ namespace SpicAPI.Controllers.Compliance
                 await tx.RollbackAsync();
                 return Conflict(new { message = "Could not save the document type and its roles. Check the mapping configuration or refresh and retry." });
             }
-            return Ok(ToDto(entity, 0, await LoadDocumentTypeRolesAsync(entity.Id)));
+            var result = ToDto(entity, 0, await LoadDocumentTypeRolesAsync(entity.Id));
+            await AttachEmployeesAsync(result);
+            return Ok(result);
         }
 
         [HttpPut("document-types/{id:int}")]
@@ -285,6 +351,7 @@ namespace SpicAPI.Controllers.Compliance
                 // Save the parent first; its update holds the row lock until commit.
                 await _db.SaveChangesAsync();
                 await SyncDocumentTypeRolesAsync(id, dto.RoleIds);
+                await SyncDocumentTypeEmployeesAsync(id, dto.EmployeeUserIds);
                 await _db.SaveChangesAsync();
                 await tx.CommitAsync();
             }
@@ -294,7 +361,9 @@ namespace SpicAPI.Controllers.Compliance
                 return Conflict(new { message = "Could not save the document type and its roles. Check the mapping configuration or refresh and retry." });
             }
             var count = await _db.ComplianceCertificates.CountAsync(c => c.DocumentTypeId == id);
-            return Ok(ToDto(entity, count, await LoadDocumentTypeRolesAsync(id)));
+            var result = ToDto(entity, count, await LoadDocumentTypeRolesAsync(id));
+            await AttachEmployeesAsync(result);
+            return Ok(result);
         }
 
         [HttpPatch("document-types/{id:int}/status")]
@@ -324,6 +393,8 @@ namespace SpicAPI.Controllers.Compliance
             // Remove role mappings too (works whether the FK cascades or restricts).
             var roles = await _db.CmpDocumentTypeRoles.Where(x => x.DocumentTypeId == id).ToListAsync();
             _db.CmpDocumentTypeRoles.RemoveRange(roles);
+            _db.CmpDocumentTypeEmployees.RemoveRange(
+                await _db.CmpDocumentTypeEmployees.Where(x => x.DocumentTypeId == id).ToListAsync());
             _db.ComplianceDocumentTypes.Remove(entity); // fields cascade
             await _db.SaveChangesAsync();
             return Ok(new { message = "Document type deleted." });
@@ -601,7 +672,7 @@ namespace SpicAPI.Controllers.Compliance
             return Ok(rows);
         }
 
-        /// <summary>Active dealers that have a dealer code (new registrations get one on final approval). Top 30.</summary>
+        /// <summary>Active dealers that have a dealer code (new registrations get one on final approval). </summary>
         [HttpGet("lookups/dealers")]
         public async Task<IActionResult> LookupDealers(
             [FromQuery] int? stateId, [FromQuery] int? regionId, [FromQuery] int? hqId, [FromQuery] string? q)
@@ -620,7 +691,7 @@ namespace SpicAPI.Controllers.Compliance
                     || (d.DealerCode != null && d.DealerCode.ToLower().Contains(term))
                     || (d.GreenStarCode != null && d.GreenStarCode.ToLower().Contains(term)));
             }
-            var rows = await query.OrderBy(d => d.FirmName).Take(30)
+            var rows = await query.OrderBy(d => d.FirmName)
                 .Select(d => new CmpDealerLookupDto
                 {
                     Id = d.Id,

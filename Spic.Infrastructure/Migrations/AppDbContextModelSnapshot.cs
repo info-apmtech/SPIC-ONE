@@ -1751,6 +1751,19 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("CmpDocumentTypeRoles");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.CmpDocumentTypeEmployee", b =>
+                {
+                    b.Property<int>("DocumentTypeId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("UserId")
+                        .HasColumnType("text");
+
+                    b.HasKey("DocumentTypeId", "UserId");
+
+                    b.ToTable("CmpDocumentTypeEmployees");
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.CommunityPost", b =>
                 {
                     b.Property<int>("Id")
@@ -2156,6 +2169,13 @@ namespace Spic.Infrastructure.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
+                    b.Property<int?>("EntityCompany")
+                        .HasColumnType("integer");
+
+                    b.PrimitiveCollection<int[]>("FertilizerProductIds")
+                        .IsRequired()
+                        .HasColumnType("integer[]");
+
                     b.Property<int?>("HeadquarterId")
                         .HasColumnType("integer");
 
@@ -2194,8 +2214,9 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<bool>("ReqState")
                         .HasColumnType("boolean");
 
-                    b.Property<int?>("SpecialtyId")
-                        .HasColumnType("integer");
+                    b.PrimitiveCollection<int[]>("SpecialtyIds")
+                        .IsRequired()
+                        .HasColumnType("integer[]");
 
                     b.Property<DateTime?>("StateApprovedAt")
                         .HasColumnType("timestamp without time zone");

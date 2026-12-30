@@ -240,7 +240,7 @@ confidence: ok
 **Certificates** పేజీలోని **Add New Document / Request** ఫారంతో ఒక లైసెన్సు లేదా సర్టిఫికెట్ నమోదు చేసి ఆమోదానికి పంపండి.
 
 1. **Document / Application Type**‌లో రకం ఎంచుకోండి. ఫారం మారి, ఈ రకానికి అవసరమైన ఫీల్డ్‌లు మాత్రమే చూపిస్తుంది. తప్పనిసరి ఫీల్డ్‌కు ఎరుపు నక్షత్రం ఉంటుంది.
-2. ఫీల్డ్‌లు నింపండి, ఉదాహరణకు **State**, **Region**, **HQ**, **Entity (dealer)**, **Specialty**, **Date of Issue**, **Date of Expiry**, **Reminder Days**. ముందు State, తర్వాత Region, తర్వాత HQ ఎంచుకోండి.
+2. ఫీల్డ్‌లు నింపండి, ఉదాహరణకు **State**, **Region**, **HQ**, **Entity**, **Specialty**, **Date of Issue**, **Date of Expiry**, **Reminder Days**. ముందు State, తర్వాత Region, తర్వాత HQ ఎంచుకోండి.
 3. **Upload Doc** కింద **Upload A File** నొక్కండి లేదా ఫైల్‌ను బాక్స్‌లోకి లాగి వదలండి. అవసరమైతే **Remarks / Notes** చేర్చండి.
 4. ఆమోదానికి పంపడానికి **Submit Document** నొక్కండి, లేదా తర్వాత పూర్తి చేయడానికి **Save as draft** నొక్కండి. **Clear Form** ఫారంను ఖాళీ చేస్తుంది.
 5. మీ కొత్త రికార్డ్ కుడి వైపు **Submitted Records & Status** కింద కనిపిస్తుంది. దాన్ని ఫాలో చేయడానికి **Details** నొక్కండి.
@@ -252,7 +252,7 @@ confidence: ok
 | ఫీల్డ్ | ఏమి నింపాలి |
 |---|---|
 | **Document / Application Type** | సర్టిఫికెట్ రకం. తప్పనిసరి. |
-| **Entity (dealer)** | డీలర్ పేరు లేదా కోడ్ టైప్ చేసి లిస్ట్ నుంచి ఎంచుకోండి. |
+| **Entity** | డీలర్ పేరు లేదా కోడ్ టైప్ చేసి లిస్ట్ నుంచి ఎంచుకోండి. |
 | **Date of Expiry** | చెల్లుబాటు అయ్యే చివరి రోజు. రిమైండర్లు ఈ తేదీ నుంచి వెనక్కి లెక్కిస్తారు. |
 | **Reminder Days** | గడువుకు ఎన్ని రోజుల ముందు రిమైండర్ మొదలవ్వాలి. |
 | **Upload Doc** | PDF, JPG, PNG, WEBP, DOC లేదా DOCX, ఒక్కొక్కటి 10 MB వరకు. |
