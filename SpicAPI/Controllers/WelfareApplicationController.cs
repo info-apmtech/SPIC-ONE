@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Spic.Infrastructure.Data;
@@ -590,35 +590,15 @@ namespace SpicAPI.Controllers
 
         private async Task<decimal> CalculateDealerSalesAverage(int dealerId)
         {
-            var today = DateTime.Today;
-            int currentFyStartYear = today.Month >= 4 ? today.Year : today.Year - 1;
-
-            var wantedStartYears = new[]
-            {
-                currentFyStartYear - 3,
-                currentFyStartYear - 2,
-                currentFyStartYear - 1
-            };
-
+            // The latest three financial years that hold uploaded sales data (for any dealer),
+            // so a calendar year with no upload yet does not push real figures out of the window.
             var completedFYs = await _db.FinancialYears
                 .AsNoTracking()
-                .Where(fy => wantedStartYears.Contains(fy.StartDate.Year))
+                .Where(fy => _db.DealerCreditLimitSalesData.Any(s => s.FinancialYearId == fy.Id))
+                .OrderByDescending(fy => fy.StartDate)
+                .Take(3)
                 .OrderBy(fy => fy.StartDate)
                 .ToListAsync();
-
-            if (completedFYs.Count < 3)
-            {
-                var fallback = await _db.FinancialYears
-                    .AsNoTracking()
-                    .Where(fy => fy.EndDate < today)
-                    .OrderByDescending(fy => fy.EndDate)
-                    .Take(3)
-                    .OrderBy(fy => fy.StartDate)
-                    .ToListAsync();
-
-                if (fallback.Count >= 3)
-                    completedFYs = fallback;
-            }
 
             var fyIds = completedFYs.Select(fy => fy.Id).ToList();
 
