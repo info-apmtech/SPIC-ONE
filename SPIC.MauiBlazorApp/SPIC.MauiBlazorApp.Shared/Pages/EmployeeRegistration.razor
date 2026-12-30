@@ -1475,13 +1475,21 @@
             }
             else
             {
-                var employeeUpdateResponse = await Http.PutAsJsonAsync($"api/EmployeeRegistration/{EditingEmployeeId}", vm.Employee);
+                var employeeUpdateResponse = await Http.PutAsJsonAsync($"api/EmployeeRegistration/{EditingEmployeeId}?loginId={EditingLoginId}", vm.Employee);
 
                 if (!employeeUpdateResponse.IsSuccessStatusCode)
                 {
                     var error = await employeeUpdateResponse.Content.ReadAsStringAsync();
                     PopulateFieldErrorsFromJson(error);
                     throw new ApiCallFailedException(ExtractErrorMessage(error, "Employee update failed."));
+                }
+
+                // The API moves this login to its own employee record when the old one was shared.
+                var updateResult = await employeeUpdateResponse.Content.ReadFromJsonAsync<ApiResponse<EmployeeInformation>>();
+                if (updateResult?.data != null)
+                {
+                    EditingEmployeeId = updateResult.data.Id;
+                    vm.Employee.Id = updateResult.data.Id;
                 }
 
                 var regionIdsArray = SelectedRole switch

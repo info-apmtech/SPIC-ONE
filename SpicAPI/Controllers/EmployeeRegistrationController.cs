@@ -16,10 +16,14 @@ namespace SpicAPI.Controllers
     public class EmployeeRegistrationController : ControllerBase
     {
         private readonly IGenericRepository<EmployeeInformation> _employeeRepo;
+        private readonly IGenericRepository<Employeelogin> _loginRepo;
 
-        public EmployeeRegistrationController(IGenericRepository<EmployeeInformation> employeeRepo)
+        public EmployeeRegistrationController(
+            IGenericRepository<EmployeeInformation> employeeRepo,
+            IGenericRepository<Employeelogin> loginRepo)
         {
             _employeeRepo = employeeRepo;
+            _loginRepo = loginRepo;
         }
 
         [HttpPost]
@@ -31,17 +35,6 @@ namespace SpicAPI.Controllers
             var errors = ValidateEmployeeInformationFields(model);
             if (errors.Count > 0)
                 return BadRequest(new { errors });
-
-            if (!string.IsNullOrWhiteSpace(model.EmployeeCode))
-            {
-                var trimmedCode = model.EmployeeCode.Trim();
-                var exists = await _employeeRepo.GetWhere(e => e.EmployeeCode == trimmedCode).AnyAsync();
-                if (exists)
-                {
-                    errors["EmployeeCode"] = new[] { "Employee ID already exists." };
-                    return BadRequest(new { errors });
-                }
-            }
 
             model.CreatedAt = DateTime.Now;
             model.UpdatedAt = DateTime.Now;
@@ -78,7 +71,7 @@ namespace SpicAPI.Controllers
         }
 
         [HttpPut("{id}")]
-        public async Task<IActionResult> Update(int id, [FromBody] EmployeeInformation entity)
+        public async Task<IActionResult> Update(int id, [FromBody] EmployeeInformation entity, [FromQuery] int loginId = 0)
         {
             if (!ModelState.IsValid)
                 return BadRequest(ModelState);
@@ -87,18 +80,39 @@ namespace SpicAPI.Controllers
             if (errors.Count > 0)
                 return BadRequest(new { errors });
 
-            if (!string.IsNullOrWhiteSpace(entity.EmployeeCode))
+            entity.UpdatedAt = DateTime.Now;
+
+            // Several logins can point to one employee record. Changing it from one login
+            // would change all of them, so an edited login gets its own record instead.
+            // The same Employee ID may be kept on both records.
+            var login = loginId > 0 ? await _loginRepo.GetByIdAsync(loginId) : null;
+            if (login != null && login.EmployeeInformationID == id &&
+                await _loginRepo.GetWhere(l => l.EmployeeInformationID == id && l.Id != loginId).AnyAsync())
             {
-                var trimmedCode = entity.EmployeeCode.Trim();
-                var exists = await _employeeRepo.GetWhere(e => e.Id != id && e.EmployeeCode == trimmedCode).AnyAsync();
-                if (exists)
+                var current = await _employeeRepo.GetByIdAsync(id);
+                if (current != null &&
+                    !(SameText(current.Name, entity.Name) &&
+                      SameText(current.EmployeeCode, entity.EmployeeCode) &&
+                      SameText(current.PersonalPhoneNumber, entity.PersonalPhoneNumber) &&
+                      SameText(current.OfficialPhoneNumber, entity.OfficialPhoneNumber) &&
+                      SameText(current.Email, entity.Email)))
                 {
-                    errors["EmployeeCode"] = new[] { "Employee ID already exists." };
-                    return BadRequest(new { errors });
+                    entity.Id = 0;
+                    entity.CreatedBy = entity.UpdatedBy ?? entity.CreatedBy;
+                    entity.CreatedAt = DateTime.Now;
+                    var separate = await _employeeRepo.CreateAsync(entity);
+
+                    login.EmployeeInformationID = separate.Id;
+                    await _loginRepo.PatchAsync(login.Id, login);
+
+                    return Ok(new
+                    {
+                        message = "EmployeeInformation updated successfully",
+                        data = separate
+                    });
                 }
             }
 
-            entity.UpdatedAt = DateTime.Now;
             var updated = await _employeeRepo.PatchAsync(id, entity);
 
             if (updated == null) return NotFound();
@@ -121,6 +135,9 @@ namespace SpicAPI.Controllers
                 message = "EmployeeInformation deleted successfully"
             });
         }
+
+        private static bool SameText(string? a, string? b) =>
+            string.Equals((a ?? string.Empty).Trim(), (b ?? string.Empty).Trim(), StringComparison.Ordinal);
 
         private static Dictionary<string, string[]> ValidateEmployeeInformationFields(EmployeeInformation employee)
         {
