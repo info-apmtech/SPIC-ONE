@@ -4516,6 +4516,9 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<decimal>("Quantity")
                         .HasColumnType("numeric");
 
+                    b.Property<string>("SdwaProductGroup")
+                        .HasColumnType("text");
+
                     b.Property<int>("StateId")
                         .HasColumnType("integer");
 

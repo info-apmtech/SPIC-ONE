@@ -308,27 +308,20 @@
             @if (_salesHistory?.YearlyData.Count > 0)
             {
                 var years = _salesHistory.YearlyData.OrderBy(y => y.FinancialYearName).ToList();
-                // Every product the dealer lifted in these years gets its own column.
-                var productNames = _dealerProductSales
-                    .Where(p => years.Any(y => y.FinancialYearId == p.FinancialYearId))
-                    .Select(p => p.ProductName.Trim())
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .OrderBy(n => n)
-                    .ToList();
+                var groupNames = SPIC.Core.Entities.SdwaProductGroups.SummaryQuantity;
 
                 <div class="aws-form-group" style="grid-column:1 / -1; overflow-x:auto;">
                     <label class="aws-form-label">Year-wise Split-up (MT)</label>
                     <table class="aws-sales-table">
                         <thead>
                             <tr>
-                                <th>Year</th>
-                                @foreach (var name in productNames)
+                                <th>FY</th>
+                                @foreach (var name in groupNames)
                                 {
                                     <th>@name</th>
                                 }
                                 <th>Total</th>
-                                <th>Average</th>
-                                <th>Turnover Rs. Lakhs</th>
+                                <th>Specialty Products (Rs. Lakhs)</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -336,19 +329,18 @@
                             {
                                 <tr>
                                     <td>@y.FinancialYearName</td>
-                                    @foreach (var name in productNames)
+                                    @foreach (var name in groupNames)
                                     {
-                                        <td>@_dealerProductSales.Where(p => p.FinancialYearId == y.FinancialYearId && string.Equals(p.ProductName.Trim(), name, StringComparison.OrdinalIgnoreCase)).Sum(p => p.Quantity).ToString("0.000")</td>
+                                        <td>@_dealerProductSales.Where(p => p.FinancialYearId == y.FinancialYearId && SPIC.Core.Entities.SdwaProductGroups.Match(p.SdwaProductGroup) == name).Sum(p => p.Quantity).ToString("0.000")</td>
                                     }
                                     <td>@y.TotalQuantity.ToString("0.000")</td>
-                                    <td>@((y.TotalQuantity / 3).ToString("0.000"))</td>
                                     <td>@((y.TotalGrossAmount / 100000m).ToString("0.00"))</td>
                                 </tr>
                             }
                             <tr>
-                                <td colspan="@(productNames.Count + 1)" style="text-align:center;"><strong>3 Year Average</strong></td>
+                                <td><strong>Average</strong></td>
+                                <td colspan="@groupNames.Length"></td>
                                 <td><strong>@_salesHistory.AverageQuantityLifted3Years.ToString("0.000")</strong></td>
-                                <td></td>
                                 <td><strong>@_salesHistory.AverageTurnover3YearsLakhs.ToString("0.00")</strong></td>
                             </tr>
                         </tbody>
@@ -1443,11 +1435,11 @@
     private DealerSalesHistoryDto? _salesHistory;
     private bool _isLoadingSalesHistory = true;
 
-    // 3-year averages over the last three completed financial years, all products
+    // 3-year averages over the last three completed financial years (Urea, DAP, NPK, SSP, MOP)
     // (sum of the yearly totals / 3), as calculated by dealer-sales-history.
     private decimal? ThreeYearAverageQuantityLifted => _salesHistory?.AverageQuantityLifted3Years;
 
-    // Average yearly turnover (GrossAmount) over the same years, in Rs. Lakhs.
+    // Average yearly Specialty Product turnover over the same years, in Rs. Lakhs.
     private decimal? ThreeYearAverageTurnover => _salesHistory?.AverageTurnover3YearsLakhs;
 
     // Per-year, per-product sales behind the split-up table.

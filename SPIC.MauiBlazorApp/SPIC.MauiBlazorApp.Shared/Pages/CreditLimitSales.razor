@@ -1,4 +1,4 @@
-@page "/CreditLimitSales"
+﻿@page "/CreditLimitSales"
 
 @using System.Net.Http.Json
 @using System.Text.Json
@@ -112,6 +112,17 @@
                     </div>
 
                     <div class="col-md-3">
+                        <label class="form-label-custom">SDWA Product Group</label>
+                        <select class="form-control-custom w-100" @bind="_form.SdwaProductGroup">
+                            <option value="">Select SDWA Product Group</option>
+                            @foreach (var group in SPIC.Core.Entities.SdwaProductGroups.All)
+                            {
+                                <option value="@group">@group</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="col-md-3">
                         <label class="form-label-custom">Category</label>
                         <select class="form-control-custom w-100" @bind="_form.CategoryId">
                             <option value="0">Select Category</option>
@@ -184,6 +195,7 @@
                 <th>Dealer Name</th>
                 <th>Product</th>
                 <th>Product Group</th>
+                <th>SDWA Product Group</th>
                 <th>Category</th>
                 <th>Quantity</th>
                 <th>Gross Amount</th>
@@ -200,6 +212,7 @@
                 <td>@GetDealerName(item.CustomerId)</td>
                 <td>@GetProductName(item.ProductId)</td>
                 <td>@GetProductGroupName(item.ProductGroupId)</td>
+                <td>@item.SdwaProductGroup</td>
                 <td>@GetCategoryName(item.CategoryId)</td>
                 <td>@item.Quantity</td>
                 <td>@item.GrossAmount.ToString("F2")</td>
@@ -895,7 +908,7 @@
             .Select(x => (x, string.Join('\n',
                 GetStateName(x.StateId), GetFinancialYearName(x.FinancialYearId), x.CustomerNumber,
                 GetDealerName(x.CustomerId), GetProductName(x.ProductId), GetProductGroupName(x.ProductGroupId),
-                GetCategoryName(x.CategoryId), x.Quantity.ToString("F2"), x.GrossAmount.ToString("F2"))))
+                x.SdwaProductGroup, GetCategoryName(x.CategoryId), x.Quantity.ToString("F2"), x.GrossAmount.ToString("F2"))))
             .ToList();
     }
 
@@ -982,6 +995,7 @@
          _form.CustomerId,
          _form.ProductId,
          _form.ProductGroupId,
+         _form.SdwaProductGroup,
          _form.CategoryId,
          _form.Quantity,
          _form.GrossAmount
@@ -994,6 +1008,7 @@
          _form.CustomerId,
          _form.ProductId,
          _form.ProductGroupId,
+         _form.SdwaProductGroup,
          _form.CategoryId,
          _form.Quantity,
          _form.GrossAmount
@@ -1051,6 +1066,7 @@
             CustomerId = item.CustomerId,
             ProductId = item.ProductId,
             ProductGroupId = item.ProductGroupId,
+            SdwaProductGroup = item.SdwaProductGroup ?? "",
             CategoryId = item.CategoryId,
             Quantity = item.Quantity,
             GrossAmount = item.GrossAmount
@@ -1270,6 +1286,7 @@
         new ExportColumn<CreditLimitSalesForm> { Header = "Dealer Name",   ValueSelector = item => GetDealerName(item.CustomerId) },
        new ExportColumn<CreditLimitSalesForm> { Header = "Product", ValueSelector = item => GetProductName(item.ProductId) },
 new ExportColumn<CreditLimitSalesForm> { Header = "Product Group", ValueSelector = item => GetProductGroupName(item.ProductGroupId) },
+new ExportColumn<CreditLimitSalesForm> { Header = "SDWA Product Group", ValueSelector = item => item.SdwaProductGroup ?? "" },
 new ExportColumn<CreditLimitSalesForm> { Header = "Category", ValueSelector = item => GetCategoryName(item.CategoryId) },
         new ExportColumn<CreditLimitSalesForm> { Header = "Quantity",      ValueSelector = item => item.Quantity.ToString("F2") },
         new ExportColumn<CreditLimitSalesForm> { Header = "Gross Amount",  ValueSelector = item => item.GrossAmount.ToString("F2") }
@@ -1310,6 +1327,7 @@ new ExportColumn<CreditLimitSalesForm> { Header = "Category", ValueSelector = it
         public int CustomerId { get; set; } = 0;
         public int ProductId { get; set; } = 0;
         public int ProductGroupId { get; set; } = 0;
+        public string? SdwaProductGroup { get; set; } = "";
         public int CategoryId { get; set; } = 0;
         public decimal Quantity { get; set; } = 0;
         public decimal GrossAmount { get; set; } = 0;
