@@ -26,6 +26,7 @@
                 }
             </select>
             <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick="LoadAsync" title="Refresh"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+            <button type="button" class="btn btn-sm btn-success" disabled="@Busy" @onclick="SyncAsync" title="Get fertilizer licences from dealer registrations"><i class="bi bi-arrow-repeat"></i> Sync</button>
         </div>
         <div class="renewal-exports">
             @foreach (var action in ExportActions)
@@ -36,6 +37,10 @@
         @if (Error != null)
         {
             <div class="alert alert-danger" role="alert">@Error</div>
+        }
+        @if (SyncMessage != null)
+        {
+            <div class="alert alert-success" role="status">@SyncMessage</div>
         }
         @if (Busy)
         {
@@ -154,6 +159,7 @@
     private RenewalRow? Selected;
     private string Filter = "Pending", Search = "", Remarks = "", StateFilter = "";
     private string? Error;
+    private string? SyncMessage;
     private bool Busy;
     private decimal? Amount;
     private DateTime? ReceiptDate, StartDate, NewExpiry;
@@ -201,6 +207,22 @@
         try { Rows = await Http.GetFromJsonAsync<List<RenewalRow>>(Endpoint) ?? new(); if (Selected != null) { var row = Rows.FirstOrDefault(x => x.CertificateId == Selected.CertificateId); if (row == null) Close(); else Open(row); } }
         catch (Exception ex) { Error = "Unable to load renewal records: " + ex.Message; }
         finally { Busy = false; }
+    }
+    private async Task SyncAsync()
+    {
+        if (Busy) return;
+        Busy = true; Error = null; SyncMessage = null;
+        try
+        {
+            using var response = await Http.PostAsync($"{Endpoint}/sync-dealers", null);
+            if (response.StatusCode == System.Net.HttpStatusCode.Forbidden) { Error = "You do not have permission to sync dealer licences."; return; }
+            response.EnsureSuccessStatusCode();
+            var result = await response.Content.ReadFromJsonAsync<SyncResult>() ?? new();
+            SyncMessage = $"Sync complete: {result.Created} added, {result.Skipped} already present, {result.FilesAdded} files attached, {result.FilesMissing} without a file. Records show here once they are within their reminder days.";
+        }
+        catch (Exception ex) { Error = "Sync failed: " + ex.Message; return; }
+        finally { Busy = false; }
+        await LoadAsync();
     }
     private void Open(RenewalRow r) { ReceiptInputVersion++; Selected = r; Amount = r.ReceiptAmount; ReceiptDate = r.ReceiptDate; Remarks = r.Remarks ?? ""; StartDate = r.NewStartDate; NewExpiry = r.NewExpiryDate; NewFile = null; ReceiptFile = null; InvalidReceiptFile = false; }
     private void Close() { Selected = null; NewFile = null; ReceiptFile = null; InvalidReceiptFile = false; }
@@ -286,6 +308,13 @@
         catch (Exception ex) { Error = "Completion not confirmed: " + ex.Message + ". Refresh before retrying."; return; }
         finally { Busy = false; }
         await LoadAsync();
+    }
+    private sealed class SyncResult
+    {
+        public int Created { get; set; }
+        public int Skipped { get; set; }
+        public int FilesAdded { get; set; }
+        public int FilesMissing { get; set; }
     }
     private sealed class RenewalRow
     {

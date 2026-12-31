@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 
 namespace SPIC.Core.DTOs
 {
@@ -19,6 +19,7 @@ namespace SPIC.Core.DTOs
         public int FinancialYearId { get; set; }
         public int ProductId { get; set; }
         public string ProductName { get; set; } = string.Empty;
+        public string SdwaProductGroup { get; set; } = string.Empty;
         public int CategoryId { get; set; }
         public string CategoryName { get; set; } = string.Empty;
         public decimal Quantity { get; set; }
