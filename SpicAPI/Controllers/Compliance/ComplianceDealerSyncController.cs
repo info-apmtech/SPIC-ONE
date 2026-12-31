@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Spic.Infrastructure.Data;
@@ -24,14 +24,17 @@ namespace SpicAPI.Controllers.Compliance
         private readonly ComplianceAccess _access;
         private readonly ComplianceCertificateService _svc;
         private readonly IWebHostEnvironment _env;
+        private readonly IConfiguration _config;
+        private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
 
         public ComplianceDealerSyncController(AppDbContext db, ComplianceAccess access, ComplianceCertificateService svc,
-            IWebHostEnvironment env)
+            IWebHostEnvironment env, IConfiguration config)
         {
             _db = db;
             _access = access;
             _svc = svc;
             _env = env;
+            _config = config;
         }
 
         private sealed record Licence(string TypeName, int DealerId, string? Name, string? DealerCode, string? GreenStarCode,
@@ -54,23 +57,22 @@ namespace SpicAPI.Controllers.Compliance
                     return Forbid();
 
             var myStates = ComplianceCertificateService.MyStates(caller);
-            var dealers = _db.DealerRegistrations.AsNoTracking().Where(d => d.Status == DealerStatus.Active);
+            var dealers = _db.DealerRegistrations.AsNoTracking();
             if (!caller.IsAdmin && myStates.Count > 0) dealers = dealers.Where(d => myStates.Contains(d.StateId));
 
-            // The registration form stores an empty expiry as DateTime.MinValue; those are not licences to track.
-            var floor = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            // Every dealer licence with a number or an uploaded document, whatever the dealer status or expiry.
             var licences = (await dealers
-                    .Where(d => d.WholeSaleFertilizerLicenseNumber != null && d.WholeSaleFertilizerLicenseNumber != ""
-                                && d.WholesaleLicenseExpiryDate > floor)
+                    .Where(d => (d.WholeSaleFertilizerLicenseNumber != null && d.WholeSaleFertilizerLicenseNumber != "")
+                                || (d.WholesaleLicenseFilePath != null && d.WholesaleLicenseFilePath != ""))
                     .Select(d => new Licence(typeNames[0], d.Id, d.FirmName, d.DealerCode, d.GreenStarCode, d.SPICCode,
-                        d.StateId, d.WholeSaleFertilizerLicenseNumber!, (DateTime)d.WholesaleLicenseExpiryDate,
+                        d.StateId, d.WholeSaleFertilizerLicenseNumber ?? "", (DateTime)d.WholesaleLicenseExpiryDate,
                         d.WholesalemFMSCode, d.WholesaleLicenseFilePath))
                     .ToListAsync())
                 .Concat(await dealers
-                    .Where(d => d.RetailFertilizerLicenseNumber != null && d.RetailFertilizerLicenseNumber != ""
-                                && d.RetailLicenseExpiryDate > floor)
+                    .Where(d => (d.RetailFertilizerLicenseNumber != null && d.RetailFertilizerLicenseNumber != "")
+                                || (d.RetailLicenseFilePath != null && d.RetailLicenseFilePath != ""))
                     .Select(d => new Licence(typeNames[1], d.Id, d.FirmName, d.DealerCode, d.GreenStarCode, d.SPICCode,
-                        d.StateId, d.RetailFertilizerLicenseNumber!, (DateTime)d.RetailLicenseExpiryDate,
+                        d.StateId, d.RetailFertilizerLicenseNumber ?? "", (DateTime)d.RetailLicenseExpiryDate,
                         d.RetailmFMSCode, d.RetailLicenseFilePath))
                     .ToListAsync())
                 .ToList();
@@ -96,7 +98,6 @@ namespace SpicAPI.Controllers.Compliance
                 foreach (var licence in licences)
                 {
                     var type = types.Single(t => t.Name == licence.TypeName);
-                    var source = DealerFile(licence.FilePath);
                     var current = existing.Where(c => c.DocumentTypeId == type.Id && c.EntityDealerId == licence.DealerId).ToList();
                     ComplianceCertificate cert;
                     if (current.Count > 0)
@@ -104,7 +105,6 @@ namespace SpicAPI.Controllers.Compliance
                         skipped++;
                         var noFile = current.FirstOrDefault(c => c.IsCurrent && syncedIds.Contains(c.Id) && c.Files.Count == 0);
                         if (noFile is null) continue;
-                        if (source is null) { filesMissing++; continue; }
                         cert = noFile;
                     }
                     else
@@ -128,7 +128,8 @@ namespace SpicAPI.Controllers.Compliance
                                 : spic ? ComplianceEntityCompany.Spic
                                 : greenStar ? ComplianceEntityCompany.GreenStar : null,
                             DateOfIssue = today,
-                            DateOfExpiry = IndiaDate(licence.Expiry),
+                            // The registration form stores an empty expiry as DateTime.MinValue: keep it blank.
+                            DateOfExpiry = licence.Expiry.Year < 2000 ? null : IndiaDate(licence.Expiry),
                             ReminderDays = type.DefaultReminderDays,
                             Remarks = remarks.Length > 1000 ? remarks[..1000] : remarks,
                             // Same state a newly submitted certificate gets: tracked for renewal, no approval stage.
@@ -144,14 +145,18 @@ namespace SpicAPI.Controllers.Compliance
                         _svc.AddHistory(cert, caller, ComplianceHistoryAction.Created, null, SyncComment);
                         existing.Add(cert);
                         created++;
-                        if (source is null) { filesMissing++; continue; }
                     }
+
+                    var source = DealerFile(licence.FilePath) ?? await FetchDealerFileAsync(licence.FilePath);
+                    if (source is null) { filesMissing++; continue; }
 
                     var safe = ComplianceCertificateService.StoredFileName(Path.GetFileName(source));
                     var folder = Path.Combine(_svc.FilesRoot(), cert.Id.ToString());
                     Directory.CreateDirectory(folder);
                     var target = Path.Combine(folder, safe);
                     System.IO.File.Copy(source, target);
+                    if (source.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase))
+                        System.IO.File.Delete(source);
                     var storedPath = $"Compliance/{cert.Id}/{safe}";
                     copied.Add(storedPath);
                     _db.ComplianceCertificateFiles.Add(new ComplianceCertificateFile
@@ -178,6 +183,34 @@ namespace SpicAPI.Controllers.Compliance
             }
 
             return Ok(new { created, skipped, filesAdded, filesMissing });
+        }
+
+        /// <summary>
+        /// Downloads a licence that is not on this machine from the API that holds it ("DealerFiles:SourceUrl", off when
+        /// empty), signed in as the person syncing. Returns a temporary file, or null when it cannot be had.
+        /// </summary>
+        private async Task<string?> FetchDealerFileAsync(string? relativePath)
+        {
+            var baseUrl = _config["DealerFiles:SourceUrl"];
+            if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(relativePath) || relativePath.Contains("..")
+                || !ComplianceCertificateService.AllowedExt.Contains(Path.GetExtension(relativePath).ToLowerInvariant()))
+                return null;
+            try
+            {
+                var path = string.Join("/", relativePath.Split('/').Select(Uri.EscapeDataString));
+                using var request = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl.TrimEnd('/')}/api/DealerFile/view/{path}");
+                request.Headers.TryAddWithoutValidation("Authorization", Request.Headers.Authorization.ToString());
+                using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+                if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > 10L * 1024 * 1024) return null;
+                var folder = Directory.CreateTempSubdirectory("dealer-licence-").FullName;
+                var file = Path.Combine(folder, Path.GetFileName(relativePath));
+                await using (var stream = System.IO.File.Create(file)) await response.Content.CopyToAsync(stream);
+                return file;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or UriFormatException)
+            {
+                return null;
+            }
         }
 
         private static DateTime IndiaDate(DateTime value)
