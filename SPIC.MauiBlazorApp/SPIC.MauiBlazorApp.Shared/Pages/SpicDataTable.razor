@@ -91,6 +91,12 @@
                                 <td class="text-muted">@(((CurrentPage - 1) * PageSize) + index + 1)</td>
                                 @TableRow(item)
                             </tr>
+                            @if (ExpandedRow is not null && IsExpandedRow?.Invoke(item) == true)
+                            {
+                                <tr class="spic-expanded-row">
+                                    <td colspan="100%">@ExpandedRow(item)</td>
+                                </tr>
+                            }
                         }
                     }
                 </tbody>
@@ -247,6 +253,12 @@
     [Parameter] public RenderFragment? FilterControls { get; set; }
     [Parameter] public RenderFragment? TableHeader { get; set; }
     [Parameter] public RenderFragment<TItem>? TableRow { get; set; }
+
+    /// <summary>Optional extra full-width row rendered right after an item's normal row, only when
+    /// <see cref="IsExpandedRow"/> returns true for it - e.g. an inline edit form or detail panel.
+    /// Both opt-in; every existing caller that doesn't set them keeps the plain one-row-per-item table.</summary>
+    [Parameter] public RenderFragment<TItem>? ExpandedRow { get; set; }
+    [Parameter] public Func<TItem, bool>? IsExpandedRow { get; set; }
 
     // ---- Phone card mode (<= 767px) ----
     /// <summary>
