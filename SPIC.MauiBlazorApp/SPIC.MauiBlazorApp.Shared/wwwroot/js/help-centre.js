@@ -141,6 +141,20 @@ window.helpCentre = (function () {
         return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     }
 
+    // ---------------- print / save as PDF ----------------
+    // A lazy picture that was never scrolled into view prints as a blank box: load them all first.
+    function loadPictures() {
+        const imgs = Array.from(document.querySelectorAll('.hc-guide img'));
+        imgs.forEach(i => { i.loading = 'eager'; });
+        return Promise.all(imgs.map(i => i.decode().catch(() => { })));
+    }
+    window.addEventListener('beforeprint', loadPictures); // Ctrl+P: starts them, cannot wait
+
+    // The button waits for the pictures, but never more than 8 seconds.
+    function print() {
+        Promise.race([loadPictures(), new Promise(done => setTimeout(done, 8000))]).then(() => window.print());
+    }
+
     // ---------------- guided tour ----------------
     let tourKeys = null;
     let tourSeq = 0; // the latest step asked for; an older step still waiting for its element gives up
@@ -244,7 +258,7 @@ window.helpCentre = (function () {
 
     return {
         drawFlow, observeToc, observeRead, stop, scrollToId, isNarrow, reducedMotion,
-        print: () => window.print(),
+        print,
         tour: { show: tourShow, showWhenReady: tourShowWhenReady, hide: tourHide, bindKeys: tourBindKeys, unbindKeys: tourUnbindKeys }
     };
 })();

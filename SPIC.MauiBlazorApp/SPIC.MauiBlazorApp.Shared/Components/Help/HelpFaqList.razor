@@ -9,10 +9,7 @@
         <span>@f.Question</span>
         <i class="bi bi-chevron-down" aria-hidden="true"></i>
     </button>
-    @if (open)
-    {
-        <div class="hc-a">@((MarkupString)Inline(f.Answer))</div>
-    }
+    <div class="hc-a @(open ? null : "hc-a--closed")">@((MarkupString)Inline(f.Answer))</div>
 }
 
 @code {
