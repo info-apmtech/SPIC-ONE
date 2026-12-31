@@ -869,8 +869,12 @@
                 "Authorized Person Name", "Authorized Person Email", "Authorized Person Contact",
                 "Latitude", "Longitude",
                 "Username", "Password",
-                "SpicDateOfAppointment", "GreenstarDateOfAppointment"
+                "SpicDateOfAppointment", "GreenstarDateOfAppointment",
+                // Added last so the existing column positions do not move.
+                "State"
             };
+
+            var stateNames = _statesAll.GroupBy(s => s.Id).ToDictionary(g => g.Key, g => g.First().StateName);
 
             var colWidths = new int[headers.Length];
             for (int c = 0; c < headers.Length; c++)
@@ -957,6 +961,7 @@
                 SetTextCell(rowNum, 31, "");
                 SetDateCell(rowNum, 32, d.DateOfAppointment);
                 SetDateCell(rowNum, 33, d.GreenstarDateOfAppointment);
+                SetTextCell(rowNum, 34, FirstNonEmpty(stateNames.GetValueOrDefault(d.StateId), "-"));
             }
 
             void SetDateCell(int row, int col, DateTime? value)
