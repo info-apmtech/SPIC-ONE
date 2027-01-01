@@ -2131,11 +2131,12 @@ namespace SpicAPI.Controllers
                     if (scope == "HQ")
                     {
                         // HQ scope: only MO can validate (MDO applies, MO validates, RM approves)
-                        if (!string.Equals(currentRole, AppRole.MO.ToString(), StringComparison.OrdinalIgnoreCase))
+                        if (!string.Equals(currentRole, AppRole.MO.ToString(), StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(currentRole, AppRole.RMD.ToString(), StringComparison.OrdinalIgnoreCase))
                         {
                             return StatusCode(StatusCodes.Status403Forbidden, new
                             {
-                                message = "Only Marketing Officers (MO) can validate Headquarters-level CSR-1."
+                                message = "Only RMDO or MO can validate Headquarters-level CSR-1."
                             });
                         }
                     }
@@ -2596,17 +2597,11 @@ namespace SpicAPI.Controllers
                 // Approved       - MDHOD
                 // ==================================================
 
-                var next = Csr1WorkflowRules.NextStatus(
-                    true,
-                    csr1.Status.ToString(),
-                    isStateScope
-                        ? (HasRole("SMM")
-                            ? "SMM"
-                            : GetHighestNewRole(roles))
-                        : (HasRole("RM", "RMM")
-                            ? "RM"
-                            : GetHighestNewRole(roles)),
-                    scope);
+                // Any of the user's roles may own the current stage.
+                var next = roles
+                    .Select(role => Csr1WorkflowRules.NextStatus(
+                        true, csr1.Status.ToString(), role, scope))
+                    .FirstOrDefault(status => status != null);
 
                 if (next == null)
                 {
@@ -2628,126 +2623,36 @@ namespace SpicAPI.Controllers
                     .Where(x => x.CSR1Id == csr1.Id)
                     .ToListAsync();
 
-                bool LevelExists(string level) =>
+                bool LevelExists(int number) =>
                     approvals.Any(x =>
                         string.Equals(
                             x.ApproverLevel,
-                            level,
+                            $"Level{number}",
                             StringComparison.OrdinalIgnoreCase));
 
-                // ==================================================
-                // LEVEL 1
-                // ==================================================
+                // HQ has four levels, State has three.
+                int level = Csr1WorkflowRules.LevelOf(next, scope);
 
-                if (next == "Level1Approved")
+                if (Enumerable.Range(1, level - 1).Any(number => !LevelExists(number)))
                 {
-                    if (LevelExists("Level1"))
+                    return BadRequest(new
                     {
-                        return BadRequest(new
-                        {
-                            message = "Level 1 is already completed."
-                        });
-                    }
-
-                    var approval = new CSR1ApprovalDetails
-                    {
-                        CSR1Id = csr1.Id,
-
-                        ApprovedBy = CurrentUserId,
-                        ApprovedAt = nowUtc,
-
-                        ApproverLevel = "Level1",
-
-                        CreatedBy = CurrentUserId,
-                        CreatedAt = nowUtc
-                    };
-
-                    _db.Set<CSR1ApprovalDetails>()
-                        .Add(approval);
+                        message =
+                            $"Complete the earlier approval levels before Level {level}."
+                    });
                 }
 
-                // ==================================================
-                // LEVEL 2
-                // ==================================================
-
-                else if (next == "Level2Approved")
+                if (LevelExists(level))
                 {
-                    var level1Completed =
-                        LevelExists("Level1");
-
-                    var level2Completed =
-                        LevelExists("Level2");
-
-                    if (!level1Completed)
+                    return BadRequest(new
                     {
-                        return BadRequest(new
-                        {
-                            message =
-                                "Level 1 approval must be completed before Level 2."
-                        });
-                    }
-
-                    if (level2Completed)
-                    {
-                        return BadRequest(new
-                        {
-                            message =
-                                "Level 2 is already completed."
-                        });
-                    }
-
-                    var approval = new CSR1ApprovalDetails
-                    {
-                        CSR1Id = csr1.Id,
-
-                        ApprovedBy = CurrentUserId,
-                        ApprovedAt = nowUtc,
-
-                        ApproverLevel = "Level2",
-
-                        CreatedBy = CurrentUserId,
-                        CreatedAt = nowUtc
-                    };
-
-                    _db.Set<CSR1ApprovalDetails>()
-                        .Add(approval);
+                        message = $"Level {level} is already completed."
+                    });
                 }
 
-                // ==================================================
-                // LEVEL 3 / FINAL APPROVAL
-                // ==================================================
-
-                else if (next == "Approved")
+                // Generate sanction only on final approval
+                if (next == "Approved")
                 {
-                    var level1Completed =
-                        LevelExists("Level1");
-
-                    var level2Completed =
-                        LevelExists("Level2");
-
-                    var level3Completed =
-                        LevelExists("Level3");
-
-                    if (!level1Completed ||
-                        !level2Completed)
-                    {
-                        return BadRequest(new
-                        {
-                            message =
-                                "Complete Level 1 and Level 2 before final approval."
-                        });
-                    }
-
-                    if (level3Completed)
-                    {
-                        return BadRequest(new
-                        {
-                            message =
-                                "Final approval is already completed."
-                        });
-                    }
-
-                    // Generate sanction only on final approval
                     if (string.IsNullOrWhiteSpace(csr1.SanctionNo))
                     {
                         csr1.SanctionNo =
@@ -2756,34 +2661,21 @@ namespace SpicAPI.Controllers
                                 scope);
                     }
 
-                    var approval = new CSR1ApprovalDetails
-                    {
-                        CSR1Id = csr1.Id,
-
-                        ApprovedBy = CurrentUserId,
-                        ApprovedAt = nowUtc,
-
-                        ApproverLevel = "Level3",
-
-                        CreatedBy = CurrentUserId,
-                        CreatedAt = nowUtc
-                    };
-
-                    _db.Set<CSR1ApprovalDetails>()
-                        .Add(approval);
-
                     // Keep final approval also in CSR1 master
                     csr1.ApprovedBy = CurrentUserId;
                     csr1.ApprovedAt = nowUtc;
                 }
-                else
-                {
-                    return BadRequest(new
+
+                _db.Set<CSR1ApprovalDetails>()
+                    .Add(new CSR1ApprovalDetails
                     {
-                        message =
-                            $"Unsupported CSR-1 approval workflow status: {next}."
+                        CSR1Id = csr1.Id,
+                        ApprovedBy = CurrentUserId,
+                        ApprovedAt = nowUtc,
+                        ApproverLevel = $"Level{level}",
+                        CreatedBy = CurrentUserId,
+                        CreatedAt = nowUtc
                     });
-                }
 
                 // --------------------------------------------------
                 // 6. CONVERT NEXT STATUS
@@ -2821,16 +2713,9 @@ namespace SpicAPI.Controllers
                     message =
                         next == "Approved"
                             ? "CSR-1 final approval completed."
-                            : next == "Level1Approved"
-                                ? "CSR-1 first approval completed."
-                                : "CSR-1 second approval completed.",
+                            : $"CSR-1 level {level} approval completed.",
 
-                    approvalLevel =
-                        next == "Level1Approved"
-                            ? 1
-                            : next == "Level2Approved"
-                                ? 2
-                                : 3,
+                    approvalLevel = level,
 
                     isFinalApproval =
                         next == "Approved",
@@ -3217,22 +3102,15 @@ namespace SpicAPI.Controllers
                 .Select(c => c.Value)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            var currentApprovalRole = scope.Equals(
+            bool isStateScope = scope.Equals(
                 "State",
-                StringComparison.OrdinalIgnoreCase)
-                    ? (roles.Contains("SMM")
-                        ? "SMM"
-                        : GetHighestNewRole(roles))
-                    : (roles.Contains("RM") || roles.Contains("RMM")
-                        ? "RM"
-                        : GetHighestNewRole(roles));
+                StringComparison.OrdinalIgnoreCase);
 
             var next = three
-                ? Csr1WorkflowRules.NextStatus(
-                    true,
-                    csr1.Status.ToString(),
-                    currentApprovalRole,
-                    scope)
+                ? roles
+                    .Select(role => Csr1WorkflowRules.NextStatus(
+                        true, csr1.Status.ToString(), role, scope))
+                    .FirstOrDefault(status => status != null)
                 : null;
 
             var validated =
@@ -3245,12 +3123,6 @@ namespace SpicAPI.Controllers
         CSR1Status.Pending
     }.Contains(csr1.Status);
 
-            var firstRole = scope.Equals(
-                "State",
-                StringComparison.OrdinalIgnoreCase)
-                    ? "SMM"
-                    : "RM";
-
             // =========================================================
             // NEW APPROVAL DETAILS STRUCTURE
             // One row for each approval level
@@ -3262,46 +3134,36 @@ namespace SpicAPI.Controllers
                 .OrderBy(x => x.ApprovedAt)
                 .ToListAsync();
 
-            var level1Approval = approvals
-                .FirstOrDefault(x =>
-                    string.Equals(
-                        x.ApproverLevel,
-                        "Level1",
-                        StringComparison.OrdinalIgnoreCase));
-
-            var level2Approval = approvals
-                .FirstOrDefault(x =>
-                    string.Equals(
-                        x.ApproverLevel,
-                        "Level2",
-                        StringComparison.OrdinalIgnoreCase));
-
-            var level3Approval = approvals
-                .FirstOrDefault(x =>
-                    string.Equals(
-                        x.ApproverLevel,
-                        "Level3",
-                        StringComparison.OrdinalIgnoreCase));
-
-            // =========================================================
-            // AWAITING LABEL
-            // =========================================================
+            // Approval chain in order; state has three levels, HQ four.
+            var chain = Csr1WorkflowRules.Chain(scope);
+            var pendingStage = Array.FindIndex(chain, x => x.From == csr1.Status.ToString());
 
             var awaiting = !three
                 ? ""
                 : pending
-                    ? (scope.Equals(
-                        "State",
-                        StringComparison.OrdinalIgnoreCase)
-                            ? "Awaiting SMDO validation"
-                            : "Awaiting MO validation")
-                : validated
-                    ? $"Awaiting {firstRole} approval"
-                : csr1.Status == CSR1Status.Level1Approved
-                    ? "Awaiting MDAdmin approval"
-                : csr1.Status == CSR1Status.Level2Approved
-                    ? "Awaiting MDHOD approval"
+                    ? (isStateScope
+                        ? "Awaiting SMDO validation"
+                        : "Awaiting RMDO / MO validation")
+                : pendingStage >= 0
+                    ? $"Awaiting {chain[pendingStage].Role} approval"
                 : "";
+
+            var steps = chain.Select((stage, index) =>
+            {
+                var done = approvals.FirstOrDefault(x =>
+                    string.Equals(
+                        x.ApproverLevel,
+                        $"Level{index + 1}",
+                        StringComparison.OrdinalIgnoreCase));
+
+                return new
+                {
+                    name = $"{stage.Role} {stage.Label}",
+                    actor = done?.ApprovedBy,
+                    at = done?.ApprovedAt,
+                    completed = done?.ApprovedAt.HasValue == true
+                };
+            }).ToArray();
 
             return Ok(new
             {
@@ -3310,14 +3172,9 @@ namespace SpicAPI.Controllers
                 canValidate =
                     three &&
                     pending &&
-                    (
-                        scope.Equals(
-                            "State",
-                            StringComparison.OrdinalIgnoreCase)
-                            ? roles.Contains("SMD") ||
-                              roles.Contains("SMDO")
-                            : roles.Contains("MO")
-                    ),
+                    (isStateScope
+                        ? roles.Contains("SMD") || roles.Contains("SMDO")
+                        : roles.Contains("MO") || roles.Contains("RMD") || roles.Contains("RMDO")),
 
                 canApprove =
                     three &&
@@ -3326,46 +3183,14 @@ namespace SpicAPI.Controllers
                 canReject = false,
 
                 approvalLabel =
-                    next == "Level1Approved"
-                        ? "1st Approval"
-                    : next == "Level2Approved"
-                        ? "2nd Approval"
-                    : next == "Approved"
-                        ? "Final Approval"
-                    : "Approve",
+                    next != null && pendingStage >= 0
+                        ? chain[pendingStage].Label
+                        : "Approve",
 
                 awaitingLabel = awaiting,
 
                 steps = three
-                    ? new object[]
-                    {
-                new
-                {
-                    name = $"{firstRole} First Approval",
-                    actor = level1Approval?.ApprovedBy,
-                    at = level1Approval?.ApprovedAt,
-                    completed =
-                        level1Approval?.ApprovedAt.HasValue == true
-                },
-
-                new
-                {
-                    name = "MDAdmin Second Approval",
-                    actor = level2Approval?.ApprovedBy,
-                    at = level2Approval?.ApprovedAt,
-                    completed =
-                        level2Approval?.ApprovedAt.HasValue == true
-                },
-
-                new
-                {
-                    name = "MDHOD Final Approval",
-                    actor = level3Approval?.ApprovedBy,
-                    at = level3Approval?.ApprovedAt,
-                    completed =
-                        level3Approval?.ApprovedAt.HasValue == true
-                }
-                    }
+                    ? steps.Cast<object>().ToArray()
                     : Array.Empty<object>()
             });
         }

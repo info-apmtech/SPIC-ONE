@@ -2307,27 +2307,16 @@ else if (csr1Plan != null)
          IsRole("SMD", "SMDO") ||
          (IsHqCSR2 && IsRole("MO")));
 
+    // For late (multi-level) records the server decides who owns the current stage.
     private bool CanApproveCurrentCSR2 =>
         csr2WorkflowCanApprove ||
         (!csr2RequiresMultiLevelApproval && csr2Status == "Validated" &&
-         (IsStateCSR2 ? IsRole("SMM") : IsRole("RM"))) ||
-        (csr2RequiresMultiLevelApproval &&
-         ((csr2Status == "Validated" &&
-           (IsStateCSR2 ? IsRole("SMM") : IsRole("RMM"))) ||
-          (csr2Status == "Level1Approved" && IsRole("MDADMIN")) ||
-          (csr2Status == "Level2Approved" && IsRole("CSMDHOD", "CSMD-HOD", "MDHOD"))));
+         (IsStateCSR2 ? IsRole("SMM") : IsRole("RM")));
 
     private string CurrentApprovalButtonText =>
         !string.IsNullOrWhiteSpace(csr2WorkflowActionLabel)
             ? csr2WorkflowActionLabel
-            : !csr2RequiresMultiLevelApproval
-                ? "Approve CSR-2"
-                : csr2Status == "Validated"
-                    ? "Approve Level 1"
-                    : csr2Status == "Level1Approved"
-                        ? "Approve Level 2"
-                        : "Approve Level 3";
-
+            : "Approve CSR-2";
     private bool IsSupportReviewRole => IsRole("RMDO", "MDADMIN", "MDHOD", "CSMDHOD", "CSMD-HOD");
 
     // Only the owner of the CURRENT workflow action can edit.

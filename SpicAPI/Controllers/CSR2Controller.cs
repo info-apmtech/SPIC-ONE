@@ -16,6 +16,7 @@ using Microsoft.EntityFrameworkCore;
 using Spic.Infrastructure.Data;
 using SPIC.Core.Entities;
 using SPIC.Core.DTOs;
+using SpicAPI.Services;
 using System.Security.Claims;
 using static SPIC.Core.Entities.EmployeeRegistration;
 
@@ -668,27 +669,29 @@ namespace SpicAPI.Controllers
                 .FirstOrDefaultAsync(HttpContext.RequestAborted) ?? 0;
         }
 
+        // A program can be applied normally from the 1st of its month until the
+        // cutoff day (CSR2Day) of the following month. Later submissions are late.
+        private static bool IsLateCSR2(DateTime programDate, DateTime submittedOn, int cutoffDay)
+        {
+            if (cutoffDay <= 0 || programDate == default) return false;
+            var next = new DateTime(programDate.Year, programDate.Month, 1).AddMonths(1);
+            var day = Math.Min(cutoffDay, DateTime.DaysInMonth(next.Year, next.Month));
+            return submittedOn.Date > new DateTime(next.Year, next.Month, day);
+        }
+
         private async Task<bool> RequiresCSR2MultiLevelApprovalAsync(CSR2? report = null)
         {
-            var cutoffDay = await GetCSR2CutoffDayAsync();
-            if (cutoffDay <= 0)
-                return false;
-
-            // CSR2Day ONLY selects the workflow type.
-            // It does not grant/revoke role permissions.
-            //
             // Draft/not-yet-created CSR-2 has no submission date yet.
-            // Multi-level is selected only after Submit stamps SubmittedAt.
-            if (report == null || report.Status == CSR2Status.Draft)
+            // Once submitted, the actual submission date is used permanently.
+            if (report == null || report.Status == CSR2Status.Draft || !report.SubmittedAt.HasValue)
                 return false;
 
-            // Once submitted, permanently use the actual submission date.
-            // If an old/incomplete row has no SubmittedAt, keep it in the normal workflow
-            // instead of incorrectly switching it based on today's date.
-            if (!report.SubmittedAt.HasValue)
-                return false;
+            var programDate = await _db.Set<CSR1>().AsNoTracking()
+                .Where(x => x.Id == report.CSR1Id)
+                .Select(x => x.CSR1Date)
+                .FirstOrDefaultAsync(HttpContext.RequestAborted);
 
-            return report.SubmittedAt.Value.Day > cutoffDay;
+            return IsLateCSR2(programDate, report.SubmittedAt.Value.ToLocalTime(), await GetCSR2CutoffDayAsync());
         }
 
         [HttpGet("workflow-mode/{csr1Id:int}")]
@@ -738,25 +741,10 @@ namespace SpicAPI.Controllers
             {
                 if (requiresMultiLevelApproval)
                 {
-                    // Exceeded-date workflow still validates first.
-                    // Level 1 approval starts only after Status becomes Validated.
-                    if (report.Status == CSR2Status.Validated)
-                    {
-                        canApprove = isState
-                            ? HasRole(effectiveRoles, "SMM")
-                            : isHq && HasRole(effectiveRoles, "RMM");
-                        if (canApprove) actionLabel = "Approve Level 1";
-                    }
-                    else if (report.Status == CSR2Status.Level1Approved)
-                    {
-                        canApprove = HasRole(effectiveRoles, "MDADMIN");
-                        if (canApprove) actionLabel = "Approve Level 2";
-                    }
-                    else if (report.Status == CSR2Status.Level2Approved)
-                    {
-                        canApprove = HasRole(effectiveRoles, "CSMDHOD", "CSMD-HOD", "MDHOD");
-                        if (canApprove) actionLabel = "Approve Level 3";
-                    }
+                    // Late workflow still validates first, then follows the level chain.
+                    var nextLevel = NextLateStatus(effectiveRoles, report.Status, scope);
+                    canApprove = nextLevel != null;
+                    if (canApprove) actionLabel = LateActionLabel(report.Status, scope);
                 }
                 else if (report.Status == CSR2Status.Validated)
                 {
@@ -795,7 +783,7 @@ namespace SpicAPI.Controllers
             var scope = await ResolveCSR2ScopeAsync(csr1);
             var effectiveRoles = await GetEffectiveCSR2RolesAsync();
             var cutoffDay = await GetCSR2CutoffDayAsync();
-            var isExceededDate = cutoffDay > 0 && DateTime.Now.Day > cutoffDay;
+            var isExceededDate = IsLateCSR2(csr1.CSR1Date, DateTime.Now, cutoffDay);
 
             // Normal flow:
             // State -> SMD/SMDO apply
@@ -862,21 +850,15 @@ namespace SpicAPI.Controllers
                 return false;
 
             // Multi-level approval: allow full edit only to the CURRENT approver.
-            if (report.Status == CSR2Status.Validated)
-            {
-                return isState
-                    ? HasRole(effectiveRoles, "SMM")
-                    : isHq && HasRole(effectiveRoles, "RMM");
-            }
-
-            if (report.Status == CSR2Status.Level1Approved)
-                return HasRole(effectiveRoles, "MDADMIN");
-
-            if (report.Status == CSR2Status.Level2Approved)
-                return HasRole(effectiveRoles, "CSMDHOD", "CSMD-HOD", "MDHOD");
-
-            return false;
+            return NextLateStatus(effectiveRoles, report.Status, scope) != null;
         }
+
+        private static string? NextLateStatus(IEnumerable<string> roles, CSR2Status status, string scope) =>
+            roles.Select(role => Csr1WorkflowRules.NextStatus(true, status.ToString(), role, scope))
+                 .FirstOrDefault(next => next != null);
+
+        private static string LateActionLabel(CSR2Status status, string scope) =>
+            Csr1WorkflowRules.Chain(scope).First(x => x.From == status.ToString()).Label;
 
         // IMPORTANT: Replace this with the SAME scope/claims authorization policy as your
         // CSR1 details endpoint. Being logged in alone MUST NOT grant access to every CSR1.
@@ -1881,53 +1863,18 @@ namespace SpicAPI.Controllers
 
             if (requiresMultiLevel)
             {
-                string approverLevel;
+                // Same chain as CSR-1. State: SMM, MDAdmin, MDHOD. HQ: RM, SMM, MDAdmin, MDHOD.
+                var next = NextLateStatus(effectiveRoles, report.Status, scope);
+                if (next == null)
+                    return StatusCode(StatusCodes.Status403Forbidden,
+                        "Not authorized for the current CSR-2 approval stage, or validation is pending.");
 
-                if (report.Status == CSR2Status.Validated)
+                var approverLevel = $"Level{Csr1WorkflowRules.LevelOf(next, scope)}";
+                report.Status = Enum.Parse<CSR2Status>(next);
+                if (report.Status == CSR2Status.Approved)
                 {
-                    if (isStateScope)
-                    {
-                        if (!HasRole(effectiveRoles, "SMM"))
-                            return StatusCode(StatusCodes.Status403Forbidden,
-                                "Only SMM can perform Level 1 approval for State CSR-2 after validation.");
-                    }
-                    else if (isHqScope)
-                    {
-                        if (!HasRole(effectiveRoles, "RMM"))
-                            return StatusCode(StatusCodes.Status403Forbidden,
-                                "Only RMM can perform Level 1 approval for HQ CSR-2 after validation.");
-                    }
-                    else
-                    {
-                        return BadRequest("Unable to determine CSR-2 workflow scope.");
-                    }
-
-                    approverLevel = "Level1";
-                    report.Status = CSR2Status.Level1Approved;
-                }
-                else if (report.Status == CSR2Status.Level1Approved)
-                {
-                    if (!HasRole(effectiveRoles, "MDADMIN"))
-                        return StatusCode(StatusCodes.Status403Forbidden,
-                            "Only MDADMIN can perform Level 2 approval for CSR-2.");
-
-                    approverLevel = "Level2";
-                    report.Status = CSR2Status.Level2Approved;
-                }
-                else if (report.Status == CSR2Status.Level2Approved)
-                {
-                    if (!HasRole(effectiveRoles, "CSMDHOD", "CSMD-HOD", "MDHOD"))
-                        return StatusCode(StatusCodes.Status403Forbidden,
-                            "Only CSMD-HOD can perform Level 3 approval for CSR-2.");
-
-                    approverLevel = "Level3";
-                    report.Status = CSR2Status.Approved;
                     report.ApprovedBy = Actor;
                     report.ApprovedAt = now;
-                }
-                else
-                {
-                    return Conflict("CSR-2 is not at a valid multi-level approval stage.");
                 }
 
                 _db.Set<CSR2ApprovalDetails>().Add(new CSR2ApprovalDetails
@@ -2375,7 +2322,8 @@ namespace SpicAPI.Controllers
                     x.CSR2.SubmittedAt,
                     ResponsiblePersonId = x.CSR1.ResponsiblePersonId,
                     ResponsiblePerson2Id = x.CSR1.ResponsiblePerson2Id,
-                    CSR1CreatedBy = x.CSR1.CreatedBy
+                    CSR1CreatedBy = x.CSR1.CreatedBy,
+                    ProgramDate = x.CSR1.CSR1Date
                 })
                 .ToListAsync(HttpContext.RequestAborted);
 
@@ -2519,9 +2467,8 @@ namespace SpicAPI.Controllers
 
                 var scope = isState ? "State" : "HQ";
                 var requiresMultiLevelApproval =
-                    cutoffDay > 0 &&
                     x.SubmittedAt.HasValue &&
-                    x.SubmittedAt.Value.Day > cutoffDay;
+                    IsLateCSR2(x.ProgramDate, x.SubmittedAt.Value.ToLocalTime(), cutoffDay);
 
                 var isResponsiblePerson =
                     !string.IsNullOrWhiteSpace(CurrentUserId) &&
@@ -2541,23 +2488,9 @@ namespace SpicAPI.Controllers
 
                 if (!isResponsiblePerson && requiresMultiLevelApproval)
                 {
-                    if (x.StatusValue == (int)CSR2Status.Validated)
-                    {
-                        canApprove = isState
-                            ? HasRole(effectiveRoles, "SMM")
-                            : HasRole(effectiveRoles, "RMM");
-                        if (canApprove) actionLabel = "Approve Level 1";
-                    }
-                    else if (x.StatusValue == (int)CSR2Status.Level1Approved)
-                    {
-                        canApprove = HasRole(effectiveRoles, "MDADMIN");
-                        if (canApprove) actionLabel = "Approve Level 2";
-                    }
-                    else if (x.StatusValue == (int)CSR2Status.Level2Approved)
-                    {
-                        canApprove = HasRole(effectiveRoles, "CSMDHOD", "CSMD-HOD", "MDHOD");
-                        if (canApprove) actionLabel = "Approve Level 3";
-                    }
+                    var current = (CSR2Status)x.StatusValue;
+                    canApprove = NextLateStatus(effectiveRoles, current, scope) != null;
+                    if (canApprove) actionLabel = LateActionLabel(current, scope);
                 }
                 else if (!isResponsiblePerson && x.StatusValue == (int)CSR2Status.Validated)
                 {

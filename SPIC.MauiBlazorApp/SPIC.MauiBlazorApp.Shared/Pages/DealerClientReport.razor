@@ -1,4 +1,4 @@
-﻿@page "/SDWADealerReport"
+@page "/SDWADealerReport"
 @using System
 @using System.Collections.Generic
 @using System.Linq
@@ -17,7 +17,7 @@
 
     @if (!string.IsNullOrWhiteSpace(_message))
     {
-        <div class="alert @(_error ? "alert-danger" : "alert-success")" role="alert">@_message</div>
+        <div class="alert @(_warning ? "alert-info" : _error ? "alert-danger" : "alert-success")" role="alert">@_message</div>
     }
     @if (_loading)
     {
@@ -105,14 +105,14 @@
 @code {
     private OptionsDto? _options;
     private readonly ExportRequest _request = new();
-    private bool _loading, _exporting, _error;
+    private bool _loading, _exporting, _error, _warning;
     private string? _message;
 
     protected override Task OnInitializedAsync() => LoadOptionsAsync();
 
     private async Task LoadOptionsAsync()
     {
-        _loading = true; _message = null;
+        _loading = true; _message = null; _warning = false;
         try
         {
             _options = await Http.GetFromJsonAsync<OptionsDto>("api/DealerClientReport/options");
@@ -133,12 +133,34 @@
         _request.RegionId = int.TryParse(e.Value?.ToString(), out int id) ? id : 0;
         _request.HqId = 0;
     }
-    private void ShowError(string message) { _error = true; _message = message; }
+    private void ShowError(string message) { _error = true; _warning = false; _message = message; }
+
+    private const string NoDataText = "No data available for the selected filters.";
+    private const string FailureText = "The report could not be generated. Please try again, or contact support if it continues.";
+
+    // Turns an API failure into a readable message instead of showing the raw response.
+    private async Task ShowFailureAsync(HttpResponseMessage response)
+    {
+        var status = (int)response.StatusCode;
+        var body = (await response.Content.ReadAsStringAsync()).Trim();
+        if (status == 404)
+        {
+            ShowError(NoDataText);
+            _error = false; _warning = true;
+        }
+        else if (status is 401 or 403)
+            ShowError("You do not have permission to download this report.");
+        else
+        {
+            var reference = System.Text.RegularExpressions.Regex.Match(body, "\"traceId\"\\s*:\\s*\"([^\"]+)\"");
+            ShowError(reference.Success ? $"{FailureText} (Reference: {reference.Groups[1].Value})" : FailureText);
+        }
+    }
 
     private async Task ExportBeneficiariesAsync()
     {
         if (_exporting) return;
-        _exporting = true; _message = null;
+        _exporting = true; _message = null; _warning = false;
         try
         {
             using var response = await Http.PostAsJsonAsync(
@@ -146,7 +168,7 @@
                 new { _request.StateId, _request.RegionId, _request.HqId });
             if (!response.IsSuccessStatusCode)
             {
-                ShowError($"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}");
+                await ShowFailureAsync(response);
                 return;
             }
             var fileName = $"Proprietor_Beneficiary_Report_{DateTime.Today:yyyyMMdd}.xlsx";
@@ -156,14 +178,14 @@
             await module.InvokeVoidAsync("downloadReport", fileName, streamRef);
             _error = false; _message = "Proprietor Beneficiary Report generated. Download requested.";
         }
-        catch (Exception ex) { ShowError($"Export failed: {ex.Message}"); }
+        catch (Exception ex) { ShowError(FailureText); }
         finally { _exporting = false; }
     }
 
     private async Task ExportPartnerBeneficiariesAsync()
     {
         if (_exporting) return;
-        _exporting = true; _message = null;
+        _exporting = true; _message = null; _warning = false;
         try
         {
             using var response = await Http.PostAsJsonAsync(
@@ -171,7 +193,7 @@
                 new { _request.StateId, _request.RegionId, _request.HqId });
             if (!response.IsSuccessStatusCode)
             {
-                ShowError($"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}");
+                await ShowFailureAsync(response);
                 return;
             }
             var fileName = $"Partner_Beneficiary_Report_{DateTime.Today:yyyyMMdd}.xlsx";
@@ -181,31 +203,31 @@
             await module.InvokeVoidAsync("downloadReport", fileName, streamRef);
             _error = false; _message = "Partner Beneficiary Report generated. Download requested.";
         }
-        catch (Exception ex) { ShowError($"Export failed: {ex.Message}"); }
+        catch (Exception ex) { ShowError(FailureText); }
         finally { _exporting = false; }
     }
 
     private async Task ExportSubDealerBeneficiariesAsync()
     {
         if (_exporting) return;
-        _exporting = true; _message = null;
+        _exporting = true; _message = null; _warning = false;
         try
         {
             // Reuse the existing permission-scoped Sub Dealer list API.
             using var source = await Http.GetAsync("api/subdealeremployee/all-subdealers");
             if (!source.IsSuccessStatusCode)
             {
-                ShowError($"Sub dealer load failed ({(int)source.StatusCode}): {await source.Content.ReadAsStringAsync()}");
+                await ShowFailureAsync(source);
                 return;
             }
             var rows = await source.Content.ReadFromJsonAsync<List<SubDealerReportRow>>();
-            if (rows == null) { ShowError("No sub dealer data returned."); return; }
+            if (rows == null) { ShowError(NoDataText); return; }
             using var response = await Http.PostAsJsonAsync(
                 "api/DealerClientReport/export-subdealer-beneficiaries",
                 new { _request.StateId, _request.RegionId, _request.HqId, Rows = rows });
             if (!response.IsSuccessStatusCode)
             {
-                ShowError($"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}");
+                await ShowFailureAsync(response);
                 return;
             }
             var fileName = $"Sub_Dealer_Beneficiary_Report_{DateTime.Today:yyyyMMdd}.xlsx";
@@ -215,7 +237,7 @@
             await module.InvokeVoidAsync("downloadReport", fileName, streamRef);
             _error = false; _message = "Sub Dealer Beneficiary Report generated. Download requested.";
         }
-        catch (Exception ex) { ShowError($"Export failed: {ex.Message}"); }
+        catch (Exception ex) { ShowError(FailureText); }
         finally { _exporting = false; }
     }
 
@@ -238,24 +260,24 @@
     private async Task ExportEmployeeBeneficiariesAsync()
     {
         if (_exporting) return;
-        _exporting = true; _message = null;
+        _exporting = true; _message = null; _warning = false;
         try
         {
             // Reuse the existing permission-scoped Employee list API.
             using var source = await Http.GetAsync("api/subdealeremployee/all-employees");
             if (!source.IsSuccessStatusCode)
             {
-                ShowError($"Employee load failed ({(int)source.StatusCode}): {await source.Content.ReadAsStringAsync()}");
+                await ShowFailureAsync(source);
                 return;
             }
             var rows = await source.Content.ReadFromJsonAsync<List<EmployeeReportRow>>();
-            if (rows == null) { ShowError("No employee data returned."); return; }
+            if (rows == null) { ShowError(NoDataText); return; }
             using var response = await Http.PostAsJsonAsync(
                 "api/DealerClientReport/export-employee-beneficiaries",
                 new { _request.StateId, _request.RegionId, _request.HqId, Rows = rows });
             if (!response.IsSuccessStatusCode)
             {
-                ShowError($"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}");
+                await ShowFailureAsync(response);
                 return;
             }
             var fileName = $"Employee_Beneficiary_Report_{DateTime.Today:yyyyMMdd}.xlsx";
@@ -265,7 +287,7 @@
             await module.InvokeVoidAsync("downloadReport", fileName, streamRef);
             _error = false; _message = "Employee Beneficiary Report generated. Download requested.";
         }
-        catch (Exception ex) { ShowError($"Export failed: {ex.Message}"); }
+        catch (Exception ex) { ShowError(FailureText); }
         finally { _exporting = false; }
     }
 
@@ -284,7 +306,7 @@
     private async Task ExportWelfareAsync()
     {
         if (_exporting) return;
-        _exporting = true; _message = null;
+        _exporting = true; _message = null; _warning = false;
         try
         {
             using var response = await Http.PostAsJsonAsync(
@@ -292,7 +314,7 @@
                 new { _request.StateId, _request.RegionId, _request.HqId });
             if (!response.IsSuccessStatusCode)
             {
-                ShowError($"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}");
+                await ShowFailureAsync(response);
                 return;
             }
             var fileName = $"Welfare_Scheme_Report_{DateTime.Today:yyyyMMdd}.xlsx";
@@ -302,20 +324,20 @@
             await module.InvokeVoidAsync("downloadReport", fileName, streamRef);
             _error = false; _message = "Welfare Scheme Report generated. Download requested.";
         }
-        catch (Exception ex) { ShowError($"Export failed: {ex.Message}"); }
+        catch (Exception ex) { ShowError(FailureText); }
         finally { _exporting = false; }
     }
 
     private async Task ExportAsync()
     {
         if (_exporting) return;
-        _exporting = true; _message = null;
+        _exporting = true; _message = null; _warning = false;
         try
         {
             using var response = await Http.PostAsJsonAsync("api/DealerClientReport/export", _request);
             if (!response.IsSuccessStatusCode)
             {
-                ShowError($"Export failed ({(int)response.StatusCode}): {await response.Content.ReadAsStringAsync()}");
+                await ShowFailureAsync(response);
                 return;
             }
             var fileName = $"Dealer_Client_Report_{DateTime.Today:yyyyMMdd}.xlsx";
@@ -325,7 +347,7 @@
             await module.InvokeVoidAsync("downloadReport", fileName, streamRef);
             _error = false; _message = "Report generated. Download requested.";
         }
-        catch (Exception ex) { ShowError($"Export failed: {ex.Message}"); }
+        catch (Exception ex) { ShowError(FailureText); }
         finally { _exporting = false; }
     }
 
