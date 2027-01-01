@@ -14,7 +14,7 @@
 @inject IJSRuntime JS
 @inject NavigationManager Nav
 
-<div class="hc-page" lang="@Lang.Current">
+<div class="hc-page hc-guide" lang="@Lang.Current">
     @if (_view is null)
     {
         <div class="hc-lay" style="display:block">
@@ -36,6 +36,10 @@
         var readCount = Progress.CountIn(_view.Module, screens.Select(s => s.Section.Id));
         var next = screens.FirstOrDefault(s => !_read.Contains(HelpProgressState.ItemKey(_view.Module, s.Section.Id)));
         var firstTour = screens.FirstOrDefault(s => s.Section.Screen is { Tour.Count: > 0 } && s.Section.Routes.Any(r => !HelpRoutes.HasParameters(r)));
+
+        @* The printed page margin. Here, not in HelpCentre.css: LogisticsPdf.css, which the whole app loads,
+           sets every page to margin 0, and this rule overrides it only while a guide is open. *@
+        <style>@@page { margin: 10mm; }</style>
 
         <HelpBanner Module="_view"
                     Stages="@(flow is null ? Array.Empty<HelpStage>() : HelpBlocks.Flow(flow.Section, new List<string>()).Stages.Where(s => !s.Exception).OrderBy(s => s.Col).ToList())"

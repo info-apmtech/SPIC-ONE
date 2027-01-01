@@ -167,7 +167,7 @@ confidence: ok
   a: लिस्टमध्ये फक्त ज्यांचे तपशील सेव्ह झाले आहेत तेच सब डीलर दिसतात. **Maintain Sub Dealer** दाबा, सब डीलर निवडा, तपशील भरा आणि **Submit** दाबा.
 - submit-grey
   q: Submit बटण राखाडी आहे
-  a: आधी सब डीलर निवडा आणि त्याचे तपशील लोड होईपर्यंत थांबा. GST PDF, ठिकाण किंवा पिनकोड वाचले जात असताना पण थांबा.
+  a: आधी सब डीलर निवडा आणि त्याचे तपशील लोड होईपर्यंत थांबा. GST file, ठिकाण किंवा पिनकोड वाचले जात असताना पण थांबा.
 - edit-grey
   q: लिस्टवरचे पेन्सिल आणि डस्टबिन आयकॉन राखाडी आहेत
   a: तुमचा रोल फक्त सब डीलर पाहू शकतो. MO, MDO, JMDO, Admin, AVP आणि Director ते बदलू शकतात.
@@ -223,7 +223,7 @@ Admin ने आधीच इम्पोर्ट केलेल्या स�
 1. **Business Information** खाली **Select Imported Sub Dealer** टॅप करा, कोड किंवा नाव टाइप करा आणि सब डीलर निवडा. त्याचे सेव्ह केलेले तपशील लोड होतात. **Firm Name** (GST वरच्या ट्रेड नावाप्रमाणे) तपासा.
 2. **Basic Information** खाली **State**, **Region** आणि **HQ** तपासा, आणि **Status** निवडा: **Active** किंवा **Inactive**.
 3. **Primary Location** खाली **Use Current Location** दाबा, नकाशावर टॅप करा, किंवा Google Maps ची लिंक पेस्ट करा. पत्ता भरा. 6 अंकी **Pincode** टाइप केल्यावर State, District, Block, Taluk आणि Village आपोआप भरतात. **Official Contact Number**, **WhatsApp Number** आणि **Alternative Number** टाका.
-4. **Tax & Compliance** खाली **Upload GST Certificate (PDF)** टॅप करा. ॲप PDF वाचते आणि **GST Number**, **Legal Name**, **Trade Name** आणि **Constitution of Business** भरते. ते तपासा, मग **PAN Number** टाका.
+4. **Tax & Compliance** खाली **Upload GST Certificate (PDF, JPG, PNG)** टॅप करा. ॲप फाइल वाचते आणि **GST Number**, **Legal Name**, **Trade Name** आणि **Constitution of Business** भरते. ते तपासा, मग **PAN Number** टाका.
 5. **mFMS Information** खाली **Retail mFMS ID** टाका. **Wholesale mFMS ID** भरणे गरजेचे नाही.
 6. **Submit** दाबा. सब डीलर सेव्ह झाल्याचा हिरवा मेसेज दिसतो, आणि पुढच्या सब डीलरसाठी फॉर्म रिकामा होतो.
 
@@ -240,16 +240,16 @@ Admin ने आधीच इम्पोर्ट केलेल्या स�
 | **Pincode** | 6 अंक. यामुळे गावाची आणि भागाची नावे आपोआप भरतात. |
 | **Official Contact Number**, **WhatsApp Number**, **Alternative Number** | 10 अंकी मोबाइल नंबर. Active साठी आवश्यक. |
 | **GST Number** | 15 अक्षरे, उदा. 22AAAAA0000A1Z5. Active साठी आवश्यक. |
-| **Upload GST Certificate (PDF)** | एकच PDF फाइल, 5 MB पर्यंत. Active साठी आवश्यक. |
+| **Upload GST Certificate (PDF, JPG, PNG)** | एकच PDF, JPG किंवा PNG फाइल, 5 MB पर्यंत. Active साठी आवश्यक. |
 | **PAN Number** | 10 अक्षरे, उदा. ABCDE1234F. Active साठी आवश्यक. |
 | **Retail mFMS ID** | Active साठी आवश्यक. |
 
 ## नेहमीच्या अडचणी
 
 - **"Please correct the highlighted fields."** (लाल खूण केलेली फील्ड दुरुस्त करा) प्रत्येक फील्डखालचा लाल मजकूर वाचा आणि ते दुरुस्त करा.
-- **Submit बटण राखाडी आहे.** आधी सब डीलर निवडा आणि तो लोड होईपर्यंत थांबा. GST PDF, ठिकाण किंवा पिनकोड वाचले जात असताना पण थांबा.
+- **Submit बटण राखाडी आहे.** आधी सब डीलर निवडा आणि तो लोड होईपर्यंत थांबा. GST file, ठिकाण किंवा पिनकोड वाचले जात असताना पण थांबा.
 - **"Shortened URL detected."** (छोटी केलेली लिंक सापडली) लिंक ब्राउझरमध्ये उघडा, ॲड्रेस बारमधला पूर्ण पत्ता कॉपी करा आणि तो पेस्ट करा.
-- **"Choose a non-empty GST PDF of 5 MB or smaller."** (5 MB किंवा त्यापेक्षा लहान, रिकामी नसलेली GST PDF निवडा) 5 MB किंवा त्यापेक्षा लहान PDF फाइल अपलोड करा.
+- **"Choose a non-empty PDF, JPG or PNG of 5 MB or smaller."** (5 MB किंवा त्यापेक्षा लहान, रिकामी नसलेली PDF, JPG किंवा PNG निवडा) 5 MB किंवा त्यापेक्षा लहान PDF, JPG किंवा PNG फाइल अपलोड करा.
 - **"GST could not be extracted."** (GST चे तपशील वाचता आले नाहीत) GST चे तपशील स्वतः टाइप करा आणि ते तपासा.
 - **"The selected Sub Dealer does not have a valid Sub Dealer Code. Contact Admin."** (निवडलेल्या सब डीलरचा कोड बरोबर नाही. Admin शी संपर्क करा) मास्टरमधली नोंद चुकीची आहे. ती दुरुस्त करायला Admin ला सांगा.
 :::

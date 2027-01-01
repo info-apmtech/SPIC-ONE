@@ -405,6 +405,9 @@ namespace SpicAPI.Controllers
 
             var fyIds = completedFYs.Select(fy => fy.Id).ToList();
 
+            // Quantity counts Urea, DAP, NPK, SSP and MOP only; turnover counts Specialty Product only.
+            var quantityGroups = SdwaProductGroups.SummaryQuantity;
+
             var salesData = await _db.DealerCreditLimitSalesData
                 .AsNoTracking()
                 .Where(x => x.CustomerId == dealer.Id && fyIds.Contains(x.FinancialYearId))
@@ -412,8 +415,8 @@ namespace SpicAPI.Controllers
                 .Select(g => new DealerSalesYearlyDto
                 {
                     FinancialYearId = g.Key.FinancialYearId,
-                    TotalQuantity = g.Sum(x => x.Quantity),
-                    TotalGrossAmount = g.Sum(x => x.GrossAmount)
+                    TotalQuantity = g.Sum(x => quantityGroups.Contains(x.SdwaProductGroup) ? x.Quantity : 0),
+                    TotalGrossAmount = g.Sum(x => x.SdwaProductGroup == SdwaProductGroups.SpecialtyProduct ? x.GrossAmount : 0)
                 })
                 .ToListAsync();
 

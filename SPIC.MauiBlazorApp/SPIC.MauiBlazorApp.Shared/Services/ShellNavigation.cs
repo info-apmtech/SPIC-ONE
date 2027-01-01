@@ -539,6 +539,8 @@ public static class ShellNavigation
         new("UnavailabilityReasonMaster", "Unavailability Reason Master", "bi-calendar-x", "/UnavailabilityReasonMaster", nameof(PagePermission.UnavailabilityReasonMaster)) { Group = GroupSettings, MoreOnly = true },
         // ---- Contact ----
         new("ContactUs", "Contact Us", "bi-headset", "/ContactUs", nameof(PagePermission.ContactUs)),
+        // Issue Tracker (docs/issue-tracker.md): More-sheet only, so it takes no bottom-tab or rail slot.
+        new("IssueTracker", "Issue Tracker", "bi-bug", "/IssueTracker", nameof(PagePermission.IssueTracker)) { MoreOnly = true },
 
         // ---- Demo documentation subtree (mirrors the NavMenu / MobileSidebar accordion).
         //      Appended at the END on purpose: every existing candidate keeps its position, so

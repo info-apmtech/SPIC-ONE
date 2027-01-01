@@ -1,0 +1,97 @@
+@using SPIC.Core.IssueTracker
+
+@* Module, description and screenshots: the part both "report an issue" forms share. *@
+
+<div class="it-field">
+    <label for="it-module">Module name <span class="it-required" aria-hidden="true">*</span></label>
+    <input id="it-module" class="form-control" maxlength="@IssueRules.MaxModuleLength" required
+           placeholder="e.g. Sales, Guest House, Sample Collection"
+           value="@Draft.Module" @oninput="e => Draft.Module = e.Value?.ToString() ?? string.Empty" />
+</div>
+
+<div class="it-field">
+    <label for="it-description">Description <span class="it-required" aria-hidden="true">*</span></label>
+    <textarea id="it-description" class="form-control" rows="5" maxlength="@IssueRules.MaxDescriptionLength" required
+              placeholder="What happened? Include the steps to reproduce it and what you expected instead."
+              value="@Draft.Description" @oninput="e => Draft.Description = e.Value?.ToString() ?? string.Empty"></textarea>
+    <div class="it-count">@Draft.Description.Length / @IssueRules.MaxDescriptionLength</div>
+</div>
+
+<div class="it-field">
+    <span class="it-label">Screenshots <span class="it-optional">Optional</span></span>
+    @if (Draft.Images.Count < IssueRules.MaxImages)
+    {
+        <label class="it-drop">
+            <i class="bi bi-image" aria-hidden="true"></i>
+            <strong>@(_reading ? "Reading..." : "Choose images")</strong>
+            <span>PNG, JPEG or WebP &middot; Up to @IssueRules.MaxImages images, @(IssueRules.MaxImageBytes / (1024 * 1024)) MB each</span>
+            <InputFile @key="_inputKey" OnChange="AddAsync" multiple accept="image/png,image/jpeg,image/webp" />
+        </label>
+    }
+    @if (_error is not null)
+    {
+        <div class="it-error" role="alert">@_error</div>
+    }
+    @if (Draft.Images.Count > 0)
+    {
+        <ul class="it-thumbs">
+            @foreach (var image in Draft.Images)
+            {
+                <li>
+                    <img src="@image.DataUrl" alt="@image.Name" />
+                    <button type="button" aria-label="@($"Remove {image.Name}")" @onclick="() => Draft.Images.Remove(image)">
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
+                    </button>
+                </li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IssueDraft Draft { get; set; } = default!;
+
+    private string? _error;
+    private bool _reading;
+    private int _inputKey;
+
+    private async Task AddAsync(InputFileChangeEventArgs e)
+    {
+        _error = null;
+        _reading = true;
+        try
+        {
+            var room = IssueRules.MaxImages - Draft.Images.Count;
+            if (e.FileCount > room)
+                _error = $"You can attach up to {IssueRules.MaxImages} images.";
+
+            foreach (var file in e.GetMultipleFiles(Math.Max(e.FileCount, 1)).Take(room))
+            {
+                if (file.Size > IssueRules.MaxImageBytes)
+                {
+                    _error = $"{file.Name} is larger than {IssueRules.MaxImageBytes / (1024 * 1024)} MB.";
+                    continue;
+                }
+                using var buffer = new MemoryStream();
+                await using (var stream = file.OpenReadStream(IssueRules.MaxImageBytes))
+                    await stream.CopyToAsync(buffer);
+                var bytes = buffer.ToArray();
+                if (IssueRules.ImageType(bytes) is not { } type)
+                {
+                    _error = $"{file.Name} is not a PNG, JPEG or WebP image.";
+                    continue;
+                }
+                Draft.Images.Add(new IssueDraft.Image(file.Name, type.ContentType, bytes));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or JSException)
+        {
+            _error = "The image could not be read. Please choose it again.";
+        }
+        finally
+        {
+            _reading = false;
+            _inputKey++; // a fresh input, so the same file can be chosen again after removing it
+        }
+    }
+}

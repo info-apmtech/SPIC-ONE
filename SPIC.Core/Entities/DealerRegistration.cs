@@ -665,7 +665,9 @@ namespace SPIC.Core.Entities
         public int CategoryId { get; set; }
         //Product Groups
         public int ProductGroupId { get; set; }
-        //Financial year 
+        //SDWA Product Group, one of SdwaProductGroups.All
+        public string? SdwaProductGroup { get; set; }
+        //Financial year
         public int FinancialYearId { get; set; }
         public decimal Quantity { get; set; }
         public decimal GrossAmount { get; set; }

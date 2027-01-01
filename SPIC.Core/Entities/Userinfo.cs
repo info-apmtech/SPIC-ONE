@@ -157,7 +157,11 @@ namespace SPIC.Core.Entities
         // field roles are identified by their AppRole, as in the Publicity module.
         PannaiSeithiAdmin,
         PannaiSeithiHod,
-        PannaiSeithiOffice
+        PannaiSeithiOffice,
+        // Issue Tracker (docs/issue-tracker.md). Appended at the END; no [PageModule] so it is its own
+        // row on the Designation screen. Grants raising and tracking one's own issues while signed in.
+        // Admin / SuperAdmin have it by role; only SuperAdmin sees all issues and changes status.
+        IssueTracker
     }
 }
                                                                                                                                                                                                                                                                                                                                                                                                                             

@@ -1,4 +1,4 @@
-using ClosedXML.Excel;
+﻿using ClosedXML.Excel;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -48,6 +48,7 @@ namespace SpicAPI.Controllers
         public async Task<IActionResult> Create([FromBody] DealerCreditLimitSales model)
         {
             if (!ModelState.IsValid) return BadRequest(ModelState);
+            model.SdwaProductGroup = SdwaProductGroups.Match(model.SdwaProductGroup);
             var created = await _creditLimitSalesRepo.CreateAsync(model);
             return Ok(new { message = "Credit limit sales record created successfully", data = created });
         }
@@ -78,6 +79,7 @@ namespace SpicAPI.Controllers
         public async Task<IActionResult> Update(int id, [FromBody] DealerCreditLimitSales entity)
         {
             if (!ModelState.IsValid) return BadRequest(ModelState);
+            entity.SdwaProductGroup = SdwaProductGroups.Match(entity.SdwaProductGroup);
             var updated = await _creditLimitSalesRepo.PatchAsync(id, entity);
             if (updated == null) return NotFound();
             return Ok(new { message = "Credit limit sales record updated successfully", data = updated });
@@ -199,13 +201,13 @@ namespace SpicAPI.Controllers
             {
             "State", "Customer Number", "Customer Name",
             "Product", "Product Group", "Category",
-            "Quantity", "Gross Amount"
+            "Quantity", "Gross Amount", "SDWA Product Group"
         };
 
             var sampleRows = new[]
             {
-            new[] { "Tamil Nadu", "D1001", "Sri Krishna Agencies", "Urea 50kg", "Urea Group", "Fertilizer", "100", "26650.00" },
-            new[] { "Tamil Nadu", "D1002", "Bharathi Traders",     "DAP 50kg",  "DAP Group",  "Fertilizer", "50",  "67500.00" },
+            new[] { "Tamil Nadu", "D1001", "Sri Krishna Agencies", "Urea 50kg", "Urea Group", "Fertilizer", "100", "26650.00", "Urea" },
+            new[] { "Tamil Nadu", "D1002", "Bharathi Traders",     "DAP 50kg",  "DAP Group",  "Fertilizer", "50",  "67500.00", "DAP" },
         };
 
             using var wb = new XLWorkbook();
@@ -389,6 +391,8 @@ namespace SpicAPI.Controllers
                     "Product Group Name",
                     "ProductGroupName"
                 );
+
+                int colSdwaGroup = ColIndex("SDWA Product Group", "SDWAProductGroup", "SDWA PRODUCT GROUP");
 
                 int colCategory = ColIndex(
                     "Categories",
@@ -609,6 +613,11 @@ namespace SpicAPI.Controllers
                         }
                     }
 
+                    var sdwaGroupRaw = Cell(colSdwaGroup);
+                    var sdwaGroup = SdwaProductGroups.Match(sdwaGroupRaw);
+                    if (sdwaGroup == null && !string.IsNullOrWhiteSpace(sdwaGroupRaw))
+                        rowErrors.Add($"SDWA Product Group '{sdwaGroupRaw}' is not one of: {string.Join(", ", SdwaProductGroups.All)}");
+
                     if (!decimal.TryParse(quantityRaw,
                             NumberStyles.Any,
                             CultureInfo.InvariantCulture,
@@ -642,6 +651,7 @@ namespace SpicAPI.Controllers
                         ProductId = productId,
                         CategoryId = categoryId,
                         ProductGroupId = productGroupId,
+                        SdwaProductGroup = sdwaGroup,
                         Quantity = quantity,
                         GrossAmount = grossAmount
                     });
@@ -787,12 +797,13 @@ namespace SpicAPI.Controllers
             var grouped = await _db.DealerCreditLimitSalesData
                 .AsNoTracking()
                 .Where(x => x.CustomerId == dealerId)
-                .GroupBy(x => new { x.FinancialYearId, x.ProductId, x.CategoryId })
+                .GroupBy(x => new { x.FinancialYearId, x.ProductId, x.CategoryId, x.SdwaProductGroup })
                 .Select(g => new
                 {
                     g.Key.FinancialYearId,
                     g.Key.ProductId,
                     g.Key.CategoryId,
+                    g.Key.SdwaProductGroup,
                     Quantity = g.Sum(x => x.Quantity),
                     GrossAmount = g.Sum(x => x.GrossAmount)
                 })
@@ -822,6 +833,7 @@ namespace SpicAPI.Controllers
                     FinancialYearId = g.FinancialYearId,
                     ProductId = g.ProductId,
                     ProductName = product.Name,
+                    SdwaProductGroup = g.SdwaProductGroup ?? string.Empty,
                     CategoryId = g.CategoryId,
                     CategoryName = categories.FirstOrDefault(c => c.Id == g.CategoryId)?.Name ?? string.Empty,
                     Quantity = g.Quantity,

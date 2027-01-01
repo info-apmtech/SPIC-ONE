@@ -786,7 +786,7 @@ public class SubDealerRegistrationController : ControllerBase
             {
                 var physical = SubDealerFileController.FindExisting(_environment, _configuration, model.GSTFilePath, id);
                 if (physical == null)
-                    return BadRequest("Upload a GST PDF for this Sub Dealer before saving. The supplied file reference is invalid or no longer exists.");
+                    return BadRequest("Upload a GST Certificate (PDF, JPG or PNG) for this Sub Dealer before saving. The supplied file reference is invalid or no longer exists.");
                 SubDealerFileController.TryParse(model.GSTFilePath, out _, out var fileName);
                 model.GSTFilePath = SubDealerFileController.LogicalPath(id, fileName);
             }

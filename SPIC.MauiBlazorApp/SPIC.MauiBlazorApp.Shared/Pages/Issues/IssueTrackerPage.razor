@@ -1,0 +1,358 @@
+@page "/IssueTracker"
+@using SPIC.Core.DTOs
+@using SPIC.Core.Entities
+@using SPIC.Core.IssueTracker
+@using SPIC.MauiBlazorApp.Shared.Components.Issues
+@inject HttpClient Http
+@inject ToastService Toast
+
+@* The signed-in tracker: no captcha or SMS code. The API decides who sees which issues. *@
+<div class="it-page">
+    <PageHeader Title="Issue Tracker" Subtitle="@(_canManage ? "Review reported issues and update their status." : "Report a problem and follow its progress.")" />
+
+    <div class="it-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected="@(!_reporting)" class="@TabClass(!_reporting)" @onclick="() => _reporting = false">
+            <i class="bi bi-clipboard-check" aria-hidden="true"></i> @(_canManage ? "Issue queue" : "My issues")
+        </button>
+        <button type="button" role="tab" aria-selected="@_reporting" class="@TabClass(_reporting)" @onclick="ShowFormAsync">
+            <i class="bi bi-plus-lg" aria-hidden="true"></i> Report issue
+        </button>
+    </div>
+
+    @if (_reporting)
+    {
+        <form class="it-card" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+            @if (_reporter is not null)
+            {
+                <dl class="it-meta">
+                    <div><dt>Name</dt><dd>@_reporter.Name</dd></div>
+                    <div><dt>Mobile</dt><dd>@(_reporter.Phone ?? "Not on your account")</dd></div>
+                    <div><dt>Email</dt><dd>@(_reporter.Email ?? "Not on your account")</dd></div>
+                </dl>
+            }
+            <IssueFields Draft="_draft" />
+            @if (_formError is not null)
+            {
+                <div class="it-error" role="alert">@_formError</div>
+            }
+            <div class="it-actions">
+                <button type="submit" class="btn btn-success" disabled="@_busy">@(_busy ? "Please wait..." : "Submit issue")</button>
+            </div>
+        </form>
+    }
+    else
+    {
+        <section class="it-card">
+            <div class="it-filters">
+                <button type="button" class="@TabClass(!_completed)" @onclick="() => _completed = false">
+                    Open <span class="it-badge">@_items.Count(i => i.Status != IssueStatus.Completed)</span>
+                </button>
+                <button type="button" class="@TabClass(_completed)" @onclick="() => _completed = true">
+                    Completed <span class="it-badge">@_items.Count(i => i.Status == IssueStatus.Completed)</span>
+                </button>
+                <input class="form-control it-search" type="search" placeholder="Search number, module, name" aria-label="Search issues"
+                       value="@_search" @oninput='e => _search = e.Value?.ToString() ?? ""' />
+            </div>
+
+            @if (_loading)
+            {
+                <p class="it-empty">Loading...</p>
+            }
+            else if (_loadError is not null)
+            {
+                <div class="it-error" role="alert">@_loadError</div>
+                <button type="button" class="btn btn-outline-success btn-sm" @onclick="LoadAsync">Try again</button>
+            }
+            else if (!Shown.Any())
+            {
+                <p class="it-empty">No issues here.</p>
+            }
+            else
+            {
+                <ul class="it-list">
+                    @foreach (var item in Shown)
+                    {
+                        <li @key="item.Id">
+                            <button type="button" class="it-row" @onclick="() => OpenAsync(item.Id)">
+                                <span class="it-row__top">
+                                    <span class="it-ref">@item.ReferenceNo</span>
+                                    <strong>@item.Module</strong>
+                                    <span class="it-status it-status--@item.Status">@IssueRules.StatusLabel(item.Status)</span>
+                                </span>
+                                <span class="it-row__text">@item.Description</span>
+                                <span class="it-row__sub">
+                                    @if (_canManage)
+                                    {
+                                        <span>@item.ReporterName@(item.Source == IssueSource.Public ? " (before login)" : "")</span>
+                                    }
+                                    <span>@When(item.CreatedAtUtc)</span>
+                                    @if (item.AttachmentCount > 0)
+                                    {
+                                        <span><i class="bi bi-paperclip" aria-hidden="true"></i> @item.AttachmentCount</span>
+                                    }
+                                </span>
+                            </button>
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+    }
+</div>
+
+<BottomSheet IsOpen="_detail is not null" IsOpenChanged="DetailOpenChanged" Size="BottomSheet.SheetSize.Full"
+             Title="@(_detail?.Issue.ReferenceNo)" Subtitle="@(_detail?.Issue.Module)">
+    @if (_detail is not null)
+    {
+        var issue = _detail.Issue;
+        <p><span class="it-status it-status--@issue.Status">@IssueRules.StatusLabel(issue.Status)</span></p>
+        <p class="it-description">@issue.Description</p>
+
+        <dl class="it-meta">
+            <div><dt>Raised by</dt><dd>@issue.ReporterName@(issue.Source == IssueSource.Public ? " (before login)" : "")</dd></div>
+            <div><dt>Mobile</dt><dd>@(_detail.ReporterPhone ?? "-")</dd></div>
+            <div><dt>Email</dt><dd>@(_detail.ReporterEmail ?? "-")</dd></div>
+            <div><dt>Raised on</dt><dd>@When(issue.CreatedAtUtc)</dd></div>
+        </dl>
+
+        @if (_detail.Attachments.Count > 0)
+        {
+            <h3 class="it-section">Screenshots</h3>
+            <div class="it-shots">
+                @foreach (var file in _detail.Attachments)
+                {
+                    @if (_shots.TryGetValue(file.Id, out var url))
+                    {
+                        <a href="@url" download="@file.FileName" title="@($"Download {file.FileName}")"><img src="@url" alt="@file.FileName" /></a>
+                    }
+                    else
+                    {
+                        <span class="it-hint">@file.FileName</span>
+                    }
+                }
+            </div>
+        }
+
+        @if (_detail.CanManage)
+        {
+            <h3 class="it-section">Update status</h3>
+            <div class="it-field">
+                <label for="it-status">Status</label>
+                <select id="it-status" class="form-select" @bind="_newStatus">
+                    @foreach (var status in Enum.GetValues<IssueStatus>())
+                    {
+                        <option value="@status">@IssueRules.StatusLabel(status)</option>
+                    }
+                </select>
+            </div>
+            <div class="it-field">
+                <label for="it-remark">Remark <span class="it-optional">Seen by the person who raised it</span></label>
+                <textarea id="it-remark" class="form-control" rows="3" maxlength="@IssueRules.MaxRemarkLength" @bind="_remark"></textarea>
+            </div>
+            @if (_statusError is not null)
+            {
+                <div class="it-error" role="alert">@_statusError</div>
+            }
+            <div class="it-actions">
+                <button type="button" class="btn btn-success" disabled="@_busy" @onclick="SaveStatusAsync">@(_busy ? "Please wait..." : "Save")</button>
+            </div>
+        }
+
+        @if (_detail.History.Count > 0)
+        {
+            <h3 class="it-section">History</h3>
+            <ul class="it-history">
+                @foreach (var entry in _detail.History)
+                {
+                    <li>
+                        <strong>@IssueRules.StatusLabel(entry.ToStatus)</strong>
+                        <span class="it-hint">@entry.ByName &middot; @When(entry.AtUtc)</span>
+                        @if (entry.Remark is not null)
+                        {
+                            <p>@entry.Remark</p>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    }
+</BottomSheet>
+
+@code {
+    private const string Api = "api/IssueTracker";
+
+    private readonly IssueDraft _draft = new();
+    private readonly Dictionary<int, string> _shots = new();
+    private List<IssueListItemDto> _items = new();
+    private IssueReporterDto? _reporter;
+    private IssueDetailDto? _detail;
+    private bool _canManage;
+    private bool _reporting;
+    private bool _completed;
+    private bool _loading = true;
+    private bool _busy;
+    private string _search = "";
+    private string _remark = "";
+    private IssueStatus _newStatus;
+    private string? _loadError;
+    private string? _formError;
+    private string? _statusError;
+
+    private IEnumerable<IssueListItemDto> Shown => _items
+        .Where(i => (i.Status == IssueStatus.Completed) == _completed)
+        .Where(i => _search.Trim() is var q && (q.Length == 0
+            || $"{i.ReferenceNo} {i.Module} {i.ReporterName} {i.Description}".Contains(q, StringComparison.OrdinalIgnoreCase)));
+
+    // MainLayout restores the session and runs the route guard before this page renders.
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private static string TabClass(bool active) => active ? "it-tab it-tab--on" : "it-tab";
+
+    private static string When(DateTime utc) =>
+        DateTime.SpecifyKind(utc, DateTimeKind.Utc).AddMinutes(330).ToString("dd MMM yyyy, hh:mm tt"); // IST
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _loadError = null;
+        try
+        {
+            var response = await Http.GetAsync(Api);
+            if (!response.IsSuccessStatusCode)
+            {
+                _loadError = response.StatusCode == System.Net.HttpStatusCode.Forbidden
+                    ? "You do not have access to the Issue Tracker."
+                    : await IssueDraft.ErrorAsync(response, "The issues could not be loaded.");
+                return;
+            }
+            var list = await response.Content.ReadFromJsonAsync<IssueListDto>();
+            _items = list?.Items ?? new();
+            _canManage = list?.CanManage ?? false;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _loadError = "The service could not be reached. Please try again.";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task ShowFormAsync()
+    {
+        _reporting = true;
+        if (_reporter is not null) return;
+        try
+        {
+            _reporter = await Http.GetFromJsonAsync<IssueReporterDto>(Api + "/reporter");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            // The details are only shown for information; the API fills them in itself when saving.
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_busy) return;
+        _formError = IssueRules.FieldsError(_draft.Module, _draft.Description);
+        if (_formError is not null) return;
+
+        _busy = true;
+        try
+        {
+            using var content = _draft.ToContent();
+            var response = await Http.PostAsync(Api, content);
+            if (!response.IsSuccessStatusCode)
+            {
+                _formError = await IssueDraft.ErrorAsync(response);
+                return;
+            }
+            var created = await response.Content.ReadFromJsonAsync<IssueCreatedDto>();
+            Toast.Success($"Issue {created?.ReferenceNo} has been raised.");
+            _draft.Clear();
+            _reporting = false;
+            _completed = false;
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _formError = "The service could not be reached. Please try again.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task OpenAsync(int id)
+    {
+        try
+        {
+            var response = await Http.GetAsync($"{Api}/{id}");
+            if (!response.IsSuccessStatusCode)
+            {
+                Toast.Error(await IssueDraft.ErrorAsync(response));
+                return;
+            }
+            _shots.Clear();
+            Show(await response.Content.ReadFromJsonAsync<IssueDetailDto>());
+            StateHasChanged();
+
+            // Fetched with the signed-in client, so the screenshots never need a public or token URL.
+            foreach (var file in _detail?.Attachments ?? new())
+            {
+                var shot = await Http.GetAsync($"{Api}/{id}/attachments/{file.Id}");
+                if (!shot.IsSuccessStatusCode || _detail?.Issue.Id != id) continue;
+                _shots[file.Id] = $"data:{file.ContentType};base64,{Convert.ToBase64String(await shot.Content.ReadAsByteArrayAsync())}";
+                StateHasChanged();
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            Toast.Error("The service could not be reached. Please try again.");
+        }
+    }
+
+    private void Show(IssueDetailDto? detail)
+    {
+        _detail = detail;
+        _newStatus = detail?.Issue.Status ?? IssueStatus.Open;
+        _remark = "";
+        _statusError = null;
+    }
+
+    private void DetailOpenChanged(bool open)
+    {
+        if (!open) Show(null);
+    }
+
+    private async Task SaveStatusAsync()
+    {
+        if (_busy || _detail is null) return;
+        _busy = true;
+        _statusError = null;
+        try
+        {
+            var response = await Http.PostAsJsonAsync($"{Api}/{_detail.Issue.Id}/status",
+                new IssueStatusUpdateDto { Status = _newStatus, Remark = _remark });
+            if (!response.IsSuccessStatusCode)
+            {
+                _statusError = await IssueDraft.ErrorAsync(response);
+                return;
+            }
+            Show(await response.Content.ReadFromJsonAsync<IssueDetailDto>());
+            Toast.Success("Issue updated.");
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _statusError = "The service could not be reached. Please try again.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

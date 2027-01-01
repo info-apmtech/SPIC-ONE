@@ -219,6 +219,9 @@ internal static class Program
 
 		// Pannai Seithi per-subscriber Start Month bi-monthly scheduling (6 / 12 / 18 issues).
 		PannaiSeithiIssueScheduleTests.Run();
+		Console.WriteLine();
+
+		IssueTrackerTests.Run();
 
 		return Check.Report("Total");
 	}

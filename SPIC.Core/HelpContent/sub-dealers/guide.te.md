@@ -167,7 +167,7 @@ confidence: ok
   a: వివరాలు సేవ్ అయిన సబ్ డీలర్లు మాత్రమే లిస్ట్‌లో కనిపిస్తారు. **Maintain Sub Dealer** నొక్కి, సబ్ డీలర్‌ను ఎంచుకుని, వివరాలు నింపి **Submit** నొక్కండి.
 - submit-grey
   q: Submit బటన్ బూడిద రంగులో ఉంది
-  a: ముందు ఒక సబ్ డీలర్‌ను ఎంచుకుని, దాని వివరాలు లోడ్ అయ్యే వరకు ఆగండి. GST PDF, లొకేషన్ లేదా పిన్‌కోడ్ చదువుతున్నప్పుడు కూడా ఆగండి.
+  a: ముందు ఒక సబ్ డీలర్‌ను ఎంచుకుని, దాని వివరాలు లోడ్ అయ్యే వరకు ఆగండి. GST file, లొకేషన్ లేదా పిన్‌కోడ్ చదువుతున్నప్పుడు కూడా ఆగండి.
 - edit-grey
   q: లిస్ట్‌లో పెన్సిల్, బిన్ ఐకాన్‌లు బూడిద రంగులో ఉన్నాయి
   a: మీ రోల్ సబ్ డీలర్లను చూడటానికి మాత్రమే. MO, MDO, JMDO, Admin, AVP, Director మాత్రమే వాటిని మార్చగలరు.
@@ -223,7 +223,7 @@ Admin ఇప్పటికే ఇంపోర్ట్ చేసిన సబ�
 1. **Business Information** కింద, **Select Imported Sub Dealer** నొక్కి, కోడ్ లేదా పేరు టైప్ చేసి సబ్ డీలర్‌ను ఎంచుకోండి. దాని సేవ్ అయిన వివరాలు లోడ్ అవుతాయి. **Firm Name** చెక్ చేయండి (GST లోని ట్రేడ్ నేమ్ ప్రకారం).
 2. **Basic Information** కింద, **State**, **Region**, **HQ** చెక్ చేసి, **Status** ఎంచుకోండి: **Active** లేదా **Inactive**.
 3. **Primary Location** కింద, **Use Current Location** నొక్కండి, లేదా మ్యాప్‌పై నొక్కండి, లేదా Google Maps లింక్ పేస్ట్ చేయండి. అడ్రస్ నింపండి. 6 అంకెల **Pincode** టైప్ చేస్తే State, District, Block, Taluk, Village వాటంతట అవే నిండుతాయి. **Official Contact Number**, **WhatsApp Number**, **Alternative Number** ఎంటర్ చేయండి.
-4. **Tax & Compliance** కింద, **Upload GST Certificate (PDF)** నొక్కండి. యాప్ PDF ను చదివి **GST Number**, **Legal Name**, **Trade Name**, **Constitution of Business** నింపుతుంది. వాటిని చెక్ చేసి, తర్వాత **PAN Number** ఎంటర్ చేయండి.
+4. **Tax & Compliance** కింద, **Upload GST Certificate (PDF, JPG, PNG)** నొక్కండి. యాప్ ఫైల్‌ను చదివి **GST Number**, **Legal Name**, **Trade Name**, **Constitution of Business** నింపుతుంది. వాటిని చెక్ చేసి, తర్వాత **PAN Number** ఎంటర్ చేయండి.
 5. **mFMS Information** కింద, **Retail mFMS ID** ఎంటర్ చేయండి. **Wholesale mFMS ID** తప్పనిసరి కాదు.
 6. **Submit** నొక్కండి. సబ్ డీలర్ సేవ్ అయిందని ఆకుపచ్చ మెసేజ్ వస్తుంది, తర్వాతి దాని కోసం ఫారం ఖాళీ అవుతుంది.
 
@@ -240,16 +240,16 @@ Admin ఇప్పటికే ఇంపోర్ట్ చేసిన సబ�
 | **Pincode** | 6 అంకెలు. ఇది ఊరి పేర్లను మీ కోసం నింపుతుంది. |
 | **Official Contact Number**, **WhatsApp Number**, **Alternative Number** | 10 అంకెల మొబైల్ నంబర్లు. Active కి తప్పనిసరి. |
 | **GST Number** | 15 అక్షరాలు, ఉదాహరణకు 22AAAAA0000A1Z5. Active కి తప్పనిసరి. |
-| **Upload GST Certificate (PDF)** | ఒకే PDF ఫైల్, 5 MB వరకు. Active కి తప్పనిసరి. |
+| **Upload GST Certificate (PDF, JPG, PNG)** | ఒకే PDF, JPG లేదా PNG ఫైల్, 5 MB వరకు. Active కి తప్పనిసరి. |
 | **PAN Number** | 10 అక్షరాలు, ఉదాహరణకు ABCDE1234F. Active కి తప్పనిసరి. |
 | **Retail mFMS ID** | Active కి తప్పనిసరి. |
 
 ## సాధారణ సమస్యలు
 
 - **"Please correct the highlighted fields."** (గుర్తించిన ఫీల్డ్‌లను సరిచేయండి) ప్రతి ఫీల్డ్ కింద ఉన్న ఎరుపు అక్షరాలు చదివి సరిచేయండి.
-- **Submit బటన్ బూడిద రంగులో ఉంది.** ముందు ఒక సబ్ డీలర్‌ను ఎంచుకుని, అది లోడ్ అయ్యే వరకు ఆగండి. GST PDF, లొకేషన్ లేదా పిన్‌కోడ్ చదువుతున్నప్పుడు కూడా ఆగండి.
+- **Submit బటన్ బూడిద రంగులో ఉంది.** ముందు ఒక సబ్ డీలర్‌ను ఎంచుకుని, అది లోడ్ అయ్యే వరకు ఆగండి. GST file, లొకేషన్ లేదా పిన్‌కోడ్ చదువుతున్నప్పుడు కూడా ఆగండి.
 - **"Shortened URL detected."** (చిన్న లింక్ గుర్తించబడింది) లింక్‌ను బ్రౌజర్‌లో తెరిచి, అడ్రస్ బార్ నుంచి పూర్తి అడ్రస్ కాపీ చేసి పేస్ట్ చేయండి.
-- **"Choose a non-empty GST PDF of 5 MB or smaller."** (ఖాళీ కాని, 5 MB లేదా అంతకంటే చిన్న GST PDF ఎంచుకోండి) 5 MB లేదా అంతకంటే తక్కువ PDF ఫైల్ అప్‌లోడ్ చేయండి.
+- **"Choose a non-empty PDF, JPG or PNG of 5 MB or smaller."** (ఖాళీ కాని, 5 MB లేదా అంతకంటే చిన్న PDF, JPG లేదా PNG ఎంచుకోండి) 5 MB లేదా అంతకంటే తక్కువ PDF, JPG లేదా PNG ఫైల్ అప్‌లోడ్ చేయండి.
 - **"GST could not be extracted."** (GST వివరాలు చదవలేకపోయింది) GST వివరాలు మీరే టైప్ చేసి చెక్ చేయండి.
 - **"The selected Sub Dealer does not have a valid Sub Dealer Code. Contact Admin."** (ఎంచుకున్న సబ్ డీలర్‌కు సరైన కోడ్ లేదు. Admin ని సంప్రదించండి) మాస్టర్ రికార్డు తప్పుగా ఉంది. దాన్ని సరిచేయమని Admin ని అడగండి.
 :::

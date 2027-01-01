@@ -1,0 +1,236 @@
+@page "/report-issue"
+@layout SPIC.MauiBlazorApp.Shared.Layout.EmptyLayout
+@implements IDisposable
+@using SPIC.Core.DTOs
+@using SPIC.Core.IssueTracker
+@using SPIC.MauiBlazorApp.Shared.Components.Issues
+@inject HttpClient Http
+@inject NavigationManager Nav
+@inject SPIC.MauiBlazorApp.Shared.Services.LoginState LoginState
+
+<PageTitle>Report an issue - SPIC ONE</PageTitle>
+
+@* Raising an issue before sign-in: captcha, then an SMS code (both checked by the API). *@
+<div class="it-public">
+    <header class="it-public__header">
+        <img src="_content/SPIC.MauiBlazorApp.Shared/Images/LoginImages/logo.png" alt="SPIC" />
+        <button type="button" class="btn btn-outline-success btn-sm" @onclick='() => Nav.NavigateTo("/login")'>Back to login</button>
+    </header>
+
+    <main class="it-public__main">
+        <h1>Report an issue</h1>
+        <p class="it-lead">Tell us what went wrong and attach screenshots to help reproduce it.</p>
+
+        @if (_reference is not null)
+        {
+            <section class="it-card it-done" role="status">
+                <i class="bi bi-check-circle-fill" aria-hidden="true"></i>
+                <h2>Your issue has been raised</h2>
+                <p>Reference number <strong>@_reference</strong>. Please keep it for follow-up.</p>
+                <div class="it-actions it-actions--center">
+                    <button type="button" class="btn btn-success" @onclick="StartAgainAsync">Report another issue</button>
+                </div>
+            </section>
+        }
+        else
+        {
+            <form class="it-card" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+                <div class="it-field">
+                    <label for="it-name">Your name <span class="it-required" aria-hidden="true">*</span></label>
+                    <input id="it-name" class="form-control" maxlength="@IssueRules.MaxNameLength" autocomplete="name" @bind="_name" />
+                </div>
+
+                <IssueFields Draft="_draft" />
+
+                <div class="it-field">
+                    <label for="it-phone">Mobile number <span class="it-required" aria-hidden="true">*</span></label>
+                    <input id="it-phone" class="form-control" type="tel" inputmode="numeric" maxlength="15" autocomplete="tel"
+                           placeholder="10-digit mobile number" disabled="@_codeSent" @bind="_phone" />
+                </div>
+
+                @if (!_codeSent)
+                {
+                    <div class="it-field">
+                        <label for="it-captcha">Type the numbers in the picture <span class="it-required" aria-hidden="true">*</span></label>
+                        <div class="it-captcha">
+                            @if (_captcha is not null)
+                            {
+                                <img src="@_captcha.Image" alt="Captcha: numbers to type" width="180" height="56" />
+                            }
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="LoadCaptchaAsync" title="New picture" aria-label="New picture">
+                                <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <input id="it-captcha" class="form-control" inputmode="numeric" maxlength="@IssueCaptcha.Length" autocomplete="off" @bind="_answer" />
+                    </div>
+                }
+                else
+                {
+                    <div class="it-field">
+                        <label for="it-code">SMS code <span class="it-required" aria-hidden="true">*</span></label>
+                        <input id="it-code" class="form-control" inputmode="numeric" maxlength="6" autocomplete="one-time-code" @bind="_code" />
+                        <div class="it-hint">
+                            A 6-digit code was sent to @_phone. It works for 5 minutes.
+                            @if (_devCode is not null)
+                            {
+                                <span>(Development code: @_devCode)</span>
+                            }
+                        </div>
+                        <button type="button" class="btn btn-link btn-sm p-0" disabled="@(_busy || _resendIn > 0)" @onclick="ChangeNumberAsync">
+                            @(_resendIn > 0 ? $"New code or number in {_resendIn}s" : "Ask for a new code or change the number")
+                        </button>
+                    </div>
+                }
+
+                @if (_error is not null)
+                {
+                    <div class="it-error" role="alert">@_error</div>
+                }
+
+                <div class="it-actions">
+                    <button type="submit" class="btn btn-success" disabled="@_busy">
+                        @(_busy ? "Please wait..." : _codeSent ? "Submit issue" : "Send SMS code")
+                    </button>
+                </div>
+            </form>
+        }
+    </main>
+</div>
+
+@code {
+    private const string Api = "api/IssueTrackerPublic/";
+
+    private readonly IssueDraft _draft = new();
+    private IssueCaptchaDto? _captcha;
+    private string _name = "";
+    private string _phone = "";
+    private string _answer = "";
+    private string _code = "";
+    private string? _devCode;
+    private string? _error;
+    private string? _reference;
+    private bool _codeSent;
+    private bool _busy;
+    private int _resendIn;
+    private CancellationTokenSource? _countdown;
+
+    protected override void OnInitialized()
+    {
+        // A signed-in user uses the tracker itself: no captcha or code there.
+        if (LoginState.IsLoggedIn) Nav.NavigateTo("/IssueTracker", replace: true);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || LoginState.IsLoggedIn) return;
+        await LoadCaptchaAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadCaptchaAsync()
+    {
+        _answer = "";
+        try
+        {
+            _captcha = await Http.GetFromJsonAsync<IssueCaptchaDto>(Api + "captcha");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            _captcha = null;
+            _error = "The service could not be reached. Please try again.";
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_busy) return;
+        _error = IssueRules.NameError(_name)
+            ?? IssueRules.FieldsError(_draft.Module, _draft.Description);
+        if (_error is not null) return;
+
+        _busy = true;
+        try
+        {
+            if (_codeSent) await CreateAsync();
+            else await SendCodeAsync();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _error = "The service could not be reached. Please try again.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SendCodeAsync()
+    {
+        var response = await Http.PostAsJsonAsync(Api + "otp/request",
+            new IssueOtpRequestDto { Phone = _phone, CaptchaToken = _captcha?.Token, CaptchaAnswer = _answer });
+        if (!response.IsSuccessStatusCode)
+        {
+            _error = await IssueDraft.ErrorAsync(response);
+            await LoadCaptchaAsync(); // each captcha has one try
+            return;
+        }
+
+        var sent = await response.Content.ReadFromJsonAsync<IssueOtpResponseDto>();
+        _codeSent = true;
+        _code = "";
+        _devCode = sent?.DevCode;
+        StartCountdown(sent?.ResendInSeconds ?? 30);
+    }
+
+    private async Task CreateAsync()
+    {
+        using var content = _draft.ToContent(("phone", _phone), ("code", _code), ("name", _name));
+        var response = await Http.PostAsync(Api + "issues", content);
+        if (!response.IsSuccessStatusCode)
+        {
+            _error = await IssueDraft.ErrorAsync(response);
+            return;
+        }
+        _reference = (await response.Content.ReadFromJsonAsync<IssueCreatedDto>())?.ReferenceNo;
+    }
+
+    private async Task ChangeNumberAsync()
+    {
+        _codeSent = false;
+        _devCode = null;
+        _error = null;
+        await LoadCaptchaAsync();
+    }
+
+    private async Task StartAgainAsync()
+    {
+        _draft.Clear();
+        _reference = null;
+        _name = _phone = _code = "";
+        await ChangeNumberAsync();
+    }
+
+    private void StartCountdown(int seconds)
+    {
+        _countdown?.Cancel();
+        _countdown = new CancellationTokenSource();
+        var token = _countdown.Token;
+        _resendIn = seconds;
+        _ = InvokeAsync(async () =>
+        {
+            while (_resendIn > 0 && !token.IsCancellationRequested)
+            {
+                await Task.Delay(1000);
+                if (token.IsCancellationRequested) return;
+                _resendIn--;
+                StateHasChanged();
+            }
+        });
+    }
+
+    public void Dispose()
+    {
+        _countdown?.Cancel();
+        _countdown?.Dispose();
+    }
+}

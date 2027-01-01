@@ -481,18 +481,54 @@ svg.hc-links { position: absolute; inset: 0; width: 100%; height: 100%; z-index:
 }
 
 /* ---------- print / save as PDF (web) ---------- */
+/* A closed answer stays on the page, hidden, so that it prints. */
+.hc-a--closed { display: none; }
+
+/* Paper is only about 720px wide, so the browser would use the phone layout (bottom menu, stacked
+   columns). Everything here is print-only and only applies while a module guide is open. */
 @media print {
-    .hc-lnav, .hc-rail, .hc-hright, .hc-hbtns, .hc-prog, .hc-fb, .hc-pn, .hc-orb, .hc-dots, .hc-legend, .hc-sgh__acts, .hc-tour-card, .hc-tour-spot, .hc-tour-dim, .hc-lane-wrap svg.hc-links { display: none !important; }
-    .hc-page { background: #fff; }
-    .hc-banner { background: #0b6b3a !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; animation: none; }
-    .hc-ani { opacity: 1 !important; animation: none !important; }
-    .hc-banner h1 { color: #fff !important; background: none; -webkit-background-clip: border-box; background-clip: border-box; }
-    .hc-lay { display: block; padding: 0; max-width: none; }
-    .hc-sb > div:first-child:not(.hc-steps) { position: static; }
-    .hc-blk { break-inside: auto; border: 0; padding: 12px 0; }
-    .hc-sg { break-inside: avoid; }
-    .hc-lane-wrap, .hc-detail { display: none !important; }
-    .hc-vflow { display: block !important; }
-    .hc-a { display: block !important; }
-    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    /* The app around the guide: side menu, rail, top bar, bottom tabs, sheets, pop-ups. */
+    body:has(.hc-guide) .app-shell > :not(.content-wrap),
+    body:has(.hc-guide) .app-shell ~ *,
+    body:has(.hc-guide) .content-wrap > .topbar,
+    body:has(.hc-guide) #blazor-error-ui { display: none !important; }
+
+    /* The app scrolls inside fixed-height boxes; let the whole guide flow onto the pages. */
+    html:has(.hc-guide),
+    body:has(.hc-guide),
+    body:has(.hc-guide) .app-shell,
+    body:has(.hc-guide) .content-wrap,
+    body:has(.hc-guide) .main-content { display: block !important; height: auto !important; min-height: 0 !important; overflow: visible !important; margin: 0 !important; padding: 0 !important; background: #fff !important; }
+
+    /* Zoomed out, the page is about 950px wide to the layout rules: the desktop view, not the phone one. */
+    .hc-guide { zoom: .75; background: #fff; }
+    .hc-guide, .hc-guide * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .hc-guide *, .hc-guide *::before, .hc-guide *::after { animation: none !important; transition: none !important; box-shadow: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+    /* Controls that only make sense on screen. */
+    .hc-guide :is(.hc-lnav, .hc-rail, .hc-hbtns, .hc-prog, .hc-crumb__lang, .hc-fb, .hc-pn, .hc-orb, .hc-dots, .hc-wv, .hc-legend, .hc-detail, .hc-lane-wrap, .hc-sgh__acts, .hc-q .bi-chevron-down) { display: none !important; }
+
+    /* Banner: the finished picture of the example journey, with nothing half-way through a movement. */
+    .hc-guide .hc-banner { background-size: 100% 100%; border-radius: 18px; margin-bottom: 26px; }
+    .hc-guide .hc-ani { opacity: 1 !important; }
+    .hc-guide .hc-banner h1 { color: #fff; background: none; -webkit-background-clip: border-box; background-clip: border-box; }
+    .hc-guide .hc-jr circle { opacity: 1 !important; }
+    .hc-guide .hc-jr path[pathLength] { stroke-dashoffset: 0 !important; }
+    .hc-guide .hc-jr g[filter] { display: none; }
+    .hc-guide .hc-ticker > div { height: 30px; display: flex; flex-direction: column; justify-content: flex-end; transform: none !important; }
+    .hc-guide .hc-ticker span { flex: none; }
+
+    /* Content: one column, every answer open, the flow as a top-to-bottom list. */
+    .hc-guide .hc-lay { display: block; max-width: none; padding: 0; }
+    /* Space between sections is a margin, which the browser drops at the top of a new page. */
+    .hc-guide .hc-blk { border: 0; border-radius: 0; padding: 0; margin: 0 0 32px; }
+    .hc-guide .hc-vflow { display: block !important; }
+    /* The divider goes under the answer, so that it stays with its question. */
+    .hc-guide .hc-q { border-bottom: 0; padding: 14px 4px 6px; }
+    .hc-guide .hc-a { display: block !important; border-bottom: 1px solid var(--hc-line); }
+    .hc-guide .hc-sb > div:first-child:not(.hc-steps) { position: static; }
+
+    /* Page breaks: keep each card and step whole, and a heading with what follows it. */
+    .hc-guide :is(.hc-banner, .hc-fact, .hc-vf, .hc-sx, .hc-role, .hc-sb, .hc-frame, .hc-step, .hc-callout, .hc-q, .hc-a, tr, img) { break-inside: avoid; }
+    .hc-guide :is(.hc-kick, .hc-sub, .hc-mt, .hc-sgh, .hc-intro, .hc-q, h2, h3, h4, .help-label) { break-inside: avoid; break-after: avoid; }
 }
