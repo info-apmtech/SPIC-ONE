@@ -454,11 +454,13 @@ public static class ShellNavigation
         new("AgeingReport", "Ageing Report", "bi-clipboard-data-fill", "/AgeingReport", nameof(PagePermission.AgeingReport)) { Group = GroupSubsidy },
         new("Acknowledgement", "Acknowledgement", "bi-clipboard-check", "/Acknowledgement", nameof(PagePermission.Acknowledgement)) { Group = GroupSubsidy },
         new("LiquidationCycle", "Liquidation Cycle", "bi-graph-up-arrow", "/LiquidationCycle", nameof(PagePermission.LiquidationCycle)) { Group = GroupSubsidy },
-        new("TopRankingDistrict", "Top Ranking District", "bi-trophy-fill", "/TopRankingDistrict", nameof(PagePermission.TopRankingDistrict)) { Group = GroupSubsidy },
-        new("TopRankingWholesalers", "Top Ranking Wholesaler", "bi-award-fill", "/TopRankingWholesalers", nameof(PagePermission.TopRankingWholesalers)) { Group = GroupSubsidy },
-        new("TopRankingRetailers", "Top Ranking Retailers", "bi-shop", "/TopRankingRetailers", nameof(PagePermission.TopRankingRetailers)) { Group = GroupSubsidy },
-        new("ProductWiseStockAvailability", "Productwise Stock Availability", "bi-columns-gap", "/ProductWiseStockAvailability", nameof(PagePermission.ProductWiseStockAvailability)) { Group = GroupSubsidy },
-        new("StateWiseGlobalStockReconciliation", "State-wise Stock Reconciliation", "bi-table", "/StateWiseGlobalStockReconciliation", nameof(PagePermission.ProductWiseStockAvailability)) { Group = GroupSubsidy },
+        // Rule = HiddenFromMenu: report menus hidden from everyone (2027-01-01). The entries stay because
+        // route permission lookup reads them; remove the Rule to show a menu again.
+        new("TopRankingDistrict", "Top Ranking District", "bi-trophy-fill", "/TopRankingDistrict", nameof(PagePermission.TopRankingDistrict)) { Group = GroupSubsidy, Rule = HiddenFromMenu },
+        new("TopRankingWholesalers", "Top Ranking Wholesaler", "bi-award-fill", "/TopRankingWholesalers", nameof(PagePermission.TopRankingWholesalers)) { Group = GroupSubsidy, Rule = HiddenFromMenu },
+        new("TopRankingRetailers", "Top Ranking Retailers", "bi-shop", "/TopRankingRetailers", nameof(PagePermission.TopRankingRetailers)) { Group = GroupSubsidy, Rule = HiddenFromMenu },
+        new("ProductWiseStockAvailability", "Productwise Stock Availability", "bi-columns-gap", "/ProductWiseStockAvailability", nameof(PagePermission.ProductWiseStockAvailability)) { Group = GroupSubsidy, Rule = HiddenFromMenu },
+        new("StateWiseGlobalStockReconciliation", "State-wise Stock Reconciliation", "bi-table", "/StateWiseGlobalStockReconciliation", nameof(PagePermission.ProductWiseStockAvailability)) { Group = GroupSubsidy, Rule = HiddenFromMenu },
         new("StockDetails", "Stock Details", "bi-inboxes-fill", "/StockDetails", nameof(PagePermission.StockDetails)) { Group = GroupSubsidy },
         // Admin-only tool: no PagePermission exists for it on purpose (it is not a Designation page).
         new("ExcelFormatFileUpload", "File Upload", "bi-file-earmark-arrow-up-fill", "/ExcelFormatFileUpload", "ExcelFormatFileUpload")
@@ -680,6 +682,8 @@ public static class ShellNavigation
         AppRole.Farmer => FarmerPriority,
         _ => DefaultPriority
     };
+
+    private static bool HiddenFromMenu(LoginState state) => false;
 
     // ---------------------------------------------------------------------------------------------
     // Accessibility of a single destination for the signed-in user.

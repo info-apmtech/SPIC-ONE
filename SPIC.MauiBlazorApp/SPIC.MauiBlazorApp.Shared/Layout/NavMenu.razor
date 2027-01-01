@@ -426,6 +426,8 @@
                             </NavLink>
                         </li>
                     }
+                    @* Report menus hidden from everyone (2027-01-01). To restore, delete this line and the closing line below,
+                       then restore the lines commented out in AnySubsidyAccessible and AnySubsidyItemMatches.
                     @if (loginState.CanSeeMenu(PagePermission.TopRankingDistrict))
                     {
                         <li class="submenu-item">
@@ -471,6 +473,7 @@
                             </NavLink>
                         </li>
                     }
+                    *@
                     @if (loginState.CanSeeMenu(PagePermission.StockDetails))
                     {
                         <li class="submenu-item">
@@ -1800,10 +1803,10 @@
         || loginState.CanSeeMenu(PagePermission.AgeingReport)
         || loginState.CanSeeMenu(PagePermission.Acknowledgement)
         || loginState.CanSeeMenu(PagePermission.LiquidationCycle)
-        || loginState.CanSeeMenu(PagePermission.TopRankingDistrict)
-        || loginState.CanSeeMenu(PagePermission.TopRankingWholesalers)
-        || loginState.CanSeeMenu(PagePermission.TopRankingRetailers)
-        || loginState.CanSeeMenu(PagePermission.ProductWiseStockAvailability)
+        // || loginState.CanSeeMenu(PagePermission.TopRankingDistrict)
+        // || loginState.CanSeeMenu(PagePermission.TopRankingWholesalers)
+        // || loginState.CanSeeMenu(PagePermission.TopRankingRetailers)
+        // || loginState.CanSeeMenu(PagePermission.ProductWiseStockAvailability)
         || loginState.CanSeeMenu(PagePermission.StockDetails);
 
     private bool AnySubsidyItemMatches =>
@@ -1812,10 +1815,10 @@
         || SearchState.Matches("Ageing Report")
         || SearchState.Matches("Acknowledgement")
         || SearchState.Matches("Liquidation Cycle")
-        || SearchState.Matches("Top Ranking District")
-        || SearchState.Matches("Top Ranking Wholesaler")
-        || SearchState.Matches("Top Ranking Retailers")
-        || SearchState.Matches("Productwise Stock Availability")
+        // || SearchState.Matches("Top Ranking District")
+        // || SearchState.Matches("Top Ranking Wholesaler")
+        // || SearchState.Matches("Top Ranking Retailers")
+        // || SearchState.Matches("Productwise Stock Availability")
         || SearchState.Matches("Stock Details")
         // Same condition as the File Upload child above: it only renders for Admin, so searching
         // for it must not expand the group for a user who will never see it.
