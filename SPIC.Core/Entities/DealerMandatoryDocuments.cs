@@ -30,7 +30,14 @@
 
         public static bool IsMandatoryFor(DealerRegistration? dealer) => dealer?.IsNewDealerRegistration == true;
 
-        /// <summary>ITR (both years) and the specimen signature of each company the dealer belongs to.</summary>
+        /// <summary>
+        /// The ITR financial years must be picked only while a new dealer is still being registered.
+        /// Once the dealer code is issued the record is maintained like an existing dealer.
+        /// </summary>
+        public static bool RequiresFinancialYears(DealerRegistration? dealer) =>
+            IsMandatoryFor(dealer) && string.IsNullOrWhiteSpace(dealer!.DealerCode);
+
+        /// <summary>ITR (both years, with their financial year) and the specimen signature of each company the dealer belongs to.</summary>
         public static List<string> Missing(DealerRegistration dealer, DealerRegistrationDocuments? documents)
         {
             if (!IsMandatoryFor(dealer)) return new List<string>();
@@ -44,7 +51,13 @@
                 required.Add(("SPIC Specimen Signature", documents?.SpecimanFilePath));
             if (dealer.InGreenStar)
                 required.Add(("Greenstar Specimen Signature", documents?.GreenstarSpecimanFilePath));
-            return Names(required.ToArray());
+            var missing = Names(required.ToArray());
+            if (RequiresFinancialYears(dealer))
+            {
+                if ((documents?.FY1 ?? 0) <= 0) missing.Add("Financial Year for IT Returns for Last Year");
+                if ((documents?.FY2 ?? 0) <= 0) missing.Add("Financial Year for IT Returns for Last 2nd Year");
+            }
+            return missing;
         }
 
         /// <summary>One entry per asset with missing documents, e.g. "Land 'North plot': Property Document".</summary>

@@ -993,8 +993,13 @@
             new("Aadhaar Copy", !string.IsNullOrEmpty(_dealer.AadhaarFilePath)),
         };
 
-        _enclosureItems.Add(new("IT Returns (FY1)", !string.IsNullOrEmpty(_docs?.FY1ITReturnFilePath)));
-        _enclosureItems.Add(new("IT Returns (FY2)", !string.IsNullOrEmpty(_docs?.FY2ITReturnFilePath)));
+        var needsFy = SPIC.Core.Entities.DealerMandatoryDocuments.RequiresFinancialYears(_dealer);
+        var fy1Missing = needsFy && (_docs?.FY1 ?? 0) <= 0;
+        var fy2Missing = needsFy && (_docs?.FY2 ?? 0) <= 0;
+        _enclosureItems.Add(new(fy1Missing ? "IT Returns (FY1) — select the FY" : "IT Returns (FY1)",
+            !fy1Missing && !string.IsNullOrEmpty(_docs?.FY1ITReturnFilePath)));
+        _enclosureItems.Add(new(fy2Missing ? "IT Returns (FY2) — select the FY" : "IT Returns (FY2)",
+            !fy2Missing && !string.IsNullOrEmpty(_docs?.FY2ITReturnFilePath)));
 
         // Bank Guarantee Certificate is optional; it is only listed here when uploaded.
         if (_docs != null && !string.IsNullOrEmpty(_docs.BankGauranteeFilePath))
