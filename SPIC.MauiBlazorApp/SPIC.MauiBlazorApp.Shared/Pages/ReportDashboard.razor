@@ -7,6 +7,8 @@
 @inject HttpClient Http
 @inject NavigationManager Navigation
 @inject ILogger<ReportDashboard> Logger
+@inject SPIC.MauiBlazorApp.Shared.Services.ShellSession Shell
+@implements IDisposable
 
 
 <div class="container-fluid py-4 px-0 dsh-page">
@@ -21,7 +23,18 @@
     <PageHeader Title="Dashboard" CssClass="dsh-page-title" />
 
     <div class="dsh-welcome-banner">
-         <img src="_content/SPIC.MauiBlazorApp.Shared/Images/Schemes/HumanIcon.jpg" alt="Admin" class="dsh-welcome-avatar">
+        @* Same photo or initial as the user menu (top right), so the two always match. *@
+        @if (!string.IsNullOrWhiteSpace(Shell.ProfileImageUrl))
+        {
+            <img src="@Shell.ProfileImageUrl" alt="@Shell.UserName" class="dsh-welcome-avatar">
+        }
+        else
+        {
+            <div class="dsh-welcome-avatar" aria-hidden="true"
+                 style="display:flex;align-items:center;justify-content:center;flex-shrink:0;border-radius:50%;background:#0a6b3a;color:#fff;font-size:1.5rem;font-weight:700;">
+                @Shell.UserInitial
+            </div>
+        }
         <div>
             <h2 class="dsh-welcome-title">WELCOME BACK, <span>SDWA ADMIN</span> 👏</h2>
             <p class="dsh-welcome-sub">Monitor Welfare Approvals, Dealer Operations, Payments, And Guest House Activities Efficiently.</p>
@@ -569,6 +582,13 @@
 
     // Guest house names by id, so OccupancyByProperty does not scan _rooms per group.
     private Dictionary<int, string> _guestHouseNameById = new();
+
+    // The name and photo are published after the shell reads the token, possibly after this page renders.
+    protected override void OnInitialized() => Shell.OnChange += OnShellChanged;
+
+    private void OnShellChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Shell.OnChange -= OnShellChanged;
 
     protected override async Task OnInitializedAsync()
     {
