@@ -43,6 +43,8 @@ builder.Services.AddControllers(o => o.Filters.Add<SpicAPI.Controllers.FarmerDen
 builder.Services.AddHttpClient();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddHealthChecks();
+// Issue Tracker (docs/issue-tracker.md): saves issues and their private screenshots.
+builder.Services.AddScoped<SpicAPI.Services.IssueTrackerStore>();
 
 // In Azure the API runs as several replicas. Data-protection keys (Identity
 // tokens) must be shared between them, so when DataProtection:KeysPath is

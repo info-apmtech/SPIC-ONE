@@ -1738,19 +1738,6 @@ namespace Spic.Infrastructure.Migrations
                     b.ToTable("Categories");
                 });
 
-            modelBuilder.Entity("SPIC.Core.Entities.CmpDocumentTypeRole", b =>
-                {
-                    b.Property<int>("DocumentTypeId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("RoleId")
-                        .HasColumnType("integer");
-
-                    b.HasKey("DocumentTypeId", "RoleId");
-
-                    b.ToTable("CmpDocumentTypeRoles");
-                });
-
             modelBuilder.Entity("SPIC.Core.Entities.CmpDocumentTypeEmployee", b =>
                 {
                     b.Property<int>("DocumentTypeId")
@@ -1762,6 +1749,19 @@ namespace Spic.Infrastructure.Migrations
                     b.HasKey("DocumentTypeId", "UserId");
 
                     b.ToTable("CmpDocumentTypeEmployees");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.CmpDocumentTypeRole", b =>
+                {
+                    b.Property<int>("DocumentTypeId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RoleId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("DocumentTypeId", "RoleId");
+
+                    b.ToTable("CmpDocumentTypeRoles");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.CommunityPost", b =>
@@ -2137,6 +2137,9 @@ namespace Spic.Infrastructure.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<int?>("EntityCompany")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("EntityDealerId")
                         .HasColumnType("integer");
 
@@ -2154,6 +2157,10 @@ namespace Spic.Infrastructure.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.PrimitiveCollection<int[]>("FertilizerProductIds")
+                        .IsRequired()
+                        .HasColumnType("integer[]");
+
                     b.Property<DateTime?>("GovernmentApprovedAt")
                         .HasColumnType("timestamp without time zone");
 
@@ -2168,13 +2175,6 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<string>("GovernmentComments")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
-
-                    b.Property<int?>("EntityCompany")
-                        .HasColumnType("integer");
-
-                    b.PrimitiveCollection<int[]>("FertilizerProductIds")
-                        .IsRequired()
-                        .HasColumnType("integer[]");
 
                     b.Property<int?>("HeadquarterId")
                         .HasColumnType("integer");
@@ -9685,6 +9685,203 @@ namespace Spic.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("IfmsProducts");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.IssueAttachment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int>("IssueTicketId")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("StoredName")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IssueTicketId");
+
+                    b.ToTable("IssueAttachments");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.IssueCaptchaUse", b =>
+                {
+                    b.Property<string>("Nonce")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.HasKey("Nonce");
+
+                    b.HasIndex("ExpiresAtUtc");
+
+                    b.ToTable("IssueCaptchaUses");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.IssueHistory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("AtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("ByName")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("ByUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<int>("FromStatus")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("IssueTicketId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Remark")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("ToStatus")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IssueTicketId");
+
+                    b.ToTable("IssueHistories");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.IssueOtpChallenge", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("ConsumedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("RequestIp")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAtUtc");
+
+                    b.HasIndex("Phone", "CreatedAtUtc");
+
+                    b.HasIndex("RequestIp", "CreatedAtUtc");
+
+                    b.ToTable("IssueOtpChallenges");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.IssueTicket", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("Module")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ReporterEmail")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("ReporterName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ReporterPhone")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("ReporterUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.Property<int>("Source")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReporterUserId", "CreatedAtUtc");
+
+                    b.HasIndex("Status", "CreatedAtUtc");
+
+                    b.ToTable("IssueTickets");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.JMDOAttendance", b =>
@@ -20069,6 +20266,24 @@ namespace Spic.Infrastructure.Migrations
                     b.Navigation("HeadquarterBudgetSummary");
                 });
 
+            modelBuilder.Entity("SPIC.Core.Entities.IssueAttachment", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.IssueTicket", null)
+                        .WithMany("Attachments")
+                        .HasForeignKey("IssueTicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.IssueHistory", b =>
+                {
+                    b.HasOne("SPIC.Core.Entities.IssueTicket", null)
+                        .WithMany("History")
+                        .HasForeignKey("IssueTicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("SPIC.Core.Entities.JMDOTrackingPoint", b =>
                 {
                     b.HasOne("SPIC.Core.Entities.JMDOTrackingSession", "TrackingSession")
@@ -21087,6 +21302,13 @@ namespace Spic.Infrastructure.Migrations
             modelBuilder.Entity("SPIC.Core.Entities.HeadquarterBudgetSummary", b =>
                 {
                     b.Navigation("HeadquarterBudgetAllocations");
+                });
+
+            modelBuilder.Entity("SPIC.Core.Entities.IssueTicket", b =>
+                {
+                    b.Navigation("Attachments");
+
+                    b.Navigation("History");
                 });
 
             modelBuilder.Entity("SPIC.Core.Entities.JMDOAttendance", b =>

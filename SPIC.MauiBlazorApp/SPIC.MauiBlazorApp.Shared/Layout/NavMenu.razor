@@ -1316,6 +1316,14 @@
         </NavLink>
     }
 
+    @if (loginState.CanSeeMenu(PagePermission.IssueTracker))
+    {
+        <NavLink class="@NavLinkClass("IssueTracker")" href="/IssueTracker">
+            <i class="bi bi-bug SideBariconimg" style="font-size:18px;display:inline-flex;align-items:center;justify-content:center;" aria-hidden="true"></i>
+            Issue Tracker
+        </NavLink>
+    }
+
     @* Farmer call-back requests (farmer portal Task 2): JMDO / MDO / RM / RMD and Admin (ShellNavigation.ShowFarmerRequests). *@
     @if (ShellNavigation.ShowFarmerRequests(loginState))
     {

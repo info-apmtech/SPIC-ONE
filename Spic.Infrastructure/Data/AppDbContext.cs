@@ -606,6 +606,48 @@ namespace Spic.Infrastructure.Data
                 entity.HasOne(x => x.Subscription).WithMany().HasForeignKey(x => x.SubscriptionId).OnDelete(DeleteBehavior.Restrict);
             });
 
+            // Issue Tracker (docs/issue-tracker.md).
+            builder.Entity<IssueTicket>(entity =>
+            {
+                entity.Property(x => x.Module).HasMaxLength(100);
+                entity.Property(x => x.Description).HasMaxLength(2000);
+                entity.Property(x => x.ReporterName).HasMaxLength(100);
+                entity.Property(x => x.ReporterPhone).HasMaxLength(20);
+                entity.Property(x => x.ReporterEmail).HasMaxLength(256);
+                entity.Property(x => x.ReporterUserId).HasMaxLength(450);
+                entity.HasIndex(x => new { x.Status, x.CreatedAtUtc });
+                entity.HasIndex(x => new { x.ReporterUserId, x.CreatedAtUtc });
+                entity.HasMany(x => x.Attachments).WithOne().HasForeignKey(x => x.IssueTicketId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasMany(x => x.History).WithOne().HasForeignKey(x => x.IssueTicketId).OnDelete(DeleteBehavior.Cascade);
+            });
+            builder.Entity<IssueAttachment>(entity =>
+            {
+                entity.Property(x => x.FileName).HasMaxLength(200);
+                entity.Property(x => x.StoredName).HasMaxLength(64);
+                entity.Property(x => x.ContentType).HasMaxLength(50);
+            });
+            builder.Entity<IssueHistory>(entity =>
+            {
+                entity.Property(x => x.Remark).HasMaxLength(1000);
+                entity.Property(x => x.ByUserId).HasMaxLength(450);
+                entity.Property(x => x.ByName).HasMaxLength(256);
+            });
+            builder.Entity<IssueOtpChallenge>(entity =>
+            {
+                entity.Property(x => x.Phone).HasMaxLength(10);
+                entity.Property(x => x.CodeHash).HasMaxLength(64);
+                entity.Property(x => x.RequestIp).HasMaxLength(64);
+                entity.HasIndex(x => new { x.Phone, x.CreatedAtUtc });
+                entity.HasIndex(x => new { x.RequestIp, x.CreatedAtUtc });
+                entity.HasIndex(x => x.CreatedAtUtc);
+            });
+            builder.Entity<IssueCaptchaUse>(entity =>
+            {
+                entity.HasKey(x => x.Nonce);
+                entity.Property(x => x.Nonce).HasMaxLength(32);
+                entity.HasIndex(x => x.ExpiresAtUtc);
+            });
+
             // Farmer Portal (docs/farmer-portal.md): OTP challenges and the farmer's own profile.
             builder.Entity<FarmerOtpChallenge>(entity =>
             {
@@ -1709,6 +1751,13 @@ namespace Spic.Infrastructure.Data
 
         //// Farmer Portal
         public DbSet<FarmerOtpChallenge> FarmerOtpChallenges { get; set; }
+
+        // Issue Tracker (docs/issue-tracker.md)
+        public DbSet<IssueTicket> IssueTickets { get; set; }
+        public DbSet<IssueAttachment> IssueAttachments { get; set; }
+        public DbSet<IssueHistory> IssueHistories { get; set; }
+        public DbSet<IssueOtpChallenge> IssueOtpChallenges { get; set; }
+        public DbSet<IssueCaptchaUse> IssueCaptchaUses { get; set; }
         public DbSet<FarmerProfile> FarmerProfiles { get; set; }
         public DbSet<FarmerContactRequest> FarmerContactRequests { get; set; }
         public DbSet<FertilizerCropNorm> FertilizerCropNorms { get; set; }
