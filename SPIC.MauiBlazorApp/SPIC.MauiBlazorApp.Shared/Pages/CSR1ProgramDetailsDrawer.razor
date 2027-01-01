@@ -553,6 +553,19 @@
         @* FOOTER                                            *@
         @* ================================================= *@
 
+        @if (CanEditProgramDate && details != null && !isLoading)
+        {
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 20px;border-top:1px solid #e5e7eb;">
+                <label for="csr-pd-admin-date" style="margin:0;font-weight:600;">Program Date (Admin)</label>
+                <input id="csr-pd-admin-date" type="date" class="form-control" style="width:auto;" @bind="adminProgramDate" @bind:format="yyyy-MM-dd" />
+                <button type="button" class="csr-pd-footer-btn csr-pd-footer-primary"
+                        disabled="@(isActionInProgress || adminProgramDate == null || adminProgramDate.Value.Date == details.CSR1Date.Date)"
+                        @onclick="UpdateProgramDate">
+                    Update Date
+                </button>
+            </div>
+        }
+
         <div class="csr-pd-footer">
 
             <button type="button"
@@ -1819,6 +1832,7 @@
                     $"api/CSR1/details/{CSR1Id}");
 
             await LoadReviewFormAsync();
+            adminProgramDate = details == null || details.CSR1Date == default ? null : details.CSR1Date.Date;
             approvalFlow = null;
             // Server supplies workflow mode and permissions for post-26th applications.
             // A missing endpoint does not change legacy button behavior.
@@ -1938,7 +1952,7 @@
          string.Equals(details.Status, "Submitted", StringComparison.OrdinalIgnoreCase) ||
          string.Equals(details.Status, "Pending", StringComparison.OrdinalIgnoreCase)) &&
         (loginState.IsAdmin ||
-         (IsHQScope && loginState.UserRole == AppRole.MO) ||
+         (IsHQScope && (loginState.UserRole == AppRole.MO || loginState.UserRole == AppRole.RMD)) ||
          (IsStateScope && loginState.UserRole == AppRole.SMD));
 
     private bool LegacyCanApprove =>
@@ -1967,6 +1981,39 @@
         (loginState.IsAdmin ||
          (IsHQScope && (loginState.UserRole == AppRole.MO || loginState.UserRole == AppRole.RM || loginState.UserRole == AppRole.RMD)) ||
          (IsStateScope && (loginState.UserRole == AppRole.SMD || loginState.UserRole == AppRole.SMM)));
+
+    private bool CanEditProgramDate => loginState.UserRole is AppRole.Admin or AppRole.SuperAdmin;
+    private DateTime? adminProgramDate;
+
+    private async Task UpdateProgramDate()
+    {
+        if (details == null || adminProgramDate == null || isActionInProgress || !CanEditProgramDate) return;
+        try
+        {
+            isActionInProgress = true;
+            var response = await Http.PutAsync(
+                $"api/CSR1/{details.Id}/program-date?date={adminProgramDate.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}", null);
+            if (response.IsSuccessStatusCode)
+            {
+                ShowCSRPopup("Program date updated.");
+                await LoadCSR1Details();
+                await OnStatusChanged.InvokeAsync();
+            }
+            else
+            {
+                var err = await response.Content.ReadAsStringAsync();
+                ShowCSRPopup(string.IsNullOrWhiteSpace(err) ? "Failed to update the program date." : err, false);
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowCSRPopup($"Error updating the program date: {ex.Message}", false);
+        }
+        finally
+        {
+            isActionInProgress = false;
+        }
+    }
 
     private async Task ValidateCSR1()
     {

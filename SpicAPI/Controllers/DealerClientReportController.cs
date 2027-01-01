@@ -1,4 +1,4 @@
-﻿using ClosedXML.Excel;
+using ClosedXML.Excel;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -148,6 +148,7 @@ public class DealerClientReportController : ControllerBase
                 f.EducationalQualification,
                 f.Occupation
             }).ToListAsync(ct);
+        if (records.Count == 0) return NotFound("No data available for the selected filters.");
         var relationships = await _db.Relationships.AsNoTracking()
             .ToDictionaryAsync(x => x.Id, x => x.Name, ct);
 
@@ -222,6 +223,7 @@ public class DealerClientReportController : ControllerBase
                 f.EducationalQualification
             }).ToListAsync(ct);
         if (records.Count > 1048575) return BadRequest("Excel row limit exceeded.");
+        if (records.Count == 0) return NotFound("No data available for the selected filters.");
         var relationships = await _db.Relationships.AsNoTracking()
             .ToDictionaryAsync(x => x.Id, x => x.Name, ct);
 
@@ -313,6 +315,7 @@ public class DealerClientReportController : ControllerBase
                 .Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
             rows = rows.Where(x => !string.IsNullOrWhiteSpace(x.DealerCode) && allowed.Contains(x.DealerCode.Trim()));
         }
+        if (!rows.Any()) return NotFound("No data available for the selected filters.");
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add("Sub Dealer Beneficiary Report");
         string[] headers = { "BeneficiaryID", "DealerCode", "MainDealerFirmName", "HQ",
@@ -403,6 +406,7 @@ public class DealerClientReportController : ControllerBase
                 .Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
             rows = rows.Where(x => !string.IsNullOrWhiteSpace(x.DealerCode) && allowed.Contains(x.DealerCode.Trim()));
         }
+        if (!rows.Any()) return NotFound("No data available for the selected filters.");
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add("Employee Beneficiary Report");
         string[] headers = { "BeneficiaryID", "DealerCode", "EmployeeName", "BeneficiaryName", "DOB", "Relationship", "MaritalStatus", "EducationalQualification" };
@@ -464,6 +468,7 @@ public class DealerClientReportController : ControllerBase
         var emails = (await _db.DealerOwnershipInfos.AsNoTracking()
             .Where(o => dealers.Any(d => d.Id == o.DealerId)).OrderBy(o => o.Id)
             .Select(o => new { o.DealerId, o.Email }).ToListAsync(ct)).ToLookup(o => o.DealerId);
+        if (applications.Count == 0) return NotFound("No data available for the selected filters.");
         if (applications.Count > 1048575) return BadRequest("Excel row limit exceeded.");
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add("Welfare Scheme Report");
