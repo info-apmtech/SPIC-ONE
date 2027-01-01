@@ -1,8 +1,8 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Globalization;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
@@ -48,8 +48,9 @@ public class SubDealerFileController : ControllerBase
         if (string.IsNullOrWhiteSpace(SubDealerRegistrationController.Actor(User))) return Unauthorized();
         if (file == null || file.Length == 0) return BadRequest("File is required.");
         if (file.Length > MaxFileSize) return BadRequest("GST Certificate must be 5 MB or smaller.");
-        if (!string.Equals(Path.GetExtension(file.FileName), ".pdf", StringComparison.OrdinalIgnoreCase))
-            return BadRequest("Only PDF files are allowed for GST Certificate.");
+        var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+        if (extension is not (".pdf" or ".jpg" or ".jpeg" or ".png"))
+            return BadRequest("Only PDF, JPG or PNG files are allowed for GST Certificate.");
 
         var entity = await SubDealerRegistrationController.Scope(_db.SubDealerRegistrations.AsNoTracking(), _db, User)
             .SingleOrDefaultAsync(x => x.Id == subDealerId, cancellationToken);
@@ -57,15 +58,11 @@ public class SubDealerFileController : ControllerBase
         if (SubDealerFormModel.CodeError(entity.SubDealerCode) != null)
             return BadRequest("Repair the invalid master code before uploading profile documents.");
 
-        var fileName = $"{Guid.NewGuid():N}.pdf";
         string? temporary = null;
         try
         {
-            var target = NewPhysicalPath(_environment, _configuration, subDealerId, fileName);
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            temporary = target + ".uploading";
             await using var input = file.OpenReadStream();
-            var header = new byte[5];
+            var header = new byte[8];
             var headerLength = 0;
             while (headerLength < header.Length)
             {
@@ -73,14 +70,20 @@ public class SubDealerFileController : ControllerBase
                 if (read == 0) break;
                 headerLength += read;
             }
-            if (headerLength != 5 || Encoding.ASCII.GetString(header) != "%PDF-")
-                return BadRequest("The selected file is not a recognized PDF. A .pdf extension alone is not sufficient.");
+            // The stored extension comes from the file's own content, so an image is never saved or served as a PDF.
+            var detected = DetectExtension(header.AsSpan(0, headerLength));
+            if (detected == null || (detected == ".pdf") != (extension == ".pdf"))
+                return BadRequest("The selected file is not a recognized PDF, JPG or PNG. The file extension alone is not sufficient.");
 
+            var fileName = $"{Guid.NewGuid():N}{detected}";
+            var target = NewPhysicalPath(_environment, _configuration, subDealerId, fileName);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            temporary = target + ".uploading";
             await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                 81920, FileOptions.Asynchronous))
             {
-                await output.WriteAsync(header.AsMemory(), cancellationToken);
-                long total = header.Length;
+                await output.WriteAsync(header.AsMemory(0, headerLength), cancellationToken);
+                long total = headerLength;
                 var buffer = new byte[81920];
                 int read;
                 while ((read = await input.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0)
@@ -91,7 +94,7 @@ public class SubDealerFileController : ControllerBase
                 }
                 await output.FlushAsync(cancellationToken);
             }
-            System.IO.File.Move(temporary, target); // unique application-generated file, never overwrite another PDF
+            System.IO.File.Move(temporary, target); // unique application-generated file, never overwrite another certificate
             temporary = null;
 
             // Staging only: do not update profile/audit or make an untouched master list-visible here.
@@ -130,11 +133,12 @@ public class SubDealerFileController : ControllerBase
         if (!TryParse(entity.GSTFilePath, out var storedId, out var storedName) ||
             storedId != subDealerId || !string.Equals(storedName, fileName, StringComparison.Ordinal)) return NotFound();
         var physical = FindExisting(_environment, _configuration, entity.GSTFilePath, subDealerId);
-        if (physical == null) return NotFound("The saved GST Certificate is unavailable. Re-upload the PDF.");
+        if (physical == null) return NotFound("The saved GST Certificate is unavailable. Re-upload the certificate.");
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         Response.Headers["Cache-Control"] = "no-store";
+        var extension = Path.GetExtension(storedName).ToLowerInvariant();
         return File(new FileStream(physical, FileMode.Open, FileAccess.Read, FileShare.Read),
-            "application/pdf", $"SubDealer-{subDealerId}-GST.pdf", enableRangeProcessing: true);
+            ContentTypes[extension], $"SubDealer-{subDealerId}-GST{extension}", enableRangeProcessing: true);
     }
 
     [HttpDelete("delete")]
@@ -179,8 +183,23 @@ public class SubDealerFileController : ControllerBase
         if (parts.Length != 5 || parts[0] != "uploads" || parts[1] != "subdealers" || parts[3] != "gst" ||
             !int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out id) || id <= 0) return false;
         fileName = parts[4];
-        return fileName.Length == 36 && fileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) &&
-               Guid.TryParseExact(fileName[..^4], "N", out _);
+        return fileName.Length == 36 && ContentTypes.ContainsKey(fileName[32..]) &&
+               Guid.TryParseExact(fileName[..32], "N", out _);
+    }
+
+    private static readonly Dictionary<string, string> ContentTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [".pdf"] = "application/pdf",
+        [".jpg"] = "image/jpeg",
+        [".png"] = "image/png"
+    };
+
+    private static string? DetectExtension(ReadOnlySpan<byte> header)
+    {
+        if (header.StartsWith("%PDF-"u8)) return ".pdf";
+        if (header.StartsWith(new byte[] { 0xFF, 0xD8, 0xFF })) return ".jpg";
+        if (header.StartsWith(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A })) return ".png";
+        return null;
     }
 
     internal static string LogicalPath(int id, string fileName) => $"/uploads/subdealers/{id.ToString(CultureInfo.InvariantCulture)}/gst/{fileName}";

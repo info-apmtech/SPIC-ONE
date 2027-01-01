@@ -251,7 +251,7 @@
             {
                 <button type="button" class="btn btn-outline-primary btn-sm px-3 py-2"
                         @onclick="DownloadGstFile" disabled="@_isDownloadingGst">
-                    Download saved GST PDF
+                    Download saved GST certificate
                 </button>
             }
 
@@ -987,7 +987,7 @@
                                     <label class="upload-area">
                                         <i class="bi bi-cloud-arrow-up text-success"></i>
                                         <span class="small text-success fw-600">
-                                            Upload GST Certificate (PDF)
+                                            Upload GST Certificate (PDF, JPG, PNG)
                                             @if (IsActiveSubDealer)
                                             {
                                                 <span class="text-danger">*</span>
@@ -995,7 +995,7 @@
                                         </span>
 
                                         <InputFile OnChange="HandleGstUpload"
-                                                   accept=".pdf"
+                                                   accept="@GstAccept"
                                                    hidden />
 
                                         @if (_errors.TryGetValue("GSTFile", out var gstFileError))
@@ -1193,7 +1193,7 @@
                         <div class="small text-muted mb-3">Only .xlsx files, maximum 10 MB</div>
 
                         <InputFile OnChange="HandleImportFileSelected"
-                                   accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                                   accept="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xlsx" />
 
                         @if (_importFile != null)
                         {
@@ -2079,6 +2079,12 @@
         }
     }
 
+    // Android's app WebView filters its picker by the first accept entry only, so a list would hide either PDFs or
+    // images there. The app leaves the picker open to all files and HandleGstUpload checks the type.
+    private static string? GstAccept => OperatingSystem.IsAndroid()
+        ? null
+        : "application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png";
+
     private async Task HandleGstUpload(InputFileChangeEventArgs e)
     {
         if (IsViewOnly || _isSaving || !_isEditMode || _model.Id <= 0)
@@ -2088,10 +2094,10 @@
         }
         var file = e.File;
         _errors.Remove("GSTFile");
-        if (!string.Equals(Path.GetExtension(file.Name), ".pdf", StringComparison.OrdinalIgnoreCase) ||
+        if (Path.GetExtension(file.Name).ToLowerInvariant() is not (".pdf" or ".jpg" or ".jpeg" or ".png") ||
             file.Size <= 0 || file.Size > 5 * 1024 * 1024)
         {
-            _errors["GSTFile"] = "Choose a non-empty GST PDF of 5 MB or smaller.";
+            _errors["GSTFile"] = "Choose a non-empty PDF, JPG or PNG of 5 MB or smaller.";
             _gstFile = null;
             // Do not erase the existing saved certificate when a bad replacement is selected.
             return;
@@ -2106,8 +2112,7 @@
         try
         {
             using var content = new MultipartFormDataContent();
-            await using var stream = file.OpenReadStream(5 * 1024 * 1024);
-            content.Add(new StreamContent(stream), "file", file.Name);
+            content.Add(await ReadFileContentAsync(file, 5 * 1024 * 1024), "file", file.Name);
             using var response = await Http.PostAsync("api/DealerFile/ocr-extract", content);
             if (loadSeq != _subDealerLoadSeq || operation != _gstOperationSeq || _model.Id != recordId || _gstFile != file) return;
             if (response.IsSuccessStatusCode)
@@ -2122,7 +2127,7 @@
                     _model.GSTNumber = result.GST;
                     _ocrPopulatedGst = true;
                     OnGSTNumberChanged();
-                    _ocrWarningGst = "GST values were extracted from the PDF. Verify them before submitting.";
+                    _ocrWarningGst = "GST values were extracted from the file. Verify them before submitting.";
                 }
                 else _ocrWarningGst = "GST could not be extracted. Enter and verify the details manually.";
             }
@@ -2147,7 +2152,7 @@
         _isExtractingGst = false;
         _model.GSTFilePath = null;
         _errors.Remove("GSTFile");
-        ShowMessage("Certificate removal is pending. Submit to save it. Active records require a replacement GST PDF; the existing server file has not been deleted.", false);
+        ShowMessage("Certificate removal is pending. Submit to save it. Active records require a replacement GST certificate; the existing server file has not been deleted.", false);
         return Task.CompletedTask;
     }
 
@@ -2165,10 +2170,22 @@
                 return;
             }
             var bytes = await response.Content.ReadAsByteArrayAsync();
-            await JS.InvokeVoidAsync("downloadFileFromBytes", $"SubDealer-{_model.Id}-GST.pdf", "application/pdf", Convert.ToBase64String(bytes));
+            var extension = Path.GetExtension(name).ToLowerInvariant();
+            var contentType = extension switch { ".jpg" => "image/jpeg", ".png" => "image/png", _ => "application/pdf" };
+            await JS.InvokeVoidAsync("downloadFileFromBytes", $"SubDealer-{_model.Id}-GST{extension}", contentType, Convert.ToBase64String(bytes));
         }
         catch (Exception ex) { ShowMessage($"GST download failed: {ex.Message}", true); }
         finally { _isDownloadingGst = false; }
+    }
+
+    // A picked file only supports async reads, and the phone's native HTTP handler can read the request
+    // body synchronously, so the file is copied into memory before it is posted.
+    private static async Task<ByteArrayContent> ReadFileContentAsync(IBrowserFile file, long maxSize)
+    {
+        await using var stream = file.OpenReadStream(maxSize);
+        using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer);
+        return new ByteArrayContent(buffer.ToArray());
     }
 
     private async Task<SubDealerFileUploadResponse?> UploadGstToServer(
@@ -2178,8 +2195,7 @@
         try
         {
             using var content = new MultipartFormDataContent();
-            await using var stream = file.OpenReadStream(5 * 1024 * 1024);
-            content.Add(new StreamContent(stream), "file", file.Name);
+            content.Add(await ReadFileContentAsync(file, 5 * 1024 * 1024), "file", file.Name);
 
             var response = await Http.PostAsync(
                 $"api/SubDealerFile/upload/{subDealerId}/GST",
@@ -2287,8 +2303,7 @@
         {
             // Step 1: Read Excel rows through the API.
             using var fileContent = new MultipartFormDataContent();
-            await using var stream = _importFile.OpenReadStream(MaxImportFileSize);
-            fileContent.Add(new StreamContent(stream), "file", _importFile.Name);
+            fileContent.Add(await ReadFileContentAsync(_importFile, MaxImportFileSize), "file", _importFile.Name);
 
             var parseResponse = await Http.PostAsync(
                 "api/SubDealerRegistration/parse-import-excel",
@@ -2547,7 +2562,7 @@
                 "The selected Sub Dealer does not have a valid Sub Dealer Code. Contact Admin.";
         }
 
-        // Same conditional rules as the API. A locally selected PDF is uploaded before PUT;
+        // Same conditional rules as the API. A locally selected certificate is uploaded before PUT;
         // never put a local file name into GSTFilePath simply to pass validation.
         foreach (var error in _model.Validate(new ValidationContext(_model)))
         {

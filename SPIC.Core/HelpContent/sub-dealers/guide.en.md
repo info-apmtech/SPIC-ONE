@@ -138,7 +138,7 @@ kind: faq
   a: The list shows only sub dealers whose details were saved. Press **Maintain Sub Dealer**, pick the sub dealer, fill the details and press **Submit**.
 - submit-grey
   q: The Submit button is grey
-  a: Pick a sub dealer first and wait until its details load. Also wait while the GST PDF, the location or the pincode is being read.
+  a: Pick a sub dealer first and wait until its details load. Also wait while the GST file, the location or the pincode is being read.
 - edit-grey
   q: The pencil and bin icons on the list are grey
   a: Your role can only view sub dealers. MO, MDO, JMDO, Admin, AVP and Director can change them.
@@ -192,7 +192,7 @@ Use the **Sub Dealer Maintenance** screen to fill the details of a sub dealer th
 1. Under **Business Information**, tap **Select Imported Sub Dealer**, type the code or name and pick the sub dealer. Its saved details load. Check the **Firm Name** (as per GST trade name).
 2. Under **Basic Information**, check **State**, **Region** and **HQ**, and choose the **Status**: **Active** or **Inactive**.
 3. Under **Primary Location**, press **Use Current Location**, tap the map, or paste a Google Maps link. Fill the address. Typing the 6-digit **Pincode** fills the State, District, Block, Taluk and Village. Enter the **Official Contact Number**, **WhatsApp Number** and **Alternative Number**.
-4. Under **Tax & Compliance**, tap **Upload GST Certificate (PDF)**. The app reads the PDF and fills **GST Number**, **Legal Name**, **Trade Name** and **Constitution of Business**. Check them, then enter the **PAN Number**.
+4. Under **Tax & Compliance**, tap **Upload GST Certificate (PDF, JPG, PNG)**. The app reads the file and fills **GST Number**, **Legal Name**, **Trade Name** and **Constitution of Business**. Check them, then enter the **PAN Number**.
 5. Under **mFMS Information**, enter the **Retail mFMS ID**. The **Wholesale mFMS ID** is optional.
 6. Press **Submit**. A green message says the sub dealer was saved, and the form clears for the next one.
 
@@ -209,16 +209,16 @@ Use the **Sub Dealer Maintenance** screen to fill the details of a sub dealer th
 | **Pincode** | 6 digits. It fills the place names for you. |
 | **Official Contact Number**, **WhatsApp Number**, **Alternative Number** | 10-digit mobile numbers. Required for Active. |
 | **GST Number** | 15 characters, for example 22AAAAA0000A1Z5. Required for Active. |
-| **Upload GST Certificate (PDF)** | One PDF file, up to 5 MB. Required for Active. |
+| **Upload GST Certificate (PDF, JPG, PNG)** | One PDF, JPG or PNG file, up to 5 MB. Required for Active. |
 | **PAN Number** | 10 characters, for example ABCDE1234F. Required for Active. |
 | **Retail mFMS ID** | Required for Active. |
 
 ## Common problems
 
 - **"Please correct the highlighted fields."** Read the red text under each field and fix it.
-- **The Submit button is grey.** Pick a sub dealer first and wait for it to load. Also wait while the GST PDF, location or pincode is being read.
+- **The Submit button is grey.** Pick a sub dealer first and wait for it to load. Also wait while the GST file, location or pincode is being read.
 - **"Shortened URL detected."** Open the link in a browser, copy the full address from the address bar and paste it.
-- **"Choose a non-empty GST PDF of 5 MB or smaller."** Upload a PDF file of 5 MB or less.
+- **"Choose a non-empty PDF, JPG or PNG of 5 MB or smaller."** Upload a PDF, JPG or PNG file of 5 MB or less.
 - **"GST could not be extracted."** Type the GST details yourself and check them.
 - **"The selected Sub Dealer does not have a valid Sub Dealer Code. Contact Admin."** The master record is wrong. Ask Admin to correct it.
 :::

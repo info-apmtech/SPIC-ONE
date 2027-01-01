@@ -94,7 +94,7 @@ public partial class SubDealerFormModel
                 (AlternativeNumber, nameof(AlternativeNumber), "Alternative Number"),
                 (RetailMFMSId, nameof(RetailMFMSId), "Retail mFMS ID"),
                 (PANNo, nameof(PANNo), "PAN No"), (GSTNumber, nameof(GSTNumber), "GST Number"),
-                (GSTFilePath, nameof(GSTFilePath), "GST Certificate PDF")
+                (GSTFilePath, nameof(GSTFilePath), "GST Certificate")
             }) Check(string.IsNullOrWhiteSpace(item.Value), item.Label + " is required for Active Sub Dealer.", item.Field);
             Check(!Latitude.HasValue, "Latitude is required.", nameof(Latitude));
             Check(!Longitude.HasValue, "Longitude is required.", nameof(Longitude));
