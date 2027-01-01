@@ -3,6 +3,7 @@
 @using System.Net.Http.Headers
 @using Microsoft.AspNetCore.Components.Forms
 @using Microsoft.JSInterop
+@using SPIC.MauiBlazorApp.Shared.Components.Lab
 @inject HttpClient Http
 @inject IJSRuntime JS
 
@@ -11,14 +12,14 @@
     <section class="renewal-list-card">
         <div class="renewal-toolbar">
             <h5 class="renewal-title">Compliance Renewal Tracking</h5>
-            <div class="renewal-search"><i class="bi bi-search" aria-hidden="true"></i><input aria-label="Search renewals" placeholder="Search document or state..." @bind="Search" @bind:event="oninput" /></div>
-            <select class="renewal-filter" aria-label="Status" @bind="Filter">
+            <div class="renewal-search"><i class="bi bi-search" aria-hidden="true"></i><input aria-label="Search renewals" placeholder="Search document or state..." @bind="Search" @bind:event="oninput" @bind:after="FirstPage" /></div>
+            <select class="renewal-filter" aria-label="Status" @bind="Filter" @bind:after="FirstPage">
                 <option value="All">All statuses</option>
                 <option>Pending</option>
                 <option>In Process</option>
                 <option>Approved</option>
             </select>
-            <select class="renewal-filter" aria-label="State" @bind="StateFilter">
+            <select class="renewal-filter" aria-label="State" @bind="StateFilter" @bind:after="FirstPage">
                 <option value="">All States</option>
                 @foreach (var state in Rows.Select(r => r.StateName).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().OrderBy(x => x))
                 {
@@ -51,9 +52,9 @@
                 <thead><tr><th>S:No</th><th>Document / Type</th><th>State</th><th>Expiry Date</th><th>Reminder Days</th><th>Reminder Date</th><th>Days Left</th><th>Receipt Amount</th><th>Receipt Date</th><th>Status</th><th>Action</th></tr></thead>
                 <tbody>
                     @{
-                        var serial = 0;
+                        var serial = (CurrentPage - 1) * PageSize;
                     }
-                    @foreach (var r in VisibleRows)
+                    @foreach (var r in PageRows)
                     {
                         <tr @key="r.CertificateId" @onclick="() => { if (!Busy) Open(r); }" style="cursor:pointer">
                             <td>@(++serial)</td>
@@ -76,7 +77,9 @@
                 </tbody>
             </table>
         </div>
-        <div class="renewal-count">Showing @VisibleRows.Count() of @Rows.Count records</div>
+        <div class="renewal-count">Showing @PageRows.Count() of @VisibleRows.Count() records</div>
+        <LabPager Page="CurrentPage" PageSize="PageSize" Total="VisibleRows.Count()" Sizes="PageSizes"
+                  PageChanged="p => Page = p" PageSizeChanged="ChangePageSize" />
     </section>
     @if (Selected != null)
     {
@@ -171,6 +174,13 @@
     private bool CanReceipt => Selected?.CanUpdate == true && Selected.Status == "Pending";
     private bool CanComplete => Selected?.CanUpdate == true && Selected.Status == "In Process";
     private IEnumerable<RenewalRow> VisibleRows => Rows.Where(r => (Filter == "All" || r.Status == Filter) && (StateFilter == "" || r.StateName == StateFilter) && (string.IsNullOrWhiteSpace(Search) || (DisplayDocument(r) + " " + r.StateName).Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase))).OrderBy(r => r.Status == "Approved").ThenBy(r => r.ExpiryDate);
+    private static readonly int[] PageSizes = { 10, 25, 50, 100 };
+    private int Page = 1, PageSize = 10;
+    // Clamped, so a reload that leaves fewer rows never shows an empty page.
+    private int CurrentPage => Math.Clamp(Page, 1, Math.Max(1, (int)Math.Ceiling(VisibleRows.Count() / (double)PageSize)));
+    private IEnumerable<RenewalRow> PageRows => VisibleRows.Skip((CurrentPage - 1) * PageSize).Take(PageSize);
+    private void FirstPage() => Page = 1;
+    private void ChangePageSize(int size) { PageSize = size; Page = 1; }
     private static readonly (string Name, string Icon)[] ExportActions =
     {
         ("Copy", "bi-copy"), ("CSV", "bi-filetype-csv"), ("Excel", "bi-file-earmark-excel"),
