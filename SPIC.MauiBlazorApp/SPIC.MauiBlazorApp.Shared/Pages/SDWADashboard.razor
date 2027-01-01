@@ -13,7 +13,17 @@
 <div class="hdr-row">
 
   <div class="wlc-tile">
-    <img class="wlc-avatar-img" src="_content/SPIC.MauiBlazorApp.Shared/Images/Gallery/Profile1.png" alt="@_dealer.DealerName" onerror="this.onerror=null;this.src='_content/SPIC.MauiBlazorApp.Shared/Images/Schemes/img_ellipse_249.png'" />
+    @if (_photoUrl != null)
+    {
+      <img class="wlc-avatar-img" src="@_photoUrl" alt="@_dealer.DealerName" @onerror="() => _photoUrl = null" />
+    }
+    else
+    {
+      <div class="wlc-avatar-img" aria-hidden="true"
+           style="display:flex;align-items:center;justify-content:center;background:#2e7d32;color:#fff;font-size:1.25rem;font-weight:700;">
+        @DealerInitials
+      </div>
+    }
     <div class="wlc-text-content">
       <div class="wlc-name">
         <span class="wlc-greeting">WELCOME BACK,</span>
@@ -587,6 +597,58 @@
         finally
         {
             _isLoadingDealer = false;
+        }
+
+        if (_dealer.DealerId > 0)
+        {
+            StateHasChanged(); // show the dealer's details without waiting for the photo
+            await LoadDealerPhotoAsync(_dealer.DealerId);
+        }
+    }
+
+    // The same photo the Profile page shows: the first proprietor / partner that has one.
+    private string? _photoUrl;
+
+    private async Task LoadDealerPhotoAsync(int dealerId)
+    {
+        try
+        {
+            var owners = await Http.GetFromJsonAsync<List<DealerOwnershipInfo>>($"api/DealerOwnershipInfo/byDealer/{dealerId}");
+            var path = owners?.OrderBy(o => o.Id)
+                .FirstOrDefault(o => !string.IsNullOrWhiteSpace(o.ProprietorImagePath))?.ProprietorImagePath;
+            if (path != null)
+                _photoUrl = GetFileUrl(path);
+        }
+        catch (Exception)
+        {
+            // No photo: the initials stay.
+        }
+    }
+
+    // Same URL rules as Profile.razor's GetFileUrl.
+    private string GetFileUrl(string filePath)
+    {
+        var normalized = filePath.Replace('\\', '/').TrimStart('/');
+        if (normalized.StartsWith("Uploads/", StringComparison.OrdinalIgnoreCase))
+            normalized = normalized["Uploads/".Length..];
+        var baseUrl = Http.BaseAddress?.ToString().TrimEnd('/') ?? "";
+        var escaped = Uri.EscapeDataString(normalized).Replace("%2F", "/");
+        var token = loginState.Token ?? "";
+        var rawToken = token.StartsWith("Bearer ", StringComparison.Ordinal) ? token["Bearer ".Length..] : token;
+        return string.IsNullOrWhiteSpace(rawToken)
+            ? $"{baseUrl}/api/DealerFile/view/{escaped}"
+            : $"{baseUrl}/api/DealerFile/view/{escaped}?access_token={rawToken}";
+    }
+
+    private string DealerInitials
+    {
+        get
+        {
+            var parts = (_dealer.DealerName ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Where(p => char.IsLetterOrDigit(p[0])).ToArray();
+            if (parts.Length == 0) return "D";
+            return (parts.Length == 1 ? parts[0][..Math.Min(2, parts[0].Length)] : $"{parts[0][0]}{parts[^1][0]}")
+                .ToUpperInvariant();
         }
     }
 
