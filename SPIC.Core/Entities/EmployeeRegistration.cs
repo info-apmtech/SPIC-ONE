@@ -71,7 +71,9 @@ namespace SPIC.Core.Entities
 	{
 		public int EmployeeInformationID { get; set; }
 		public string UserName { get; set; } = "";
-		public string Password { get; set; } = "";
+		// Only sent to the server (required on create, optional on edit); never returned.
+		// Nullable so that an edit without a new password passes model validation.
+		public string? Password { get; set; }
 		public string? Email { get; set; }
 		public string? Name { get; set; }
 		public int? DesignationId { get; set; }

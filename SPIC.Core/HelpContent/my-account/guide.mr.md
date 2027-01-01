@@ -259,7 +259,7 @@ roles:
 designations: 
 tour: 1 > [data-help=ma-prf-banner] | 2 > [data-help=ma-prf-tabs] | 3 > [data-help=ma-prf-details] | 4 > [data-help=ma-prf-details]
 minutes: 2
-source-hash: 854cdeee48d9aeee
+source-hash: 3acbe0a1bc0c7735
 confidence: ok
 
 **ही स्क्रीन कशासाठी आहे**
@@ -268,7 +268,7 @@ confidence: ok
 1. हिरवी पट्टी पाहा. त्यात तुमचे नाव, तुमचा रोल किंवा कोड आणि तुमचे पद दिसते. डीलरना **Profile Completion** पण दिसते.
 2. टॅब वापरा. कर्मचाऱ्यांना एक टॅब दिसतो (**Employee**, किंवा Admin साठी **Profile**). डीलरना **Dealer Info**, **Proprietorship**, **Nominees**, **Trade Experience**, **Turnover**, **Assets** आणि **Welfare Scheme** दिसतात.
 3. कार्डमध्ये तुमचा तपशील वाचा, उदा. **Designation**, **Region**, **Headquarter** आणि **Status**. **Turnover** वर **SPIC** आणि **Green Star** यांच्यात बदलून पाहा.
-4. काही चुकीचे असेल तर तुमच्या ॲडमिनिस्ट्रेटरला ते दुरुस्त करायला सांगा. या स्क्रीनवर तुम्ही तुमचा तपशील बदलू शकत नाही.
+4. काही चुकीचे असेल तर तुमच्या ॲडमिनिस्ट्रेटरला ते दुरुस्त करायला सांगा. कर्मचारी **Edit Profile** वापरून फक्त आपला ईमेल आणि फोन नंबर बदलू शकतात. डीलर या स्क्रीनवर आपला तपशील बदलू शकत नाहीत.
 
 > Careful: डीलर प्रोफाइलवर **Download PDF** आणि **Change Password** अजून काम करत नाहीत.
 
@@ -280,26 +280,29 @@ confidence: ok
 :::
 
 ::: section profile-edit
-title: माझे प्रोफाइल बदला (Admin)
+title: माझा ईमेल आणि फोन नंबर बदला
 routes: /Profile
 for: 
-roles: Admin
+roles: Admin, CorporateAdmin, Director, AVP, SMD, SMM, RM, RMD, MDO, MO, JMDO, SpecialAdmin, SuperAdmin, CommonRole, MDAdmin, MDHOD
 designations: 
 minutes: 1
-source-hash: 50d60fcf9a6af1a1
+source-hash: 864f41197e45d6d1
 confidence: ok
 
 **ही स्क्रीन कशासाठी आहे**
-फक्त Admin रोलला **Edit Profile** बटण दिसते. Admin आपले स्वतःचे नाव, ईमेल आणि पद बदलू शकतात.
+कर्मचारी **Edit Profile** बटणाने आपला ईमेल आणि फोन नंबर बदलतात. बाकी सर्व तपशील तुमचा ॲडमिनिस्ट्रेटर सांभाळतो. डीलर आणि शेतकऱ्यांना हे बटण दिसत नाही.
 
-1. **Admin Details** कार्डवर **Edit Profile** दाबा.
-2. **Name**, **Email** किंवा **Designation** बदला. Role, User Name आणि Status इथे बदलता येत नाहीत.
+1. तुमच्या तपशीलाच्या कार्डवर **Edit Profile** दाबा.
+2. **Email**, **Personal Phone Number** किंवा **Official Phone Number** बदला. तुमचा कर्मचारी रेकॉर्ड नसेल तर त्याऐवजी एकच **Phone Number** असतो. बाकी तपशील दिसतो पण बदलता येत नाही.
 3. **Save Changes** दाबा. "Profile updated successfully." (प्रोफाइल अपडेट झाले) असा मेसेज दिसतो.
 4. सेव्ह न करता बंद करण्यासाठी **Cancel** दाबा.
 
+> Careful: **Update password** चा कोड तुमच्या ऑफिशियल फोन नंबरवर येतो, म्हणून फक्त स्वतःचाच नंबर भरा.
+
 ## नेहमीच्या अडचणी
 
-- **"Your profile could not be saved. Please try again."** (तुमचे प्रोफाइल सेव्ह झाले नाही, परत प्रयत्न करा) तुमचे नेटवर्क तपासा आणि परत **Save Changes** दाबा.
+- **"Email is already used by another account."** किंवा **"Email is already used by another employee."** (हा ईमेल दुसऱ्याचा आहे) स्वतःचा ईमेल भरा.
+- **"That official phone number belongs to a farmer account."** (हा नंबर शेतकरी अकाउंटचा आहे) नंबर तपासा. तो तुमचाच असेल तर तुमच्या ॲडमिनिस्ट्रेटरला सांगा.
 - **फॉर्म लॉक आहे आणि तुमचा तपशील लोड झाला नाही असे लिहिलेले आहे.** **Cancel** दाबा आणि परत **Edit Profile** उघडा.
 :::
 

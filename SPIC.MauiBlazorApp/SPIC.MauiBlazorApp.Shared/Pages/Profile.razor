@@ -7,7 +7,6 @@
 @using SPIC.MauiBlazorApp.Shared.Components.ProfileParts
 @using static SPIC.Core.Entities.EmployeeRegistration
 @using RelationshipEntity = SPIC.Core.Entities.Relationship
-@using DesignationEntity = SPIC.Core.Entities.Designation
 
 @inject HttpClient Http
 @inject LoginState LoginState
@@ -314,7 +313,7 @@
                 else
                 {
                     <div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#2e7d32;color:#fff;font-size:2rem;font-weight:700;">
-                        @GetInitials(_isDealer ? _headerInfo?.DealerName : (_isAdmin ? _adminProfile?.Name : _employee?.Name))
+                        @GetInitials(_isDealer ? _headerInfo?.DealerName : (_accountProfile?.Name ?? _employee?.Name))
                     </div>
                 }
             </div>
@@ -363,14 +362,14 @@
                         <button type="button" class="dp-btn-outline-white" @onclick="() => _showPasswordDialog = true">Update password</button>
                     </div>
                 }
-                else if (_isAdmin)
+                else if (_isAdmin || _accountProfile != null)
                 {
-                    <h2 class="dp-dealer-name">@(_adminProfile?.Name ?? "Admin Profile")</h2>
+                    <h2 class="dp-dealer-name">@(_accountProfile?.Name ?? "Admin Profile")</h2>
 
                     <div class="dp-dealer-meta">
-                        @if (_adminProfile != null)
+                        @if (_accountProfile != null)
                         {
-                            <span>@RoleDisplayText(_adminProfile.Role)</span>
+                            <span>@RoleDisplayText(_accountProfile.Role)</span>
                         }
                         @if (!string.IsNullOrWhiteSpace(LoginState.DesignationName))
                         {
@@ -379,7 +378,7 @@
                     </div>
 
                     <div class="dp-tag-row">
-                        <span class="dp-tag-outline">SPIC Administrator</span>
+                        <span class="dp-tag-outline">@(_isAdmin ? "SPIC Administrator" : "SPIC Employee")</span>
                     </div>
                 }
                 else
@@ -432,12 +431,12 @@
             <div class="dp-info-card" data-help="ma-prf-details">
                 <div class="dp-card-header">
                     <div class="dp-icon-box dp-icon-green"><i class="bi bi-person-badge"></i></div>
-                    <h3 class="dp-card-title">@(_isAdmin ? "Admin Details" : "Employee Details")</h3>
+                    <h3 class="dp-card-title">@(_isAdmin ? "Admin Details" : _accountProfile != null ? "Account Details" : "Employee Details")</h3>
                     <div class="dp-card-header-action">
                         <button type="button" class="dp-btn-outline-green" @onclick="() => _showPasswordDialog = true">
                             <i class="bi bi-shield-lock"></i> Update password
                         </button>
-                        @if (LoginState.UserRole == AppRole.Admin)
+                        @if (CanEditProfile)
                         {
                             <button type="button" class="dp-btn-outline-green" @onclick="OpenEditModalAsync">
                                 <i class="bi bi-pencil-square"></i> Edit Profile
@@ -445,29 +444,33 @@
                         }
                     </div>
                 </div>
-                @if (_isAdmin)
+                @if (_isAdmin || _accountProfile != null)
                 {
-                    @if (_adminProfile != null)
+                    @if (_accountProfile != null)
                     {
                         <div class="dp-card-body">
                             <div class="dp-info-row">
                                 <div class="dp-info-box flex-1-8">
                                     <div class="dp-box-lbl">Name</div>
-                                    <div class="dp-box-val">@TextOrDash(_adminProfile.Name)</div>
+                                    <div class="dp-box-val">@TextOrDash(_accountProfile.Name)</div>
                                 </div>
                                 <div class="dp-info-box flex-1-8">
                                     <div class="dp-box-lbl">Email</div>
-                                    <div class="dp-box-val">@TextOrDash(_adminProfile.Email)</div>
+                                    <div class="dp-box-val">@TextOrDash(_accountProfile.Email)</div>
+                                </div>
+                                <div class="dp-info-box flex-1">
+                                    <div class="dp-box-lbl">Phone</div>
+                                    <div class="dp-box-val">@TextOrDash(_accountProfile.PhoneNumber)</div>
                                 </div>
                                 <div class="dp-info-box flex-1">
                                     <div class="dp-box-lbl">User Name</div>
-                                    <div class="dp-box-val">@TextOrDash(_adminProfile.UserName)</div>
+                                    <div class="dp-box-val">@TextOrDash(_accountProfile.UserName)</div>
                                 </div>
                             </div>
                             <div class="dp-info-row">
                                 <div class="dp-info-box flex-1">
                                     <div class="dp-box-lbl">Role</div>
-                                    <div class="dp-box-val">@RoleDisplayText(_adminProfile.Role)</div>
+                                    <div class="dp-box-val">@RoleDisplayText(_accountProfile.Role)</div>
                                 </div>
                                 <div class="dp-info-box flex-1-2">
                                     <div class="dp-box-lbl">Designation</div>
@@ -475,14 +478,14 @@
                                 </div>
                                 <div class="dp-info-box flex-1">
                                     <div class="dp-box-lbl">Status</div>
-                                    <div class="dp-box-val">@(_adminProfile.IsActive ? "Active" : "Inactive")</div>
+                                    <div class="dp-box-val">@(_accountProfile.IsActive ? "Active" : "Inactive")</div>
                                 </div>
                             </div>
                         </div>
                     }
                     else
                     {
-                        <div class="dp-empty-state"><div class="dp-empty-state-icon"><i class="bi bi-person-badge"></i></div>No admin profile information available.</div>
+                        <div class="dp-empty-state"><div class="dp-empty-state-icon"><i class="bi bi-person-badge"></i></div>No profile information available.</div>
                     }
                 }
                 else if (_employee != null && _employeeLogin != null)
@@ -999,23 +1002,10 @@
                     <button type="button" class="btn-close" @onclick="CloseEditModal" disabled="@_isSavingProfile"></button>
                 </div>
                 <div class="modal-body">
-                    @if (_isAdmin)
-                    {
-                        <p class="text-muted small mb-3">
-                            You can update your <strong>Name</strong>, <strong>Email</strong> and
-                            <strong>Designation</strong>. Role, User Name and Status are not editable here.
-                        </p>
-                    }
-                    else
-                    {
-                        <p class="text-muted small mb-3">
-                            You can update your own employee profile. Changing your <strong>Role</strong>,
-                            <strong>Designation</strong>, <strong>Zone</strong>, <strong>State</strong>,
-                            <strong>Region</strong>, <strong>Headquarter</strong> or <strong>Status</strong>
-                            affects your permissions and data scope, so you will be signed out and asked to log in
-                            again once the change is saved.
-                        </p>
-                    }
+                    <p class="text-muted small mb-3">
+                        You can change your <strong>email</strong> and <strong>phone number</strong> here.
+                        Your other details are managed by your administrator.
+                    </p>
 
                     @if (_editFormError is not null)
                     {
@@ -1026,199 +1016,50 @@
                     {
                         <div class="text-muted py-3"><span class="spinner-border spinner-border-sm me-2"></span>Loading your details...</div>
                     }
-                    else if (_isAdmin)
-                    {
-                        <p class="text-muted small mb-2 fw-semibold">Personal Details</p>
-                        <div class="row g-4">
-                            <div class="col-md-6">
-                                <label class="form-lbl">Name</label>
-                                <input type="text" class="form-inp" placeholder="Enter Name"
-                                       @bind="_edit.Name" disabled="@_editDisabled" />
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-lbl">Email</label>
-                                <input type="email" class="form-inp" placeholder="Enter Email"
-                                       @bind="_edit.Email" disabled="@_editDisabled" />
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-lbl">Designation</label>
-                                <select class="form-inp" @bind="_edit.DesignationId" disabled="@_editDisabled">
-                                    <option value="0">-- No Designation --</option>
-                                    @foreach (var d in _editDesignations)
-                                    {
-                                        <option value="@d.Id">@d.Name</option>
-                                    }
-                                </select>
-                            </div>
-                        </div>
-                    }
                     else
                     {
-                        <p class="text-muted small mb-2 fw-semibold">Personal Details</p>
                         <div class="row g-4">
-                            <div class="col-md-6">
-                                <label class="form-lbl">Employee Code</label>
-                                <input type="text" class="form-inp" placeholder="Enter Employee ID"
-                                       @bind="_edit.EmployeeCode" disabled="@_editDisabled" />
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-lbl">Name</label>
-                                <input type="text" class="form-inp" placeholder="Enter Name"
-                                       @bind="_edit.Name" disabled="@_editDisabled" />
-                            </div>
                             <div class="col-md-6">
                                 <label class="form-lbl">Email</label>
-                                <input type="email" class="form-inp" placeholder="Enter Email"
+                                <input type="email" class="form-inp" placeholder="Enter Email" maxlength="256"
                                        @bind="_edit.Email" disabled="@_editDisabled" />
                             </div>
-                            <div class="col-md-6">
-                                <label class="form-lbl">Personal Phone Number</label>
-                                <input type="text" class="form-inp" placeholder="Enter 10 digit mobile number"
-                                       @bind="_edit.PersonalPhoneNumber" maxlength="10" disabled="@_editDisabled"
-                                       oninput="this.value = this.value.replace(/[^0-9]/g, '')" />
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-lbl">Official Phone Number</label>
-                                <input type="text" class="form-inp" placeholder="Enter 10 digit official number"
-                                       @bind="_edit.OfficialPhoneNumber" maxlength="10" disabled="@_editDisabled"
-                                       oninput="this.value = this.value.replace(/[^0-9]/g, '')" />
-                            </div>
+                            @if (_accountProfile != null)
+                            {
+                                <div class="col-md-6">
+                                    <label class="form-lbl">Phone Number</label>
+                                    <input type="text" inputmode="numeric" class="form-inp" placeholder="Enter 10 digit mobile number"
+                                           @bind="_edit.PhoneNumber" maxlength="10" disabled="@_editDisabled"
+                                           oninput="this.value = this.value.replace(/[^0-9]/g, '')" />
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="col-md-6">
+                                    <label class="form-lbl">Personal Phone Number</label>
+                                    <input type="text" inputmode="numeric" class="form-inp" placeholder="Enter 10 digit mobile number"
+                                           @bind="_edit.PersonalPhoneNumber" maxlength="10" disabled="@_editDisabled"
+                                           oninput="this.value = this.value.replace(/[^0-9]/g, '')" />
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-lbl">Official Phone Number</label>
+                                    <input type="text" inputmode="numeric" class="form-inp" placeholder="Enter 10 digit official number"
+                                           @bind="_edit.OfficialPhoneNumber" maxlength="10" disabled="@_editDisabled"
+                                           oninput="this.value = this.value.replace(/[^0-9]/g, '')" />
+                                </div>
+                            }
                         </div>
 
                         <hr class="my-4" />
-                        <p class="text-muted small mb-2 fw-semibold">Role &amp; Access</p>
                         <div class="row g-4">
-                            <div class="col-md-6">
-                                <label class="form-lbl">Role</label>
-                                <select class="form-inp" @bind="_edit.Role" disabled="@_editDisabled">
-                                    <option value="">Select Role</option>
-                                    @foreach (var r in EditableRoles)
-                                    {
-                                        <option value="@r">@r</option>
-                                    }
-                                </select>
-                            </div>
-                            <div class="col-md-6">
-                                <label class="form-lbl">Designation</label>
-                                <select class="form-inp" @bind="_edit.DesignationId" disabled="@_editDisabled">
-                                    <option value="0">-- No Designation (full access) --</option>
-                                    @foreach (var d in _editDesignations)
-                                    {
-                                        <option value="@d.Id">@d.Name</option>
-                                    }
-                                </select>
-                            </div>
-                        </div>
-
-                        <hr class="my-4" />
-                        <p class="text-muted small mb-2 fw-semibold">Role Specification</p>
-                        <div class="row g-4">
-                            @* AVP -> Zone only. Every list below is the flat, unfiltered
-                               lookup list, exactly as EmployeeRegistration binds them;
-                               there is no Region-by-State or Headquarter-by-Region
-                               filtering and no onchange handler. *@
-                            @if (NeedsZone(SelectedEditRole))
+                            @foreach (var field in ReadOnlyFields)
                             {
-                                <div class="col-md-3">
-                                    <label class="form-lbl">Zone</label>
-                                    <select class="form-inp" @bind="_edit.ZoneId" disabled="@_editDisabled">
-                                        <option value="0">Select Zone</option>
-                                        @foreach (var z in _editZones)
-                                        {
-                                            <option value="@z.Id">@z.Name</option>
-                                        }
-                                    </select>
-                                </div>
-                            }
-
-                            @* SMD, SMM -> State only *@
-                            @if (NeedsState(SelectedEditRole) && !NeedsRegion(SelectedEditRole))
-                            {
-                                <div class="col-md-3">
-                                    <label class="form-lbl">State</label>
-                                    <select class="form-inp" @bind="_edit.StateId" disabled="@_editDisabled">
-                                        <option value="0">Select State</option>
-                                        @foreach (var s in _editStates)
-                                        {
-                                            <option value="@s.Id">@s.Name</option>
-                                        }
-                                    </select>
-                                </div>
-                            }
-
-                            @* RM, RMD, MO, MDO, JMDO -> State + Region *@
-                            @if (NeedsState(SelectedEditRole) && NeedsRegion(SelectedEditRole))
-                            {
-                                <div class="col-md-3">
-                                    <label class="form-lbl">State</label>
-                                    <select class="form-inp" @bind="_edit.StateId" disabled="@_editDisabled">
-                                        <option value="0">Select State</option>
-                                        @foreach (var s in _editStates)
-                                        {
-                                            <option value="@s.Id">@s.Name</option>
-                                        }
-                                    </select>
-                                </div>
-                                <div class="col-md-3">
-                                    <label class="form-lbl">Region</label>
-                                    <select class="form-inp" @bind="_edit.RegionId" disabled="@_editDisabled">
-                                        <option value="0">Select Region</option>
-                                        @foreach (var r in _editRegions)
-                                        {
-                                            <option value="@r.Id">@r.Name</option>
-                                        }
-                                    </select>
-                                </div>
-                            }
-
-                            @* MDO, MO, JMDO -> Headquarter *@
-                            @if (NeedsHeadquarter(SelectedEditRole))
-                            {
-                                <div class="col-md-3">
-                                    <label class="form-lbl">Headquarters</label>
-                                    <select class="form-inp" @bind="_edit.HeadquartersId" disabled="@_editDisabled">
-                                        <option value="0">Select Headquarters</option>
-                                        @foreach (var h in _editHeadquarters)
-                                        {
-                                            <option value="@h.Id">@h.Name</option>
-                                        }
-                                    </select>
-                                </div>
-                            }
-
-                            @if (IsLocationlessRole(SelectedEditRole) && !string.IsNullOrEmpty(SelectedEditRole))
-                            {
-                                <div class="col-12">
-                                    <p class="text-muted small"><i class="bi bi-info-circle me-1"></i>No location specification required for this role.</p>
+                                <div class="col-md-6">
+                                    <label class="form-lbl">@field.Label</label>
+                                    <input type="text" class="form-inp" value="@field.Value" readonly disabled />
                                 </div>
                             }
                         </div>
-
-                        <hr class="my-4" />
-                        <p class="text-muted small mb-2 fw-semibold">Status</p>
-                        <div class="d-flex gap-4 align-items-center">
-                            <div class="form-check">
-                                <input class="form-check-input" type="radio" name="editStatus" id="editStatusActive"
-                                       value="active" checked="@_edit.IsActive"
-                                       @onchange="() => _edit.IsActive = true" disabled="@_editDisabled" />
-                                <label class="form-check-label" for="editStatusActive">Active</label>
-                            </div>
-                            <div class="form-check">
-                                <input class="form-check-input" type="radio" name="editStatus" id="editStatusInactive"
-                                       value="inactive" checked="@(!_edit.IsActive)"
-                                       @onchange="() => _edit.IsActive = false" disabled="@_editDisabled" />
-                                <label class="form-check-label" for="editStatusInactive">Inactive</label>
-                            </div>
-                        </div>
-
-                        @if (!_edit.IsActive)
-                        {
-                            <div class="alert alert-warning py-2 mt-3 mb-0 small">
-                                <i class="bi bi-exclamation-triangle me-1"></i>
-                                Setting your status to <strong>Inactive</strong> will save the change and then
-                                immediately sign you out. Contact your administrator to reactivate the account.
-                            </div>
-                        }
                     }
                 </div>
                 <div class="modal-footer">
@@ -1291,11 +1132,12 @@
     private bool _isAdmin = false;
     private EmployeeInformation? _employee;
     private Employeelogin? _employeeLogin;
-    private ProfileDto? _adminProfile;
+    // Set instead of _employee for accounts with no employee record (Admin, SuperAdmin, ...).
+    private ProfileDto? _accountProfile;
     private List<LocationItemDto> _zones = new();
 
-    // Edit Profile (employee branch only). All 12 fields shown on the Employee tab
-    // are editable and are persisted by the self-scoped api/Profile endpoint.
+    // Edit Profile: e-mail and phone numbers only, saved by the self-scoped api/Profile endpoint.
+    // Not offered to Dealer or Farmer; the API refuses them too.
     private bool _showEditModal;
     private bool _showPasswordDialog;
 
@@ -1311,58 +1153,46 @@
     private string? _editFormError;
     private ProfileUpdateDto _edit = new();
 
-    // Master lists backing the edit dropdowns. Loaded from the same lookup APIs
-    // EmployeeManagementList/EmployeeRegistration use, never hard-coded.
-    //
-    // All four levels share one superset DTO (the pattern already used by
-    // EmployeeManagementList.LocationItemDto) so every row carries IsActive and
-    // its parent foreign key: State.ZoneId, Region.StateId, Headquarter.RegionId.
-    private List<LocationItemDto> _editZones = new();
-    private List<LocationItemDto> _editStates = new();
-    private List<LocationItemDto> _editRegions = new();
-    private List<LocationItemDto> _editHeadquarters = new();
-    private List<DesignationEntity> _editDesignations = new();
-
-    /// <summary>The explicit role list EmployeeRegistration.AllowedRoles uses, so the
-    /// Profile Edit role dropdown offers exactly the roles the employee editor
-    /// offers. Not derived from Enum.GetValues so a new enum member can never
-    /// appear here before it is deliberately allowed.</summary>
-    private static readonly AppRole[] EditableRoles = new[]
-    {
-        AppRole.CorporateAdmin,
-        AppRole.Director,
-        AppRole.AVP,
-        AppRole.SMD,
-        AppRole.SMM,
-        AppRole.RM,
-        AppRole.RMD,
-        AppRole.MDO,
-        AppRole.MO,
-        AppRole.JMDO,
-        AppRole.SpecialAdmin
-    };
-
     private bool _editDisabled => _isSavingProfile || _editFormLoadFailed;
 
-    // The location block is rendered from the selected role exactly as
-    // EmployeeRegistration does, via a computed property, so there is no
-    // @bind:after / onchange handler anywhere in Profile Edit.
-    private string SelectedEditRole => _edit.Role.ToString();
+    private bool CanEditProfile =>
+        !_isDealer && LoginState.UserRole != AppRole.Farmer
+        && (_accountProfile != null || (_employee != null && _employeeLogin != null));
 
-    private static bool NeedsZone(string role) => role == "AVP";
+    /// <summary>Shown in the edit dialog for reference; only an administrator changes these.</summary>
+    private IEnumerable<(string Label, string Value)> ReadOnlyFields
+    {
+        get
+        {
+            if (_accountProfile != null)
+            {
+                return new[]
+                {
+                    ("Name", TextOrDash(_accountProfile.Name)),
+                    ("User Name", TextOrDash(_accountProfile.UserName)),
+                    ("Role", RoleDisplayText(_accountProfile.Role)),
+                    ("Designation", LoginState.DesignationName ?? "—"),
+                    ("Status", _accountProfile.IsActive ? "Active" : "Inactive")
+                };
+            }
 
-    private static bool NeedsState(string role) =>
-        role == "SMD" || role == "SMM"
-        || role == "RM" || role == "RMD" || role == "MO" || role == "MDO" || role == "JMDO";
+            if (_employee == null || _employeeLogin == null)
+                return Array.Empty<(string, string)>();
 
-    private static bool NeedsRegion(string role) =>
-        role == "RM" || role == "RMD" || role == "MO" || role == "MDO" || role == "JMDO";
-
-    private static bool NeedsHeadquarter(string role) => role == "MDO" || role == "MO" || role == "JMDO";
-
-    private static bool IsLocationlessRole(string role) =>
-        !NeedsZone(role) && !NeedsState(role) && !NeedsRegion(role) && !NeedsHeadquarter(role);
-
+            return new[]
+            {
+                ("Employee Code", TextOrDash(_employee.EmployeeCode)),
+                ("Name", TextOrDash(_employee.Name)),
+                ("Role", RoleDisplayText(_employeeLogin.Role)),
+                ("Designation", LoginState.DesignationName ?? "—"),
+                ("Zone", EmployeeZoneName),
+                ("State", EmployeeStateName),
+                ("Region", EmployeeRegionName),
+                ("Headquarter", EmployeeHQName),
+                ("Status", _employeeLogin.IsActive ? "Active" : "Inactive")
+            };
+        }
+    }
 
     private void SetTab(string tabName)
     {
@@ -1384,7 +1214,7 @@
 
         if (_isAdmin)
         {
-            await LoadAdminProfileAsync();
+            await LoadAccountProfileAsync();
             _isLoading = false;
             return;
         }
@@ -1763,15 +1593,11 @@
     /// card is populated straight from api/Profile's UserInfo-backed response
     /// instead of LoadEmployeeProfileAsync's employee chain.
     /// </summary>
-    private async Task LoadAdminProfileAsync()
+    private async Task LoadAccountProfileAsync()
     {
         if (string.IsNullOrWhiteSpace(LoginState.UserId)) return;
 
-        try
-        {
-            _adminProfile = await SafeGetAsync<ProfileDto>("api/Profile");
-        }
-        catch { }
+        _accountProfile = await SafeGetAsync<ProfileDto>("api/Profile");
     }
 
     private async Task LoadEmployeeProfileAsync()
@@ -1788,7 +1614,13 @@
             // the API still resolved an inactive row. Driving both the card and the
             // Edit modal from this one response makes divergence impossible.
             var profile = await SafeGetAsync<ProfileDto>("api/Profile");
-            if (profile == null || profile.EmployeeInformationId <= 0) return;
+            if (profile == null) return;
+            if (profile.EmployeeInformationId <= 0)
+            {
+                // No employee record: the API serves the account's own details instead.
+                _accountProfile = profile;
+                return;
+            }
 
             _employeeLogin = new Employeelogin
             {
@@ -1803,10 +1635,6 @@
                 IsActive = profile.IsActive
             };
 
-            if (ProfileSaveDebug)
-                Console.WriteLine($"Selected LoginId = {_employeeLogin.Id} " +
-                                  $"(EmployeeInformationId={_employeeLogin.EmployeeInformationID}) " +
-                                  $"- must equal the PROFILESAVE Resolved LoginId from the API");
 
             _employee = await SafeGetAsync<EmployeeInformation>($"api/EmployeeRegistration/{profile.EmployeeInformationId}");
             if (_employee == null) return;
@@ -1817,39 +1645,9 @@
         catch { }
     }
 
-    /// <summary>
-    /// Loads the masters that back the edit dropdowns from the same APIs
-    /// EmployeeRegistration uses. Zone/State/Region/Headquarter are deserialized
-    /// into the real entities (not LocationItemDto) so the cascade can read both
-    /// the parent foreign key and IsActive.
-    /// </summary>
-    private async Task LoadEditLookupsAsync()
-    {
-        // The same four lookup endpoints EmployeeRegistration loads in its
-        // OnInitializedAsync, deserialised into the same LocationItemDto shape and
-        // used as flat, unfiltered option lists.
-        var zonesTask = SafeGetAsync<List<LocationItemDto>>("api/Zone/all");
-        var statesTask = SafeGetAsync<List<LocationItemDto>>("api/State/all");
-        var regionsTask = SafeGetAsync<List<LocationItemDto>>("api/Region/all");
-        var hqsTask = SafeGetAsync<List<LocationItemDto>>("api/Headquarter/all");
-        var desigTask = SafeGetAsync<List<DesignationEntity>>("api/Designation");
-
-        await Task.WhenAll(zonesTask, statesTask, regionsTask, hqsTask, desigTask);
-
-        _editZones = zonesTask.Result ?? new();
-        _editStates = statesTask.Result ?? new();
-        _editRegions = regionsTask.Result ?? new();
-        _editHeadquarters = hqsTask.Result ?? new();
-        _editDesignations = desigTask.Result ?? new();
-
-        if (ProfileSaveDebug)
-            Console.WriteLine($"[ProfileSave] lookups: zones={_editZones.Count} states={_editStates.Count} " +
-                              $"regions={_editRegions.Count} hqs={_editHeadquarters.Count} designations={_editDesignations.Count}");
-    }
-
     private async Task OpenEditModalAsync()
     {
-        if (_isDealer) return;
+        if (!CanEditProfile) return;
 
         _showEditModal = true;
         _editFormError = null;
@@ -1857,57 +1655,25 @@
         _isLoadingEditForm = true;
         _edit = new ProfileUpdateDto();
 
-        await LoadEditLookupsAsync();
-
-        // Prefill from the self-scoped API, so every dropdown binds to the current
-        // stored value. The values are assigned straight onto the DTO and are never
-        // filtered or cleared: EmployeeRegistration likewise populates vm.Login from
-        // the stored row, and its selects are not allowed to reset a value.
+        // Prefill with the values stored now, not the ones the page was opened with.
         var profile = await SafeGetAsync<ProfileDto>("api/Profile");
-        if (profile != null)
+        if (profile == null)
         {
-            _edit = new ProfileUpdateDto
-            {
-                EmployeeCode = profile.EmployeeCode,
-                Name = profile.Name,
-                Email = profile.Email,
-                PersonalPhoneNumber = profile.PersonalPhoneNumber,
-                OfficialPhoneNumber = profile.OfficialPhoneNumber,
-                Role = profile.Role,
-                DesignationId = profile.DesignationId,
-                ZoneId = profile.ZoneId,
-                StateId = profile.StateId,
-                RegionId = profile.RegionId,
-                HeadquartersId = profile.HeadquartersId,
-                IsActive = profile.IsActive
-            };
-
-            if (ProfileSaveDebug)
-            {
-                Console.WriteLine($"StateId = {_edit.StateId}");
-                Console.WriteLine($"RegionId = {_edit.RegionId}");
-                Console.WriteLine($"ZoneId = {_edit.ZoneId}");
-                Console.WriteLine($"HeadquartersId = {_edit.HeadquartersId}");
-                Console.WriteLine($"[ProfileSave] initial binding -> LoginId={profile.LoginId} " +
-                                  $"State={_edit.StateId} Region={_edit.RegionId} " +
-                                  $"Zone={_edit.ZoneId} Hq={_edit.HeadquartersId} " +
-                                  $"DesignationId={_edit.DesignationId} Role={_edit.Role} IsActive={_edit.IsActive} " +
-                                  $"| role={SelectedEditRole} " +
-                                  $"| showsZone={NeedsZone(SelectedEditRole)} " +
-                                  $"showsState={NeedsState(SelectedEditRole)} " +
-                                  $"showsRegion={NeedsRegion(SelectedEditRole)} " +
-                                  $"showsHq={NeedsHeadquarter(SelectedEditRole)}");
-            }
+            _editFormLoadFailed = true;
+            _editFormError = "Your details could not be loaded. Please cancel and try again.";
+        }
+        else if (_accountProfile != null)
+        {
+            _edit = new ProfileUpdateDto { Email = profile.Email, PhoneNumber = profile.PhoneNumber };
         }
         else
         {
-            // The client cannot know UserInfo.DesignationId (the page only ever
-            // held the designation *name* from the JWT claim). Prefilling a guess
-            // would silently clear the designation on save, so block the save
-            // instead of risking a wrong write.
-            _editFormLoadFailed = true;
-            _editFormError = "Your details could not be loaded, so the form has been locked to avoid " +
-                             "overwriting your Role, Designation, Location or Status. Please cancel and try again.";
+            _edit = new ProfileUpdateDto
+            {
+                Email = profile.Email,
+                PersonalPhoneNumber = profile.PersonalPhoneNumber,
+                OfficialPhoneNumber = profile.OfficialPhoneNumber
+            };
         }
 
         _isLoadingEditForm = false;
@@ -1922,27 +1688,6 @@
         _editFormLoadFailed = false;
     }
 
-    // TEMPORARY DIAGNOSTIC — set to false (or delete the ProfileSaveDebug*
-    // members) once the save flow is confirmed working.
-    private const bool ProfileSaveDebug = true;
-
-    private void DumpEditModel(string stage)
-    {
-        if (!ProfileSaveDebug) return;
-        Console.WriteLine($"[ProfileSave][{stage}] EmployeeCode={_edit.EmployeeCode}");
-        Console.WriteLine($"[ProfileSave][{stage}] Name={_edit.Name}");
-        Console.WriteLine($"[ProfileSave][{stage}] Email={_edit.Email}");
-        Console.WriteLine($"[ProfileSave][{stage}] PersonalPhoneNumber={_edit.PersonalPhoneNumber}");
-        Console.WriteLine($"[ProfileSave][{stage}] OfficialPhoneNumber={_edit.OfficialPhoneNumber}");
-        Console.WriteLine($"[ProfileSave][{stage}] Role={_edit.Role} ({(int)_edit.Role})");
-        Console.WriteLine($"[ProfileSave][{stage}] DesignationId={_edit.DesignationId}");
-        Console.WriteLine($"[ProfileSave][{stage}] ZoneId={_edit.ZoneId}");
-        Console.WriteLine($"[ProfileSave][{stage}] StateId={_edit.StateId}");
-        Console.WriteLine($"[ProfileSave][{stage}] RegionId={_edit.RegionId}");
-        Console.WriteLine($"[ProfileSave][{stage}] HeadquartersId={_edit.HeadquartersId}");
-        Console.WriteLine($"[ProfileSave][{stage}] IsActive={_edit.IsActive}");
-    }
-
     private async Task SaveProfileAsync()
     {
         if (_isSavingProfile || _editFormLoadFailed) return;
@@ -1952,41 +1697,19 @@
 
         try
         {
-            DumpEditModel("before PUT");
-
-            var outcome = await SafePutAsync("api/Profile", _edit);
-
-            if (ProfileSaveDebug)
+            var response = await Http.PutAsJsonAsync("api/Profile", _edit);
+            if (!response.IsSuccessStatusCode)
             {
-                Console.WriteLine($"[ProfileSave] StatusCode={outcome.StatusCode} Success={outcome.Success}");
-                Console.WriteLine($"[ProfileSave] RawBody={outcome.RawBody}");
-                Console.WriteLine($"[ProfileSave] Error={outcome.Error}");
-            }
-
-            if (!outcome.Success)
-            {
-                _editFormError = outcome.Error ?? "Your profile could not be saved. Please try again.";
+                _editFormError = ExtractErrorMessage(await response.Content.ReadAsStringAsync())
+                    ?? $"Your profile could not be saved. Please try again. (HTTP {(int)response.StatusCode})";
                 return;
             }
 
             _showEditModal = false;
-
-            if (outcome.Payload?.RequiresReauthentication == true)
-            {
-                // Role / Designation / location / Status changed, so the current
-                // JWT claims, RoleAccess -> AllowedPages and designation name are
-                // stale. Drop the session and force a fresh sign-in.
-                Toast.Success("Profile updated successfully. Please sign in again to apply your new access.");
-                await ForceReloginAsync();
-                return;
-            }
-
             Toast.Success("Profile updated successfully.");
 
-            // Only the non security-scoped fields changed, so the token is still
-            // valid — reload the display straight from the API.
-            if (_isAdmin)
-                await LoadAdminProfileAsync();
+            if (_accountProfile != null)
+                await LoadAccountProfileAsync();
             else
                 await LoadEmployeeProfileAsync();
         }
@@ -2013,48 +1736,6 @@
         LoginState.Expiration = default;
         LoginState.Logout();
         Nav.NavigateTo("/login", forceLoad: true);
-    }
-
-    private async Task<PutOutcome> SafePutAsync(string url, ProfileUpdateDto body)
-    {
-        try
-        {
-            var response = await Http.PutAsJsonAsync(url, body);
-            var raw = await response.Content.ReadAsStringAsync();
-
-            if (response.IsSuccessStatusCode)
-            {
-                var payload = string.IsNullOrWhiteSpace(raw)
-                    ? new ProfileSaveResult()
-                    : JsonSerializer.Deserialize<ProfileSaveResult>(raw, ProfileJsonOptions);
-
-                return new PutOutcome
-                {
-                    Success = true,
-                    StatusCode = (int)response.StatusCode,
-                    RawBody = raw,
-                    Payload = payload ?? new ProfileSaveResult()
-                };
-            }
-
-            return new PutOutcome
-            {
-                Success = false,
-                StatusCode = (int)response.StatusCode,
-                RawBody = raw,
-                Error = ExtractErrorMessage(raw)
-                         ?? $"Your profile could not be saved. Please try again. (HTTP {(int)response.StatusCode})"
-            };
-        }
-        catch (Exception ex)
-        {
-            return new PutOutcome
-            {
-                Success = false,
-                StatusCode = 0,
-                Error = $"Your profile could not be saved. Please try again. ({ex.GetType().Name}: {ex.Message})"
-            };
-        }
     }
 
     /// <summary>
@@ -2094,23 +1775,6 @@
     }
 
     private static readonly JsonSerializerOptions ProfileJsonOptions = new(JsonSerializerDefaults.Web);
-
-    /// <summary>Full outcome of the PUT: success flag, status, raw body, payload.</summary>
-    private sealed class PutOutcome
-    {
-        public bool Success { get; init; }
-        public int StatusCode { get; init; }
-        public string RawBody { get; init; } = "";
-        public ProfileSaveResult? Payload { get; init; }
-        public string? Error { get; init; }
-    }
-
-    private sealed class ProfileSaveResult
-    {
-        public string? Message { get; set; }
-        public bool RequiresReauthentication { get; set; }
-        public bool IsActive { get; set; }
-    }
 
     private sealed class ValidationProblem
     {

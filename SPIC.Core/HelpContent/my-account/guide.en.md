@@ -231,7 +231,7 @@ The **Profile** screen shows your own account details. Staff see their employee 
 1. Look at the green banner. It shows your name, your role or code and your designation. Dealers also see **Profile Completion**.
 2. Use the tabs. Staff see one tab (**Employee**, or **Profile** for Admin). Dealers see **Dealer Info**, **Proprietorship**, **Nominees**, **Trade Experience**, **Turnover**, **Assets** and **Welfare Scheme**.
 3. Read your details in the card, for example **Designation**, **Region**, **Headquarter** and **Status**. On **Turnover**, switch between **SPIC** and **Green Star**.
-4. If something is wrong, ask your administrator to correct it. You cannot change your details on this screen.
+4. If something is wrong, ask your administrator to correct it. Staff can change only their email and phone numbers, with **Edit Profile**. Dealers cannot change their details on this screen.
 
 > Careful: On a dealer profile, **Download PDF** and **Change Password** do not work yet.
 
@@ -243,24 +243,27 @@ The **Profile** screen shows your own account details. Staff see their employee 
 :::
 
 ::: section profile-edit
-title: Edit my profile (Admin)
+title: Edit my email and phone
 routes: /Profile
-roles: Admin
+roles: Admin, CorporateAdmin, Director, AVP, SMD, SMM, RM, RMD, MDO, MO, JMDO, SpecialAdmin, SuperAdmin, CommonRole, MDAdmin, MDHOD
 minutes: 1
 screenshot: profile-edit.png
 screenshot-phone: profile-edit.phone.jpg
 
 **What this screen is for**
-Only the Admin role sees the **Edit Profile** button. Admin can change their own name, email and designation.
+Staff use the **Edit Profile** button to change their own email and phone numbers. Your administrator manages everything else. Dealers and farmers do not have this button.
 
-1. On the **Admin Details** card, press **Edit Profile**.
-2. Change **Name**, **Email** or **Designation**. Role, User Name and Status cannot be changed here.
+1. On your details card, press **Edit Profile**.
+2. Change **Email**, **Personal Phone Number** or **Official Phone Number**. If you have no employee record, there is one **Phone Number** instead. The other details are shown but cannot be changed.
 3. Press **Save Changes**. The message "Profile updated successfully." appears.
 4. Press **Cancel** to close without saving.
 
+> Careful: The code for **Update password** is sent to your official phone number, so enter only your own number.
+
 ## Common problems
 
-- **"Your profile could not be saved. Please try again."** Check your network and press **Save Changes** again.
+- **"Email is already used by another account."** or **"Email is already used by another employee."** Enter your own email address.
+- **"That official phone number belongs to a farmer account."** Check the number. If it is yours, ask your administrator.
 - **The form is locked and says your details could not be loaded.** Press **Cancel** and open **Edit Profile** again.
 :::
 

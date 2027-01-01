@@ -259,7 +259,7 @@ roles:
 designations: 
 tour: 1 > [data-help=ma-prf-banner] | 2 > [data-help=ma-prf-tabs] | 3 > [data-help=ma-prf-details] | 4 > [data-help=ma-prf-details]
 minutes: 2
-source-hash: 854cdeee48d9aeee
+source-hash: 3acbe0a1bc0c7735
 confidence: ok
 
 **இந்தத் திரை எதற்கு**
@@ -268,7 +268,7 @@ confidence: ok
 1. பச்சை நிறப் பட்டையைப் பாருங்கள். அதில் உங்கள் பெயர், உங்கள் பணிப்பொறுப்பு அல்லது கோடு, உங்கள் பதவி தெரியும். டீலர்களுக்கு **Profile Completion**-உம் தெரியும்.
 2. டேப்களைப் பயன்படுத்துங்கள். பணியாளர்களுக்கு ஒரு டேப் தெரியும் (**Employee**, Admin-க்கு **Profile**). டீலர்களுக்கு **Dealer Info**, **Proprietorship**, **Nominees**, **Trade Experience**, **Turnover**, **Assets**, **Welfare Scheme** தெரியும்.
 3. கார்டில் உங்கள் விவரங்களைப் படியுங்கள், உதாரணமாக **Designation**, **Region**, **Headquarter**, **Status**. **Turnover**-ல், **SPIC** மற்றும் **Green Star** இடையே மாறலாம்.
-4. ஏதாவது தவறாக இருந்தால், அதைத் திருத்தும்படி உங்கள் நிர்வாகியிடம் கேளுங்கள். இந்தத் திரையில் உங்கள் விவரங்களை நீங்கள் மாற்ற முடியாது.
+4. ஏதாவது தவறாக இருந்தால், அதைத் திருத்தும்படி உங்கள் நிர்வாகியிடம் கேளுங்கள். பணியாளர்கள் **Edit Profile** மூலம் தங்கள் மின்னஞ்சலையும் போன் எண்ணையும் மட்டுமே மாற்றலாம். டீலர்கள் இந்தத் திரையில் தங்கள் விவரங்களை மாற்ற முடியாது.
 
 > Careful: டீலர் புரொஃபைலில் **Download PDF** மற்றும் **Change Password** இன்னும் வேலை செய்யவில்லை.
 
@@ -280,26 +280,29 @@ confidence: ok
 :::
 
 ::: section profile-edit
-title: என் புரொஃபைலைத் திருத்துவது (Admin)
+title: என் மின்னஞ்சல், போன் எண்ணை மாற்றுவது
 routes: /Profile
 for: 
-roles: Admin
+roles: Admin, CorporateAdmin, Director, AVP, SMD, SMM, RM, RMD, MDO, MO, JMDO, SpecialAdmin, SuperAdmin, CommonRole, MDAdmin, MDHOD
 designations: 
 minutes: 1
-source-hash: 50d60fcf9a6af1a1
+source-hash: 864f41197e45d6d1
 confidence: ok
 
 **இந்தத் திரை எதற்கு**
-Admin பணிப்பொறுப்புக்கு மட்டுமே **Edit Profile** பட்டன் தெரியும். Admin தன் சொந்தப் பெயர், மின்னஞ்சல், பதவியை மாற்றலாம்.
+பணியாளர்கள் **Edit Profile** பட்டன் மூலம் தங்கள் மின்னஞ்சலையும் போன் எண்ணையும் மாற்றலாம். மற்ற விவரங்கள் அனைத்தையும் உங்கள் நிர்வாகி கவனிப்பார். டீலர்களுக்கும் விவசாயிகளுக்கும் இந்தப் பட்டன் கிடையாது.
 
-1. **Admin Details** கார்டில் **Edit Profile** அழுத்துங்கள்.
-2. **Name**, **Email** அல்லது **Designation**-ஐ மாற்றுங்கள். Role, User Name, Status ஆகியவற்றை இங்கே மாற்ற முடியாது.
+1. உங்கள் விவரங்கள் உள்ள கார்டில் **Edit Profile** அழுத்துங்கள்.
+2. **Email**, **Personal Phone Number** அல்லது **Official Phone Number**-ஐ மாற்றுங்கள். உங்களுக்குப் பணியாளர் பதிவு இல்லையென்றால், அதற்குப் பதிலாக ஒரே ஒரு **Phone Number** இருக்கும். மற்ற விவரங்கள் தெரியும், ஆனால் மாற்ற முடியாது.
 3. **Save Changes** அழுத்துங்கள். "Profile updated successfully." (புரொஃபைல் வெற்றிகரமாகப் புதுப்பிக்கப்பட்டது) என்ற செய்தி வரும்.
 4. சேமிக்காமல் மூட **Cancel** அழுத்துங்கள்.
 
+> Careful: **Update password**-க்கான கோடு உங்கள் அலுவலக போன் எண்ணுக்கு வரும், எனவே உங்கள் சொந்த எண்ணை மட்டும் உள்ளிடுங்கள்.
+
 ## பொதுவான பிரச்சனைகள்
 
-- **"Your profile could not be saved. Please try again."** (உங்கள் புரொஃபைலைச் சேமிக்க முடியவில்லை) உங்கள் நெட்வொர்க்கைச் சரிபார்த்து, மீண்டும் **Save Changes** அழுத்துங்கள்.
+- **"Email is already used by another account."** அல்லது **"Email is already used by another employee."** (இந்த மின்னஞ்சல் வேறொருவருடையது) உங்கள் சொந்த மின்னஞ்சலை உள்ளிடுங்கள்.
+- **"That official phone number belongs to a farmer account."** (இந்த எண் ஒரு விவசாயி கணக்கினுடையது) எண்ணைச் சரிபாருங்கள். அது உங்களுடையதே என்றால் நிர்வாகியிடம் கேளுங்கள்.
 - **படிவம் பூட்டப்பட்டு, உங்கள் விவரங்களை ஏற்ற முடியவில்லை என்று காட்டுகிறது.** **Cancel** அழுத்தி, மீண்டும் **Edit Profile** திறங்கள்.
 :::
 

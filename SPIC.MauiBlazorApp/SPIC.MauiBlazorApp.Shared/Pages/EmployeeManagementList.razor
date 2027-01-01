@@ -284,7 +284,6 @@
                 <th>Employee ID</th>
                 <th>Name</th>
                 <th>User Name</th>
-                <th>Password</th>
                 <th>Role</th>
                 <th>State</th>
                 @if (CanEditEmployee || CanDeleteEmployee)
@@ -297,7 +296,6 @@
                 <td>@item.EmployeeCode</td>
                 <td>@item.Name</td>
                 <td class="text-muted">@item.UserName</td>
-                <td class="text-muted">@item.Password</td>
                 <td><span class="role-badge">@item.Role</span></td>
                 <td>@item.StateName</td>
                 @if (CanEditEmployee || CanDeleteEmployee)
@@ -336,7 +334,6 @@ else
     private List<UserInfoDto> users = new();
     private List<LocationItemDto> states = new();
 
-    private Dictionary<string, UserInfoDto> userById = new();
     private Dictionary<int, string> stateNameById = new();
     private Dictionary<string, UserInfoDto> userByGuid = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<int, string> zoneNameById = new();
@@ -347,7 +344,6 @@ else
     // ApplyFilter runs on every keystroke in the search box and flattens employees x logins.
     // Both sides are indexed so the flatten is linear instead of quadratic.
     private ILookup<int, Employeelogin> loginsByEmployeeId = Enumerable.Empty<Employeelogin>().ToLookup(l => 0);
-    private Dictionary<int, EmployeeInformation> employeeById = new();
 
     private bool _isLoading = true;
     private string _searchText = string.Empty;
@@ -437,7 +433,6 @@ else
         var headquarters = await Http.GetFromJsonAsync<List<LocationItemDto>>("api/Headquarter/all") ?? new();
         var designations = await Http.GetFromJsonAsync<List<SPIC.Core.Entities.Designation>>("api/Designation") ?? new();
 
-        userById = users.Where(u => !string.IsNullOrWhiteSpace(u.UserName)).ToDictionary(u => u.UserName!, u => u, StringComparer.OrdinalIgnoreCase);
         userByGuid = users.Where(u => !string.IsNullOrWhiteSpace(u.Id)).ToDictionary(u => u.Id, u => u, StringComparer.OrdinalIgnoreCase);
         stateNameById = states.ToDictionary(s => s.Id, s => string.IsNullOrWhiteSpace(s.StateName) ? "-" : s.StateName);
         zoneNameById = zones.ToDictionary(z => z.Id, z => string.IsNullOrWhiteSpace(z.ZoneName) ? "-" : z.ZoneName);
@@ -448,7 +443,6 @@ else
             .ToDictionary(d => d.Id, d => string.IsNullOrWhiteSpace(d.Name) ? "-" : d.Name);
 
         loginsByEmployeeId = logins.ToLookup(l => l.EmployeeInformationID);
-        employeeById = employees.GroupBy(e => e.Id).ToDictionary(g => g.Key, g => g.First());
 
         ApplyFilter();
         _isLoading = false;
@@ -466,16 +460,6 @@ else
         if (string.IsNullOrWhiteSpace(createdBy)) return "-";
         if (userByGuid.TryGetValue(createdBy, out var user)) return user.UserName;
         return createdBy;
-    }
-
-    private string GetPassword(int empId, string? userId)
-    {
-        if (string.IsNullOrWhiteSpace(userId)) return "-";
-        if (userByGuid.TryGetValue(userId, out var user) || userById.TryGetValue(userId, out user))
-        {
-            if (!string.IsNullOrWhiteSpace(user.Password)) return user.Password;
-        }
-        return employeeById.TryGetValue(empId, out var emp) ? emp.PersonalPhoneNumber ?? "-" : "-";
     }
 
     private string GetStateName(int? stateId)
@@ -624,7 +608,6 @@ else
                         EmployeeCode = emp.EmployeeCode ?? "",
                         Name = emp.Name ?? "",
                         UserName = GetUserName(login.UserId),
-                        Password = GetPassword(emp.Id, login.UserId),
                         Role = login.Role.ToString(),
                         StateId = login.StateId,
                         StateName = GetStateName(login.StateId),
@@ -653,7 +636,6 @@ else
                     EmployeeCode = emp.EmployeeCode ?? "",
                     Name = emp.Name ?? "",
                     UserName = "-",
-                    Password = GetPassword(emp.Id, null),
                     Role = "-",
                     StateId = 0,
                     StateName = "-",
@@ -682,7 +664,6 @@ else
                 e.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
                 || e.EmployeeCode.Contains(q, StringComparison.OrdinalIgnoreCase)
                 || e.UserName.Contains(q, StringComparison.OrdinalIgnoreCase)
-                || e.Password.Contains(q, StringComparison.OrdinalIgnoreCase)
                 || e.RegionName.Contains(q, StringComparison.OrdinalIgnoreCase)
                 || e.HeadquartersName.Contains(q, StringComparison.OrdinalIgnoreCase));
         }
@@ -1050,7 +1031,6 @@ else
         public string EmployeeCode { get; set; } = "";
         public string Name { get; set; } = "";
         public string UserName { get; set; } = "";
-        public string Password { get; set; } = "";
         public string Role { get; set; } = "-";
         public int StateId { get; set; }
         public string StateName { get; set; } = "-";
@@ -1086,7 +1066,6 @@ else
         public string? Name { get; set; }
         public bool IsActive { get; set; }
         public int? DesignationId { get; set; }
-        public string? Password { get; set; }
     }
 
     public class LocationItemDto

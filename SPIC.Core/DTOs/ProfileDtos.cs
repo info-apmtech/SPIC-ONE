@@ -1,83 +1,22 @@
 using SPIC.Core.Entities;
-using System.ComponentModel.DataAnnotations;
 
 namespace SPIC.Core.DTOs
 {
     /// <summary>
-    /// Self-service profile update for the currently logged-in user. Covers all 12
-    /// fields rendered on the Employee branch of the Profile page.
+    /// Self-service profile update for the currently logged-in user: e-mail and phone numbers only.
     ///
-    /// Ownership is resolved on the server from the authenticated claims, so the
-    /// contract deliberately carries no UserId, no EmployeeInformation.Id and no
-    /// Employeelogin.Id. Every Identity/audit field (CreatedBy/At,
-    /// UpdatedBy/At, Password, PasswordHash, SecurityStamp, ConcurrencyStamp,
-    /// NormalizedEmail, NormalizedUserName) stays server-managed and is not
-    /// bindable.
+    /// Ownership is resolved on the server from the authenticated claims, so the contract carries no
+    /// user, employee or login id. A property left null is not changed.
     ///
-    /// Type notes, taken from the entities:
-    ///   EmployeeInformation.EmployeeCode/Name/Email/PersonalPhoneNumber/
-    ///     OfficialPhoneNumber  -> string
-    ///   Employeelogin.Role      -> AppRole   (serialized as its numeric value;
-    ///                              the project registers AddControllers()
-    ///                              without JsonStringEnumConverter)
-    ///   UserInfo.DesignationId  -> int?      (0 is the existing "no designation"
-    ///                              convention used by EmployeeRegistration)
-    ///   Employeelogin.ZoneId / StateId / RegionId / HeadquartersId -> int
-    ///                              (0 is the existing "not narrowed" convention)
-    ///   Employeelogin.IsActive  -> bool
+    /// Employees send Email, PersonalPhoneNumber and OfficialPhoneNumber (EmployeeInformation).
+    /// Accounts without an employee record send Email and PhoneNumber (AppUsers).
     /// </summary>
     public class ProfileUpdateDto
     {
-        /// <summary>Employee-only field, required for the Employee branch. Left
-        /// un-annotated (rather than [Required]) because ProfileController's
-        /// UpdateMyProfile enforces this itself for that branch, and the Admin
-        /// branch of the same endpoint never sets it — an attribute here would
-        /// make [ApiController]'s automatic model validation reject the Admin
-        /// payload before the action method ever ran.</summary>
-        [StringLength(50, ErrorMessage = "Employee Code cannot exceed 50 characters.")]
-        public string EmployeeCode { get; set; } = string.Empty;
-
-        [Required(ErrorMessage = "Name is required.")]
-        [StringLength(200, ErrorMessage = "Name cannot exceed 200 characters.")]
-        public string Name { get; set; } = string.Empty;
-
-        [Required(ErrorMessage = "Email is required.")]
-        [EmailAddress(ErrorMessage = "Enter a valid email address.")]
-        [StringLength(256, ErrorMessage = "Email cannot exceed 256 characters.")]
-        public string Email { get; set; } = string.Empty;
-
-        /// <summary>Employee-only field; see the EmployeeCode remark above —
-        /// required-ness and the 10-digit format are enforced in
-        /// ProfileController for the Employee branch instead.</summary>
-        public string PersonalPhoneNumber { get; set; } = string.Empty;
-
-        /// <summary>Employee-only field; see the EmployeeCode remark above.</summary>
-        public string OfficialPhoneNumber { get; set; } = string.Empty;
-
-        /// <summary>Employeelogin.Role. The server range-checks this against
-        /// <see cref="AppRole"/> before writing, so an undefined numeric value
-        /// cannot be smuggled in.</summary>
-        public AppRole Role { get; set; }
-
-        /// <summary>UserInfo.DesignationId. 0 clears the designation.</summary>
-        public int DesignationId { get; set; }
-
-        /// <summary>Employeelogin.ZoneId. 0 leaves the zone unset.</summary>
-        public int ZoneId { get; set; }
-
-        /// <summary>Employeelogin.StateId. 0 leaves the state unset.</summary>
-        public int StateId { get; set; }
-
-        /// <summary>Employeelogin.RegionId. 0 leaves the region unset.</summary>
-        public int RegionId { get; set; }
-
-        /// <summary>Employeelogin.HeadquartersId. 0 leaves the headquarter unset.</summary>
-        public int HeadquartersId { get; set; }
-
-        /// <summary>Employeelogin.IsActive (Status: Active / Inactive).</summary>
-        public bool IsActive { get; set; } = true;
-
-        public List<SpecialAdminLocationItem>? SpecialAdminLocations { get; set; }
+        public string? Email { get; set; }
+        public string? PersonalPhoneNumber { get; set; }
+        public string? OfficialPhoneNumber { get; set; }
+        public string? PhoneNumber { get; set; }
     }
 
     /// <summary>
@@ -99,11 +38,14 @@ namespace SPIC.Core.DTOs
         public string Name { get; set; } = string.Empty;
         public string Email { get; set; } = string.Empty;
 
-        /// <summary>UserInfo.UserName. Only ever populated on the Admin branch
-        /// (Employee/Dealer profiles have no use for it); left empty otherwise.</summary>
+        /// <summary>UserInfo.UserName. Only populated for accounts without an employee record
+        /// (EmployeeInformationId 0); left empty otherwise.</summary>
         public string UserName { get; set; } = string.Empty;
         public string PersonalPhoneNumber { get; set; } = string.Empty;
         public string OfficialPhoneNumber { get; set; } = string.Empty;
+
+        /// <summary>UserInfo.PhoneNumber, for accounts without an employee record.</summary>
+        public string PhoneNumber { get; set; } = string.Empty;
 
         public AppRole Role { get; set; }
         public int DesignationId { get; set; }

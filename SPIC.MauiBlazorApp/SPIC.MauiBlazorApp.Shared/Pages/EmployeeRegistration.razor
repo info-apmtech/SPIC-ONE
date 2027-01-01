@@ -627,7 +627,7 @@
             <div class="col-md-4">
                 <label class="form-lbl">Password</label>
                 <input type="text" class="form-inp @(FieldError("Password").Length > 0 ? "border-danger" : "")"
-                       @bind="vm.Account.Password" placeholder="Enter Password">
+                       @bind="vm.Account.Password" placeholder="@(IsEditMode ? "Leave blank to keep current password" : "Enter Password")">
                 @if (FieldError("Password") is { Length: > 0 } passwordError)
                 {
                     <div class="text-danger small mt-1">@passwordError</div>
@@ -1761,7 +1761,7 @@
             vm.Account = new UserAccountVM
             {
                 UserName = loginData.UserName,
-                Password = loginData.Password
+                Password = string.Empty
             };
             OriginalUserName = loginData.UserName;
 
