@@ -24,7 +24,17 @@
 <div class="container-fluid pt-4 px-0 pb-0 enc-page">
 	<FormLoader />
 	<PageHeader Title="Enclosures" />
-	<fieldset disabled="@IsViewOnly" style="border:0;padding:0;margin:0;">
+	@if (IsUnsavedDealer)
+	{
+		<div class="alert alert-warning" role="alert">
+			This dealer has not been saved yet. Complete and save the Dealer Registration step first, then upload the documents here.
+			@if (IsNewDealerFlow)
+			{
+				<span>IT Returns and the Specimen Signature of each selected company are mandatory for a new dealer.</span>
+			}
+		</div>
+	}
+	<fieldset disabled="@(IsViewOnly || IsUnsavedDealer)" style="border:0;padding:0;margin:0;">
 		@* @if (!string.IsNullOrEmpty(_message))
 	{
 		<div class="alert @(_isError ? "alert-danger" : "alert-success") alert-dismissible fade show" role="alert">
@@ -1025,7 +1035,7 @@
 							<div class="doc-title">IT Returns for Last Year</div>
 							<div class="doc-desc d-flex align-items-center flex-wrap gap-2">
 								Income Tax Returns for FY
-								<select class="form-select title-select" @bind="_docs.FY1" @bind:after="SaveDocuments">
+								<select class="form-select title-select" @bind="_docs.FY1" @bind:after="OnFinancialYearChanged">
 									<option value="0">Select FY</option>
 									@foreach (var fy in _financialYears)
 									{
@@ -1107,7 +1117,7 @@
 							<div class="doc-title">IT Returns for Last 2nd Year</div>
 							<div class="doc-desc d-flex align-items-center flex-wrap gap-2">
 								Income Tax Returns for FY
-								<select class="form-select title-select" @bind="_docs.FY2" @bind:after="SaveDocuments">
+								<select class="form-select title-select" @bind="_docs.FY2" @bind:after="OnFinancialYearChanged">
 									<option value="0">Select FY</option>
 									@foreach (var fy in _financialYears)
 									{
@@ -2449,7 +2459,10 @@
 		Loading.Show();
 		try
 		{
-			await Task.WhenAll(LoadDealer(), LoadPartners(), LoadFinancialYears(), LoadDocuments(), LoadLandAssets(), LoadBuildingAssets());
+			if (IsUnsavedDealer)
+				await LoadFinancialYears();
+			else
+				await Task.WhenAll(LoadDealer(), LoadPartners(), LoadFinancialYears(), LoadDocuments(), LoadLandAssets(), LoadBuildingAssets());
 			CalculateProgress();
 		}
 		finally
@@ -2524,7 +2537,12 @@
 	}
 
 	// ITR, specimen signature and asset uploads are mandatory for new dealers only.
-	private bool IsUploadMandatory => DealerMandatoryDocuments.IsMandatoryFor(_dealer);
+	// Without a saved dealer there is no record to read the type from, so the URL flow decides.
+	private bool IsUploadMandatory =>
+		DealerMandatoryDocuments.IsMandatoryFor(_dealer) || (IsUnsavedDealer && IsNewDealerFlow);
+
+	// Reached from the step bar before the Registration step was saved: there is no dealerId yet.
+	private bool IsUnsavedDealer => DealerId <= 0;
 
 	private void CalculateProgress()
 	{
@@ -2573,8 +2591,10 @@
 
 		if (IsUploadMandatory)
 		{
-			requiredPaths.Add(_docs.FY1ITReturnFilePath);
-			requiredPaths.Add(_docs.FY2ITReturnFilePath);
+			// A new dealer's ITR counts as complete only once its financial year is picked too.
+			var needsFy = DealerMandatoryDocuments.RequiresFinancialYears(_dealer);
+			requiredPaths.Add(needsFy && _docs.FY1 <= 0 ? null : _docs.FY1ITReturnFilePath);
+			requiredPaths.Add(needsFy && _docs.FY2 <= 0 ? null : _docs.FY2ITReturnFilePath);
 			if (_dealer.InSpic)
 				requiredPaths.Add(_docs.SpecimanFilePath);
 			if (_dealer.InGreenStar)
@@ -3197,6 +3217,12 @@
 		}
 	}
 
+	private async Task OnFinancialYearChanged()
+	{
+		await SaveDocuments();
+		CalculateProgress();
+	}
+
 	private async Task SaveDocuments()
 	{
 		try
@@ -3606,6 +3632,11 @@
 		{
 			Loading.Show();
 			Nav.NavigateTo($"/FinalSubmission?dealerId={DealerId}&mode=view{FlowParam}");
+			return;
+		}
+		if (IsUnsavedDealer)
+		{
+			Toast.Error("Save the Dealer Registration step before proceeding.");
 			return;
 		}
 		var missing = DealerMandatoryDocuments.Missing(_dealer, _docs);
