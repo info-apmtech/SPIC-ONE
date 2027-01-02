@@ -104,6 +104,11 @@ namespace SpicAPI.Controllers
         private static readonly WelfareApplicationStatus[] AllPendingStages =
             { WelfareApplicationStatus.Submitted, WelfareApplicationStatus.MOReview, WelfareApplicationStatus.RMReview, WelfareApplicationStatus.SMReview, WelfareApplicationStatus.DGMMDCSReview, WelfareApplicationStatus.SDWAAdminReview };
 
+        private static readonly WelfareApplicationStatus[] PassedMo =
+            { WelfareApplicationStatus.RMReview, WelfareApplicationStatus.SMReview, WelfareApplicationStatus.DGMMDCSReview, WelfareApplicationStatus.SDWAAdminReview, WelfareApplicationStatus.Approved };
+        private static readonly WelfareApplicationStatus[] PassedRm = PassedMo.Except(new[] { WelfareApplicationStatus.RMReview }).ToArray();
+        private static readonly WelfareApplicationStatus[] PassedSm = PassedRm.Except(new[] { WelfareApplicationStatus.SMReview }).ToArray();
+
         // =====================================================================
         //  Permission-based approver resolution (SDWA / SDWA Admin - no AppRole involved)
         // =====================================================================
@@ -259,7 +264,19 @@ namespace SpicAPI.Controllers
             if (!flags.Any && !await IsDealerWithinScopeAsync(application.DealerId, role))
                 return StatusCode(403, new { Message = "This application belongs to another territory." });
 
-            return Ok(MapToDetail(application));
+            var detail = MapToDetail(application);
+
+            // Applications saved before these were recorded: fill them for display only; nothing is written back.
+            if (string.IsNullOrWhiteSpace(detail.BeneficiaryNameAsInCheque))
+                detail.BeneficiaryNameAsInCheque = application.BeneficiaryName;
+            if (string.IsNullOrWhiteSpace(detail.DealershipNature))
+            {
+                var dealer = await _db.DealerRegistrations.AsNoTracking().FirstOrDefaultAsync(d => d.Id == application.DealerId);
+                if (dealer != null)
+                    detail.DealershipNature = WelfareApplicationController.DealershipNatureOf(dealer);
+            }
+
+            return Ok(detail);
         }
 
         // =====================================================================
@@ -1105,9 +1122,9 @@ namespace SpicAPI.Controllers
                 // (labelled "Approved by <stage>"); apps back pending at their own stage
                 // after a reverse rejection are excluded so they remain actionable only.
                 "approvedbyme" => ClearedByApprover(app, role, flags),
-                "validatedmo" => app.Status is WelfareApplicationStatus.RMReview or WelfareApplicationStatus.SMReview or WelfareApplicationStatus.DGMMDCSReview or WelfareApplicationStatus.SDWAAdminReview,
-                "recommendedrm" => app.Status is WelfareApplicationStatus.SMReview or WelfareApplicationStatus.DGMMDCSReview or WelfareApplicationStatus.SDWAAdminReview,
-                "recommendedsm" => app.Status is WelfareApplicationStatus.DGMMDCSReview or WelfareApplicationStatus.SDWAAdminReview,
+                "validatedmo" => PassedMo.Contains(app.Status),
+                "recommendedrm" => PassedRm.Contains(app.Status),
+                "recommendedsm" => PassedSm.Contains(app.Status),
                 "rejected" => app.Status == WelfareApplicationStatus.Rejected,
                 "completed" => app.Status == WelfareApplicationStatus.Approved,
                 _ => false
@@ -1142,7 +1159,7 @@ namespace SpicAPI.Controllers
                 PendingMyStage = IsApprover(role, flags)
                     ? countStages(GetActorStatuses(role, flags))
                     : countStages(AllPendingStages),
-                ValidatedByMO = countStages(new[] { WelfareApplicationStatus.RMReview, WelfareApplicationStatus.SMReview, WelfareApplicationStatus.DGMMDCSReview, WelfareApplicationStatus.SDWAAdminReview }),
+                ValidatedByMO = countStages(PassedMo),
                 Rejected = apps.Count(a => a.Status == WelfareApplicationStatus.Rejected),
                 Completed = apps.Count(a => a.Status == WelfareApplicationStatus.Approved)
             };
@@ -1170,24 +1187,15 @@ namespace SpicAPI.Controllers
                     Count = apps.Count(a => ClearedByApprover(a, role, flags))
                 });
             }
-            tabs.Add(new WelfareApprovalTabDto
-            {
-                Key = "validatedmo",
-                Label = "Validated by MO",
-                Count = apps.Count(a => a.Status is WelfareApplicationStatus.RMReview or WelfareApplicationStatus.SMReview or WelfareApplicationStatus.DGMMDCSReview or WelfareApplicationStatus.SDWAAdminReview)
-            });
-            tabs.Add(new WelfareApprovalTabDto
-            {
-                Key = "recommendedrm",
-                Label = "Recommended by RM",
-                Count = apps.Count(a => a.Status is WelfareApplicationStatus.SMReview or WelfareApplicationStatus.DGMMDCSReview or WelfareApplicationStatus.SDWAAdminReview)
-            });
-            tabs.Add(new WelfareApprovalTabDto
-            {
-                Key = "recommendedsm",
-                Label = "Approved by SM",
-                Count = apps.Count(a => a.Status is WelfareApplicationStatus.DGMMDCSReview or WelfareApplicationStatus.SDWAAdminReview)
-            });
+            // For an MO / RM / SM officer the "Approved by <stage>" tab above already lists their own
+            // stage, so that stage's tab is left out instead of showing the same applications twice.
+            AppRole? ownStage = flags.Any ? null : role;
+            if (ownStage != AppRole.MO)
+                tabs.Add(new WelfareApprovalTabDto { Key = "validatedmo", Label = "Validated by MO", Count = apps.Count(a => PassedMo.Contains(a.Status)) });
+            if (ownStage != AppRole.RM)
+                tabs.Add(new WelfareApprovalTabDto { Key = "recommendedrm", Label = "Recommended by RM", Count = apps.Count(a => PassedRm.Contains(a.Status)) });
+            if (ownStage != AppRole.SMM)
+                tabs.Add(new WelfareApprovalTabDto { Key = "recommendedsm", Label = "Approved by SM", Count = apps.Count(a => PassedSm.Contains(a.Status)) });
             tabs.Add(new WelfareApprovalTabDto { Key = "rejected", Label = "Rejected", Count = apps.Count(a => a.Status == WelfareApplicationStatus.Rejected) });
             tabs.Add(new WelfareApprovalTabDto { Key = "completed", Label = "Completed", Count = apps.Count(a => a.Status == WelfareApplicationStatus.Approved) });
 
