@@ -102,24 +102,22 @@
                                         <input type="number" class="form-control" value="@details.Budget" disabled />
                                     </label>
                                     <label class="csr-inline-field">
-                                        HQ
-                                        <select class="form-select" @bind="reviewRequest.CSR1.HeadquarterId">
-                                            <option value="">Select HQ</option>
+                                        District
+                                        <select class="form-select" @bind="ReviewArea">
+                                            <option value="">Select District</option>
                                             @foreach (var h in reviewHeadquarters)
                                             {
                                                 <option value="@h.Id">@h.HeadquarterName</option>
                                             }
+                                            <option value="EntireState">Entire State</option>
+                                            <option value="EntireRegion">Entire Region</option>
+                                            <option value="EntireHQ">Entire HeadQuarters</option>
                                         </select>
                                     </label>
                                     <label class="csr-inline-field">
                                         Location
-                                        <select class="form-select" @bind="reviewRequest.CSR1.LocationId">
-                                            <option value="">Select Location</option>
-                                            @foreach (var z in reviewZones)
-                                            {
-                                                <option value="@z.Id">@z.ZoneName</option>
-                                            }
-                                        </select>
+                                        <input type="text" class="form-control" maxlength="200" placeholder="Enter location"
+                                               @bind="ReviewLocation" @bind:event="oninput" />
                                     </label>
                                     <label class="csr-inline-field">
                                         Responsible Person
@@ -176,7 +174,7 @@
                                     <div class="csr-pd-field"><span>Responsible Person 2</span><strong>@ShowValue(details.ResponsiblePerson2Name)</strong></div>
                                 </div>
                                 <div class="csr-pd-info-column">
-                                    <div class="csr-pd-field"><span>HQ</span><strong>@ShowValue(details.HeadquarterName)</strong></div>
+                                    <div class="csr-pd-field"><span>District</span><strong>@ShowValue(details.HeadquarterName)</strong></div>
                                     <div class="csr-pd-field"><span>Location</span><strong>@ShowValue(details.LocationName)</strong></div>
                                     <div class="csr-pd-field"><span>Budget</span><strong>@FormatAmount(details.Budget)</strong></div>
                                     <div class="csr-pd-field"><span>Program Date</span><strong>@details.CSR1Date.ToString("dd MMM yyyy")</strong></div>
@@ -1611,6 +1609,27 @@
     private List<ReviewHeadquarter> reviewHeadquarters = new();
     private List<ReviewZone> reviewZones = new();
     private List<ReviewLookup> reviewEmployees = new();
+    // The District dropdown holds HQs plus the "Entire ..." choices. An "Entire" choice keeps the saved HQ.
+    private string ReviewArea
+    {
+        get => reviewRequest?.CSR1 is { } plan ? plan.CoverageArea ?? plan.HeadquarterId?.ToString() ?? "" : "";
+        set
+        {
+            if (reviewRequest?.CSR1 is not { } plan) return;
+            if (value.StartsWith("Entire")) { plan.CoverageArea = value; return; }
+            plan.CoverageArea = null;
+            plan.HeadquarterId = int.TryParse(value, out var id) ? id : null;
+        }
+    }
+
+    // Older records have only a zone id, so show that zone's name until new text is typed.
+    private string ReviewLocation
+    {
+        get => reviewRequest?.CSR1?.LocationName
+               ?? reviewZones.FirstOrDefault(z => z.Id == reviewRequest?.CSR1?.LocationId)?.ZoneName ?? "";
+        set { if (reviewRequest?.CSR1 is { } plan) plan.LocationName = value; }
+    }
+
     private string ReviewMinDate => reviewRequest?.CSR1?.ProgramYear is int y && reviewRequest.CSR1.ProgramMonth is int m && m >= 1 && m <= 12 ? new DateTime(y, m, 1).ToString("yyyy-MM-dd") : "";
     private string ReviewMaxDate => reviewRequest?.CSR1?.ProgramYear is int y && reviewRequest.CSR1.ProgramMonth is int m && m >= 1 && m <= 12 ? new DateTime(y, m, DateTime.DaysInMonth(y, m)).ToString("yyyy-MM-dd") : "";
     private decimal ReviewTotalExpense =>

@@ -557,9 +557,9 @@ else
                         <label class="csr-form-label">Program Type</label>
                         <select class="csr-form-select"
                                 @bind="selectedProgramType"
-                                disabled="@IsCsr1Rmdo"
+                                disabled
                                 @bind:after="OnSelectedProgramTypeChanged">
-                            <option value="">Select program type</option>
+                            <option value="" hidden></option>
                             @foreach (var item in ProgramTypes)
                             {
                                 <option value="@item">@item</option>
@@ -572,9 +572,9 @@ else
                         <label class="csr-form-label">Program Name</label>
                         <select class="csr-form-select"
                                 @bind="selectedProgramName"
-                                disabled="@IsCsr1Rmdo"
+                                disabled
                                 @bind:after="OnSelectedProgramNameChanged">
-                            <option value="">Select program name</option>
+                            <option value="" hidden></option>
                             @foreach (var item in SelectedProgramNames)
                             {
                                 <option value="@item">@item</option>
@@ -629,20 +629,20 @@ else
                     @if (IsCsr1Rmdo && rmdoTargetId > 0)
                     {
                         <div class="csr-form-group">
-                            <label class="csr-form-label">HQ</label>
+                            <label class="csr-form-label">District</label>
                             <input type="text" class="csr-form-control" value="@SelectedRmdoTargetName" readonly />
                         </div>
                     }
                     else
                     {
-                        <!-- HQ -->
+                        <!-- District -->
                         <div class="csr-form-group">
-                            <label class="csr-form-label">HQ</label>
+                            <label class="csr-form-label">District</label>
                             <select class="csr-form-select"
-                                    @bind="selectedHQId">
+                                    @bind="SelectedArea">
 
                                 <option value="0">
-                                    Select HQ
+                                    Select District
                                 </option>
 
                                 @foreach (var item in (IsCsr1Rmdo ? RmdoEventHeadquarters : Headquarters))
@@ -652,6 +652,9 @@ else
                                     </option>
                                 }
 
+                                <option value="EntireState">Entire State</option>
+                                <option value="EntireRegion">Entire Region</option>
+                                <option value="EntireHQ">Entire HeadQuarters</option>
                             </select>
                         </div>
 
@@ -660,22 +663,8 @@ else
                     <!-- Location -->
                     <div class="csr-form-group">
                         <label class="csr-form-label">Location</label>
-                        <select class="csr-form-select"
-                                @bind="selectedZoneId">
-
-                            <option value="0">
-                                Select location
-                            </option>
-
-
-                            @foreach (var item in Zones)
-                            {
-                                <option value="@item.Id">
-                                    @item.ZoneName
-                                </option>
-                            }
-
-                        </select>
+                        <input type="text" class="csr-form-control" maxlength="200" placeholder="Enter location"
+                               @bind="locationName" @bind:event="oninput" />
                     </div>
 
                     <!-- Responsible Person -->
@@ -3075,7 +3064,20 @@ else
     private int selectedHQId = 0;
     private List<ZoneDto> Zones = new();
 
-    private int selectedZoneId = 0;
+    private string locationName = "";
+    private string? coverageArea;
+
+    // The District dropdown holds HQs plus the "Entire ..." choices.
+    private string SelectedArea
+    {
+        get => coverageArea ?? selectedHQId.ToString();
+        set
+        {
+            var isHq = int.TryParse(value, out var id);
+            coverageArea = isHq ? null : value;
+            selectedHQId = isHq ? id : 0;
+        }
+    }
 
     private decimal TotalBudget => (selectedBudget ?? 0m) * programCount;
 
@@ -3917,6 +3919,12 @@ else
                 return;
             }
 
+            // "Entire ..." still needs the program's own HQ for sanction numbers and approvals.
+            if (coverageArea != null)
+                selectedHQId = IsCsr1Rmdo ? Math.Max(rmdoTargetId, 0)
+                    : selectedProgram.HeadQuartersId is > 0 ? selectedProgram.HeadQuartersId.Value
+                    : loginState.IsStateRole ? 0 : loginState.HQId;
+
             if (IsCsr1Rmdo)
             {
                 if (!Csr1RmdoTargetReady || selectedProgram.HeadQuartersId.GetValueOrDefault() != rmdoTargetId ||
@@ -3940,13 +3948,13 @@ else
 
             if (!isStateScope && selectedHQId <= 0)
             {
-                ShowCSRPopup("Please select HQ.", false);
+                ShowCSRPopup("Please select District.", false);
                 return;
             }
 
-            if (!isStateScope && selectedZoneId <= 0)
+            if (!isStateScope && string.IsNullOrWhiteSpace(locationName))
             {
-                ShowCSRPopup("Please select Location.", false);
+                ShowCSRPopup("Please enter Location.", false);
                 return;
             }
 
@@ -4097,8 +4105,9 @@ else
             csr1Model.HeadquarterId =
                 selectedHQId > 0 ? selectedHQId : null;
 
-            csr1Model.LocationId =
-                selectedZoneId > 0 ? selectedZoneId : null;
+            csr1Model.LocationId = null;
+            csr1Model.LocationName = string.IsNullOrWhiteSpace(locationName) ? null : locationName.Trim();
+            csr1Model.CoverageArea = coverageArea;
 
             csr1Model.ResponsiblePersonId =
     selectedEmployeeId > 0
@@ -4544,7 +4553,8 @@ else
         selectedRemainingPrograms = 0;
 
         selectedHQId = 0;
-        selectedZoneId = 0;
+        locationName = "";
+        coverageArea = null;
         selectedEmployeeId = 0;
         selectedEmployee2Id = 0;
         selectedDate = DateTime.Today;

@@ -1034,6 +1034,10 @@ namespace Spic.Infrastructure.Migrations
                     b.Property<DateTime>("CSR1Date")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("CoverageArea")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp without time zone");
 
@@ -1048,6 +1052,10 @@ namespace Spic.Infrastructure.Migrations
 
                     b.Property<int?>("LocationId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("LocationName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.Property<int>("NumberOfPrograms")
                         .HasColumnType("integer");
