@@ -129,6 +129,11 @@ namespace SpicAPI.Controllers.Compliance
                             synced.RegionId ??= regionIds.Contains(licence.RegionId) ? licence.RegionId : null;
                             synced.HeadquarterId ??= headquarterIds.Contains(licence.HeadquarterId) ? licence.HeadquarterId : null;
                         }
+                        // Bring an untouched synced certificate's status up to date.
+                        if (current is [{ IsCurrent: true, VersionNo: 1 } only] && syncedIds.Contains(only.Id)
+                            && only.Status is ComplianceStatus.DirectPending or ComplianceStatus.Approved
+                            && only.DirectRenewalReceiptDate == null && only.DirectRenewalCompletedAt == null)
+                            only.Status = SyncStatus(only.DateOfExpiry, only.ReminderDays);
                         var noFile = current.FirstOrDefault(c => c.IsCurrent && syncedIds.Contains(c.Id) && c.Files.Count == 0);
                         if (noFile is null) continue;
                         cert = noFile;
@@ -160,14 +165,13 @@ namespace SpicAPI.Controllers.Compliance
                             DateOfExpiry = licence.Expiry.Year < 2000 ? null : IndiaDate(licence.Expiry),
                             ReminderDays = type.DefaultReminderDays,
                             Remarks = remarks.Length > 1000 ? remarks[..1000] : remarks,
-                            // Same state a newly submitted certificate gets: tracked for renewal, no approval stage.
-                            Status = ComplianceStatus.DirectPending,
                             SubmittedAt = DateTime.Now,
                             CreatedByUserId = caller.UserId,
                             CreatedByName = caller.Name,
                             CreatedBy = caller.UserId,
                             CreatedAt = DateTime.Now
                         };
+                        cert.Status = SyncStatus(cert.DateOfExpiry, cert.ReminderDays);
                         _db.ComplianceCertificates.Add(cert);
                         await _db.SaveChangesAsync();
                         _svc.AddHistory(cert, caller, ComplianceHistoryAction.Created, null, SyncComment);
@@ -241,6 +245,12 @@ namespace SpicAPI.Controllers.Compliance
                 return null;
             }
         }
+
+        /// <summary>Pending once the expiry is within the reminder days (or past); otherwise Approved.</summary>
+        private static ComplianceStatus SyncStatus(DateTime? expiry, int? reminderDays) =>
+            ComplianceWorkflow.DaysLeft(expiry, ComplianceCertificateService.Today()) is int days && days <= (reminderDays ?? 0)
+                ? ComplianceStatus.DirectPending
+                : ComplianceStatus.Approved;
 
         private static DateTime IndiaDate(DateTime value)
         {
