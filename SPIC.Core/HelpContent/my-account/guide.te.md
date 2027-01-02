@@ -259,7 +259,7 @@ roles:
 designations: 
 tour: 1 > [data-help=ma-prf-banner] | 2 > [data-help=ma-prf-tabs] | 3 > [data-help=ma-prf-details] | 4 > [data-help=ma-prf-details]
 minutes: 2
-source-hash: 854cdeee48d9aeee
+source-hash: 3acbe0a1bc0c7735
 confidence: ok
 
 **ఈ స్క్రీన్ దేనికి**
@@ -268,7 +268,7 @@ confidence: ok
 1. ఆకుపచ్చ బ్యానర్ చూడండి. అది మీ పేరు, మీ రోల్ లేదా కోడ్, మీ హోదా చూపిస్తుంది. డీలర్లకు **Profile Completion** కూడా కనిపిస్తుంది.
 2. ట్యాబ్‌లు వాడండి. ఉద్యోగులకు ఒక ట్యాబ్ కనిపిస్తుంది (**Employee**, Admin కి **Profile**). డీలర్లకు **Dealer Info**, **Proprietorship**, **Nominees**, **Trade Experience**, **Turnover**, **Assets**, **Welfare Scheme** కనిపిస్తాయి.
 3. కార్డులో మీ వివరాలు చదవండి, ఉదాహరణకు **Designation**, **Region**, **Headquarter**, **Status**. **Turnover** లో **SPIC**, **Green Star** మధ్య మారవచ్చు.
-4. ఏదైనా తప్పుగా ఉంటే, సరిచేయమని మీ అడ్మినిస్ట్రేటర్‌ను అడగండి. ఈ స్క్రీన్‌లో మీ వివరాలు మీరు మార్చలేరు.
+4. ఏదైనా తప్పుగా ఉంటే, సరిచేయమని మీ అడ్మినిస్ట్రేటర్‌ను అడగండి. ఉద్యోగులు **Edit Profile** తో తమ ఈమెయిల్, ఫోన్ నంబర్లను మాత్రమే మార్చగలరు. డీలర్లు ఈ స్క్రీన్‌లో తమ వివరాలు మార్చలేరు.
 
 > Careful: డీలర్ ప్రొఫైల్‌లో **Download PDF**, **Change Password** ఇంకా పని చేయడం లేదు.
 
@@ -280,26 +280,29 @@ confidence: ok
 :::
 
 ::: section profile-edit
-title: నా ప్రొఫైల్ మార్చడం (Admin)
+title: నా ఈమెయిల్, ఫోన్ నంబర్ మార్చడం
 routes: /Profile
 for: 
-roles: Admin
+roles: Admin, CorporateAdmin, Director, AVP, SMD, SMM, RM, RMD, MDO, MO, JMDO, SpecialAdmin, SuperAdmin, CommonRole, MDAdmin, MDHOD
 designations: 
 minutes: 1
-source-hash: 50d60fcf9a6af1a1
+source-hash: 864f41197e45d6d1
 confidence: ok
 
 **ఈ స్క్రీన్ దేనికి**
-Admin రోల్‌కు మాత్రమే **Edit Profile** బటన్ కనిపిస్తుంది. Admin తమ సొంత పేరు, ఈమెయిల్, హోదా మార్చవచ్చు.
+ఉద్యోగులు **Edit Profile** బటన్‌తో తమ ఈమెయిల్, ఫోన్ నంబర్లను మార్చుకుంటారు. మిగతా వివరాలన్నీ మీ అడ్మినిస్ట్రేటర్ చూసుకుంటారు. డీలర్లకు, రైతులకు ఈ బటన్ ఉండదు.
 
-1. **Admin Details** కార్డుపై **Edit Profile** నొక్కండి.
-2. **Name**, **Email** లేదా **Designation** మార్చండి. Role, User Name, Status ఇక్కడ మార్చలేరు.
+1. మీ వివరాల కార్డుపై **Edit Profile** నొక్కండి.
+2. **Email**, **Personal Phone Number** లేదా **Official Phone Number** మార్చండి. మీకు ఉద్యోగి రికార్డు లేకపోతే, వాటి బదులు ఒకే **Phone Number** ఉంటుంది. మిగతా వివరాలు కనిపిస్తాయి కానీ మార్చలేరు.
 3. **Save Changes** నొక్కండి. "Profile updated successfully." (ప్రొఫైల్ అప్‌డేట్ అయింది) అనే మెసేజ్ వస్తుంది.
 4. సేవ్ చేయకుండా మూసివేయడానికి **Cancel** నొక్కండి.
 
+> Careful: **Update password** కోడ్ మీ అధికారిక ఫోన్ నంబర్‌కు వస్తుంది, కాబట్టి మీ సొంత నంబర్ మాత్రమే ఇవ్వండి.
+
 ## సాధారణ సమస్యలు
 
-- **"Your profile could not be saved. Please try again."** (మీ ప్రొఫైల్ సేవ్ కాలేదు) మీ నెట్‌వర్క్ చెక్ చేసి, మళ్లీ **Save Changes** నొక్కండి.
+- **"Email is already used by another account."** లేదా **"Email is already used by another employee."** (ఈ ఈమెయిల్ వేరొకరిది) మీ సొంత ఈమెయిల్ ఇవ్వండి.
+- **"That official phone number belongs to a farmer account."** (ఈ నంబర్ రైతు ఖాతాది) నంబర్ చెక్ చేయండి. అది మీదే అయితే మీ అడ్మినిస్ట్రేటర్‌ను అడగండి.
 - **ఫారం లాక్ అయి, మీ వివరాలు లోడ్ కాలేదని చూపిస్తోంది.** **Cancel** నొక్కి, మళ్లీ **Edit Profile** తెరవండి.
 :::
 

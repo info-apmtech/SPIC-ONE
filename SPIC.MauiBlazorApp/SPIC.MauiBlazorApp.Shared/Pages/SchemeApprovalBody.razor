@@ -151,6 +151,20 @@ else
         <!-- ===================== STATUS ALERT ===================== -->
         @{
             var currentStageName = GetPendingStageName(d.Status);
+            var sentBack = GetSentBackStep();
+        }
+        if (sentBack != null)
+        {
+            <div class="apd-alert apd-alert-danger">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line>
+                </svg>
+                <span>
+                    <strong>Sent back by @StageLevelName(sentBack.ApprovalLevel)</strong>@(sentBack.ApprovedAt.HasValue ? $" on {FormatDateTime(sentBack.ApprovedAt.Value)}" : "").
+                    Reason: @(string.IsNullOrWhiteSpace(sentBack.Remarks) ? "-" : sentBack.Remarks).
+                    Now waiting for the @currentStageName to review it again.
+                </span>
+            </div>
         }
         @if (CanProcessCurrentStage())
         {
@@ -194,7 +208,7 @@ else
                 </span>
             </div>
         }
-        else
+        else if (sentBack == null)
         {
             <div class="apd-alert apd-alert-success">
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -269,39 +283,56 @@ else
                 }
                 else
                 {
-                    <div class="mo-sales-wrap">
-                        <table class="mo-sales-table">
-                            <thead>
-                                <tr>
-                                    <th>Year</th>
-                                    <th>Urea</th>
-                                    <th>DAP</th>
-                                    <th>20:20</th>
-                                    <th>SSP</th>
-                                    <th>Total</th>
-                                    <th>SP Turnover<br />Rs. Lakhs</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var y in _dealerAvailableYears)
-                                {
+                    @if (_dealerSalesHistory?.YearlyData.Count > 0)
+                    {
+                        var groupNames = SPIC.Core.Entities.SdwaProductGroups.SummaryQuantity;
+
+                        <style>
+                            .apd-split-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+                            .apd-split-table th, .apd-split-table td { border: 1px solid #dee2e6; padding: 6px; text-align: left; }
+                            .apd-split-table th { background: #3f51b5; color: #fff; }
+                        </style>
+                        <div style="overflow-x:auto;">
+                            <div style="font-weight:600; margin-bottom:8px;">Year-wise Split-up (MT)</div>
+                            <table class="apd-split-table">
+                                <thead>
                                     <tr>
-                                        <td>@y.Name</td>
-                                        <td>@FormatQty(GetYearQty(y.Id, DealerSalesCalculator.SalesKind.Urea))</td>
-                                        <td>@FormatQty(GetYearQty(y.Id, DealerSalesCalculator.SalesKind.DAP))</td>
-                                        <td>@FormatQty(GetYearQty(y.Id, DealerSalesCalculator.SalesKind.Npk2020))</td>
-                                        <td>@FormatQty(GetYearQty(y.Id, DealerSalesCalculator.SalesKind.SSP))</td>
-                                        <td>@FormatQty(GetYearTotal(y.Id))</td>
-                                        <td>@FormatLakhs(GetYearTurnover(y.Id))</td>
+                                        <th>FY</th>
+                                        @foreach (var name in groupNames)
+                                        {
+                                            <th>@name</th>
+                                        }
+                                        <th>Total</th>
+                                        <th>Specialty Products (Rs. Lakhs)</th>
                                     </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                    <div class="mo-sales-note">
-                        <strong>3-Year Total:</strong> @FormatQty(GetThreeYearTotal()) MT
-                        &nbsp;|&nbsp; <strong>SP Product Turnover:</strong> Rs. @FormatLakhs(GetThreeYearTurnover()) Lakhs
-                    </div>
+                                </thead>
+                                <tbody>
+                                    @foreach (var y in _dealerSalesHistory.YearlyData.OrderBy(y => y.FinancialYearName))
+                                    {
+                                        <tr>
+                                            <td>@y.FinancialYearName</td>
+                                            @foreach (var name in groupNames)
+                                            {
+                                                <td>@_dealerProductSales.Where(p => p.FinancialYearId == y.FinancialYearId && SPIC.Core.Entities.SdwaProductGroups.Match(p.SdwaProductGroup) == name).Sum(p => p.Quantity).ToString("0.000")</td>
+                                            }
+                                            <td>@y.TotalQuantity.ToString("0.000")</td>
+                                            <td>@((y.TotalGrossAmount / 100000m).ToString("0.00"))</td>
+                                        </tr>
+                                    }
+                                    <tr>
+                                        <td><strong>Average</strong></td>
+                                        <td colspan="@groupNames.Length"></td>
+                                        <td><strong>@_dealerSalesHistory.AverageQuantityLifted3Years.ToString("0.000")</strong></td>
+                                        <td><strong>@_dealerSalesHistory.AverageTurnover3YearsLakhs.ToString("0.00")</strong></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                    else
+                    {
+                        <div style="color:#6b7280;">No sales data available for this dealer.</div>
+                    }
                 }
             </div>
         }
@@ -333,7 +364,11 @@ else
                         <div class="apd-field"><label>Applicable Condition</label><div class="apd-field-value">@EligibilityCriterionDisplay</div></div>
                         <div class="apd-field"><label>Current Sales / Registration</label><div class="apd-field-value">@EligibilityActualDisplay</div></div>
                     </div>
-                    @if (MeetsEligibilityCondition)
+                    @if (ApplicantCategory != DealerApplicantCategory.Dealership && _dealerSalesHistory == null)
+                    {
+                        <div style="color:#6b7280;">@(_dealerSalesLoading ? "Loading dealer sales dataâ€¦" : "Eligibility cannot be checked: dealer sales data is not available.")</div>
+                    }
+                    else if (MeetsEligibilityCondition)
                     {
                         <div class="apd-alert apd-alert-success">
                             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -591,6 +626,10 @@ else
                             </select>
                         </div>
                     </div>
+                    @if (_approveRecommendation == "Rejected" && CanProcessCurrentStage())
+                    {
+                        <div class="apd-alert apd-alert-danger" style="margin:0;">On submit, this application will be @(RejectDestinationText).</div>
+                    }
                 }
                 else
                 {
@@ -635,9 +674,10 @@ else
 
     private bool _dealerSalesLoading;
     private string? _dealerSalesError;
-    private List<SPIC.Core.DTOs.DealerSalesYearOptionDto> _dealerAvailableYears = new();
+
     private List<SPIC.Core.DTOs.DealerSalesProductDto> _dealerProductSales = new();
     private int _dealerSalesLoadedForId;
+    private SPIC.Core.DTOs.DealerSalesHistoryDto? _dealerSalesHistory;
 
     // Dealer / proprietor information used for MO eligibility verification.
     // Loaded from the same dealer-registration and ownership endpoints used by the Proprietor page.
@@ -801,12 +841,16 @@ else
 
         _dealerSalesLoading = true;
         _dealerSalesError = null;
+        // Cleared first so another dealer's figures are never used if a call below fails.
+        _dealerSalesHistory = null;
         try
         {
             var summary = await Http.GetFromJsonAsync<SPIC.Core.DTOs.DealerSalesSummaryDto>(
                 $"api/CreditLimitSales/dealer-sales-summary/{_detail.DealerId}");
-            _dealerAvailableYears = summary?.AvailableYears ?? new();
             _dealerProductSales = summary?.ProductSales ?? new();
+
+            _dealerSalesHistory = await Http.GetFromJsonAsync<SPIC.Core.DTOs.DealerSalesHistoryDto>(
+                $"api/SDWADashboard/dealer-sales-history/{_detail.DealerId}");
             _dealerSalesLoadedForId = _detail.DealerId;
         }
         catch
@@ -931,11 +975,9 @@ else
         }
     }
 
-    private decimal FertilizerLiftingMt =>
-        DealerSalesCalculator.GetThreeYearTotal(_dealerProductSales, _dealerAvailableYears);
+    private decimal FertilizerLiftingMt => _dealerSalesHistory?.AverageQuantityLifted3Years ?? 0;
 
-    private decimal SpTurnoverLakhs =>
-        DealerSalesCalculator.GetThreeYearTurnover(_dealerProductSales, _dealerAvailableYears);
+    private decimal SpTurnoverLakhs => _dealerSalesHistory?.AverageTurnover3YearsLakhs ?? 0;
 
     private bool MeetsEligibilityCondition => ApplicantCategory switch
     {
@@ -970,25 +1012,8 @@ else
             DealerRegistrationDate.HasValue
                 ? $"Registered on {DealerRegistrationDate.Value:dd/MM/yyyy} (earliest of SPIC / GreenStar)"
                 : "Dealer registration date not available",
-        _ => $"Fertilizer lifting: {FormatQty(FertilizerLiftingMt)} MT | SP turnover: Rs. {FormatLakhs(SpTurnoverLakhs)} Lakhs"
+        _ => $"3-year average fertilizer lifting: {FormatQty(FertilizerLiftingMt)} MT | SP turnover: Rs. {FormatLakhs(SpTurnoverLakhs)} Lakhs"
     };
-
-    // Roll-up logic is shared with the ApplyWelfareScheme page (DealerSalesCalculator)
-    // so both pages always present the same figures for the same dealer.
-    private decimal GetYearQty(int? fyId, DealerSalesCalculator.SalesKind kind) =>
-        DealerSalesCalculator.GetYearQty(_dealerProductSales, fyId, kind);
-
-    private decimal GetYearTotal(int? fyId) =>
-        DealerSalesCalculator.GetYearTotal(_dealerProductSales, fyId);
-
-    private decimal GetYearTurnover(int? fyId) =>
-        DealerSalesCalculator.GetYearTurnover(_dealerProductSales, fyId);
-
-    private decimal GetThreeYearTotal() =>
-        DealerSalesCalculator.GetThreeYearTotal(_dealerProductSales, _dealerAvailableYears);
-
-    private decimal GetThreeYearTurnover() =>
-        DealerSalesCalculator.GetThreeYearTurnover(_dealerProductSales, _dealerAvailableYears);
 
     private static string FormatQty(decimal value) => value == 0 ? "-" : value.ToString("0.##");
 
@@ -1101,7 +1126,14 @@ else
                 string.Equals(ap.ApprovalLevel, code, StringComparison.OrdinalIgnoreCase));
 
             string state;
-            if (approval != null && approval.ApprovalStatus == "Approved")
+            if (currentIndex >= 0 && currentIndex < stages.Length)
+                state = i < currentIndex ? "done"
+                    : i == currentIndex ? "active"
+                    : approval?.ApprovalStatus == "Rejected" ? "rejected"
+                    : "pending";
+            else if (status == 9)
+                state = i == 0 ? "rejected" : "pending";
+            else if (approval != null && approval.ApprovalStatus == "Approved")
                 state = "done";
             else if (approval != null && approval.ApprovalStatus == "Rejected")
                 state = "rejected";
@@ -1118,6 +1150,21 @@ else
         }
 
         return steps;
+    }
+
+    // Set when the stage above the current one rejected it and nothing has happened since.
+    // A resubmission by the dealer after an MO rejection is not a "send back".
+    private WelfareApprovalStepDto? GetSentBackStep()
+    {
+        if (_detail == null) return null;
+        var levels = new[] { "MO", "RM", "SM", "SDWA", "SDWA Admin" };
+        var current = _detail.Status switch { 1 or 2 => 0, 3 => 1, 4 => 2, 8 => 3, _ => -1 };
+        if (current < 0) return null;
+        var latest = _detail.Approvals
+            .Where(a => levels.Contains(a.ApprovalLevel) && a.ApprovedAt.HasValue)
+            .OrderByDescending(a => a.ApprovedAt)
+            .FirstOrDefault();
+        return latest != null && latest.ApprovalStatus == "Rejected" && latest.ApprovalLevel == levels[current + 1] ? latest : null;
     }
 
     private WelfareApprovalStepDto? GetRejectionStep() =>

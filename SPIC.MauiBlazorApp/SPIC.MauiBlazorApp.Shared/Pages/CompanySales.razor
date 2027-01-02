@@ -889,7 +889,8 @@
         // Apply the same role scope to the visible master lists.
         ApplyRoleRestrictionsToMasterLists();
         _dealerTypes = dealerTypesTask.Result;
-        _products    = productsTask.Result;
+        _products    = SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.OnePerProduct(productsTask.Result,
+            p => p.Id, (p, v) => p.Id = v, p => p.Name, (p, v) => p.Name = v);
         _dealers     = dealersTask.Result;
     }
 
@@ -1026,8 +1027,8 @@
         _filter.DealerTypeIds = _selectedDealerTypes.ToList();
         // The new page sends typed keys. ProductIds remains populated for
         // approved products so older API clients/logic stay compatible.
-        _filter.ProductKeys   = _selectedProducts.ToList();
-        _filter.ProductIds    = ParseProductIds(_selectedProducts, "P:");
+        _filter.ProductKeys   = SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.Expand(_selectedProducts).ToList();
+        _filter.ProductIds    = ParseProductIds(SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.Expand(_selectedProducts), "P:");
         _filter.DealerKeys    = _selectedDealers.ToList();
         _filter.AgeStatuses   = _selectedAgeStatuses.ToList();
     }

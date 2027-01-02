@@ -568,16 +568,16 @@ namespace Spic.Infrastructure.Services
 				}
 			}
 
-			void ValidateReceiptDate(
+			void ValidateEntryDate(
 				DateTime? invoiceDate,
-				DateTime? receiptDate,
+				DateTime? entryDate,
 				int rowNumber)
 			{
-				if (invoiceDate.HasValue && receiptDate.HasValue &&
-					receiptDate.Value.Date < invoiceDate.Value.Date)
+				if (invoiceDate.HasValue && entryDate.HasValue &&
+					entryDate.Value.Date < invoiceDate.Value.Date)
 				{
 					throw new UploadValidationException(
-						$"Row {rowNumber}: Retailer Receipt Date cannot be before Invoice Date.");
+						$"Row {rowNumber}: Entry Date cannot be before Invoice Date.");
 				}
 			}
 
@@ -3004,7 +3004,7 @@ namespace Spic.Infrastructure.Services
 							EnsureNonNegative(m2qty, rowNumber, "month2qty");
 							EnsureNonNegative(lorryCap, rowNumber, "lorrycapacity");
 							ValidateUnitConversion(unitStr, qty, qtymt, rowNumber);
-							ValidateReceiptDate(invDate, rrDate, rowNumber);
+							ValidateEntryDate(invDate, entDate, rowNumber);
 
 							var wholesalerSaleBusinessKey = WholesalerSaleKey(
 								transactionId,
@@ -3134,7 +3134,7 @@ namespace Spic.Infrastructure.Services
 							EnsureNonNegative(m2qty, rowNumber, "month2qty");
 							EnsureNonNegative(lorryCap, rowNumber, "lorrycapacity");
 							ValidateUnitConversion(unitStr, qty, qtymt, rowNumber);
-							ValidateReceiptDate(invDate, rrDate, rowNumber);
+							ValidateEntryDate(invDate, entDate, rowNumber);
 
 							var companySaleBusinessKey = CompanySaleKey(
 								transactionId,
@@ -3875,7 +3875,8 @@ namespace Spic.Infrastructure.Services
 			{
 				"dd-MM-yyyy", "dd-MM-yyyy HH:mm", "dd-MM-yyyy HH:mm:ss",
 				"d-M-yyyy", "d-M-yyyy HH:mm", "d-M-yyyy HH:mm:ss",
-				"dd/MM/yyyy", "d/M/yyyy",
+				"dd/MM/yyyy", "dd/MM/yyyy HH:mm", "dd/MM/yyyy HH:mm:ss",
+				"d/M/yyyy", "d/M/yyyy H:mm", "d/M/yyyy H:mm:ss",
 				"yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm",
 				"yyyy/MM/dd", "MM/dd/yyyy", "M/d/yyyy"
 			};

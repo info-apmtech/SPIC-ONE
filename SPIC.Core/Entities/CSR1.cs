@@ -224,6 +224,7 @@ namespace SPIC.Core.Entities
         Approved = 5,
         Rejected = 6,
         Level1Approved = 7,
-        Level2Approved = 8
+        Level2Approved = 8,
+        Level3Approved = 9
     }
 }

@@ -524,7 +524,8 @@
         _allRegions = regionsTask.Result;
         _allHqs = hqTask.Result;
         _financialYears = fyTask.Result;
-        _products = productsTask.Result;
+        _products = SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.OnePerProduct(productsTask.Result,
+            p => p.Key, (p, v) => p.Key = v, p => p.Name, (p, v) => p.Name = v);
 
         foreach (var hq in _allHqs)
         {
@@ -749,7 +750,7 @@
         _filter.StateIds = _selStates.ToList();
         _filter.RegionIds = _selRegions.ToList();
         _filter.HeadQuarterIds = _selHqs.ToList();
-        _filter.ProductKeys = _selProductKeys
+        _filter.ProductKeys = SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.Expand(_selProductKeys)
             .Where(x => !string.IsNullOrWhiteSpace(x))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();

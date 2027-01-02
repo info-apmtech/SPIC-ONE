@@ -115,7 +115,7 @@ namespace SpicAPI.Controllers
                 // Dealer snapshot
                 DealerCode = dealer.SPICCode ?? dealer.DealerCode,
                 DealerName = user.Name,
-                DealershipNature = dealer.BusinessEntityType,
+                DealershipNature = DealershipNatureOf(dealer),
                 MobileNumber = dealer.OfficialContactNumber,
                 Region = dealer.Region > 0
                     ? (_db.Regions.FirstOrDefault(r => r.Id == dealer.Region)?.RegionName)
@@ -165,6 +165,20 @@ namespace SpicAPI.Controllers
                 Message = isDraft ? "Draft saved successfully." : "Application submitted successfully."
             });
         }
+
+        // Many dealers have no BusinessEntityType text; the Proprietor page keeps the entity type instead.
+        internal static string? DealershipNatureOf(DealerRegistration dealer) =>
+            !string.IsNullOrWhiteSpace(dealer.BusinessEntityType) ? dealer.BusinessEntityType
+            : dealer.EntityType switch
+            {
+                EntityType.soleProprietor => "Proprietorship",
+                EntityType.Partnership => "Partnership",
+                EntityType.LLP => "LLP",
+                EntityType.PvtLtd => "Private Limited",
+                EntityType.PubLtd => "Public Limited",
+                EntityType.Society => "Society",
+                _ => null
+            };
 
         // =====================================================================
         //  RESUBMIT - dealer corrects a returned application WITHOUT creating a
@@ -427,7 +441,10 @@ namespace SpicAPI.Controllers
             app.BeneficiaryDateOfBirth = dto.BeneficiaryDateOfBirth;
             app.NomineeName = dto.NomineeName;
             app.NomineeRelationship = dto.NomineeRelationship;
-            app.BeneficiaryNameAsInCheque = dto.BeneficiaryNameAsInCheque;
+            // The form has one "Beneficiary Name" box, which the dealer must fill exactly as on the cheque / passbook.
+            app.BeneficiaryNameAsInCheque = string.IsNullOrWhiteSpace(dto.BeneficiaryNameAsInCheque)
+                ? dto.BeneficiaryName
+                : dto.BeneficiaryNameAsInCheque;
             app.LeafOrBankPassbook = dto.LeafOrBankPassbook;
 
             // Beneficiary Group

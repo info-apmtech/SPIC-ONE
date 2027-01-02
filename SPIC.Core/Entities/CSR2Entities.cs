@@ -250,5 +250,6 @@ public enum CSR2Status
     Approved = 3,
     Rejected = 4,
     Level1Approved = 5,
-    Level2Approved = 6
+    Level2Approved = 6,
+    Level3Approved = 7
 }

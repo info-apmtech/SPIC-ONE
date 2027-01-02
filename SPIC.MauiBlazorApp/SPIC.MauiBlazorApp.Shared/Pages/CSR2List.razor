@@ -262,6 +262,17 @@
                                                 View Details
                                             </button>
 
+                                            @if (string.Equals(row.Status, "Approved", StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                <button type="button"
+                                                        class="btn btn-outline-secondary btn-sm"
+                                                        disabled="@printBusy"
+                                                        @onclick="() => PrintCSR2(row.CSR2Id)">
+                                                    <i class="bi bi-printer"></i>
+                                                    Print
+                                                </button>
+                                            }
+
                                             @if (CanValidate(row))
                                             {
                                                 <button type="button"
@@ -1019,6 +1030,7 @@
         "rejected" => "status-rejected",
         "level1approved" => "status-validated",
         "level2approved" => "status-validated",
+        "level3approved" => "status-validated",
         _ => "status-draft"
     };
 
@@ -1030,7 +1042,8 @@
         Approved = 3,
         Rejected = 4,
         Level1Approved = 5,
-        Level2Approved = 6
+        Level2Approved = 6,
+        Level3Approved = 7
     }
 
     private sealed class CSR2LookupResponse
@@ -1241,6 +1254,7 @@
             (int)CSR2StatusValue.Validated => 40,
             (int)CSR2StatusValue.Level1Approved => 60,
             (int)CSR2StatusValue.Level2Approved => 80,
+            (int)CSR2StatusValue.Level3Approved => 90,
             (int)CSR2StatusValue.Approved => 100,
             (int)CSR2StatusValue.Rejected => 0,
             _ => 0

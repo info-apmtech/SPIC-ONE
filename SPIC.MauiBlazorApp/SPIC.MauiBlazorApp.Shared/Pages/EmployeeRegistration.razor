@@ -626,8 +626,16 @@
             </div>
             <div class="col-md-4">
                 <label class="form-lbl">Password</label>
-                <input type="text" class="form-inp @(FieldError("Password").Length > 0 ? "border-danger" : "")"
-                       @bind="vm.Account.Password" placeholder="Enter Password">
+                @* Masked with CSS, not type="password", so the browser never auto-fills the editor's own password here. *@
+                <div class="input-group flex-nowrap">
+                    <input type="text" autocomplete="off" class="form-inp flex-grow-1 @(FieldError("Password").Length > 0 ? "border-danger" : "")"
+                           style="@(PasswordMasked ? "-webkit-text-security: disc;" : null)"
+                           @bind="vm.Account.Password" placeholder="@(IsEditMode ? "Leave blank to keep current password" : "Enter Password")">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => _togglePassword = !_togglePassword"
+                            title="@(PasswordMasked ? "Show password" : "Hide password")" aria-label="@(PasswordMasked ? "Show password" : "Hide password")">
+                        <i class="bi @(PasswordMasked ? "bi-eye" : "bi-eye-slash")"></i>
+                    </button>
+                </div>
                 @if (FieldError("Password") is { Length: > 0 } passwordError)
                 {
                     <div class="text-danger small mt-1">@passwordError</div>
@@ -1523,7 +1531,8 @@
                 {
                     EmployeeInformationID = EditingEmployeeId,
                     UserName = vm.Account.UserName,
-                    Password = vm.Account.Password,
+                    // Only a password the editor actually changed is sent.
+                    Password = vm.Account.Password == _loadedPassword ? string.Empty : vm.Account.Password,
                     Email = vm.Employee.Email,
                     Name = vm.Employee.Name,
                     DesignationId = designationId,
@@ -1693,6 +1702,12 @@
         catch { }
     }
 
+    private string _loadedPassword = string.Empty;
+    private bool _togglePassword;
+
+    // A saved password starts hidden; a new one being typed on Add starts visible, as before.
+    private bool PasswordMasked => IsEditMode != _togglePassword;
+
     private async Task LoadForEdit(int loginId)
     {
         try
@@ -1761,8 +1776,10 @@
             vm.Account = new UserAccountVM
             {
                 UserName = loginData.UserName,
-                Password = loginData.Password
+                Password = loginData.Password ?? string.Empty
             };
+            _loadedPassword = vm.Account.Password;
+            _togglePassword = false;
             OriginalUserName = loginData.UserName;
 
             vm.SelectedDesignationId = loginData.DesignationId ?? 0;
@@ -1792,6 +1809,8 @@
         EditingEmployeeId = 0;
         EditingLoginId = 0;
         IsEditMode = false;
+        _loadedPassword = string.Empty;
+        _togglePassword = false;
         OriginalUserName = string.Empty;
         UserNameError = string.Empty;
         SelectedMultiRegions.Clear();

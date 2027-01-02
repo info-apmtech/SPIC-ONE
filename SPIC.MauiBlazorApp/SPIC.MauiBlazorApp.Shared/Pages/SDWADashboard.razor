@@ -13,7 +13,17 @@
 <div class="hdr-row">
 
   <div class="wlc-tile">
-    <img class="wlc-avatar-img" src="_content/SPIC.MauiBlazorApp.Shared/Images/Gallery/Profile1.png" alt="@_dealer.DealerName" onerror="this.onerror=null;this.src='_content/SPIC.MauiBlazorApp.Shared/Images/Schemes/img_ellipse_249.png'" />
+    @if (_photoUrl != null)
+    {
+      <img class="wlc-avatar-img" src="@_photoUrl" alt="@_dealer.DealerName" @onerror="() => _photoUrl = null" />
+    }
+    else
+    {
+      <div class="wlc-avatar-img" aria-hidden="true"
+           style="display:flex;align-items:center;justify-content:center;background:#2e7d32;color:#fff;font-size:1.25rem;font-weight:700;">
+        @DealerInitials
+      </div>
+    }
     <div class="wlc-text-content">
       <div class="wlc-name">
         <span class="wlc-greeting">WELCOME BACK,</span>
@@ -588,6 +598,58 @@
         {
             _isLoadingDealer = false;
         }
+
+        if (_dealer.DealerId > 0)
+        {
+            StateHasChanged(); // show the dealer's details without waiting for the photo
+            await LoadDealerPhotoAsync(_dealer.DealerId);
+        }
+    }
+
+    // The same photo the Profile page shows: the first proprietor / partner that has one.
+    private string? _photoUrl;
+
+    private async Task LoadDealerPhotoAsync(int dealerId)
+    {
+        try
+        {
+            var owners = await Http.GetFromJsonAsync<List<DealerOwnershipInfo>>($"api/DealerOwnershipInfo/byDealer/{dealerId}");
+            var path = owners?.OrderBy(o => o.Id)
+                .FirstOrDefault(o => !string.IsNullOrWhiteSpace(o.ProprietorImagePath))?.ProprietorImagePath;
+            if (path != null)
+                _photoUrl = GetFileUrl(path);
+        }
+        catch (Exception)
+        {
+            // No photo: the initials stay.
+        }
+    }
+
+    // Same URL rules as Profile.razor's GetFileUrl.
+    private string GetFileUrl(string filePath)
+    {
+        var normalized = filePath.Replace('\\', '/').TrimStart('/');
+        if (normalized.StartsWith("Uploads/", StringComparison.OrdinalIgnoreCase))
+            normalized = normalized["Uploads/".Length..];
+        var baseUrl = Http.BaseAddress?.ToString().TrimEnd('/') ?? "";
+        var escaped = Uri.EscapeDataString(normalized).Replace("%2F", "/");
+        var token = loginState.Token ?? "";
+        var rawToken = token.StartsWith("Bearer ", StringComparison.Ordinal) ? token["Bearer ".Length..] : token;
+        return string.IsNullOrWhiteSpace(rawToken)
+            ? $"{baseUrl}/api/DealerFile/view/{escaped}"
+            : $"{baseUrl}/api/DealerFile/view/{escaped}?access_token={rawToken}";
+    }
+
+    private string DealerInitials
+    {
+        get
+        {
+            var parts = (_dealer.DealerName ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Where(p => char.IsLetterOrDigit(p[0])).ToArray();
+            if (parts.Length == 0) return "D";
+            return (parts.Length == 1 ? parts[0][..Math.Min(2, parts[0].Length)] : $"{parts[0][0]}{parts[^1][0]}")
+                .ToUpperInvariant();
+        }
     }
 
     private async Task LoadApplications()
@@ -724,6 +786,9 @@
         2 => $"Your {a.SchemeName} application is under MO review.",
         3 => $"Your {a.SchemeName} application is pending RM review.",
         4 => $"Your {a.SchemeName} application is pending SMM review.",
+        8 => $"Your {a.SchemeName} application is pending DGM - MD&CS review.",
+        9 => $"Your {a.SchemeName} application was returned to you for correction.",
+        10 => $"Your {a.SchemeName} application is pending SDWA Admin review.",
         5 => $"Your {a.SchemeName} application has been approved.",
         6 => $"Your {a.SchemeName} application was rejected.",
         _ => $"Your {a.SchemeName} application was updated."
@@ -736,6 +801,9 @@
         2 => $"{a.SchemeName} application moved to MO review",
         3 => $"{a.SchemeName} application moved to RM review",
         4 => $"{a.SchemeName} application moved to SMM review",
+        8 => $"{a.SchemeName} application moved to DGM - MD&CS review",
+        9 => $"{a.SchemeName} application returned for correction",
+        10 => $"{a.SchemeName} application moved to SDWA Admin review",
         5 => $"{a.SchemeName} application approved",
         6 => $"{a.SchemeName} application rejected",
         7 => $"{a.SchemeName} application cancelled",
@@ -743,7 +811,7 @@
     };
 
     private int CountPending() => _applications.Count(a => a.Status == 0 || a.Status == 1);
-    private int CountProcessing() => _applications.Count(a => a.Status >= 2 && a.Status <= 4);
+    private int CountProcessing() => _applications.Count(a => a.Status is (>= 2 and <= 4) or 8 or 10);
     private int CountApproved() => _applications.Count(a => a.Status == 5);
     private int CountRejected() => _applications.Count(a => a.Status == 6);
 
@@ -763,6 +831,9 @@
         5 => ("green", "Approved"),
         6 => ("red", "Rejected"),
         7 => ("gray", "Cancelled"),
+        8 => ("orange", "Under DGM - MD&CS Review"),
+        9 => ("red", "Returned for Correction"),
+        10 => ("orange", "Under SDWA Admin Review"),
         _ => ("gray", "-")
     };
 
@@ -774,20 +845,21 @@
 
         var dealerDone = status != 0;
         var moActive = status == 1 || status == 2;
-        var moDone = status >= 3 && status <= 5;
+        var moDone = status is 3 or 4 or 5 or 8 or 10;
         var rmActive = status == 3;
-        var rmDone = status == 4 || status == 5;
+        var rmDone = status is 4 or 5 or 8 or 10;
         var smmActive = status == 4;
-        var smmDone = status == 5;
+        var smmDone = status is 5 or 8 or 10;
+        var sdwaActive = status is 8 or 10;
         var sdwaDone = status == 5;
 
         return new List<DashTrailStep>
         {
             new(dealerDone ? "done" : "idle", status == 0 ? "Draft" : "Submitted"),
-            new(N(moDone, moActive), moDone ? "MO Approved" : moActive ? "MO Review" : "MO Pending"),
+            new(N(moDone, moActive), moDone ? "MO Approved" : moActive ? "MO Review" : status == 9 ? "MO Returned" : "MO Pending"),
             new(N(rmDone, rmActive), rmDone ? "RM Approved" : rmActive ? "RM Review" : "RM Pending"),
             new(N(smmDone, smmActive), smmDone ? "SMM Approved" : smmActive ? "SMM Review" : "SMM Pending"),
-            new(sdwaDone ? "done" : "idle", sdwaDone ? "SDWA Approved" : "SDWA Approval")
+            new(N(sdwaDone, sdwaActive), sdwaDone ? "SDWA Approved" : sdwaActive ? "SDWA Review" : "SDWA Approval")
         };
     }
 

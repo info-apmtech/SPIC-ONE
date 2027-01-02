@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using SPIC.Core.Entities;
 using SPIC.Core.Interfaces;
 using SpicAPI.Services;
+using System.Security.Claims;
 using System.Text.RegularExpressions;
 using static SPIC.Core.Entities.EmployeeRegistration;
 
@@ -27,6 +28,7 @@ namespace SpicAPI.Controllers
         }
 
         [HttpPost]
+        [EmployeeAdminAccess("Entry")]
         public async Task<IActionResult> SaveEmployeeInformation([FromBody] EmployeeInformation model)
         {
             if (!ModelState.IsValid)
@@ -49,6 +51,7 @@ namespace SpicAPI.Controllers
         }
 
         [HttpGet]
+        [EmployeeAdminAccess]
         public async Task<IActionResult> GetAll()
         {
             var items = await _employeeRepo.GetAll().ToListAsync();
@@ -56,6 +59,7 @@ namespace SpicAPI.Controllers
         }
 
         [HttpGet("all")]
+        [EmployeeAdminAccess]
         public async Task<IActionResult> GetAllWithInactive()
         {
             var items = await _employeeRepo.GetAllWithInactive().ToListAsync();
@@ -65,12 +69,20 @@ namespace SpicAPI.Controllers
         [HttpGet("{id}")]
         public async Task<IActionResult> GetById(int id)
         {
+            // The Profile page reads the signed-in user's own record; anyone else's needs the permission.
+            var callerId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            var isOwnRecord = !string.IsNullOrEmpty(callerId) &&
+                await _loginRepo.GetWhere(l => l.UserId == callerId && l.EmployeeInformationID == id).AnyAsync();
+            if (!isOwnRecord && !await EmployeeAdminAccessAttribute.IsAllowedAsync(HttpContext, null))
+                return EmployeeAdminAccessAttribute.Denied();
+
             var item = await _employeeRepo.GetByIdAsync(id);
             if (item == null) return NotFound();
             return Ok(item);
         }
 
         [HttpPut("{id}")]
+        [EmployeeAdminAccess("Update")]
         public async Task<IActionResult> Update(int id, [FromBody] EmployeeInformation entity, [FromQuery] int loginId = 0)
         {
             if (!ModelState.IsValid)
@@ -127,6 +139,13 @@ namespace SpicAPI.Controllers
         [HttpDelete("{id}")]
         public async Task<IActionResult> Delete(int id)
         {
+            // The registration page removes the record it just created when the login save fails,
+            // so Entry alone may delete an employee that has no login.
+            if (!await EmployeeAdminAccessAttribute.IsAllowedAsync(HttpContext, "Delete") &&
+                !(await EmployeeAdminAccessAttribute.IsAllowedAsync(HttpContext, "Entry") &&
+                  !await _loginRepo.GetWhere(l => l.EmployeeInformationID == id).AnyAsync()))
+                return EmployeeAdminAccessAttribute.Denied();
+
             var deleted = await _employeeRepo.DeleteAsync(id);
             if (!deleted) return NotFound();
 
@@ -168,6 +187,7 @@ namespace SpicAPI.Controllers
         }
     }
 
+    [EmployeeloginAccess]
     [Route("api/[controller]")]
     public class EmployeeloginController(IGenericRepository<Employeelogin> repo)
         : GenericCrudController<Employeelogin>(repo);
@@ -228,6 +248,7 @@ namespace SpicAPI.Controllers
         }
 
         [HttpPost]
+        [EmployeeAdminAccess("Entry")]
         public async Task<IActionResult> SaveEmployeeLogin([FromBody] EmployeeLoginCreateRequest request)
         {
             if (!ModelState.IsValid)
@@ -287,7 +308,7 @@ namespace SpicAPI.Controllers
             var user = new UserInfo
             {
                 UserName = request.UserName,
-                Password = request.Password,
+                Password = request.Password!,
                 Email = request.Email ?? employee.Email,
                 PhoneNumber = employee.OfficialPhoneNumber,
                 Name = request.Name ?? employee.Name,
@@ -300,7 +321,7 @@ namespace SpicAPI.Controllers
                 IsActive = request.IsActive
             };
 
-            var identityResult = await _userManager.CreateAsync(user, request.Password);
+            var identityResult = await _userManager.CreateAsync(user, request.Password!);
             if (!identityResult.Succeeded)
                 return BadRequest(identityResult.Errors.Select(x => x.Description));
 
@@ -348,7 +369,39 @@ namespace SpicAPI.Controllers
             });
         }
 
+        // The readable copy of a password (UserInfo.Password) is sent only to people who may edit
+        // employees, and never for administrator, dealer or farmer accounts.
+        private static readonly AppRole[] PasswordNeverShownRoles =
+        {
+            AppRole.Admin, AppRole.SuperAdmin, AppRole.Dealer, AppRole.Farmer
+        };
+
+        private async Task<string?> SavedPasswordForEditorAsync(UserInfo? user)
+        {
+            if (user == null || string.IsNullOrEmpty(user.Password) || PasswordNeverShownRoles.Contains(user.Role))
+                return null;
+
+            return await EmployeeAdminAccessAttribute.IsAllowedAsync(HttpContext, "Update") ? user.Password : null;
+        }
+
+        /// <summary>Saved passwords of employee logins, for the Employee List. Empty ones are left out.</summary>
+        [HttpGet("passwords")]
+        [EmployeeAdminAccess("Update")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> GetSavedPasswords()
+        {
+            var userIds = await _employeeLoginRepo.GetWhere(x => true).Select(x => x.UserId).ToListAsync();
+
+            var passwords = await _userManager.Users
+                .Where(u => userIds.Contains(u.Id) && u.Password != "" && !PasswordNeverShownRoles.Contains(u.Role))
+                .Select(u => new { u.Id, u.Password })
+                .ToListAsync();
+
+            return Ok(passwords);
+        }
+
         [HttpGet("by-employee/{employeeId}")]
+        [EmployeeAdminAccess]
         public async Task<IActionResult> GetByEmployeeId(int employeeId)
         {
             var employee = await _employeeInfoRepo
@@ -374,7 +427,7 @@ namespace SpicAPI.Controllers
             {
                 EmployeeInformationID = employee.Id,
                 UserName = user.UserName ?? "",
-                Password = user.Password ?? "",
+                Password = await SavedPasswordForEditorAsync(user),
                 Email = user.Email,
                 Name = employee.Name,
                 DesignationId = user.DesignationId,
@@ -393,6 +446,7 @@ namespace SpicAPI.Controllers
         }
 
         [HttpPut("{employeeId}")]
+        [EmployeeAdminAccess("Update")]
         public async Task<IActionResult> UpdateEmployeeLogin(int employeeId, [FromBody] EmployeeLoginCreateRequest request)
         {
             if (!ModelState.IsValid)
@@ -479,7 +533,8 @@ namespace SpicAPI.Controllers
             user.UpdatedAt = DateTime.Now;
             user.UpdatedBy = request.UpdatedBy ?? "System";
 
-            if (!string.IsNullOrWhiteSpace(request.Password))
+            // Edit is pre-filled with the saved password; sending it back unchanged changes nothing.
+            if (!string.IsNullOrWhiteSpace(request.Password) && request.Password != user.Password)
             {
                 user.Password = request.Password;
                 // Setting PasswordHash directly bypasses UserManager entirely, so the configured
@@ -526,6 +581,7 @@ namespace SpicAPI.Controllers
         }
 
         [HttpDelete("{employeeId}")]
+        [EmployeeAdminAccess("Delete")]
         public async Task<IActionResult> DeleteEmployeeLogin(int employeeId)
         {
             var employee = await _employeeInfoRepo
@@ -561,6 +617,7 @@ namespace SpicAPI.Controllers
             });
         }
         [HttpDelete("login/{loginId}")]
+        [EmployeeAdminAccess("Delete")]
         public async Task<IActionResult> DeleteSpecificLogin(int loginId)
         {
             var login = await _employeeLoginRepo.GetByIdAsync(loginId);
@@ -596,6 +653,7 @@ namespace SpicAPI.Controllers
             return Ok(new { message = "Specific login deleted successfully" });
         }
         [HttpGet("by-login/{loginId}")]
+        [EmployeeAdminAccess]
         public async Task<IActionResult> GetByLoginId(int loginId)
         {
             var login = await _employeeLoginRepo.GetByIdAsync(loginId);
@@ -612,7 +670,7 @@ namespace SpicAPI.Controllers
             {
                 EmployeeInformationID = employee.Id,
                 UserName = user?.UserName ?? "",
-                Password = user?.Password ?? "",
+                Password = await SavedPasswordForEditorAsync(user),
                 Email = user?.Email,
                 Name = employee.Name,
                 DesignationId = user?.DesignationId,
@@ -631,6 +689,7 @@ namespace SpicAPI.Controllers
         }
 
         [HttpPut("login/{loginId}")]
+        [EmployeeAdminAccess("Update")]
         public async Task<IActionResult> UpdateSpecificLogin(int loginId, [FromBody] EmployeeLoginCreateRequest request)
         {
             if (!ModelState.IsValid) return BadRequest(ModelState);
@@ -695,7 +754,8 @@ namespace SpicAPI.Controllers
             user.UpdatedAt = DateTime.Now;
             user.UpdatedBy = User?.Identity?.Name ?? "System";
 
-            if (!string.IsNullOrWhiteSpace(request.Password))
+            // Edit is pre-filled with the saved password; sending it back unchanged changes nothing.
+            if (!string.IsNullOrWhiteSpace(request.Password) && request.Password != user.Password)
             {
                 user.Password = request.Password;
                 // See the identical comment in UpdateEmployeeLogin above - setting PasswordHash
@@ -1162,6 +1222,10 @@ namespace SpicAPI.Controllers
         [HttpGet("all")]
         public async Task<IActionResult> GetAll()
         {
+            // A name lookup for staff screens (employee list, dealer review, logistics). Never passwords.
+            if (User.IsInRole(nameof(AppRole.Dealer)))
+                return EmployeeAdminAccessAttribute.Denied();
+
             var users = await _userManager.Users
                 .Select(u => new
                 {
@@ -1170,8 +1234,7 @@ namespace SpicAPI.Controllers
                     u.Email,
                     u.Name,
                     u.IsActive,
-                    u.DesignationId,
-                    u.Password
+                    u.DesignationId
                 })
                 .ToListAsync();
 
