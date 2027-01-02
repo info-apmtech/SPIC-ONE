@@ -350,6 +350,7 @@
 
         </div>
 
+        @* Note hidden on request; remove this comment to show it again.
         <div class="aws-alert-info">
             <div class="aws-alert-icon">
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -362,6 +363,7 @@
                 Quantity is automatically calculated from your CreditLimitSales history. Your current lifted quantity will be auto-verified on submission.
             </div>
         </div>
+        *@
 
     </div>
 
@@ -454,17 +456,15 @@
                         <option value="" disabled selected hidden>Select a nominee first</option>
                     </select>
                 }
-                else if (FilteredBeneficiaries.Count == 0)
-                {
-                    <select class="aws-form-select" disabled>
-                        <option value="" disabled selected hidden>No family members available for this nominee</option>
-                    </select>
-                }
                 else
                 {
                     <select class="aws-form-select" @bind="SelectedExistingBeneficiary" @bind:after="OnExistingBeneficiarySelected">
                         <option value="" disabled selected hidden>--Select--</option>
-                        <option value="new">Add new beneficiary</option>
+                        @if (FilteredBeneficiaries.Count > 0 || SelectedExistingBeneficiary == "new")
+                        {
+                            <option value="new">Add new beneficiary</option>
+                        }
+                        <option value="self">@NomineeName (Self)</option>
                         @foreach (var fm in FilteredBeneficiaries)
                         {
                             <option value="@fm.Id">@fm.FamilyMemberName (@GetWelfareRelationshipName(fm.RelationshipId))</option>
@@ -475,23 +475,30 @@
 
             <div class="aws-form-group">
                 <label class="aws-form-label">Nominee Relationship <span class="required-asterisk">*</span></label>
-                <select class="aws-form-select" @bind="NomineeRelationship">
-                    <option value="" disabled selected hidden>Select relationship</option>
-                    @foreach (var rel in _welfareRelationships.Where(r => r.IsActive))
-                    {
-                        <option value="@rel.Name">@rel.Name</option>
-                    }
-                </select>
+                @if (RecordRelationship.Length > 0)
+                {
+                    <input type="text" class="aws-form-control" value="@NomineeRelationship" readonly />
+                }
+                else
+                {
+                    <select class="aws-form-select" @bind="NomineeRelationship">
+                        <option value="" disabled selected hidden>Select relationship</option>
+                        @foreach (var rel in _welfareRelationships.Where(r => r.IsActive))
+                        {
+                            <option value="@rel.Name">@rel.Name</option>
+                        }
+                    </select>
+                }
             </div>
-            
+
             <div class="aws-form-group">
                 <label class="aws-form-label">Date of Birth</label>
-                <input type="date" class="aws-form-control" @bind="BeneficiaryDateOfBirth" max="@DateTime.Today.ToString("yyyy-MM-dd")" @bind:after="OnDateChanged">
+                <input type="date" class="aws-form-control" @bind="BeneficiaryDateOfBirth" max="@DateTime.Today.ToString("yyyy-MM-dd")" @bind:after="OnDateChanged" readonly="@(RecordDateOfBirth.HasValue)">
             </div>
-            
+
             <div class="aws-form-group">
                 <label class="aws-form-label">Age</label>
-                <input type="text" class="aws-form-control" placeholder="Age in years" @bind="BeneficiaryAge">
+                <input type="text" class="aws-form-control" placeholder="Age in years" @bind="BeneficiaryAge" readonly="@(RecordDateOfBirth.HasValue)">
             </div>
 
         </div>
@@ -1693,9 +1700,19 @@
 
             if (SelectedBeneficiaryGroup == "Direct Dealer")
             {
-                var match = _dynamicFamilyMembers.FirstOrDefault(b =>
+                var match = FilteredBeneficiaries.FirstOrDefault(b =>
                     string.Equals(b.FamilyMemberName, BeneficiaryName, StringComparison.OrdinalIgnoreCase));
-                SelectedExistingBeneficiary = match != null ? match.Id.ToString() : "new";
+                SelectedExistingBeneficiary = match != null ? match.Id.ToString()
+                    : SelectedNomineeOwnerId.HasValue && string.Equals(NomineeName, BeneficiaryName, StringComparison.OrdinalIgnoreCase) ? "self"
+                    : "new";
+
+                // Locked fields show the record's values, not what was typed before they were locked.
+                if (RecordRelationship.Length > 0) NomineeRelationship = RecordRelationship;
+                if (RecordDateOfBirth.HasValue)
+                {
+                    BeneficiaryDateOfBirth = RecordDateOfBirth;
+                    OnDateChanged();
+                }
             }
             else if (SelectedBeneficiaryGroup == "Sub Dealer")
             {
@@ -1989,8 +2006,39 @@
     private string GetWelfareRelationshipName(int id) =>
         _welfareRelationships.FirstOrDefault(r => r.Id == id)?.Name ?? string.Empty;
 
+    // What the saved record says about the picked beneficiary. Empty when the record has no value,
+    // or for a new beneficiary, so that field stays open for the dealer to enter.
+    private FamilyDetails? SelectedFamilyRecord =>
+        int.TryParse(SelectedExistingBeneficiary, out var id) ? FilteredBeneficiaries.FirstOrDefault(b => b.Id == id) : null;
+
+    private string RecordRelationship =>
+        SelectedExistingBeneficiary == "self" ? "Self"
+        : SelectedFamilyRecord is { } member ? GetWelfareRelationshipName(member.RelationshipId)
+        : string.Empty;
+
+    private DateTime? RecordDateOfBirth
+    {
+        get
+        {
+            DateTime? dob = SelectedExistingBeneficiary == "self"
+                ? _ownershipPartners.FirstOrDefault(p => p.Id == SelectedNomineeOwnerId)?.DOB
+                : SelectedFamilyRecord?.DateOfBirth;
+            return dob is { Year: > 1900 } ? dob : null; // an unset date is not a birthday
+        }
+    }
+
     private void OnExistingBeneficiarySelected()
     {
+        if (SelectedExistingBeneficiary == "self")
+        {
+            SelectedBeneficiaryFamilyMemberId = null;
+            BeneficiaryName = NomineeName;
+            NomineeRelationship = RecordRelationship;
+            BeneficiaryDateOfBirth = RecordDateOfBirth;
+            OnDateChanged();
+            return;
+        }
+
         if (SelectedExistingBeneficiary == "new")
         {
             SelectedBeneficiaryFamilyMemberId = null;
@@ -2013,8 +2061,8 @@
         {
             SelectedBeneficiaryFamilyMemberId = match.Id;
             BeneficiaryName = match.FamilyMemberName;
-            NomineeRelationship = GetWelfareRelationshipName(match.RelationshipId);
-            BeneficiaryDateOfBirth = match.DateOfBirth;
+            NomineeRelationship = RecordRelationship;
+            BeneficiaryDateOfBirth = RecordDateOfBirth;
             OnDateChanged();
         }
     }

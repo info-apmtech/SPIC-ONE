@@ -393,6 +393,21 @@ namespace SpicAPI.Controllers
             if (dealer == null)
                 return NotFound(new { Message = "Dealer not found." });
 
+            return Ok(await BuildSalesHistoryAsync(dealer.Id));
+        }
+
+        // Approval screen: the applicant dealer's history, worked out exactly as the dealer sees it.
+        [HttpGet("dealer-sales-history/{dealerId:int}")]
+        public async Task<ActionResult<DealerSalesHistoryDto>> GetDealerSalesHistoryFor(int dealerId)
+        {
+            if (User.IsInRole(nameof(AppRole.Dealer)) || User.IsInRole(nameof(AppRole.Farmer)))
+                return Forbid();
+
+            return Ok(await BuildSalesHistoryAsync(dealerId));
+        }
+
+        private async Task<DealerSalesHistoryDto> BuildSalesHistoryAsync(int dealerId)
+        {
             // The latest three financial years that hold uploaded sales data (for any dealer),
             // so a calendar year with no upload yet does not push real figures out of the window.
             var completedFYs = await _db.FinancialYears
@@ -410,7 +425,7 @@ namespace SpicAPI.Controllers
 
             var salesData = await _db.DealerCreditLimitSalesData
                 .AsNoTracking()
-                .Where(x => x.CustomerId == dealer.Id && fyIds.Contains(x.FinancialYearId))
+                .Where(x => x.CustomerId == dealerId && fyIds.Contains(x.FinancialYearId))
                 .GroupBy(x => new { x.FinancialYearId })
                 .Select(g => new DealerSalesYearlyDto
                 {
@@ -450,7 +465,7 @@ namespace SpicAPI.Controllers
                 YearlyData = salesData
             };
 
-            return Ok(result);
+            return result;
         }
 
         [HttpGet("sub-dealers")]
