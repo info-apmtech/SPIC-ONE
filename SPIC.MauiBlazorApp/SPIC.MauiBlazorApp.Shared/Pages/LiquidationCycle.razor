@@ -838,7 +838,8 @@
         ApplyMandatoryRoleScopeToSelections();
         ApplyRoleVisibility();
 
-        _products = await productsTask;
+        _products = SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.OnePerProduct((await productsTask),
+            p => p.Id, (p, v) => p.Id = v, p => p.Name, (p, v) => p.Name = v);
         _dealers = await dealersTask;
         _financialYears = await fyTask;
 
@@ -1140,8 +1141,8 @@
         _filter.DistrictIds = _selDistricts.ToList();
         _filter.SubDistrictIds = _selSubDistricts.ToList();
 
-        _filter.ProductKeys = _selProductKeys.ToList();
-        _filter.ProductIds = _selProductKeys
+        _filter.ProductKeys = SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.Expand(_selProductKeys).ToList();
+        _filter.ProductIds = SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.Expand(_selProductKeys)
             .Select(key => key?.Trim())
             .Where(key => !string.IsNullOrWhiteSpace(key) && key.StartsWith("P:", StringComparison.OrdinalIgnoreCase))
             .Select(key => int.TryParse(key!.Substring(2), out var id) ? id : 0)
@@ -1462,11 +1463,25 @@
 
         ApplyMandatoryRoleScopeToSelections();
         ApplyRoleVisibility();
+        NarrowToSelectedParents();
 
         if (!_disposed)
             await InvokeAsync(StateHasChanged);
 
         await RefreshGeoSelect2();
+    }
+
+    // Region follows the selected State; Head Quarters follows the selected Region (else State).
+    // Only ever removes options, so it cannot widen a restricted user's scope.
+    private void NarrowToSelectedParents()
+    {
+        if (_selStates.Any())
+            _regions = _regions.Where(r => _selStates.Contains(r.StateId ?? 0)).ToList();
+
+        if (_selRegions.Any())
+            _hq = _hq.Where(h => _selRegions.Contains(h.RegionId ?? 0)).ToList();
+        else if (_selStates.Any())
+            _hq = _hq.Where(h => _selStates.Contains(h.StateId ?? 0)).ToList();
     }
 
     private async Task RefreshGeoSelect2()

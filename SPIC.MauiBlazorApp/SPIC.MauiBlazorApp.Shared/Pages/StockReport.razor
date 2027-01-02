@@ -822,8 +822,10 @@
 			_districts = _allDistricts;
 			_subDistricts = _allSubDistricts;
 		}
-		_products = productsTask.Result;
-		_lyingWith = lyingWithTask.Result;
+		_products = SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.OnePerProduct(productsTask.Result,
+            p => p.Value, (p, v) => p.Value = v, p => p.Name, (p, v) => p.Name = v);
+		// Rake Point and Warehouse are not in use yet: remove this filter to offer them again.
+		_lyingWith = lyingWithTask.Result.Where(l => l.Name is not ("Rake Point" or "Warehouse")).ToList();
 	}
 
 	private void ApplyRoleSelections()
@@ -1006,8 +1008,8 @@
 		_filter.DistrictIds = _selectedDistricts.ToList();
 		_filter.SubDistrictIds = _selectedSubDistricts.ToList();
 		_filter.LyingWithIds = _selectedLyingWiths.ToList();
-		_filter.ProductIds = ParseSelectedProductIds(_selectedProducts, "P:");
-		_filter.IfmsProductIds = ParseSelectedProductIds(_selectedProducts, "I:");
+		_filter.ProductIds = ParseSelectedProductIds(SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.Expand(_selectedProducts), "P:");
+		_filter.IfmsProductIds = ParseSelectedProductIds(SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.Expand(_selectedProducts), "I:");
 		_filter.AgeingRanges = _selectedAgeings.ToList();
 	}
 
@@ -1446,8 +1448,24 @@
 		// logged-in user's maximum visibility boundary before rendering.
 		ApplyRoleRestrictions();
 
+		// ApplyRoleRestrictions resets Region/HQ to the user's whole scope, so narrow them again.
+		NarrowToSelectedParents();
+
 		StateHasChanged();
 		await RefreshSelect2Hierarchy();
+	}
+
+	// Region follows the selected State; Head Quarters follows the selected Region (else State).
+	// Only ever removes options, so it cannot widen a restricted user's scope.
+	private void NarrowToSelectedParents()
+	{
+		if (_selectedStates.Any())
+			_regions = _regions.Where(r => _selectedStates.Contains(r.StateId ?? 0)).ToList();
+
+		if (_selectedRegions.Any())
+			_hq = _hq.Where(h => _selectedRegions.Contains(h.RegionId ?? 0)).ToList();
+		else if (_selectedStates.Any())
+			_hq = _hq.Where(h => _selectedStates.Contains(h.StateId ?? 0)).ToList();
 	}
 
 	private async Task RefreshSelect2Hierarchy()
