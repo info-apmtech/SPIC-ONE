@@ -1125,7 +1125,7 @@ namespace SpicAPI.Controllers
                 "validatedmo" => PassedMo.Contains(app.Status),
                 "recommendedrm" => PassedRm.Contains(app.Status),
                 "recommendedsm" => PassedSm.Contains(app.Status),
-                "rejected" => app.Status == WelfareApplicationStatus.Rejected,
+                "rejected" => app.Status is WelfareApplicationStatus.Rejected or WelfareApplicationStatus.ReturnedToDealer,
                 "completed" => app.Status == WelfareApplicationStatus.Approved,
                 _ => false
             };
@@ -1160,7 +1160,7 @@ namespace SpicAPI.Controllers
                     ? countStages(GetActorStatuses(role, flags))
                     : countStages(AllPendingStages),
                 ValidatedByMO = countStages(PassedMo),
-                Rejected = apps.Count(a => a.Status == WelfareApplicationStatus.Rejected),
+                Rejected = apps.Count(a => a.Status is WelfareApplicationStatus.Rejected or WelfareApplicationStatus.ReturnedToDealer),
                 Completed = apps.Count(a => a.Status == WelfareApplicationStatus.Approved)
             };
         }
@@ -1196,10 +1196,32 @@ namespace SpicAPI.Controllers
                 tabs.Add(new WelfareApprovalTabDto { Key = "recommendedrm", Label = "Recommended by RM", Count = apps.Count(a => PassedRm.Contains(a.Status)) });
             if (ownStage != AppRole.SMM)
                 tabs.Add(new WelfareApprovalTabDto { Key = "recommendedsm", Label = "Approved by SM", Count = apps.Count(a => PassedSm.Contains(a.Status)) });
-            tabs.Add(new WelfareApprovalTabDto { Key = "rejected", Label = "Rejected", Count = apps.Count(a => a.Status == WelfareApplicationStatus.Rejected) });
+            tabs.Add(new WelfareApprovalTabDto { Key = "rejected", Label = "Rejected / Returned", Count = apps.Count(a => a.Status is WelfareApplicationStatus.Rejected or WelfareApplicationStatus.ReturnedToDealer) });
             tabs.Add(new WelfareApprovalTabDto { Key = "completed", Label = "Completed", Count = apps.Count(a => a.Status == WelfareApplicationStatus.Approved) });
 
             return tabs;
+        }
+
+        // " (sent back by RM)" when the stage above the current one rejected it and nothing has happened since.
+        private static string SentBackSuffix(WelfareApplication a)
+        {
+            var levels = new[] { AppRole.MO, AppRole.RM, AppRole.SMM, AppRole.AVP, AppRole.RMD };
+            var current = a.Status switch
+            {
+                WelfareApplicationStatus.Submitted or WelfareApplicationStatus.MOReview => 0,
+                WelfareApplicationStatus.RMReview => 1,
+                WelfareApplicationStatus.SMReview => 2,
+                WelfareApplicationStatus.DGMMDCSReview => 3,
+                _ => -1
+            };
+            if (current < 0) return string.Empty;
+            var latest = a.Approvals
+                .Where(x => levels.Contains(x.ApprovalLevel) && x.ApprovedAt.HasValue)
+                .OrderByDescending(x => x.ApprovedAt)
+                .FirstOrDefault();
+            return latest != null && latest.ApprovalStatus == WelfareApprovalStatus.Rejected && latest.ApprovalLevel == levels[current + 1]
+                ? $" (sent back by {GetStageDisplay(latest.ApprovalLevel)})"
+                : string.Empty;
         }
 
         private static WelfareApprovalApplicationDto MapToListRow(WelfareApplication a, string tab, AppRole? role, DesignationApproverFlags flags)
@@ -1213,7 +1235,7 @@ namespace SpicAPI.Controllers
                 Id = a.Id,
                 ApplicationNumber = a.ApplicationNumber,
                 Status = (int)a.Status,
-                StatusDisplay = stageLabel != null ? $"Approved by {stageLabel}" : GetStatusDisplayName(a.Status),
+                StatusDisplay = stageLabel != null ? $"Approved by {stageLabel}" : GetStatusDisplayName(a.Status) + SentBackSuffix(a),
                 DealerCode = a.DealerCode,
                 DealerName = a.DealerName,
                 Region = a.Region,

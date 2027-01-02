@@ -230,7 +230,7 @@
         <!-- Red — Rejected -->
         <div class="ap-stat-card ap-stat-red">
             <div class="ap-stat-left">
-                <div class="ap-stat-title">Rejected</div>
+                <div class="ap-stat-title">Rejected / Returned</div>
                 <div class="ap-stat-value">@_page.Stats.Rejected</div>
             </div>
             <div class="ap-stat-icon">
@@ -578,7 +578,7 @@
         if (app.Status == 5 || app.StatusDisplay.StartsWith("Approved by ", StringComparison.OrdinalIgnoreCase))
             return "ap-status ap-status-completed";
 
-        return app.Status is 6 or 7
+        return app.Status is 6 or 7 or 9
             ? "ap-status ap-status-rejected"
             : "ap-status ap-status-pending";
     }
@@ -620,7 +620,11 @@
             var approval = app.Approvals?.FirstOrDefault(a =>
                 string.Equals(a.ApprovalLevel, code, StringComparison.OrdinalIgnoreCase));
 
+            var rejected = approval != null && string.Equals(approval.ApprovalStatus, "Rejected", StringComparison.OrdinalIgnoreCase);
             var state =
+                // Still in the flow: the current stage is active, whatever an earlier round recorded there.
+                currentIndex is >= 0 and < 5 ? (index < currentIndex ? FlowState.Done : index == currentIndex ? FlowState.Active : rejected ? FlowState.Rejected : FlowState.Pending) :
+                app.Status == 9 ? (index == 0 ? FlowState.Rejected : FlowState.Pending) :
                 approval != null && string.Equals(approval.ApprovalStatus, "Approved", StringComparison.OrdinalIgnoreCase) ? FlowState.Done :
                 approval != null && string.Equals(approval.ApprovalStatus, "Rejected", StringComparison.OrdinalIgnoreCase) ? FlowState.Rejected :
                 app.Status == 5 || currentIndex > index ? FlowState.Done :
@@ -644,12 +648,16 @@
             .OrderByDescending(a => a.ApprovedAt)
             .FirstOrDefault();
 
-        if (rejection != null)
+        // While it is still in the flow the status text says whether it was sent back.
+        if (rejection != null && app.Status is 6 or 9)
         {
             return app.Status == 9
                 ? $"Returned to dealer by {rejection.ApprovalLevel} for correction"
                 : $"Rejected by {rejection.ApprovalLevel}";
         }
+
+        if (app.StatusDisplay.Contains("sent back", StringComparison.OrdinalIgnoreCase))
+            return app.StatusDisplay;
 
         return app.Status switch
         {
