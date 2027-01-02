@@ -224,11 +224,19 @@
         Busy = true; Error = null; SyncMessage = null;
         try
         {
-            using var response = await Http.PostAsync($"{Endpoint}/sync-dealers", null);
-            if (response.StatusCode == System.Net.HttpStatusCode.Forbidden) { Error = "You do not have permission to sync dealer licences."; return; }
-            response.EnsureSuccessStatusCode();
-            var result = await response.Content.ReadFromJsonAsync<SyncResult>() ?? new();
-            SyncMessage = $"Sync complete: {result.Created} added, {result.Skipped} already present, {result.FilesAdded} files attached, {result.FilesMissing} without a file. Records show here once they are within their reminder days.";
+            int created = 0, skipped = 0, filesAdded = 0, filesMissing = 0;
+            int? offset = 0;
+            while (offset is int start)
+            {
+                using var response = await Http.PostAsync($"{Endpoint}/sync-dealers?offset={start}", null);
+                if (response.StatusCode == System.Net.HttpStatusCode.Forbidden) { Error = "You do not have permission to sync dealer licences."; return; }
+                response.EnsureSuccessStatusCode();
+                var result = await response.Content.ReadFromJsonAsync<SyncResult>() ?? new();
+                created += result.Created; skipped += result.Skipped; filesAdded += result.FilesAdded; filesMissing += result.FilesMissing;
+                offset = result.NextOffset > start ? result.NextOffset : null;
+                if (offset is int done) { SyncMessage = $"Syncing: {done} of {result.Total} licences..."; StateHasChanged(); }
+            }
+            SyncMessage = $"Sync complete: {created} added, {skipped} already present, {filesAdded} files attached, {filesMissing} without a file. Records show here once they are within their reminder days.";
         }
         catch (Exception ex) { Error = "Sync failed: " + ex.Message; return; }
         finally { Busy = false; }
@@ -321,6 +329,8 @@
     }
     private sealed class SyncResult
     {
+        public int Total { get; set; }
+        public int? NextOffset { get; set; }
         public int Created { get; set; }
         public int Skipped { get; set; }
         public int FilesAdded { get; set; }
