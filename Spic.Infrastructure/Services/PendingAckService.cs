@@ -60,6 +60,10 @@ namespace Spic.Infrastructure.Services
 		private const int StatusOverdue = 3;
 		private const int StatusConsentOfBuyer = 4;
 
+		// Retailer Sales is not shown on Pending Acknowledgement for now: set to true to bring it back
+		// (and restore its tab in CompanySales.razor).
+		private static readonly bool ShowRetailerSales = false;
+
 		public PendingAckService(AppDbContext db)
 		{
 			_db = db;
@@ -340,7 +344,7 @@ namespace Spic.Infrastructure.Services
 			var hasSpecificSource = sourceIsCompany || sourceIsWholesaler || sourceIsDpt;
 			var includeCompany = includeAllSources || !hasSpecificSource || sourceIsCompany;
 			var includeWholesaler = includeAllSources || !hasSpecificSource || sourceIsWholesaler;
-			var includeDpt = includeAllSources || !hasSpecificSource || sourceIsDpt;
+			var includeDpt = ShowRetailerSales && (includeAllSources || !hasSpecificSource || sourceIsDpt);
 
 			IQueryable<RawQueryRow>? companyQuery = null;
 			IQueryable<RawQueryRow>? wholesalerQuery = null;

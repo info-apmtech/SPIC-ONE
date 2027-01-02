@@ -313,7 +313,7 @@
 										<div class="chart-bar purple" style="height: @(BarHeight(st.PreviousYear).ToString("0.##", Inv))%;">
 											<span class="bar-val">@Fmt(st.PreviousYear)</span>
 										</div>
-										<div class="chart-x-label">@st.StateName</div>
+										<div class="chart-x-label" title="@st.StateName">@StateShortName(st.StateName)</div>
 
 										<div class="chart-tooltip">
 											<div class="tt-header">@st.StateName</div>
@@ -1106,6 +1106,50 @@
 	}
 
 	// ---------- Chart helpers ----------
+	// Short state names keep the chart's x-axis labels from overlapping; the tooltip keeps the full name.
+	private static string StateShortName(string? name) =>
+		(name ?? string.Empty).Replace("&", "and").Replace(" ", "").ToLowerInvariant() switch
+		{
+			"andhrapradesh" => "AP",
+			"arunachalpradesh" => "AR",
+			"assam" => "AS",
+			"bihar" => "BR",
+			"chhattisgarh" or "chattisgarh" => "CG",
+			"goa" => "GA",
+			"gujarat" => "GJ",
+			"haryana" => "HR",
+			"himachalpradesh" => "HP",
+			"jharkhand" => "JH",
+			"karnataka" => "KA",
+			"kerala" => "KL",
+			"madhyapradesh" => "MP",
+			"maharashtra" or "maharastra" => "MH",
+			"manipur" => "MN",
+			"meghalaya" => "ML",
+			"mizoram" => "MZ",
+			"nagaland" => "NL",
+			"odisha" or "orissa" => "OD",
+			"punjab" => "PB",
+			"rajasthan" => "RJ",
+			"sikkim" => "SK",
+			"tamilnadu" => "TN",
+			"telangana" => "TG",
+			"tripura" => "TR",
+			"uttarpradesh" => "UP",
+			"uttarakhand" or "uttaranchal" => "UK",
+			"westbengal" => "WB",
+			"andamanandnicobarislands" or "andamanandnicobar" => "AN",
+			"chandigarh" => "CH",
+			"delhi" or "newdelhi" => "DL",
+			"jammuandkashmir" => "JK",
+			"ladakh" => "LA",
+			"lakshadweep" => "LD",
+			"pondicherry" or "puducherry" => "PY",
+			"gangavaramport" => "GVM Port",
+			"krishnapatnamport" => "KPM Port",
+			_ => name ?? string.Empty
+		};
+
 	private decimal AxisMax()
 	{
 		if (_dashboard is null || _dashboard.StateWise.Count == 0) return 40000m;
