@@ -369,6 +369,37 @@ namespace SpicAPI.Controllers
             });
         }
 
+        // The readable copy of a password (UserInfo.Password) is sent only to people who may edit
+        // employees, and never for administrator, dealer or farmer accounts.
+        private static readonly AppRole[] PasswordNeverShownRoles =
+        {
+            AppRole.Admin, AppRole.SuperAdmin, AppRole.Dealer, AppRole.Farmer
+        };
+
+        private async Task<string?> SavedPasswordForEditorAsync(UserInfo? user)
+        {
+            if (user == null || string.IsNullOrEmpty(user.Password) || PasswordNeverShownRoles.Contains(user.Role))
+                return null;
+
+            return await EmployeeAdminAccessAttribute.IsAllowedAsync(HttpContext, "Update") ? user.Password : null;
+        }
+
+        /// <summary>Saved passwords of employee logins, for the Employee List. Empty ones are left out.</summary>
+        [HttpGet("passwords")]
+        [EmployeeAdminAccess("Update")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> GetSavedPasswords()
+        {
+            var userIds = await _employeeLoginRepo.GetWhere(x => true).Select(x => x.UserId).ToListAsync();
+
+            var passwords = await _userManager.Users
+                .Where(u => userIds.Contains(u.Id) && u.Password != "" && !PasswordNeverShownRoles.Contains(u.Role))
+                .Select(u => new { u.Id, u.Password })
+                .ToListAsync();
+
+            return Ok(passwords);
+        }
+
         [HttpGet("by-employee/{employeeId}")]
         [EmployeeAdminAccess]
         public async Task<IActionResult> GetByEmployeeId(int employeeId)
@@ -396,6 +427,7 @@ namespace SpicAPI.Controllers
             {
                 EmployeeInformationID = employee.Id,
                 UserName = user.UserName ?? "",
+                Password = await SavedPasswordForEditorAsync(user),
                 Email = user.Email,
                 Name = employee.Name,
                 DesignationId = user.DesignationId,
@@ -501,7 +533,8 @@ namespace SpicAPI.Controllers
             user.UpdatedAt = DateTime.Now;
             user.UpdatedBy = request.UpdatedBy ?? "System";
 
-            if (!string.IsNullOrWhiteSpace(request.Password))
+            // Edit is pre-filled with the saved password; sending it back unchanged changes nothing.
+            if (!string.IsNullOrWhiteSpace(request.Password) && request.Password != user.Password)
             {
                 user.Password = request.Password;
                 // Setting PasswordHash directly bypasses UserManager entirely, so the configured
@@ -637,6 +670,7 @@ namespace SpicAPI.Controllers
             {
                 EmployeeInformationID = employee.Id,
                 UserName = user?.UserName ?? "",
+                Password = await SavedPasswordForEditorAsync(user),
                 Email = user?.Email,
                 Name = employee.Name,
                 DesignationId = user?.DesignationId,
@@ -720,7 +754,8 @@ namespace SpicAPI.Controllers
             user.UpdatedAt = DateTime.Now;
             user.UpdatedBy = User?.Identity?.Name ?? "System";
 
-            if (!string.IsNullOrWhiteSpace(request.Password))
+            // Edit is pre-filled with the saved password; sending it back unchanged changes nothing.
+            if (!string.IsNullOrWhiteSpace(request.Password) && request.Password != user.Password)
             {
                 user.Password = request.Password;
                 // See the identical comment in UpdateEmployeeLogin above - setting PasswordHash

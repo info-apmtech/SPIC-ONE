@@ -248,6 +248,7 @@
                     <button type="button" class="btn btn-outline-primary btn-sm" @onclick="() => EditEmployee(item.LoginId)">
                         <i class="bi bi-pencil-square"></i> Edit
                     </button>
+                    <div class="w-100 small">Password: @PasswordCell(item)</div>
                 }
                 @if (CanDeleteEmployee)
                 {
@@ -284,6 +285,10 @@
                 <th>Employee ID</th>
                 <th>Name</th>
                 <th>User Name</th>
+                @if (CanEditEmployee)
+                {
+                    <th>Password</th>
+                }
                 <th>Role</th>
                 <th>State</th>
                 @if (CanEditEmployee || CanDeleteEmployee)
@@ -296,6 +301,10 @@
                 <td>@item.EmployeeCode</td>
                 <td>@item.Name</td>
                 <td class="text-muted">@item.UserName</td>
+                @if (CanEditEmployee)
+                {
+                    <td class="text-muted">@PasswordCell(item)</td>
+                }
                 <td><span class="role-badge">@item.Role</span></td>
                 <td>@item.StateName</td>
                 @if (CanEditEmployee || CanDeleteEmployee)
@@ -340,6 +349,10 @@ else
     private Dictionary<int, string> regionNameById = new();
     private Dictionary<int, string> headquarterNameById = new();
     private Dictionary<int, string> designationNameById = new();
+
+    // Filled only for people who may edit employees. Deliberately not part of search or export.
+    private Dictionary<string, string> passwordByUserId = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<int> _shownPasswords = new();
 
     // ApplyFilter runs on every keystroke in the search box and flattens employees x logins.
     // Both sides are indexed so the flatten is linear instead of quadratic.
@@ -444,8 +457,47 @@ else
 
         loginsByEmployeeId = logins.ToLookup(l => l.EmployeeInformationID);
 
+        await LoadPasswords();
+
         ApplyFilter();
         _isLoading = false;
+    }
+
+    private async Task LoadPasswords()
+    {
+        passwordByUserId.Clear();
+        if (!CanEditEmployee) return;
+
+        try
+        {
+            var rows = await Http.GetFromJsonAsync<List<SavedPasswordDto>>("api/EmployeeLoginSetup/passwords") ?? new();
+            foreach (var row in rows)
+                passwordByUserId[row.Id] = row.Password;
+        }
+        catch (Exception ex)
+        {
+            // The rest of the list still works without the saved passwords.
+            Console.WriteLine($"Could not load saved passwords: {ex.Message}");
+        }
+    }
+
+    private RenderFragment PasswordCell(EmployeeGridItem item) => __builder =>
+    {
+        if (item.UserId is null || !passwordByUserId.TryGetValue(item.UserId, out var password))
+        {
+            <span>-</span>
+            return;
+        }
+
+        var shown = _shownPasswords.Contains(item.LoginId);
+        <span class="me-2">@(shown ? password : "••••••••")</span>
+        <i class="bi @(shown ? "bi-eye-slash" : "bi-eye")" style="cursor:pointer;" role="button"
+           title="@(shown ? "Hide password" : "Show password")" @onclick="() => TogglePassword(item.LoginId)"></i>
+    };
+
+    private void TogglePassword(int loginId)
+    {
+        if (!_shownPasswords.Remove(loginId)) _shownPasswords.Add(loginId);
     }
 
     private string GetUserName(string? userId)
@@ -605,6 +657,7 @@ else
                     {
                         EmployeeId = emp.Id,
                         LoginId = login.Id,
+                        UserId = login.UserId,
                         EmployeeCode = emp.EmployeeCode ?? "",
                         Name = emp.Name ?? "",
                         UserName = GetUserName(login.UserId),
@@ -1028,6 +1081,7 @@ else
     {
         public int EmployeeId { get; set; }
         public int LoginId { get; set; }
+        public string? UserId { get; set; }
         public string EmployeeCode { get; set; } = "";
         public string Name { get; set; } = "";
         public string UserName { get; set; } = "";
@@ -1056,6 +1110,12 @@ else
         public Dictionary<string, List<string>>? GroupedErrors { get; set; }
         public string? Message { get; set; }
         public List<string>? MissingMasterLines { get; set; }
+    }
+
+    private sealed class SavedPasswordDto
+    {
+        public string Id { get; set; } = "";
+        public string Password { get; set; } = "";
     }
 
     public class UserInfoDto
