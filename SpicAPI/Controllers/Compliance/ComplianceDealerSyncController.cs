@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Spic.Infrastructure.Data;
@@ -11,7 +11,8 @@ namespace SpicAPI.Controllers.Compliance
     /// <summary>
     /// Creates Compliance certificates from the fertilizer licences held on dealer registrations (the "Sync" button
     /// on Renewal Tracking). A dealer already having a certificate of the type is left alone, so Sync can be repeated;
-    /// the only later change is attaching the licence file to a synced certificate that has none yet.
+    /// the only later changes are attaching the licence file to a synced certificate that has none yet, and filling a synced
+    /// certificate's blank region and headquarters from the dealer.
     /// </summary>
     [ApiController]
     [Authorize]
@@ -19,6 +20,8 @@ namespace SpicAPI.Controllers.Compliance
     public class ComplianceDealerSyncController : ControllerBase
     {
         private const string SyncComment = "Synced from dealer registration.";
+        private const int BatchSize = 200;
+        private static readonly TimeSpan TimeBudget = TimeSpan.FromSeconds(20);
 
         private readonly AppDbContext _db;
         private readonly ComplianceAccess _access;
@@ -38,10 +41,10 @@ namespace SpicAPI.Controllers.Compliance
         }
 
         private sealed record Licence(string TypeName, int DealerId, string? Name, string? DealerCode, string? GreenStarCode,
-            string? SpicCode, int StateId, string Number, DateTime Expiry, string? MfmsId, string? FilePath);
+            string? SpicCode, int StateId, int RegionId, int HeadquarterId, string Number, DateTime Expiry, string? MfmsId, string? FilePath);
 
         [HttpPost("sync-dealers")]
-        public async Task<IActionResult> SyncDealers()
+        public async Task<IActionResult> SyncDealers([FromQuery] int offset = 0)
         {
             if (!await _access.HasAnyComplianceAccessAsync(User)) return Forbid();
             if (!(await _svc.RightsAsync(User)).Entry) return Forbid();
@@ -65,19 +68,31 @@ namespace SpicAPI.Controllers.Compliance
                     .Where(d => (d.WholeSaleFertilizerLicenseNumber != null && d.WholeSaleFertilizerLicenseNumber != "")
                                 || (d.WholesaleLicenseFilePath != null && d.WholesaleLicenseFilePath != ""))
                     .Select(d => new Licence(typeNames[0], d.Id, d.FirmName, d.DealerCode, d.GreenStarCode, d.SPICCode,
-                        d.StateId, d.WholeSaleFertilizerLicenseNumber ?? "", (DateTime)d.WholesaleLicenseExpiryDate,
+                        d.StateId, d.Region, d.HQ, d.WholeSaleFertilizerLicenseNumber ?? "", (DateTime)d.WholesaleLicenseExpiryDate,
                         d.WholesalemFMSCode, d.WholesaleLicenseFilePath))
                     .ToListAsync())
                 .Concat(await dealers
                     .Where(d => (d.RetailFertilizerLicenseNumber != null && d.RetailFertilizerLicenseNumber != "")
                                 || (d.RetailLicenseFilePath != null && d.RetailLicenseFilePath != ""))
                     .Select(d => new Licence(typeNames[1], d.Id, d.FirmName, d.DealerCode, d.GreenStarCode, d.SPICCode,
-                        d.StateId, d.RetailFertilizerLicenseNumber ?? "", (DateTime)d.RetailLicenseExpiryDate,
+                        d.StateId, d.Region, d.HQ, d.RetailFertilizerLicenseNumber ?? "", (DateTime)d.RetailLicenseExpiryDate,
                         d.RetailmFMSCode, d.RetailLicenseFilePath))
                     .ToListAsync())
+                .OrderBy(l => l.DealerId).ThenBy(l => l.TypeName)
                 .ToList();
 
+            // A gateway drops a request that runs too long, so each call works for a short time, saves,
+            // and returns where the next one should start.
+            offset = Math.Max(0, offset);
+            var total = licences.Count;
+            var batch = licences.Skip(offset).Take(BatchSize).ToList();
+            var dealerIds = batch.Select(l => l.DealerId).Distinct().ToList();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var processed = 0;
+
             var stateIds = await _db.States.AsNoTracking().Select(s => s.Id).ToListAsync();
+            var regionIds = await _db.Regions.AsNoTracking().Select(r => r.Id).ToListAsync();
+            var headquarterIds = await _db.Headquarters.AsNoTracking().Select(h => h.Id).ToListAsync();
             var today = ComplianceCertificateService.Today().ToDateTime(TimeOnly.MinValue);
             int created = 0, skipped = 0, filesAdded = 0, filesMissing = 0;
             var copied = new List<string>();
@@ -90,19 +105,30 @@ namespace SpicAPI.Controllers.Compliance
 
                 var typeIds = types.Select(t => t.Id).ToList();
                 var existing = await _db.ComplianceCertificates.Include(c => c.Files)
-                    .Where(c => typeIds.Contains(c.DocumentTypeId) && c.EntityDealerId != null)
+                    .Where(c => typeIds.Contains(c.DocumentTypeId) && c.EntityDealerId != null
+                                && dealerIds.Contains(c.EntityDealerId.Value))
                     .ToListAsync();
+                var existingIds = existing.Select(c => c.Id).ToList();
                 var syncedIds = (await _db.ComplianceCertificateHistories.AsNoTracking()
-                    .Where(h => h.Comments == SyncComment).Select(h => h.CertificateId).ToListAsync()).ToHashSet();
+                    .Where(h => h.Comments == SyncComment && existingIds.Contains(h.CertificateId))
+                    .Select(h => h.CertificateId).ToListAsync()).ToHashSet();
 
-                foreach (var licence in licences)
+                foreach (var licence in batch)
                 {
+                    if (processed > 0 && clock.Elapsed > TimeBudget) break;
+                    processed++;
                     var type = types.Single(t => t.Name == licence.TypeName);
                     var current = existing.Where(c => c.DocumentTypeId == type.Id && c.EntityDealerId == licence.DealerId).ToList();
                     ComplianceCertificate cert;
                     if (current.Count > 0)
                     {
                         skipped++;
+                        // Certificates synced earlier get the dealer's region and headquarters; entered values stay.
+                        foreach (var synced in current.Where(c => c.IsCurrent && syncedIds.Contains(c.Id)))
+                        {
+                            synced.RegionId ??= regionIds.Contains(licence.RegionId) ? licence.RegionId : null;
+                            synced.HeadquarterId ??= headquarterIds.Contains(licence.HeadquarterId) ? licence.HeadquarterId : null;
+                        }
                         var noFile = current.FirstOrDefault(c => c.IsCurrent && syncedIds.Contains(c.Id) && c.Files.Count == 0);
                         if (noFile is null) continue;
                         cert = noFile;
@@ -121,6 +147,8 @@ namespace SpicAPI.Controllers.Compliance
                             IsCurrent = true,
                             DocumentTypeId = type.Id,
                             StateId = stateIds.Contains(licence.StateId) ? licence.StateId : null,
+                            RegionId = regionIds.Contains(licence.RegionId) ? licence.RegionId : null,
+                            HeadquarterId = headquarterIds.Contains(licence.HeadquarterId) ? licence.HeadquarterId : null,
                             EntityDealerId = licence.DealerId,
                             EntityName = licence.Name is { Length: > 300 } ? licence.Name[..300] : licence.Name,
                             EntityCode = code,
@@ -182,7 +210,8 @@ namespace SpicAPI.Controllers.Compliance
                 throw;
             }
 
-            return Ok(new { created, skipped, filesAdded, filesMissing });
+            var next = offset + processed;
+            return Ok(new { created, skipped, filesAdded, filesMissing, total, nextOffset = next < total ? next : (int?)null });
         }
 
         /// <summary>
