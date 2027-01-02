@@ -24,6 +24,14 @@ namespace SPIC.Core.Entities
 
         public int? LocationId { get; set; }
 
+        // Location typed by the applicant. Older records use LocationId.
+        [MaxLength(200)]
+        public string? LocationName { get; set; }
+
+        // "EntireState", "EntireRegion" or "EntireHQ"; null when an HQ was chosen.
+        [MaxLength(20)]
+        public string? CoverageArea { get; set; }
+
         // Stores Employeelogins.UserId as text.
         [MaxLength(100)]
         public string? ResponsiblePersonId { get; set; }

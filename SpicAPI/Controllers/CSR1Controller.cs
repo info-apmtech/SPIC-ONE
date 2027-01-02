@@ -1902,14 +1902,20 @@ namespace SpicAPI.Controllers
                             csr1.HeadquarterId,
 
                         HeadquarterName =
-                            headquarter?.HeadquarterName ?? "-",
+                            csr1.CoverageArea switch
+                            {
+                                "EntireState" => "Entire State",
+                                "EntireRegion" => "Entire Region",
+                                "EntireHQ" => "Entire HeadQuarters",
+                                _ => headquarter?.HeadquarterName ?? "-"
+                            },
 
 
                         LocationId =
                             csr1.LocationId,
 
                         LocationName =
-                            zone?.ZoneName ?? "-",
+                            csr1.LocationName ?? zone?.ZoneName ?? "-",
 
 
                         ResponsiblePersonId =
@@ -2308,6 +2314,9 @@ namespace SpicAPI.Controllers
                     // persistent.Budget = incoming.Budget;
                     persistent.HeadquarterId = incoming.HeadquarterId;
                     persistent.LocationId = incoming.LocationId;
+                    // Null from an older client keeps the saved text.
+                    persistent.LocationName = incoming.LocationName ?? persistent.LocationName;
+                    persistent.CoverageArea = incoming.CoverageArea;
                     var responsiblePersonUserId =
      await ResolveResponsiblePersonUserIdAsync(
          incoming.ResponsiblePersonId);
@@ -2836,14 +2845,36 @@ namespace SpicAPI.Controllers
         }
 
 
+        // The budget the CSR-1 was raised against, else the applicant's login assignment.
+        private async Task<int> ResolveCSR1StateIdAsync(CSR1 csr1)
+        {
+            var stateId = await _db.Set<BudgetProgramMains>().AsNoTracking()
+                .Where(x => x.Programs.Any(p => p.Id == csr1.BudgetProgramId))
+                .Select(x => (int?)x.StateId)
+                .FirstOrDefaultAsync();
+
+            if (stateId is not > 0)
+                stateId = await _db.Employeelogins.AsNoTracking()
+                    .Where(x => x.UserId == csr1.CreatedBy && x.IsActive)
+                    .Select(x => (int?)x.StateId)
+                    .FirstOrDefaultAsync();
+
+            return stateId is > 0
+                ? stateId.Value
+                : throw new InvalidOperationException($"CSR-1 #{csr1.Id} has no State to number the sanction under.");
+        }
+
         private async Task<string> GenerateSanctionForCSR1Async(
             CSR1 csr1,
             string scope)
         {
             // Resolve StateId and RegionId from the actual
             // application hierarchy before generating.
+            // A State-level CSR-1 has no headquarters, and its number needs only the State.
             var (stateId, regionId) =
-                await ResolveCSR1SanctionLocationAsync(csr1);
+                csr1.HeadquarterId is not > 0 && !string.Equals(scope, "HQ", StringComparison.OrdinalIgnoreCase)
+                    ? (await ResolveCSR1StateIdAsync(csr1), (int?)null)
+                    : await ResolveCSR1SanctionLocationAsync(csr1);
 
             bool isRegionalApproval = string.Equals(
                 scope,
