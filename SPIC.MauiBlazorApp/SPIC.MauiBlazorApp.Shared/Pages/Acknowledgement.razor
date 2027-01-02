@@ -814,7 +814,8 @@
         ApplyRoleVisibility();
         ApplyMandatoryRoleScopeToSelections();
 
-        _products = productsTask.Result;
+        _products = SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.OnePerProduct(productsTask.Result,
+            p => p.Id, (p, v) => p.Id = v, p => p.Name, (p, v) => p.Name = v);
         _dealers = dealersTask.Result;
         _statuses = statusesTask.Result;
     }
@@ -941,9 +942,7 @@
         else if (LoginState.IsStateRole && LoginState.StateId > 0)
         {
             _states = _allStates.Where(s => s.Id == LoginState.StateId).ToList();
-            _regions = _selRegions.Any()
-                ? _allRegions.Where(r => r.StateId == LoginState.StateId && _selRegions.Contains(r.Id)).ToList()
-                : _allRegions.Where(r => r.StateId == LoginState.StateId).ToList();
+            _regions = _allRegions.Where(r => r.StateId == LoginState.StateId).ToList();
             _hq = _selRegions.Any()
                 ? _allHqs.Where(h => _selRegions.Contains(h.RegionId ?? 0)).ToList()
                 : _allHqs.Where(h => h.StateId == LoginState.StateId).ToList();
@@ -1042,8 +1041,8 @@
         _filter.RegionIds      = _selRegions.ToList();
         _filter.HeadQuarterIds = _selHqs.ToList();
         _filter.DistrictIds    = _selDistricts.ToList();
-        _filter.ProductKeys    = _selProductKeys.ToList();
-        _filter.ProductIds     = _selProductKeys
+        _filter.ProductKeys    = SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.Expand(_selProductKeys).ToList();
+        _filter.ProductIds     = SPIC.MauiBlazorApp.Shared.Services.CurrentReportProducts.Expand(_selProductKeys)
             .Where(key => key.StartsWith("P:", StringComparison.OrdinalIgnoreCase))
             .Select(key => int.TryParse(key[2..], out var id) ? id : 0)
             .Where(id => id > 0)
@@ -1361,9 +1360,23 @@
 
         ApplyMandatoryRoleScopeToSelections();
         ApplyRoleVisibility();
+        NarrowToSelectedParents();
 
         StateHasChanged();
         await RefreshGeoSelect2();
+    }
+
+    // Region follows the selected State; Head Quarters follows the selected Region (else State).
+    // Only ever removes options, so it cannot widen a restricted user's scope.
+    private void NarrowToSelectedParents()
+    {
+        if (_selStates.Any())
+            _regions = _regions.Where(r => _selStates.Contains(r.StateId ?? 0)).ToList();
+
+        if (_selRegions.Any())
+            _hq = _hq.Where(h => _selRegions.Contains(h.RegionId ?? 0)).ToList();
+        else if (_selStates.Any())
+            _hq = _hq.Where(h => _selStates.Contains(h.StateId ?? 0)).ToList();
     }
 
     // Re-init the 5 geography selects after their option lists change.
