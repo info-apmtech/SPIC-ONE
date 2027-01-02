@@ -2297,36 +2297,36 @@ namespace Spic.Infrastructure.Services
 				}
 				else if (categoryId == "Two")
 				{
-					var transactionKeys = records
-						.Select(row => NormalizeKey(GetCell(row, "transactionid")))
+					var invoiceKeys = records
+						.Select(row => NormalizeKey(GetCell(row, "invoiceno")))
 						.Where(x => x.Length > 0)
 						.Distinct(StringComparer.Ordinal)
 						.ToList();
 
 					var existingRows = new List<SalesCompanySale>();
-					foreach (var chunk in transactionKeys.Chunk(500))
+					foreach (var chunk in invoiceKeys.Chunk(500))
 					{
 						var keys = chunk.ToList();
 						existingRows.AddRange(await _db.SalesCompanySales
-							.Where(x => x.TransactionId != null && keys.Contains(x.TransactionId.ToLower()))
+							.Where(x => x.InvoiceNo != null && keys.Contains(x.InvoiceNo.ToLower()))
 							.ToListAsync(cancellationToken));
 					}
 					BuildLatest(existingRows, CompanySaleKey, x => x.UpdatedAt, companySaleByKey, result);
 				}
 				else if (categoryId == "Four")
 				{
-					var transactionKeys = records
-						.Select(row => NormalizeKey(GetCell(row, "transactionid")))
+					var invoiceKeys = records
+						.Select(row => NormalizeKey(GetCell(row, "invoiceno")))
 						.Where(x => x.Length > 0)
 						.Distinct(StringComparer.Ordinal)
 						.ToList();
 
 					var existingRows = new List<SalesWholesaler>();
-					foreach (var chunk in transactionKeys.Chunk(500))
+					foreach (var chunk in invoiceKeys.Chunk(500))
 					{
 						var keys = chunk.ToList();
 						existingRows.AddRange(await _db.SalesWholesalers
-							.Where(x => x.TransactionId != null && keys.Contains(x.TransactionId.ToLower()))
+							.Where(x => x.InvoiceNo != null && keys.Contains(x.InvoiceNo.ToLower()))
 							.ToListAsync(cancellationToken));
 					}
 					BuildLatest(existingRows, WholesalerSaleKey, x => x.UpdatedAt, wholesalerSaleByKey, result);
@@ -3007,10 +3007,9 @@ namespace Spic.Infrastructure.Services
 							ValidateEntryDate(invDate, entDate, rowNumber);
 
 							var wholesalerSaleBusinessKey = WholesalerSaleKey(
-								transactionId,
 								invoiceNo,
-								productId, ifmsProductId, productStr);
-							if (!ShouldProcessUploadedKey(uploadedBusinessKeys, wholesalerSaleBusinessKey, RowFingerprint(row), rowNumber, result))
+								invDate);
+							if (!ShouldProcessUploadedKey(uploadedBusinessKeys, wholesalerSaleBusinessKey + "|" + RowFingerprint(row), RowFingerprint(row), rowNumber, result))
 								continue;
 
 							var isNewWholesalerSale = false;
@@ -3033,66 +3032,61 @@ namespace Spic.Infrastructure.Services
 							}
 							else
 							{
-								if (!salesWholesaler.SellerDistrictId.HasValue && sellerDistrictId.HasValue)
-									salesWholesaler.SellerDistrictId = sellerDistrictId;
-								if (!salesWholesaler.BuyerDistrictId.HasValue && buyerDistrictId.HasValue)
-									salesWholesaler.BuyerDistrictId = buyerDistrictId;
-								if (!(salesWholesaler.IfmsWholesalerId.HasValue && !salesWholesaler.WholesalerId.HasValue))
-								{
-									salesWholesaler.WholesalerId = wholesalerRegistrationId;
-									salesWholesaler.IfmsWholesalerId = ifmsWholesalerId;
-								}
-								if (!(salesWholesaler.IfmsDealerId.HasValue && !salesWholesaler.DealerId.HasValue))
-								{
-									salesWholesaler.DealerId = dealerRegistrationId;
-									salesWholesaler.IfmsDealerId = ifmsDealerId;
-								}
+								// Same invoice no, invoice date: only these change; a blank cell keeps the saved value.
+								salesWholesaler.StatusId = statusId ?? salesWholesaler.StatusId;
+								salesWholesaler.EntryDate = entDate ?? salesWholesaler.EntryDate;
+								salesWholesaler.RetailerReceiptDate = rrDate ?? salesWholesaler.RetailerReceiptDate;
+								salesWholesaler.UpdatedAt = now;
+								salesWholesaler.UpdatedBy = currentUserId;
 								result.RowsUpdated++;
 							}
 
-							salesWholesaler.TransactionId = transactionId;
-							salesWholesaler.InvoiceNo = invoiceNo;
-							salesWholesaler.InvoiceDate = invDate;
-							salesWholesaler.MarketerId = marketerId;
-							salesWholesaler.ManufacturerId = companyId;
-							salesWholesaler.PlantId = plantId;
-							salesWholesaler.IfmsWholesalerSalesId = ParseOptionalExternalId(preparedMaster.WholesalerExternalId)
-								?? (isNewWholesalerSale ? null : salesWholesaler.IfmsWholesalerSalesId);
-							salesWholesaler.WholesalerAgencyName = wholesalerAgencyStr;
-							salesWholesaler.WholesalerNatureId = wholesalerNatureId;
-							salesWholesaler.StateId = stateId;
-							salesWholesaler.DealerTypeId = dealerTypeId;
-							salesWholesaler.IfmsDealerSalesId = ParseOptionalExternalId(preparedMaster.DealerExternalId)
-								?? (isNewWholesalerSale ? null : salesWholesaler.IfmsDealerSalesId);
-							salesWholesaler.AgencyName = agencyNameStr;
-							salesWholesaler.DealerNatureId = dealerNatureId;
-							if (!string.IsNullOrWhiteSpace(dealerMobileNo))
-								salesWholesaler.MobileNo = dealerMobileNo;
-							salesWholesaler.ProductId = productId;
-							salesWholesaler.IfmsProductId = ifmsProductId;
-							salesWholesaler.UnitId = unitId;
-							salesWholesaler.Quantity = qty;
-							salesWholesaler.QuantityMT = qtymt;
-							salesWholesaler.ReceivedQuantityMT = recvQtymt;
-							salesWholesaler.StatusId = statusId;
-							salesWholesaler.TxnTypeId = txnTypeId;
-							salesWholesaler.EntryDate = entDate;
-							salesWholesaler.LockDate = lckDate;
-							salesWholesaler.AckThroughId = ackThroughId;
-							salesWholesaler.TxnRemark = GetCell(row, "txnremark");
-							salesWholesaler.SubsidyMonth1 = GetCell(row, "subsidymonth1");
-							salesWholesaler.SubsidyYear1 = GetCell(row, "subsidyyear1");
-							salesWholesaler.Month1Qty = m1qty;
-							salesWholesaler.SubsidyMonth2 = GetCell(row, "subsidymonth2");
-							salesWholesaler.SubsidyYear2 = GetCell(row, "subsidyyear2");
-							salesWholesaler.Month2Qty = m2qty;
-							salesWholesaler.ChallanNo = GetCell(row, "challanno");
-							salesWholesaler.LorryNo = GetCell(row, "lorryno");
-							salesWholesaler.LorryCapacity = lorryCap;
-							salesWholesaler.DispatchNo = GetCell(row, "dispatchno");
-							salesWholesaler.RetailerReceiptDate = rrDate;
-							salesWholesaler.UpdatedAt = now;
-							salesWholesaler.UpdatedBy = currentUserId;
+							if (isNewWholesalerSale)
+							{
+								salesWholesaler.TransactionId = transactionId;
+								salesWholesaler.InvoiceNo = invoiceNo;
+								salesWholesaler.InvoiceDate = invDate;
+								salesWholesaler.MarketerId = marketerId;
+								salesWholesaler.ManufacturerId = companyId;
+								salesWholesaler.PlantId = plantId;
+								salesWholesaler.IfmsWholesalerSalesId = ParseOptionalExternalId(preparedMaster.WholesalerExternalId)
+									?? (isNewWholesalerSale ? null : salesWholesaler.IfmsWholesalerSalesId);
+								salesWholesaler.WholesalerAgencyName = wholesalerAgencyStr;
+								salesWholesaler.WholesalerNatureId = wholesalerNatureId;
+								salesWholesaler.StateId = stateId;
+								salesWholesaler.DealerTypeId = dealerTypeId;
+								salesWholesaler.IfmsDealerSalesId = ParseOptionalExternalId(preparedMaster.DealerExternalId)
+									?? (isNewWholesalerSale ? null : salesWholesaler.IfmsDealerSalesId);
+								salesWholesaler.AgencyName = agencyNameStr;
+								salesWholesaler.DealerNatureId = dealerNatureId;
+								if (!string.IsNullOrWhiteSpace(dealerMobileNo))
+									salesWholesaler.MobileNo = dealerMobileNo;
+								salesWholesaler.ProductId = productId;
+								salesWholesaler.IfmsProductId = ifmsProductId;
+								salesWholesaler.UnitId = unitId;
+								salesWholesaler.Quantity = qty;
+								salesWholesaler.QuantityMT = qtymt;
+								salesWholesaler.ReceivedQuantityMT = recvQtymt;
+								salesWholesaler.StatusId = statusId;
+								salesWholesaler.TxnTypeId = txnTypeId;
+								salesWholesaler.EntryDate = entDate;
+								salesWholesaler.LockDate = lckDate;
+								salesWholesaler.AckThroughId = ackThroughId;
+								salesWholesaler.TxnRemark = GetCell(row, "txnremark");
+								salesWholesaler.SubsidyMonth1 = GetCell(row, "subsidymonth1");
+								salesWholesaler.SubsidyYear1 = GetCell(row, "subsidyyear1");
+								salesWholesaler.Month1Qty = m1qty;
+								salesWholesaler.SubsidyMonth2 = GetCell(row, "subsidymonth2");
+								salesWholesaler.SubsidyYear2 = GetCell(row, "subsidyyear2");
+								salesWholesaler.Month2Qty = m2qty;
+								salesWholesaler.ChallanNo = GetCell(row, "challanno");
+								salesWholesaler.LorryNo = GetCell(row, "lorryno");
+								salesWholesaler.LorryCapacity = lorryCap;
+								salesWholesaler.DispatchNo = GetCell(row, "dispatchno");
+								salesWholesaler.RetailerReceiptDate = rrDate;
+								salesWholesaler.UpdatedAt = now;
+								salesWholesaler.UpdatedBy = currentUserId;
+							}
 						}
 						else if (categoryId == "Two")
 						{
@@ -3137,10 +3131,9 @@ namespace Spic.Infrastructure.Services
 							ValidateEntryDate(invDate, entDate, rowNumber);
 
 							var companySaleBusinessKey = CompanySaleKey(
-								transactionId,
 								invoiceNo,
-								productId, ifmsProductId, productStr);
-							if (!ShouldProcessUploadedKey(uploadedBusinessKeys, companySaleBusinessKey, RowFingerprint(row), rowNumber, result))
+								invDate);
+							if (!ShouldProcessUploadedKey(uploadedBusinessKeys, companySaleBusinessKey + "|" + RowFingerprint(row), RowFingerprint(row), rowNumber, result))
 								continue;
 
 							var isNewCompanySale = false;
@@ -3160,54 +3153,56 @@ namespace Spic.Infrastructure.Services
 							}
 							else
 							{
-								if (!salesCompany.DistrictId.HasValue && districtId.HasValue)
-									salesCompany.DistrictId = districtId;
-								if (!(salesCompany.IfmsDealerId.HasValue && !salesCompany.DealerRegistrationId.HasValue))
-								{
-									salesCompany.DealerRegistrationId = dealerRegistrationId;
-									salesCompany.IfmsDealerId = ifmsDealerId;
-								}
+								// Same invoice no, invoice date: only these change; a blank cell keeps the saved value.
+								salesCompany.StatusId = statusId ?? salesCompany.StatusId;
+								salesCompany.EntryDate = entDate ?? salesCompany.EntryDate;
+								salesCompany.RetailerReceiptDate = rrDate ?? salesCompany.RetailerReceiptDate;
+								salesCompany.UpdatedAt = now;
+								salesCompany.UpdatedBy = currentUserId;
 								result.RowsUpdated++;
 							}
 
-							salesCompany.TransactionId = transactionId;
-							salesCompany.InvoiceNo = invoiceNo;
-							salesCompany.InvoiceDate = invDate;
-							salesCompany.MarketerId = marketerId;
-							salesCompany.ManufacturerId = companyId;
-							salesCompany.PlantId = plantId;
-							salesCompany.DealerName = agencyNameStr;
-							salesCompany.DealerTypeId = dealerTypeId;
-							salesCompany.DealershipNatureId = natureId;
-							if (!string.IsNullOrWhiteSpace(dealerMobileNo))
-								salesCompany.MobileNo = dealerMobileNo;
-							salesCompany.IfmsId = ParseOptionalExternalId(preparedMaster.DealerExternalId)
-								?? (isNewCompanySale ? null : salesCompany.IfmsId);
-							salesCompany.StateId = stateId;
-							salesCompany.ProductId = productId;
-							salesCompany.IfmsProductId = ifmsProductId;
-							salesCompany.UnitId = unitId;
-							salesCompany.Quantity = qty;
-							salesCompany.QuantityMT = qtymt;
-							salesCompany.ReceivedQuantity = recvQty;
-							salesCompany.StatusId = statusId;
-							salesCompany.EntryDate = entDate;
-							salesCompany.LockDate = lckDate;
-							salesCompany.AckThroughId = ackThroughId;
-							salesCompany.TxnRemark = GetCell(row, "txnremark");
-							salesCompany.SubsidyMonth1 = GetCell(row, "subsidymonth1");
-							salesCompany.SubsidyYear1 = GetCell(row, "subsidyyear1");
-							salesCompany.Month1Qty = m1qty;
-							salesCompany.SubsidyMonth2 = GetCell(row, "subsidymonth2");
-							salesCompany.SubsidyYear2 = GetCell(row, "subsidyyear2");
-							salesCompany.Month2Qty = m2qty;
-							salesCompany.ChallanNo = GetCell(row, "challanno.");
-							salesCompany.DdNo = GetCell(row, "ddno.");
-							salesCompany.LorryNo = GetCell(row, "lorryno.");
-							salesCompany.LorryCapacity = lorryCap;
-							salesCompany.RetailerReceiptDate = rrDate;
-							salesCompany.UpdatedAt = now;
-							salesCompany.UpdatedBy = currentUserId;
+							if (isNewCompanySale)
+							{
+								salesCompany.TransactionId = transactionId;
+								salesCompany.InvoiceNo = invoiceNo;
+								salesCompany.InvoiceDate = invDate;
+								salesCompany.MarketerId = marketerId;
+								salesCompany.ManufacturerId = companyId;
+								salesCompany.PlantId = plantId;
+								salesCompany.DealerName = agencyNameStr;
+								salesCompany.DealerTypeId = dealerTypeId;
+								salesCompany.DealershipNatureId = natureId;
+								if (!string.IsNullOrWhiteSpace(dealerMobileNo))
+									salesCompany.MobileNo = dealerMobileNo;
+								salesCompany.IfmsId = ParseOptionalExternalId(preparedMaster.DealerExternalId)
+									?? (isNewCompanySale ? null : salesCompany.IfmsId);
+								salesCompany.StateId = stateId;
+								salesCompany.ProductId = productId;
+								salesCompany.IfmsProductId = ifmsProductId;
+								salesCompany.UnitId = unitId;
+								salesCompany.Quantity = qty;
+								salesCompany.QuantityMT = qtymt;
+								salesCompany.ReceivedQuantity = recvQty;
+								salesCompany.StatusId = statusId;
+								salesCompany.EntryDate = entDate;
+								salesCompany.LockDate = lckDate;
+								salesCompany.AckThroughId = ackThroughId;
+								salesCompany.TxnRemark = GetCell(row, "txnremark");
+								salesCompany.SubsidyMonth1 = GetCell(row, "subsidymonth1");
+								salesCompany.SubsidyYear1 = GetCell(row, "subsidyyear1");
+								salesCompany.Month1Qty = m1qty;
+								salesCompany.SubsidyMonth2 = GetCell(row, "subsidymonth2");
+								salesCompany.SubsidyYear2 = GetCell(row, "subsidyyear2");
+								salesCompany.Month2Qty = m2qty;
+								salesCompany.ChallanNo = GetCell(row, "challanno.");
+								salesCompany.DdNo = GetCell(row, "ddno.");
+								salesCompany.LorryNo = GetCell(row, "lorryno.");
+								salesCompany.LorryCapacity = lorryCap;
+								salesCompany.RetailerReceiptDate = rrDate;
+								salesCompany.UpdatedAt = now;
+								salesCompany.UpdatedBy = currentUserId;
+							}
 						}
 						else if (categoryId == "Six")
 						{
@@ -3984,30 +3979,22 @@ namespace Spic.Infrastructure.Services
 			IdPart(companyId), IdPart(plantId), DayKey(periodTo));
 
 		private static string CompanySaleKey(SalesCompanySale x) =>
-			CompanySaleKey(x.TransactionId, x.InvoiceNo, x.ProductId, x.IfmsProductId, null);
+			CompanySaleKey(x.InvoiceNo, x.InvoiceDate);
 
 		private static string CompanySaleKey(
-			string? transactionId,
 			string? invoiceNo,
-			int? productId,
-			int? ifmsProductId,
-			string? productName) => string.Join('|',
-			NormalizeKey(transactionId),
+			DateTime? invoiceDate) => string.Join('|',
 			NormalizeKey(invoiceNo),
-			ProductIdentity(productId, ifmsProductId, productName));
+			invoiceDate.HasValue ? DayKey(invoiceDate.Value) : string.Empty);
 
 		private static string WholesalerSaleKey(SalesWholesaler x) =>
-			WholesalerSaleKey(x.TransactionId, x.InvoiceNo, x.ProductId, x.IfmsProductId, null);
+			WholesalerSaleKey(x.InvoiceNo, x.InvoiceDate);
 
 		private static string WholesalerSaleKey(
-			string? transactionId,
 			string? invoiceNo,
-			int? productId,
-			int? ifmsProductId,
-			string? productName) => string.Join('|',
-			NormalizeKey(transactionId),
+			DateTime? invoiceDate) => string.Join('|',
 			NormalizeKey(invoiceNo),
-			ProductIdentity(productId, ifmsProductId, productName));
+			invoiceDate.HasValue ? DayKey(invoiceDate.Value) : string.Empty);
 
 		private static string StateReconciliationKey(StateGlobalStockReconciliation x) =>
 			StateReconciliationKey(
